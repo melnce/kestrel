@@ -1,7 +1,7 @@
 //! Rules: game setup, the round loop, effects, combat, barriers.
 //! Section numbers refer to `rules/rulebook.md`.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 use serde::Serialize;
@@ -104,8 +104,8 @@ pub fn card_cost(state: &State, db: &CardDb, p: usize, h: &HandCard) -> i32 {
     cost_with_statics(state, db, p, h.card, h.cost_delta)
 }
 
-/// One board snapshot of continuous statics. Valid until the board/locations/round
-/// inputs change; planning holds `&State`, so one snap covers a `legal_plays` call.
+/// One board snapshot of continuous statics, taken through the exact-key cache.
+/// Planning holds `&State`, so one snap covers a `legal_plays` call.
 #[derive(Clone, Copy)]
 pub struct StaticsSnap {
     view: BoardView,
@@ -225,6 +225,20 @@ pub fn matches_filter(db: &CardDb, u: &Unit, f: Option<&Filter>, self_uid: Optio
         }
     }
     true
+}
+
+/// Overlay targeting ignores current damage/remaining health so a damage tick
+/// does not invalidate the exact-key cache. `powerEqualsHealth` and remaining
+/// HP are applied in `unit_power` / `unit_health` / `unit_remaining`.
+fn overlay_filter(db: &CardDb, u: &Unit, f: Option<&Filter>, self_uid: Option<Uid>) -> bool {
+    let Some(f) = f else { return true };
+    if f.damaged == Some(true) || f.undamaged == Some(true) {
+        let mut skip = f.clone();
+        skip.damaged = None;
+        skip.undamaged = None;
+        return matches_filter(db, u, Some(&skip), self_uid);
+    }
+    matches_filter(db, u, Some(f), self_uid)
 }
 
 // ---------------------------------------------------------------- setup
@@ -400,11 +414,11 @@ struct BoardView {
     has_cost: bool,
 }
 
-/// Inputs `board_view` reads. Compared with `==` so a clone, a recycled
-/// address, or a direct `st.board` write cannot reuse another state's view.
+/// Inputs `board_view` reads after the overlay/read split. Damage, remaining
+/// health, doomed, and eor stamps are applied in `unit_power` / `unit_health`
+/// at read time, so a damage tick does not change this key.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct StaticsKey {
-    round: u32,
     moves_this_game: [u32; 2],
     times_discarded_this_game: [u32; 2],
     locations: [LocSnap; LOCATIONS],
@@ -429,14 +443,8 @@ struct UnitSnap {
     uid: Uid,
     muted: bool,
     power: i32,
-    health: i32,
-    damage: i32,
     traits: Traits,
-    eor_power: i32,
-    eor_health: i32,
-    eor_grant: Traits,
     moved_this_round: bool,
-    doomed: bool,
 }
 
 impl UnitSnap {
@@ -447,14 +455,8 @@ impl UnitSnap {
             uid: u.uid,
             muted: u.muted,
             power: u.power,
-            health: u.health,
-            damage: u.damage,
             traits: u.traits,
-            eor_power: u.eor_power,
-            eor_health: u.eor_health,
-            eor_grant: u.eor_grant,
             moved_this_round: u.moved_this_round,
-            doomed: u.doomed,
         }
     }
 }
@@ -472,10 +474,7 @@ fn key_matches(st: &State, k: &StaticsKey) -> bool {
     if k.emblems_overflow {
         return false;
     }
-    if k.round != st.round
-        || k.moves_this_game != st.moves_this_game
-        || k.times_discarded_this_game != st.times_discarded_this_game
-    {
+    if k.moves_this_game != st.moves_this_game || k.times_discarded_this_game != st.times_discarded_this_game {
         return false;
     }
     for l in 0..LOCATIONS {
@@ -529,7 +528,6 @@ fn statics_key(st: &State) -> StaticsKey {
         }
     }
     StaticsKey {
-        round: st.round,
         moves_this_game: st.moves_this_game,
         times_discarded_this_game: st.times_discarded_this_game,
         locations,
@@ -542,9 +540,6 @@ fn statics_key(st: &State) -> StaticsKey {
 
 thread_local! {
     static STATICS_CACHE: RefCell<Option<(StaticsKey, BoardView)>> = const { RefCell::new(None) };
-    /// One view for a resolution step. Callers never invalidate.
-    static PINNED_VIEW: RefCell<Option<BoardView>> = const { RefCell::new(None) };
-    static PIN_DEPTH: Cell<u32> = const { Cell::new(0) };
 }
 
 fn silence(db: &CardDb, st: &State) -> Silence {
@@ -726,12 +721,6 @@ fn board_view(db: &CardDb, st: &State) -> BoardView {
 }
 
 fn with_view<R>(db: &CardDb, st: &State, f: impl FnOnce(&BoardView) -> R) -> R {
-    let mut f = Some(f);
-    let pinned = PINNED_VIEW.with(|p| p.borrow().as_ref().map(|v| (f.take().unwrap())(v)));
-    if let Some(r) = pinned {
-        return r;
-    }
-    let f = f.take().unwrap();
     if emblems_overflow(st) {
         let v = board_view(db, st);
         return f(&v);
@@ -756,55 +745,6 @@ fn with_view<R>(db: &CardDb, st: &State, f: impl FnOnce(&BoardView) -> R) -> R {
         *c.borrow_mut() = Some((statics_key(st), v));
     });
     r
-}
-
-struct UnpinPin;
-impl Drop for UnpinPin {
-    fn drop(&mut self) {
-        let d = PIN_DEPTH.with(|c| {
-            let n = c.get().saturating_sub(1);
-            c.set(n);
-            n
-        });
-        if d == 0 {
-            PINNED_VIEW.with(|p| *p.borrow_mut() = None);
-        }
-    }
-}
-
-fn pin_push(db: &CardDb, st: &State) {
-    let nested = PIN_DEPTH.with(|c| {
-        let n = c.get();
-        c.set(n + 1);
-        n > 0
-    });
-    if !nested {
-        let v = board_view(db, st);
-        PINNED_VIEW.with(|p| *p.borrow_mut() = Some(v));
-    }
-}
-
-/// Compute the overlay once for a resolution step and reuse it. Direct board
-/// writes outside a step still go through the exact `==` key in `with_view`.
-fn with_pinned_view<R>(db: &CardDb, st: &mut State, f: impl FnOnce(&mut State) -> R) -> R {
-    pin_push(db, st);
-    let _unpin = UnpinPin;
-    f(st)
-}
-
-/// Planning holds `&State`; one view covers every `legal_plays` call in a plan.
-pub(crate) fn with_statics_pin<R>(db: &CardDb, st: &State, f: impl FnOnce() -> R) -> R {
-    pin_push(db, st);
-    let _unpin = UnpinPin;
-    f()
-}
-
-fn refresh_pinned_view(db: &CardDb, st: &State) {
-    PINNED_VIEW.with(|p| {
-        if p.borrow().is_some() {
-            *p.borrow_mut() = Some(board_view(db, st));
-        }
-    });
 }
 
 /// Triggered and printed static abilities of this unit do not run (A33).
@@ -835,7 +775,7 @@ fn static_hits(
             if !scope_covers(sel.scope, src_l, tgt_l) {
                 return false;
             }
-            matches_filter(db, u, sel.filter.as_ref(), src_s.and_then(|s| st.board[src_p][src_l][s].as_ref().map(|u| u.uid)))
+            overlay_filter(db, u, sel.filter.as_ref(), src_s.and_then(|s| st.board[src_p][src_l][s].as_ref().map(|u| u.uid)))
         }
         _ => false,
     }
@@ -1294,10 +1234,8 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
                 break;
             }
             let label = steps.is_some().then(|| play_label(db, st, p, play));
-            with_pinned_view(db, st, |st| {
-                resolve_play(db, st, p, play);
-                settle(db, st);
-            });
+            resolve_play(db, st, p, play);
+            settle(db, st);
             if let Some(label) = label {
                 push_step(&mut steps, label, st);
             }
@@ -1316,12 +1254,12 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
             }
         }
         // A23: after both reveals, before combat, priority order.
-        with_pinned_view(db, st, |st| fire_before_combat(db, st));
+        fire_before_combat(db, st);
         combat(db, st);
         clear_stun(st); // Stun lasts one combat
     }
     if !st.is_over() {
-        with_pinned_view(db, st, |st| after_combat(db, st));
+        after_combat(db, st);
     }
     if fight {
         push_step(&mut steps, "combat".into(), st);
@@ -1444,7 +1382,6 @@ fn place_unit(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, card: C
         eor_health: 0,
         eor_grant: Traits::default(),
     });
-    refresh_pinned_view(db, st);
     uid
 }
 
@@ -1469,7 +1406,6 @@ fn move_unit(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (u
     let uid = u.uid;
     st.board[p][to.0][to.1] = Some(u);
     st.moves_this_game[p] += 1;
-    refresh_pinned_view(db, st);
     fire_moved(db, st, uid, from, depth);
 }
 
@@ -1488,13 +1424,11 @@ fn swap_units(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (
         st.board[p][from.0][from.1] = Some(ub);
         st.board[p][to.0][to.1] = Some(ua);
         st.moves_this_game[p] += 2;
-        refresh_pinned_view(db, st);
         fire_moved(db, st, uid_a, from, depth);
         fire_moved(db, st, uid_b, to, depth);
     } else {
         st.board[p][to.0][to.1] = Some(ua);
         st.moves_this_game[p] += 1;
-        refresh_pinned_view(db, st);
         fire_moved(db, st, uid_a, from, depth);
     }
 }
@@ -3020,7 +2954,6 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
         }
         Effect::Emblem { until, .. } => {
             st.players[p].emblems.push(Emblem { card: ctx.card, until_end_of_round: until == "endOfRound" });
-            refresh_pinned_view(db, st);
         }
         Effect::Transform { target, into, copy_of } => {
             let spec = if let Some(sel) = copy_of {
@@ -3061,7 +2994,6 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 // "Ruin this location" with pick:all of:location scope:here
                 if matches!(target.pick, Pick::All) && target.of == Some(Of::Location) {
                     st.locations[l].ruined = true;
-                    refresh_pinned_view(db, st);
                 }
             }
         }
@@ -3073,7 +3005,6 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     }
                 }
             }
-            refresh_pinned_view(db, st);
         }
         Effect::Repeat { what } => {
             if what == "nextSpell" {
@@ -3286,7 +3217,6 @@ fn transform_ref(db: &CardDb, st: &mut State, r: Ref, spec: SummonSpec) {
                 u.eor_health = 0;
                 u.eor_grant = Traits::default();
                 u.doomed = false;
-                refresh_pinned_view(db, st);
             }
         }
         Ref::Hand(q, uid) => {
@@ -3498,10 +3428,6 @@ fn check_outcome(st: &mut State) {
 /// 6.2: remove dead characters, priority player's first, left to right; run
 /// On Death; repeat until nothing more dies.
 fn settle(db: &CardDb, st: &mut State) {
-    with_pinned_view(db, st, |st| settle_inner(db, st));
-}
-
-fn settle_inner(db: &CardDb, st: &mut State) {
     check_outcome(st);
     for _ in 0..MAX_DEPTH {
         let order = [st.priority as usize, 1 - st.priority as usize];
@@ -3634,65 +3560,55 @@ fn combat(db: &CardDb, st: &mut State) {
             if st.is_over() {
                 return;
             }
-            let over = with_pinned_view(db, st, |st| {
-                combat_space(db, st, l, s)
-            });
-            if over {
-                return;
+            // A stunned character neither attacks nor defends this combat.
+            let mut attackers = Vec::new();
+            for p in [st.priority as usize, 1 - st.priority as usize] {
+                if let Some(u) = st.board[p][l][s].as_ref() {
+                    let t = unit_traits(db, st, p, l, s);
+                    if !t.stun && unit_remaining(db, st, p, l, s) > 0 && !u.doomed {
+                        attackers.push(p);
+                    }
+                }
+            }
+            for &p in &attackers {
+                let uid = st.board[p][l][s].as_ref().unwrap().uid;
+                fire_own(db, st, uid, |t| matches!(t, Trigger::Attack), 0);
+            }
+            let fs = |st: &State, p: usize| unit_traits(db, st, p, l, s).first_strike;
+            let mut waves: Vec<Vec<usize>> = Vec::new();
+            match attackers.as_slice() {
+                [a, b] if fs(st, *a) != fs(st, *b) => {
+                    let (first, second) = if fs(st, *a) { (*a, *b) } else { (*b, *a) };
+                    waves.push(vec![first]);
+                    waves.push(vec![second]);
+                }
+                _ => waves.push(attackers.clone()),
+            }
+            for wave in waves {
+                // A12: attackers in one wave pick targets, then all hit, then deaths settle.
+                let plan: Vec<(usize, Option<(usize, usize)>)> =
+                    wave.iter().filter(|&&p| can_attack(db, st, p, l, s)).map(|&p| (p, attack_target(db, st, p, l, s))).collect();
+                for (p, t) in &plan {
+                    strike(db, st, *p, l, s, *t);
+                }
+                settle(db, st);
+                if st.is_over() {
+                    return;
+                }
+            }
+            // Double Attack: a second attack right after (A13).
+            for p in attackers {
+                if can_attack(db, st, p, l, s) && unit_traits(db, st, p, l, s).double_attack {
+                    let t = attack_target(db, st, p, l, s);
+                    strike(db, st, p, l, s, t);
+                    settle(db, st);
+                    if st.is_over() {
+                        return;
+                    }
+                }
             }
         }
     }
-}
-
-fn combat_space(db: &CardDb, st: &mut State, l: usize, s: usize) -> bool {
-    // A stunned character neither attacks nor defends this combat.
-    let mut attackers = Vec::new();
-    for p in [st.priority as usize, 1 - st.priority as usize] {
-        if let Some(u) = st.board[p][l][s].as_ref() {
-            let t = unit_traits(db, st, p, l, s);
-            if !t.stun && unit_remaining(db, st, p, l, s) > 0 && !u.doomed {
-                attackers.push(p);
-            }
-        }
-    }
-    for &p in &attackers {
-        let uid = st.board[p][l][s].as_ref().unwrap().uid;
-        fire_own(db, st, uid, |t| matches!(t, Trigger::Attack), 0);
-    }
-    let fs = |st: &State, p: usize| unit_traits(db, st, p, l, s).first_strike;
-    let mut waves: Vec<Vec<usize>> = Vec::new();
-    match attackers.as_slice() {
-        [a, b] if fs(st, *a) != fs(st, *b) => {
-            let (first, second) = if fs(st, *a) { (*a, *b) } else { (*b, *a) };
-            waves.push(vec![first]);
-            waves.push(vec![second]);
-        }
-        _ => waves.push(attackers.clone()),
-    }
-    for wave in waves {
-        // A12: attackers in one wave pick targets, then all hit, then deaths settle.
-        let plan: Vec<(usize, Option<(usize, usize)>)> =
-            wave.iter().filter(|&&p| can_attack(db, st, p, l, s)).map(|&p| (p, attack_target(db, st, p, l, s))).collect();
-        for (p, t) in &plan {
-            strike(db, st, *p, l, s, *t);
-        }
-        settle(db, st);
-        if st.is_over() {
-            return true;
-        }
-    }
-    // Double Attack: a second attack right after (A13).
-    for p in attackers {
-        if can_attack(db, st, p, l, s) && unit_traits(db, st, p, l, s).double_attack {
-            let t = attack_target(db, st, p, l, s);
-            strike(db, st, p, l, s, t);
-            settle(db, st);
-            if st.is_over() {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 fn clear_stun(st: &mut State) {

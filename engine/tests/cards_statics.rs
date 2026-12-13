@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use kestrel_engine::db::CardDb;
 use kestrel_engine::game;
-use kestrel_engine::plan::Play;
+use kestrel_engine::plan::{Play, Target};
 use kestrel_engine::state::*;
 
 fn assert_supported(db: &CardDb, id: &str) {
@@ -445,4 +445,75 @@ fn statics_cache_sees_direct_mutation_of_same_state() {
 
     st.locations[0].ruined = true;
     assert_eq!(power(&db, &st, 0, 0, 0), 2, "direct ruin drops statics");
+}
+
+#[test]
+fn on_reveal_kill_drops_quixote_aura_before_later_effect() {
+    let db = load_sets();
+    assert_supported(&db, "boogeyman");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "don-quixote"); // 2/3, lowest ally here
+    put_named(&db, &mut st, 1, 0, 0, "little-pig");
+    assert!(traits(&db, &st, 1, 0, 0).defender);
+    put_named(&db, &mut st, 0, 0, 2, "paul-bunyan"); // later space: 10 into empty unless pig still defends
+    if let Some(u) = st.board[1][0][0].as_mut() {
+        u.traits.stun = true;
+    }
+    st.players[0].mana = 10;
+    let b = into_hand(&mut st, 0, db.id("boogeyman").unwrap());
+    resolve(&db, &mut st, &[play_unit(b, 0, 1)], &[]);
+    assert!(st.board[0][0][0].is_none(), "On Reveal destroyed Quixote");
+    assert!(st.board[1][0][0].is_some(), "pig lived: bunyan hit the empty lane, not a stale Defender");
+    assert!(!traits(&db, &st, 1, 0, 0).defender);
+    assert_eq!(hp(&st, 1, 0), 3, "boogeyman 7 + bunyan 10 to barrier");
+}
+
+#[test]
+fn orlok_death_at_earlier_space_does_not_suppress_later_space() {
+    let db = load_sets();
+    assert_supported(&db, "count-orlok");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "count-orlok"); // 3/7 deathtouch
+    put_named(&db, &mut st, 1, 0, 0, "paul-bunyan"); // 10, kills orlok at s0
+    put_named(&db, &mut st, 0, 0, 1, "banshee"); // 2/1 On Death: allies +1
+    put_named(&db, &mut st, 1, 0, 1, "musketeer"); // 2/1 first strike, kills banshee at s1
+    put_named(&db, &mut st, 0, 0, 2, "musketeer");
+    if let Some(u) = st.board[0][0][2].as_mut() {
+        u.traits.stun = true;
+    }
+    fight(&db, &mut st);
+    assert!(st.board[0][0][0].is_none(), "orlok died at s0");
+    assert!(st.board[0][0][1].is_none(), "banshee died at s1");
+    assert_eq!(power(&db, &st, 0, 0, 2), 3, "banshee On Death ran after orlok was gone");
+}
+
+#[test]
+fn static_sees_move_counter_later_in_the_same_play() {
+    let db = load_sets();
+    assert_supported(&db, "dorothy");
+    assert_supported(&db, "en-passant");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "dorothy"); // 3/3, +1 per ally move
+    put_named(&db, &mut st, 1, 0, 1, "paul-bunyan");
+    if let Some(u) = st.board[0][0][0].as_mut() {
+        u.traits.stun = true;
+    }
+    if let Some(u) = st.board[1][0][1].as_mut() {
+        u.traits.stun = true;
+    }
+    st.players[0].mana = 10;
+    let ep = into_hand(&mut st, 0, db.id("en-passant").unwrap());
+    resolve(
+        &db,
+        &mut st,
+        &[Play::Spell {
+            hand: ep,
+            targets: vec![Target::Char { p: 0, l: 0, s: 0 }, Target::Space { l: 0, s: 1 }],
+            choices: vec![],
+        }],
+        &[],
+    );
+    assert_eq!(st.moves_this_game[0], 1);
+    assert_eq!(power(&db, &st, 0, 0, 1), 4, "Dorothy's static saw the move");
+    assert_eq!(unit(&st, 1, 0, 1).damage, 4, "En Passant damage used post-move power");
 }

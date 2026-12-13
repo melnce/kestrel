@@ -374,18 +374,16 @@ pub fn legal_plays(state: &State, db: &CardDb, p: usize, ps: &PlanState) -> Vec<
 
 /// Check a whole plan step by step. Returns the index of the first illegal play.
 pub fn validate(state: &State, db: &CardDb, p: usize, plan: &Plan) -> Result<(), usize> {
-    crate::game::with_statics_pin(db, state, || {
-        let mut ps = PlanState::new(state, p);
-        for (i, play) in plan.iter().enumerate() {
-            let legal = legal_plays(state, db, p, &ps);
-            let ok = legal.iter().any(|q| same_play(state, p, q, play));
-            if !ok {
-                return Err(i);
-            }
-            ps.apply(state, db, p, play);
+    let mut ps = PlanState::new(state, p);
+    for (i, play) in plan.iter().enumerate() {
+        let legal = legal_plays(state, db, p, &ps);
+        let ok = legal.iter().any(|q| same_play(state, p, q, play));
+        if !ok {
+            return Err(i);
         }
-        Ok(())
-    })
+        ps.apply(state, db, p, play);
+    }
+    Ok(())
 }
 
 /// Equal, treating identical copies in hand as the same card.
