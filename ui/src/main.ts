@@ -170,7 +170,10 @@ function paint(): void {
   }
   const view = parseView(viewerForPaint());
   const godView = god();
-  headerView(view, mode, ver, mode === "hotseat" ? acting : human);
+  const humanPlanning = view.phase === "Plan" && isHuman(acting) && !pass && !reveal;
+  const remaining =
+    humanPlanning && game ? game.planManaLeft(acting, JSON.stringify(plans[acting])) : null;
+  headerView(view, mode, ver, mode === "hotseat" ? acting : human, remaining);
   if (view.phase === "Over") {
     showOutcome(godView);
     return;

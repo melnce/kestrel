@@ -180,7 +180,13 @@ export function renderPlanList(el: HTMLElement, plan: Plan, nameOf: (uid: number
     .join("");
 }
 
-export function headerView(view: GameView | null, mode: string, version: string, acting: number | null): void {
+export function headerView(
+  view: GameView | null,
+  mode: string,
+  version: string,
+  acting: number | null,
+  planManaLeft: number | null = null,
+): void {
   const round = document.getElementById("roundNumber")!;
   const pri = document.getElementById("priorityPlayer")!;
   const mana = document.getElementById("manaLeft")!;
@@ -201,7 +207,11 @@ export function headerView(view: GameView | null, mode: string, version: string,
   round.textContent = String(view.round);
   pri.textContent = view.priority === 0 ? "A" : "B";
   const who = acting != null ? view.players[acting] : view.players[0];
-  const manaText = view.phase === "Plan" ? `${who.mana}/${who.maxMana}` : "—";
+  let manaText = "—";
+  if (view.phase === "Plan") {
+    manaText =
+      planManaLeft != null ? `${planManaLeft}/${who.mana}` : `${who.mana}/${who.maxMana}`;
+  }
   mana.textContent = manaText;
   const planMana = document.getElementById("planMana");
   if (planMana) planMana.textContent = manaText;

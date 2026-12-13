@@ -235,3 +235,42 @@ test("planning layout fits 1366x768 without page scroll", async ({ page }) => {
   expect(metrics.handTop).toBeGreaterThanOrEqual(-1);
   expect(metrics.handBottom).toBeLessThanOrEqual(metrics.innerHeight + 1);
 });
+
+test("sidebar mana drops by the played card's cost and returns on undo", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("2");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible();
+  const before = (await page.locator("#planMana").textContent())?.trim() ?? "";
+  const start = Number(before.split("/")[0]);
+  expect(start).toBeGreaterThan(0);
+  const units = page.locator("#bottomHand button.card[data-kind='unit']:not([disabled])");
+  const n = await units.count();
+  expect(n).toBeGreaterThan(0);
+  let cost = 0;
+  let placed = false;
+  for (let i = 0; i < n; i++) {
+    const card = units.nth(i);
+    await card.click();
+    const spots = page.locator("#board .space.highlight");
+    if ((await spots.count()) === 0) continue;
+    cost = Number((await card.locator(".cost-badge").textContent()) ?? "0");
+    expect(cost).toBeGreaterThan(0);
+    await spots.first().click();
+    const choices = page.locator("#choiceRow button");
+    if (await choices.count()) await choices.first().click();
+    placed = true;
+    break;
+  }
+  expect(placed).toBeTruthy();
+  const expected = `${start - cost}/${start}`;
+  await expect(page.locator("#planMana")).toHaveText(expected);
+  await expect(page.locator("#manaLeft")).toHaveText(expected);
+  await page.locator("[data-act='undo-item']").click();
+  await expect(page.locator("#planMana")).toHaveText(before);
+  await expect(page.locator("#manaLeft")).toHaveText(before);
+});

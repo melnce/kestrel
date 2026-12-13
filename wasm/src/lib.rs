@@ -186,6 +186,22 @@ impl Inner {
         serde_json::to_string(&legal).map_err(|e| e.to_string())
     }
 
+    fn plan_mana_left(&self, p: usize, plan_json: &str) -> Result<i32, String> {
+        if p > 1 {
+            return Err("player must be 0 or 1".into());
+        }
+        let plan: Plan = if plan_json.trim().is_empty() {
+            Vec::new()
+        } else {
+            serde_json::from_str(plan_json).map_err(|e| format!("plan json: {e}"))?
+        };
+        let mut ps = PlanState::new(&self.state, p);
+        for play in &plan {
+            ps.apply(&self.state, db(), p, play);
+        }
+        Ok(ps.mana_left)
+    }
+
     fn validate(&self, p: usize, plan_json: &str) -> Result<i32, String> {
         if p > 1 {
             return Err("player must be 0 or 1".into());
@@ -590,6 +606,16 @@ impl Game {
             .map_err(JsValue::from)
     }
 
+    #[wasm_bindgen(js_name = planManaLeft)]
+    pub fn plan_mana_left(&self, p: i32, plan_json: &str) -> Result<i32, JsValue> {
+        if p < 0 {
+            return Err(JsValue::from_str("player must be 0 or 1"));
+        }
+        self.inner
+            .plan_mana_left(p as usize, plan_json)
+            .map_err(JsValue::from)
+    }
+
     pub fn validate(&self, p: i32, plan_json: &str) -> Result<i32, JsValue> {
         if p < 0 {
             return Err(JsValue::from_str("player must be 0 or 1"));
@@ -799,6 +825,36 @@ mod tests {
         let parsed: Record = serde_json::from_str(&rec).unwrap();
         let g2 = Inner::from_record(&rec, parsed.rounds.len()).unwrap();
         assert_eq!(g2.snapshot(), snap);
+    }
+
+    #[test]
+    fn plan_mana_left_subtracts_known_cost() {
+        let a = deck_json("three-pigs.json");
+        let b = deck_json("king-arthur.json");
+        let mut g = Inner::new(2, &a, &b).unwrap();
+        g.mulligan(0, 0).unwrap();
+        g.mulligan(1, 0).unwrap();
+        let start = g.state.players[0].mana;
+        let legal: Vec<Value> = serde_json::from_str(&g.legal_plays(0, "[]").unwrap()).unwrap();
+        let play = legal
+            .iter()
+            .find(|p| p["play"] == "unit" || p["play"] == "spell")
+            .expect("a unit or spell play");
+        let uid = play["hand"].as_u64().expect("hand uid");
+        let view: Value = serde_json::from_str(&g.view(0).unwrap()).unwrap();
+        let cost = view["players"][0]["hand"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["uid"].as_u64() == Some(uid))
+            .expect("hand card")["cost"]
+            .as_i64()
+            .unwrap() as i32;
+        assert!(cost > 0, "cost {cost}");
+        let plan = serde_json::to_string(&json!([play])).unwrap();
+        let left = g.plan_mana_left(0, &plan).unwrap();
+        assert_eq!(left, start - cost, "start={start} cost={cost} left={left}");
+        assert_eq!(g.plan_mana_left(0, "[]").unwrap(), start);
     }
 
     fn play_to_midgame(seed: u64, min_round: u32, max_round: u32) -> Option<Inner> {
