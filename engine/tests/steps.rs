@@ -1,0 +1,228 @@
+//! Step log and whole-game record: identical to live `resolve_round`.
+
+use kestrel_engine::card::Traits;
+use kestrel_engine::db::CardDb;
+use kestrel_engine::game::{self, Setup};
+use kestrel_engine::plan::Play;
+use kestrel_engine::record::{self, Record};
+use kestrel_engine::rng::Rng;
+use kestrel_engine::sim;
+use kestrel_engine::snapshot;
+use kestrel_engine::state::*;
+
+const CARDS: &str = r#"[
+ {"id":"vanilla","name":"Vanilla","kind":"unit","cost":1,"power":1,"health":1,"alignment":"neutral"},
+ {"id":"leg","name":"Leg","kind":"unit","legendary":true,"cost":9,"power":1,"health":1,"alignment":"neutral"},
+ {"id":"plain","name":"Plain","abilities":[]}
+]"#;
+
+fn mini_db() -> CardDb {
+    let mut db = CardDb::default();
+    db.add_json(CARDS).unwrap();
+    db.finish();
+    db
+}
+
+fn mini_board(db: &CardDb) -> State {
+    let v = db.id("vanilla").unwrap();
+    let leg = db.id("leg").unwrap();
+    let deck: Vec<u16> = std::iter::once(leg)
+        .chain(std::iter::repeat(v).take(24))
+        .collect();
+    let plain = db.loc_id("plain").unwrap();
+    let mut st = game::new_game(
+        db,
+        &Setup {
+            decks: [deck.clone(), deck],
+            location_pool: vec![plain; 3],
+            seed: 7,
+        },
+    );
+    game::mulligan(db, &mut st, 0, 0);
+    game::mulligan(db, &mut st, 1, 0);
+    for p in 0..2 {
+        st.players[p].hand.clear();
+    }
+    st.priority = 0;
+    for l in st.locations.iter_mut() {
+        l.id = plain;
+        l.revealed = true;
+    }
+    st
+}
+
+fn live_db() -> CardDb {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
+    CardDb::load_dir(&dir).unwrap()
+}
+
+fn starter_decks(db: &CardDb) -> ([Vec<u16>; 2], Vec<u16>) {
+    let deck = |f: &str| {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../decks")
+            .join(f);
+        db.deck(&serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap())
+            .unwrap()
+    };
+    (
+        [deck("three-pigs.json"), deck("king-arthur.json")],
+        db.supported_locations(),
+    )
+}
+
+#[test]
+fn steps_match_resolve_round_on_random_games() {
+    let db = live_db();
+    let (decks, pool) = starter_decks(&db);
+    for seed in 0..300u64 {
+        let mut st = game::new_game(
+            &db,
+            &Setup {
+                decks: decks.clone(),
+                location_pool: pool.clone(),
+                seed,
+            },
+        );
+        let mut rng = Rng::new(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 1);
+        for p in 0..2 {
+            game::mulligan(&db, &mut st, p, rng.below(16) as u8);
+        }
+        let mut stepped = st.clone();
+        while st.phase == Phase::Plan && st.round <= 200 {
+            let a = sim::random_plan(&st, &db, 0, &mut rng);
+            let b = sim::random_plan(&st, &db, 1, &mut rng);
+            let acc = game::resolve_round(&db, &mut st, [&a, &b]);
+            let (acc2, steps) = game::resolve_round_steps(&db, &mut stepped, [&a, &b]);
+            assert_eq!(acc, acc2, "seed {seed} round {}", st.round);
+            assert_eq!(st, stepped, "seed {seed} round {}", st.round);
+            let last = steps
+                .last()
+                .unwrap_or_else(|| panic!("seed {seed}: no steps"));
+            assert_eq!(last.state, st, "seed {seed} last step");
+        }
+    }
+}
+
+#[test]
+fn hand_built_round_has_five_steps() {
+    let db = mini_db();
+    let mut st = mini_board(&db);
+    let v = db.id("vanilla").unwrap();
+    let mk = |st: &mut State| {
+        let uid = st.alloc_uid();
+        st.players[0].hand.push(HandCard {
+            uid,
+            card: v,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+        });
+        uid
+    };
+    // two plays for P0, one for P1
+    let h0a = mk(&mut st);
+    let h0b = {
+        let uid = st.alloc_uid();
+        st.players[0].hand.push(HandCard {
+            uid,
+            card: v,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+        });
+        uid
+    };
+    let h1 = {
+        let uid = st.alloc_uid();
+        st.players[1].hand.push(HandCard {
+            uid,
+            card: v,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+        });
+        uid
+    };
+    let _ = Traits::default();
+    let p0 = vec![
+        Play::Unit {
+            hand: h0a,
+            l: 0,
+            s: 0,
+            targets: vec![],
+            choices: vec![],
+        },
+        Play::Unit {
+            hand: h0b,
+            l: 0,
+            s: 1,
+            targets: vec![],
+            choices: vec![],
+        },
+    ];
+    let p1 = vec![Play::Unit {
+        hand: h1,
+        l: 1,
+        s: 0,
+        targets: vec![],
+        choices: vec![],
+    }];
+    let (acc, steps) = game::resolve_round_steps(&db, &mut st, [&p0, &p1]);
+    assert_eq!(acc, [2, 1]);
+    assert_eq!(
+        steps.len(),
+        5,
+        "{:?}",
+        steps.iter().map(|s| &s.label).collect::<Vec<_>>()
+    );
+    assert_eq!(steps[0].label, "P0 plays Vanilla at L0 S0");
+    assert_eq!(steps[1].label, "P0 plays Vanilla at L0 S1");
+    assert_eq!(steps[2].label, "P1 plays Vanilla at L1 S0");
+    assert_eq!(steps[3].label, "combat");
+    assert_eq!(steps[4].label, "round 2 begins");
+}
+
+#[test]
+fn records_replay_identically() {
+    let db = live_db();
+    let (decks, pool) = starter_decks(&db);
+    for seed in 0..200u64 {
+        let mut st = game::new_game(
+            &db,
+            &Setup {
+                decks: decks.clone(),
+                location_pool: pool.clone(),
+                seed,
+            },
+        );
+        let mut rec = Record {
+            version: record::VERSION,
+            start: snapshot::save(&db, &st),
+            mulligans: [0, 0],
+            rounds: Vec::new(),
+            meta: serde_json::json!({ "seed": seed }),
+        };
+        let mut rng = Rng::new(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 1);
+        for p in 0..2 {
+            rec.mulligans[p] = rng.below(16) as u8;
+            game::mulligan(&db, &mut st, p, rec.mulligans[p]);
+        }
+        while st.phase == Phase::Plan && st.round <= 200 {
+            let a = sim::random_plan(&st, &db, 0, &mut rng);
+            let b = sim::random_plan(&st, &db, 1, &mut rng);
+            rec.rounds.push([a.clone(), b.clone()]);
+            game::resolve_round(&db, &mut st, [&a, &b]);
+        }
+        let full = record::replay(&db, &rec, rec.rounds.len()).unwrap();
+        assert_eq!(full, st, "seed {seed} full replay");
+        let k = (seed as usize) % (rec.rounds.len() + 1);
+        let mut mid = record::replay(&db, &rec, k).unwrap();
+        for i in k..rec.rounds.len() {
+            if mid.phase != Phase::Plan {
+                break;
+            }
+            game::resolve_round(&db, &mut mid, [&rec.rounds[i][0], &rec.rounds[i][1]]);
+        }
+        assert_eq!(mid, st, "seed {seed} replay to {k} then continue");
+    }
+}
