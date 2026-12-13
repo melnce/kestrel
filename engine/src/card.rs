@@ -201,8 +201,11 @@ pub enum Effect {
         target: Selector,
         power: Option<i32>,
         health: Option<i32>,
+        #[serde(rename = "powerAmount")]
         power_amount: Option<Amount>,
+        #[serde(rename = "healthAmount")]
         health_amount: Option<Amount>,
+        #[serde(rename = "multiplyPower")]
         multiply_power: Option<i32>,
         until: Option<String>,
     },
@@ -221,6 +224,7 @@ pub enum Effect {
         card: Option<String>,
         random: Option<Filter>,
         count: Option<u32>,
+        #[serde(rename = "costDelta")]
         cost_delta: Option<i32>,
         traits: Option<Traits>,
         #[serde(rename = "as")]
@@ -228,9 +232,18 @@ pub enum Effect {
     },
     Draw {
         count: Option<u32>,
+        player: Option<String>,
+        from: Option<String>,
+        filter: Option<Filter>,
+        pick: Option<String>,
+        #[serde(rename = "setCost")]
+        set_cost: Option<u32>,
     },
     Discard {
         target: Selector,
+        player: Option<String>,
+        #[serde(rename = "as")]
+        bind: Option<String>,
     },
     Move {
         target: Selector,
@@ -244,6 +257,7 @@ pub enum Effect {
     Mana {
         amount: i32,
         when: String,
+        player: Option<String>,
     },
     Choose {
         options: Vec<Vec<Effect>>,
@@ -272,6 +286,20 @@ pub enum Effect {
 pub enum Condition {
     OnMiddleSpace,
     TargetSurvived,
+    Exists {
+        what: Selector,
+    },
+    WinningHere,
+    EnemyPlayedHereThisRound,
+    BoundMatches {
+        #[serde(rename = "ref")]
+        reference: String,
+        filter: Filter,
+    },
+    NotInHand {
+        card: String,
+    },
+    InHand,
     #[serde(other)]
     Unknown,
 }
@@ -294,6 +322,59 @@ pub enum Trigger {
         scope: Option<Scope>,
         filter: Option<Filter>,
     },
+    Played {
+        side: Option<Side>,
+        scope: Option<Scope>,
+        filter: Option<Filter>,
+        player: Option<String>,
+    },
+    SpellPlayed {
+        side: Option<Side>,
+        scope: Option<Scope>,
+        filter: Option<Filter>,
+        player: Option<String>,
+    },
+    Discard {
+        side: Option<Side>,
+        scope: Option<Scope>,
+        filter: Option<Filter>,
+        player: Option<String>,
+    },
+    Discarded,
+    FirstDiscardEachRound {
+        side: Option<Side>,
+        scope: Option<Scope>,
+        filter: Option<Filter>,
+        player: Option<String>,
+    },
+    DeathOrDiscarded,
+    Damaged,
+    Healed {
+        side: Option<Side>,
+        scope: Option<Scope>,
+        filter: Option<Filter>,
+        player: Option<String>,
+    },
+    Kill,
+    Moved,
+    BeforeCombat,
+    BarrierDamaged {
+        side: Option<Side>,
+        scope: Option<Scope>,
+        filter: Option<Filter>,
+        player: Option<String>,
+    },
+    AtRound {
+        round: u32,
+    },
+    Filled {
+        side: Option<Side>,
+        scope: Option<Scope>,
+        filter: Option<Filter>,
+        player: Option<String>,
+    },
+    EnterFromGraveyard,
+    WouldBeDrawn,
     #[serde(other)]
     Unknown,
 }
@@ -316,7 +397,13 @@ pub enum Ability {
         on: Trigger,
         #[serde(rename = "do")]
         effects: Vec<Effect>,
+        #[serde(rename = "if")]
+        cond: Option<Condition>,
         zone: Option<Zone>,
+        #[serde(default, rename = "firstOnly")]
+        first_only: bool,
+        #[serde(default, rename = "oncePerRound")]
+        once_per_round: bool,
         printed: String,
     },
     Static {
@@ -355,6 +442,11 @@ pub struct CardDef {
     pub abilities: Vec<Ability>,
     pub spell: Option<Body>,
     pub game_start: Option<Body>,
+    #[serde(default)]
+    pub uncastable: bool,
+    /// First construct this engine does not execute, filled when loading.
+    #[serde(skip)]
+    pub unhandled: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -363,6 +455,8 @@ pub struct LocationDef {
     pub id: String,
     pub name: String,
     pub abilities: Vec<Ability>,
+    #[serde(skip)]
+    pub unhandled: Option<String>,
 }
 
 impl Ability {
@@ -399,6 +493,9 @@ impl Effect {
 impl CardDef {
     /// The first construct this engine cannot run yet, if any.
     pub fn unsupported(&self) -> Option<String> {
+        if let Some(r) = &self.unhandled {
+            return Some(r.clone());
+        }
         for a in &self.abilities {
             if a.is_unknown() {
                 return Some(match a {
@@ -409,6 +506,23 @@ impl CardDef {
         for b in self.spell.iter().chain(self.game_start.iter()) {
             if b.effects.iter().any(Effect::has_unknown) {
                 return Some(b.printed.clone());
+            }
+        }
+        None
+    }
+}
+
+impl LocationDef {
+    /// The first construct this engine cannot run yet, if any.
+    pub fn unsupported(&self) -> Option<String> {
+        if let Some(r) = &self.unhandled {
+            return Some(r.clone());
+        }
+        for a in &self.abilities {
+            if a.is_unknown() {
+                return Some(match a {
+                    Ability::Triggered { printed, .. } | Ability::Static { printed, .. } => printed.clone(),
+                });
             }
         }
         None

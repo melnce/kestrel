@@ -72,16 +72,19 @@ impl CardDb {
             o => vec![o],
         };
         for item in items {
+            let reason = crate::support::unhandled(&item);
             let is_loc = item.get("kind").is_none();
             if is_loc {
-                let l: LocationDef = serde_json::from_value(item).map_err(|e| LoadError::Parse(e.to_string()))?;
+                let mut l: LocationDef = serde_json::from_value(item).map_err(|e| LoadError::Parse(e.to_string()))?;
+                l.unhandled = reason;
                 if self.loc_by_id.contains_key(&l.id) {
                     return Err(LoadError::Duplicate(l.id));
                 }
                 self.loc_by_id.insert(l.id.clone(), self.locations.len() as LocId);
                 self.locations.push(l);
             } else {
-                let c: CardDef = serde_json::from_value(item).map_err(|e| LoadError::Parse(e.to_string()))?;
+                let mut c: CardDef = serde_json::from_value(item).map_err(|e| LoadError::Parse(e.to_string()))?;
+                c.unhandled = reason;
                 if self.by_id.contains_key(&c.id) {
                     return Err(LoadError::Duplicate(c.id));
                 }
@@ -123,7 +126,7 @@ impl CardDb {
     /// Locations whose every ability the engine can run.
     pub fn supported_locations(&self) -> Vec<LocId> {
         (0..self.locations.len() as LocId)
-            .filter(|&i| !self.locations[i as usize].abilities.iter().any(Ability::is_unknown))
+            .filter(|&i| self.locations[i as usize].unsupported().is_none())
             .collect()
     }
 

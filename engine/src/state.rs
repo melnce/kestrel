@@ -112,6 +112,30 @@ pub struct State {
     pub outcome: Option<Outcome>,
     /// Allies moved this game, per player (Dorothy).
     pub moves_this_game: [u32; 2],
+    /// A character was played from hand at [player][location] this round.
+    #[serde(default)]
+    pub played_this_round: [[bool; LOCATIONS]; 2],
+    /// Players who discarded at least once this round (bit 0 = P0, bit 1 = P1).
+    #[serde(default)]
+    pub discarded_this_round: u8,
+    /// Discards per player this game (`timesDiscardedThisGame`).
+    #[serde(default)]
+    pub times_discarded_this_game: [u32; 2],
+    /// Location ability firstOnly: [location] bitmask (bit 0 = P0, bit 1 = P1, bit 7 = global).
+    #[serde(default)]
+    pub loc_first_only: [u8; LOCATIONS],
+    /// Unit/hand ability firstOnly keys: (uid, ability index).
+    #[serde(default)]
+    pub first_only_fired: Vec<(Uid, u16)>,
+    /// oncePerRound keys: (uid, ability index) already fired this round.
+    #[serde(default)]
+    pub once_per_round: Vec<(Uid, u16)>,
+    /// Power/health deltas for cards in hand, keyed by hand uid (Koschei).
+    #[serde(default)]
+    pub hand_deltas: Vec<(Uid, i32, i32)>,
+    /// Parallel to each player's graveyard: power/health deltas of those cards.
+    #[serde(default)]
+    pub gy_delta: [Vec<(i32, i32)>; 2],
 }
 
 impl State {

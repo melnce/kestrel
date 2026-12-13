@@ -8,3 +8,4 @@ pub mod rng;
 pub mod state;
 pub mod sim;
 pub mod snapshot;
+pub mod support;
