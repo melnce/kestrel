@@ -342,3 +342,45 @@ test("hot-seat planning shows who reveals first, and the first play banner names
   await expect(page.locator("#stepList .step-divider").first()).toContainText(`${pri} reveals first`);
   await expect(page.locator("#revealBanner")).toContainText(`${pri} reveals first`);
 });
+
+function boxClose(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): void {
+  expect(Math.abs(a.x - b.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(a.y - b.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(a.width - b.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(a.height - b.height)).toBeLessThanOrEqual(1);
+}
+
+test("reveal Prev and Next stay put while stepping through a round", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("2");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible();
+  await playFirstLegalUnit(page);
+  await page.locator("#readyBtn").click();
+  await readyEmpty(page);
+  await expect(page.locator("#revealBar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("#revealNext")).toBeVisible();
+  const n = await page.locator("#stepList button").count();
+  expect(n).toBeGreaterThan(1);
+  const next0 = await page.locator("#revealNext").boundingBox();
+  const prev0 = await page.locator("#revealPrev").boundingBox();
+  expect(next0).toBeTruthy();
+  expect(prev0).toBeTruthy();
+  for (let i = 1; i < n; i++) {
+    await page.locator("#revealNext").click();
+    await expect(page.locator("#revealBar")).toBeVisible();
+    const next = await page.locator("#revealNext").boundingBox();
+    const prev = await page.locator("#revealPrev").boundingBox();
+    expect(next).toBeTruthy();
+    expect(prev).toBeTruthy();
+    boxClose(next!, next0!);
+    boxClose(prev!, prev0!);
+  }
+});

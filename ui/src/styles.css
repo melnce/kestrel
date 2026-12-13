@@ -351,22 +351,52 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
 
 #planPanel {
   width: var(--plan-w);
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) 2.35rem;
   gap: 0.45rem;
   padding: 0.55rem 0.7rem;
   background: #0e1118;
   border-left: 1px solid var(--line);
   min-height: 0;
+  overflow: hidden;
+}
+#planBody {
+  grid-row: 1;
+  min-height: 0;
   overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
 }
 #planHint { color: var(--muted); font-size: 0.85rem; }
 #planManaRow { font-size: 0.95rem; }
 #planMana { color: var(--gold); }
 #planList { display: flex; flex-direction: column; gap: 0.25rem; width: 100%; flex: 1; }
 .plan-item { display: flex; gap: 0.4rem; align-items: center; justify-content: space-between; }
-.plan-actions { display: flex; gap: 0.4rem; margin-top: auto; }
-.plan-actions .primary { flex: 1; }
+.plan-actions {
+  grid-row: 2;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.35rem;
+  height: 2.35rem;
+  flex: 0 0 auto;
+}
+.action-slot {
+  position: relative;
+  min-width: 0;
+  height: 2.35rem;
+}
+.action-slot > button {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0.35rem 0.4rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 #choiceRow { display: flex; flex-wrap: wrap; gap: 0.4rem; width: 100%; }
 
 #revealBar, #watchBar, #mulliganBar, #sandboxBar {
@@ -388,14 +418,45 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
   flex-direction: column;
   flex-wrap: nowrap;
   align-items: stretch;
+  height: 12.4rem;
+  max-height: 12.4rem;
+  overflow: hidden;
+}
+.reveal-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  height: 4.1rem;
+  min-height: 4.1rem;
+  max-height: 4.1rem;
+  overflow: hidden;
+  flex: 0 0 4.1rem;
 }
 .reveal-controls {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
+  flex-wrap: nowrap;
+  gap: 0.4rem;
   align-items: center;
+  height: 2.35rem;
+  flex: 0 0 2.35rem;
 }
-#stepLabel, #replayStepLabel { font-weight: 750; color: var(--gold); font-size: 1.05rem; }
+.reveal-controls button {
+  flex: 0 0 5.5rem;
+  width: 5.5rem;
+  height: 2.35rem;
+  white-space: nowrap;
+}
+#stepLabel, #replayStepLabel {
+  font-weight: 750;
+  color: var(--gold);
+  font-size: 1.05rem;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-height: 1.25;
+  min-height: 2.5em;
+}
 .reveal-banner {
   font-weight: 800;
   font-size: 1rem;
@@ -404,10 +465,19 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
   background: #2a2433;
   border: 1px solid var(--gold);
   border-radius: 6px;
-  padding: 0.25rem 0.55rem;
-  width: fit-content;
+  padding: 0.2rem 0.55rem;
+  height: 1.55rem;
+  min-height: 1.55rem;
+  max-height: 1.55rem;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-sizing: border-box;
 }
-.reveal-banner:empty { display: none; }
+.reveal-banner:empty {
+  visibility: hidden;
+}
 .step-divider {
   font-size: 0.72rem;
   font-weight: 800;
@@ -423,12 +493,15 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
   list-style: none;
   margin: 0;
   padding: 0;
-  max-height: 10.5rem;
+  height: 7.4rem;
+  max-height: 7.4rem;
   overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 0.12rem;
   width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .step-list button {
   width: 100%;

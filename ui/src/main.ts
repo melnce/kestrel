@@ -135,6 +135,18 @@ function hideAll(): void {
   $("sandboxBar").hidden = true;
   $("passCover").hidden = true;
   $("botThinking").hidden = true;
+  setAdvanceMode("plan");
+}
+
+function setAdvanceMode(kind: "plan" | "reveal"): void {
+  const rev = kind === "reveal";
+  $("planBody").hidden = rev;
+  $("clearPlanBtn").hidden = rev;
+  $("readyBtn").hidden = rev;
+  $("revealPrev").hidden = !rev;
+  $("revealNext").hidden = !rev;
+  $("revealAuto").hidden = !rev;
+  $("revealSkip").hidden = !rev;
 }
 
 function nameOf(uid: number, view: GameView): string {
@@ -343,6 +355,7 @@ function afterPass(): void {
     pick = emptyPick();
     refreshLegal();
     $("planPanel").hidden = false;
+    setAdvanceMode("plan");
     paint();
   }
 }
@@ -447,6 +460,7 @@ function beginPlanning(): void {
     refreshLegal();
     $("table").hidden = false;
     $("planPanel").hidden = false;
+    setAdvanceMode("plan");
     $("sandboxBar").hidden = false;
     $("showBotHandBtn").hidden = false;
     $("showBotHandBtn").textContent = showBotHand ? "Hide bot hand" : "Show bot hand";
@@ -483,6 +497,8 @@ async function doResolve(): Promise<void> {
   hideAll();
   $("table").hidden = false;
   $("revealBar").hidden = false;
+  $("planPanel").hidden = false;
+  setAdvanceMode("reveal");
   $("sandboxBar").hidden = false;
   const note = $("droppedNote");
   if (dropped.length) {
@@ -661,7 +677,7 @@ function applyPickCommit(play: Play): void {
 
 function onTableClick(ev: Event): void {
   const t = (ev.target as HTMLElement).closest("[data-act]") as HTMLElement | null;
-  if (!t || !game) return;
+  if (!t || !game || reveal) return;
   const act = t.dataset.act;
   if (act === "hand") {
     if ($("mulliganBar").hidden === false) {

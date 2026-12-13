@@ -76,10 +76,12 @@
           <button type="button" id="replayPlayRoundBtn" hidden>Play back this round</button>
         </div>
         <div id="replayRevealBar" hidden>
-          <div id="replayRevealBanner" class="reveal-banner"></div>
-          <div class="reveal-controls">
-            <span id="replayStepLabel"></span>
+          <div class="reveal-copy">
+            <div id="replayRevealBanner" class="reveal-banner"></div>
+            <div id="replayStepLabel"></div>
             <span id="replayStepCounter" class="step-counter"></span>
+          </div>
+          <div class="reveal-controls">
             <button type="button" id="replayRevealPrev">Prev</button>
             <button type="button" id="replayRevealNext">Next</button>
           </div>
@@ -110,15 +112,11 @@
       <div id="playLayout">
         <div id="table" hidden>
           <div id="revealBar" hidden>
-            <div id="revealBanner" class="reveal-banner"></div>
-            <div class="reveal-controls">
-              <span id="stepLabel"></span>
+            <div class="reveal-copy">
+              <div id="revealBanner" class="reveal-banner"></div>
+              <div id="stepLabel"></div>
               <span id="stepCounter" class="step-counter"></span>
               <span id="droppedNote" class="dropped" hidden></span>
-              <button type="button" id="revealPrev">Prev</button>
-              <button type="button" id="revealNext">Next</button>
-              <button type="button" id="revealAuto">Auto</button>
-              <button type="button" id="revealSkip">Skip to end</button>
             </div>
             <ol id="stepList" class="step-list"></ol>
           </div>
@@ -138,13 +136,27 @@
           </div>
         </div>
         <aside id="planPanel" hidden>
-          <span id="planHint">Click a card, then a highlighted space or target.</span>
-          <div id="planManaRow">Mana left <strong id="planMana">—</strong></div>
-          <div id="choiceRow"></div>
-          <div id="planList"></div>
+          <div id="planBody">
+            <span id="planHint">Click a card, then a highlighted space or target.</span>
+            <div id="planManaRow">Mana left <strong id="planMana">—</strong></div>
+            <div id="choiceRow"></div>
+            <div id="planList"></div>
+          </div>
           <div class="plan-actions">
-            <button type="button" id="clearPlanBtn">Clear</button>
-            <button type="button" class="primary" id="readyBtn">Ready</button>
+            <div class="action-slot">
+              <button type="button" id="clearPlanBtn">Clear</button>
+              <button type="button" id="revealPrev" hidden>Prev</button>
+            </div>
+            <div class="action-slot">
+              <button type="button" class="primary" id="readyBtn">Ready</button>
+              <button type="button" class="primary" id="revealNext" hidden>Next</button>
+            </div>
+            <div class="action-slot">
+              <button type="button" id="revealAuto" hidden>Auto</button>
+            </div>
+            <div class="action-slot">
+              <button type="button" id="revealSkip" hidden>Skip</button>
+            </div>
           </div>
         </aside>
       </div>
