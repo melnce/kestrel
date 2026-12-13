@@ -1,0 +1,175 @@
+[
+  {
+    "id": "loc-amplifying-amphitheatre",
+    "name": "Amplifying Amphitheatre",
+    "text": "ALL damage here is doubled.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "damageMultiplier",
+          "factor": 2,
+          "from": "any",
+          "scope": "here"
+        },
+        "printed": "ALL damage here is doubled."
+      }
+    ]
+  },
+  {
+    "id": "loc-broken-gate",
+    "name": "Broken Gate",
+    "text": "Barriers here regenerate with 10 health instead of 40 health.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "barrierRespawn",
+          "health": 10
+        },
+        "printed": "Barriers here regenerate with 10 health instead of 40 health."
+      }
+    ]
+  },
+  {
+    "id": "loc-mana-battery",
+    "name": "Mana Battery",
+    "text": "Keep your leftover mana between rounds.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "keepMana"
+        },
+        "printed": "Keep your leftover mana between rounds."
+      }
+    ]
+  },
+  {
+    "id": "loc-conveyor-belt",
+    "name": "Conveyor Belt",
+    "text": "After combat, move all characters here to the right one space.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "afterCombat"
+        },
+        "printed": "After combat, move all characters here to the right one space.",
+        "do": [
+          {
+            "op": "move",
+            "target": {
+              "pick": "all",
+              "side": "any",
+              "of": "character",
+              "scope": "here"
+            },
+            "to": "right"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-cloning-lab",
+    "name": "Cloning Lab",
+    "text": "After you play a character here, fill your spaces here with copies of it.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "After you play a character here, fill your spaces here with copies of it.",
+        "do": [
+          {
+            "op": "summon",
+            "copyOf": {
+              "pick": "eventSubject"
+            },
+            "where": {
+              "space": "fill",
+              "location": "here"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-nostradamus-call",
+    "name": "Nostradamus' Call",
+    "text": "At the start of round 6, destroy both players' decks.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "atRound",
+          "round": 6
+        },
+        "printed": "At the start of round 6, destroy both players' decks.",
+        "do": [
+          {
+            "op": "destroyDeck",
+            "player": "both"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-wall-of-dumpty",
+    "name": "Wall of Dumpty",
+    "text": "Destroy the first character you play here.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "firstOnly": true,
+        "printed": "Destroy the first character you play here.",
+        "do": [
+          {
+            "op": "destroy",
+            "target": {
+              "pick": "eventSubject"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-foot-race",
+    "name": "Foot Race",
+    "text": "Characters here have power equal to their health.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "stats",
+          "target": {
+            "pick": "all",
+            "side": "any",
+            "of": "character",
+            "scope": "here"
+          },
+          "powerEqualsHealth": true
+        },
+        "printed": "Characters here have power equal to their health."
+      }
+    ]
+  }
+]

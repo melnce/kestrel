@@ -94,7 +94,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 
 ## Open questions
 
-The engine implements each assumption behind a switch. A Tracker log or a Koin ruling settles them; ask Chris only if neither does.
+The engine code marks each assumption with its id (A1, A2, ...), so changing one is a local edit. A Tracker log or a Koin ruling settles them; ask Chris only if neither does.
 
 | id | question | engine default |
 |---|---|---|
@@ -106,7 +106,7 @@ The engine implements each assumption behind a switch. A Tracker log or a Koin r
 | A6 | Game Start order | priority player first |
 | A7 | Start-of-round effects order | priority player first |
 | A8 | Planned unit's space filled before it resolves | random empty space there, else back to hand |
-| A9 | When deaths are checked in combat | after each hit |
+| A9 | When deaths are checked in combat | after each space's strikes (both sides' hits at one space land together) |
 | A10 | Shield scope | whole of one damage event |
 | A11 | Buff persistence in 0.9 | buffs persist, Shield/Double Attack do not |
 | A12 | Simultaneous strikes; First Strike | simultaneous; First Strike first |
@@ -115,3 +115,5 @@ The engine implements each assumption behind a switch. A Tracker log or a Koin r
 | A15 | Move: where to, and cost | once per round, 0 mana, any empty own space |
 | A16 | Move effect onto an occupied space without "swap" | fails |
 | A17 | Trigger order | event card, then active player's L→R, then opponent's |
+| A18 | Is there a draw in round 1? | yes: 4 opening cards, then 1 drawn in round 1 |
+| A19 | How long does Stun last? | through the next combat; a Stun applied during combat after the unit's attack ends with that combat |

@@ -1,0 +1,416 @@
+//! Card and location data, deserialised from the closed schema
+//! (`schema/cards.schema.json`). The schema is the gate for shape; this module
+//! only mirrors it. Constructs the engine does not implement yet parse as
+//! `Unknown` and make a card unsupported (see `CardDef::unsupported`).
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    Unit,
+    Spell,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Alignment {
+    Good,
+    Evil,
+    Neutral,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Traits {
+    pub first_strike: bool,
+    pub double_attack: bool,
+    pub trample: bool,
+    pub deathtouch: bool,
+    pub defender: bool,
+    pub shield: bool,
+    pub rebirth: bool,
+    pub movable: bool,
+    pub stun: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snipe: Option<u32>,
+    pub temporary: bool,
+}
+
+impl Traits {
+    /// Add every trait set in `g` (a grant never removes).
+    pub fn merge(&mut self, g: &Traits) {
+        self.first_strike |= g.first_strike;
+        self.double_attack |= g.double_attack;
+        self.trample |= g.trample;
+        self.deathtouch |= g.deathtouch;
+        self.defender |= g.defender;
+        self.shield |= g.shield;
+        self.rebirth |= g.rebirth;
+        self.movable |= g.movable;
+        self.stun |= g.stun;
+        self.temporary |= g.temporary;
+        if let Some(n) = g.snipe {
+            self.snipe = Some(self.snipe.map_or(n, |m| m.max(n)));
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Side {
+    Ally,
+    Enemy,
+    Any,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Of {
+    Character,
+    Barrier,
+    CharacterOrBarrier,
+    Space,
+    Card,
+    Location,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Scope {
+    Here,
+    OtherLocations,
+    Everywhere,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Zone {
+    Field,
+    Hand,
+    Deck,
+    Graveyard,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Pick {
+    #[serde(rename = "self")]
+    This,
+    Across,
+    Chosen,
+    Random,
+    All,
+    Lowest,
+    Highest,
+    Bound,
+    EventSubject,
+    Leftmost,
+    Rightmost,
+    Top,
+    AllExceptHighest,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Filter {
+    pub alignment: Option<Alignment>,
+    pub kind: Option<String>,
+    pub cost_min: Option<u32>,
+    pub cost_max: Option<u32>,
+    pub cost_parity: Option<String>,
+    pub power_min: Option<u32>,
+    pub damaged: Option<bool>,
+    pub undamaged: Option<bool>,
+    pub no_abilities: Option<bool>,
+    pub other: Option<bool>,
+    pub name: Option<String>,
+    pub moved_this_round: Option<bool>,
+    pub legendary: Option<bool>,
+    pub has_trait: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Selector {
+    pub pick: Pick,
+    pub side: Option<Side>,
+    pub of: Option<Of>,
+    pub zone: Option<Zone>,
+    pub zones: Option<Vec<Zone>>,
+    pub scope: Option<Scope>,
+    pub at_ref: Option<String>,
+    pub filter: Option<Filter>,
+    pub count: Option<u32>,
+    pub by: Option<String>,
+    #[serde(rename = "ref")]
+    pub reference: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum Amount {
+    Fixed(i32),
+    Stat { stat: String, of: Box<Selector> },
+    Count { count: Box<Selector>, times: Option<i32> },
+    Counter { counter: String, times: Option<i32> },
+    Event { event: String },
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Where {
+    pub space: String,
+    pub location: Option<String>,
+    pub side: Option<Side>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum HealAmount {
+    All(AllMarker),
+    Amount(Amount),
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub enum AllMarker {
+    #[serde(rename = "all")]
+    All,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum Effect {
+    Damage {
+        target: Selector,
+        amount: Amount,
+        source: Option<Selector>,
+        #[serde(rename = "as")]
+        bind: Option<String>,
+    },
+    Destroy {
+        target: Selector,
+        #[serde(rename = "as")]
+        bind: Option<String>,
+    },
+    Heal {
+        target: Selector,
+        amount: HealAmount,
+    },
+    Buff {
+        target: Selector,
+        power: Option<i32>,
+        health: Option<i32>,
+        power_amount: Option<Amount>,
+        health_amount: Option<Amount>,
+        multiply_power: Option<i32>,
+        until: Option<String>,
+    },
+    Grant {
+        target: Selector,
+        traits: Traits,
+        until: Option<String>,
+    },
+    Summon {
+        card: Option<String>,
+        #[serde(rename = "where")]
+        place: Where,
+        count: Option<u32>,
+    },
+    AddToHand {
+        card: Option<String>,
+        random: Option<Filter>,
+        count: Option<u32>,
+        cost_delta: Option<i32>,
+        traits: Option<Traits>,
+        #[serde(rename = "as")]
+        bind: Option<String>,
+    },
+    Draw {
+        count: Option<u32>,
+    },
+    Discard {
+        target: Selector,
+    },
+    Move {
+        target: Selector,
+        to: String,
+        #[serde(rename = "as")]
+        bind: Option<String>,
+    },
+    ReturnToHand {
+        target: Selector,
+    },
+    Mana {
+        amount: i32,
+        when: String,
+    },
+    Choose {
+        options: Vec<Vec<Effect>>,
+    },
+    If {
+        cond: Condition,
+        then: Vec<Effect>,
+        #[serde(rename = "else")]
+        otherwise: Option<Vec<Effect>>,
+    },
+    Delayed {
+        at: String,
+        #[serde(rename = "do")]
+        effects: Vec<Effect>,
+    },
+    Emblem {
+        ability: Box<Ability>,
+        until: String,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "is", rename_all = "camelCase")]
+pub enum Condition {
+    OnMiddleSpace,
+    TargetSurvived,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "event", rename_all = "camelCase")]
+pub enum Trigger {
+    Reveal,
+    Death,
+    Attack,
+    AfterCombat,
+    RoundStart,
+    SurvivedDamage,
+    DamagesBarrier,
+    EntersHand {
+        player: Option<String>,
+    },
+    EntersPlay {
+        side: Option<Side>,
+        scope: Option<Scope>,
+        filter: Option<Filter>,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "mod", rename_all = "camelCase")]
+pub enum Modifier {
+    RedirectBarrierDamage,
+    KeepMana,
+    BarrierRespawn { health: i32 },
+    DamageMultiplier { factor: i32, from: Option<Side>, scope: Option<Scope> },
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum Ability {
+    Triggered {
+        on: Trigger,
+        #[serde(rename = "do")]
+        effects: Vec<Effect>,
+        zone: Option<Zone>,
+        printed: String,
+    },
+    Static {
+        #[serde(rename = "static")]
+        modifier: Modifier,
+        printed: String,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Body {
+    #[serde(rename = "do")]
+    pub effects: Vec<Effect>,
+    pub printed: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardDef {
+    pub id: String,
+    pub name: String,
+    pub kind: Kind,
+    #[serde(default)]
+    pub token: bool,
+    #[serde(default)]
+    pub legendary: bool,
+    pub cost: i32,
+    #[serde(default)]
+    pub power: i32,
+    #[serde(default)]
+    pub health: i32,
+    pub alignment: Alignment,
+    #[serde(default)]
+    pub traits: Traits,
+    #[serde(default)]
+    pub abilities: Vec<Ability>,
+    pub spell: Option<Body>,
+    pub game_start: Option<Body>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocationDef {
+    pub id: String,
+    pub name: String,
+    pub abilities: Vec<Ability>,
+}
+
+impl Ability {
+    pub fn is_unknown(&self) -> bool {
+        match self {
+            Ability::Triggered { on, effects, .. } => {
+                matches!(on, Trigger::Unknown) || effects.iter().any(Effect::has_unknown)
+            }
+            Ability::Static { modifier, .. } => matches!(modifier, Modifier::Unknown),
+        }
+    }
+}
+
+impl Effect {
+    pub fn has_unknown(&self) -> bool {
+        match self {
+            Effect::Unknown => true,
+            // copyOf / fromGraveyard summons are not implemented yet
+            Effect::Summon { card: None, .. } => true,
+            Effect::AddToHand { card: None, random: None, .. } => true,
+            Effect::Choose { options } => options.iter().flatten().any(Effect::has_unknown),
+            Effect::If { cond, then, otherwise } => {
+                matches!(cond, Condition::Unknown)
+                    || then.iter().any(Effect::has_unknown)
+                    || otherwise.iter().flatten().any(Effect::has_unknown)
+            }
+            Effect::Delayed { effects, .. } => effects.iter().any(Effect::has_unknown),
+            Effect::Emblem { ability, .. } => ability.is_unknown(),
+            _ => false,
+        }
+    }
+}
+
+impl CardDef {
+    /// The first construct this engine cannot run yet, if any.
+    pub fn unsupported(&self) -> Option<String> {
+        for a in &self.abilities {
+            if a.is_unknown() {
+                return Some(match a {
+                    Ability::Triggered { printed, .. } | Ability::Static { printed, .. } => printed.clone(),
+                });
+            }
+        }
+        for b in self.spell.iter().chain(self.game_start.iter()) {
+            if b.effects.iter().any(Effect::has_unknown) {
+                return Some(b.printed.clone());
+            }
+        }
+        None
+    }
+}
