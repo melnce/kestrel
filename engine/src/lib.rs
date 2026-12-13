@@ -11,3 +11,4 @@ pub mod snapshot;
 pub mod state;
 pub mod bot;
 pub mod support;
+pub mod view;

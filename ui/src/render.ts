@@ -89,7 +89,8 @@ function unitHtml(u: UnitView, bottom: number, extraClass: string, extraAttr: st
   const badges = traitBadges(u.traits)
     .map((b) => `<span class="badge">${esc(b)}</span>`)
     .join("");
-  const hpClass = u.damage ? "hp dmg" : "hp";
+  const powClass = u.basePower !== undefined && u.basePower !== u.power ? "pow modified" : "pow";
+  const hpClass = u.damage ? "hp dmg" : u.baseHealth !== undefined && u.baseHealth !== u.health ? "hp modified" : "hp";
   const align = alignmentForId(u.id);
   const art = artImgHtml(u.id);
   const hasArt = art ? "has-art" : "";
@@ -102,7 +103,7 @@ function unitHtml(u: UnitView, bottom: number, extraClass: string, extraAttr: st
       <span class="owner-tag" aria-hidden="true">${side}</span>
       <span class="who">${who} · ${side}</span>
       <span class="card-name">${esc(u.name)}</span>
-      <span class="stats"><span class="pow">⚔ ${u.power}</span> <span class="${hpClass}">❤ ${u.remaining}/${u.health}</span></span>
+      <span class="stats"><span class="${powClass}">⚔ ${u.power}</span> <span class="${hpClass}">❤ ${u.remaining}/${u.health}</span></span>
       <span class="badges">${badges}</span>
     </button>`;
 }
@@ -212,6 +213,8 @@ function cardFace(c: CardView, extra: string, owner: 0 | 1 | null, selected: boo
     .map((b) => `<span class="badge">${esc(b)}</span>`)
     .join("");
   const ownerClass = owner === 0 ? "owner-a" : owner === 1 ? "owner-b" : "";
+  const costClass =
+    c.printedCost !== undefined && c.printedCost !== c.cost ? "cost-badge modified" : "cost-badge";
   const stats =
     c.kind === "unit"
       ? `<span class="pow">⚔ ${c.power}</span> <span class="hp">❤ ${c.health}</span>`
@@ -224,7 +227,7 @@ function cardFace(c: CardView, extra: string, owner: 0 | 1 | null, selected: boo
       data-text="${esc(c.text)}"
       aria-label="${esc(c.name)}, ${esc(alignmentTitle(align))}, cost ${c.cost}, ${c.kind === "unit" ? `${c.power} power ${c.health} health` : "spell"}">
       ${art}
-      <span class="cost-badge">${c.cost}</span>
+      <span class="${costClass}">${c.cost}</span>
       <span class="align-face">${alignmentFaceChip(align)}</span>
       <span class="card-name">${esc(c.name)}</span>
       <span class="stats">${stats}</span>
