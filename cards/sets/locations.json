@@ -171,5 +171,1673 @@
         "printed": "Characters here have power equal to their health."
       }
     ]
+  },
+  {
+    "id": "loc-human-cannon",
+    "name": "\"Human\" Cannon",
+    "text": "When you play a character here, destroy it and deal damage equal to its power to the opponent's barrier.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "When you play a character here, destroy it and deal damage equal to its power to the opponent's barrier.",
+        "do": [
+          {
+            "op": "damage",
+            "target": {
+              "pick": "all",
+              "side": "enemy",
+              "of": "barrier",
+              "scope": "here"
+            },
+            "amount": {
+              "stat": "power",
+              "of": {
+                "pick": "eventSubject"
+              }
+            }
+          },
+          {
+            "op": "destroy",
+            "target": {
+              "pick": "eventSubject"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-anti-magic-vault",
+    "name": "Anti-Magic Vault",
+    "text": "Characters here lose all abilities.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "removeAbilities",
+          "scope": "here"
+        },
+        "printed": "Characters here lose all abilities."
+      }
+    ]
+  },
+  {
+    "id": "loc-arcane-leyline",
+    "name": "Arcane Leyline",
+    "text": "Both players get +2 mana this round.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "reveal"
+        },
+        "printed": "Both players get +2 mana this round.",
+        "do": [
+          {
+            "op": "mana",
+            "amount": 2,
+            "when": "now",
+            "player": "both"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-ashen-grove",
+    "name": "Ashen Grove",
+    "text": "When you play a character here, discard your rightmost card then draw a card.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "When you play a character here, discard your rightmost card then draw a card.",
+        "do": [
+          {
+            "op": "discard",
+            "target": {
+              "pick": "rightmost",
+              "side": "ally",
+              "of": "card",
+              "zone": "hand"
+            }
+          },
+          {
+            "op": "draw",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-ballroom",
+    "name": "Ballroom",
+    "text": "After combat, return a random character here to it's owner's hand for both players.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "afterCombat"
+        },
+        "printed": "After combat, return a random character here to it's owner's hand for both players.",
+        "do": [
+          {
+            "op": "returnToHand",
+            "target": {
+              "pick": "random",
+              "side": "ally",
+              "of": "character",
+              "scope": "here"
+            }
+          },
+          {
+            "op": "returnToHand",
+            "target": {
+              "pick": "random",
+              "side": "enemy",
+              "of": "character",
+              "scope": "here"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-bandersnatch-burrow",
+    "name": "Bandersnatch Burrow",
+    "text": "After you play a character here, there is a 10% chance it will transform into a Bandersnatch this round.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "After you play a character here, there is a 10% chance it will transform into a Bandersnatch this round.",
+        "do": [
+          {
+            "op": "chance",
+            "percent": 10,
+            "do": [
+              {
+                "op": "transform",
+                "target": {
+                  "pick": "eventSubject"
+                },
+                "into": "bandersnatch"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-berserkers-ring",
+    "name": "Berserker's Ring",
+    "text": "When a character here survives damage, it gets +2 power.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "survivedDamage"
+        },
+        "printed": "When a character here survives damage, it gets +2 power.",
+        "do": [
+          {
+            "op": "buff",
+            "target": {
+              "pick": "eventSubject"
+            },
+            "power": 2,
+            "until": "permanent"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-blessed-grounds",
+    "name": "Blessed Grounds",
+    "text": "When a Good character is played here, it gets Shield.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character",
+            "alignment": "good"
+          }
+        },
+        "printed": "When a Good character is played here, it gets Shield.",
+        "do": [
+          {
+            "op": "grant",
+            "target": {
+              "pick": "eventSubject"
+            },
+            "traits": {
+              "shield": true
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-breadcrumb-trail",
+    "name": "Breadcrumb Trail",
+    "text": "The first character you play here gets Double Attack.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "The first character you play here gets Double Attack.",
+        "do": [
+          {
+            "op": "grant",
+            "target": {
+              "pick": "eventSubject"
+            },
+            "traits": {
+              "doubleAttack": true
+            }
+          }
+        ],
+        "firstOnly": true
+      }
+    ]
+  },
+  {
+    "id": "loc-broom-closet",
+    "name": "Broom Closet",
+    "text": "When you play a spell, allies here get +1/+1.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "spellPlayed",
+          "side": "any"
+        },
+        "printed": "When you play a spell, allies here get +1/+1.",
+        "do": [
+          {
+            "op": "buff",
+            "target": {
+              "pick": "all",
+              "side": "ally",
+              "of": "character",
+              "scope": "here"
+            },
+            "power": 1,
+            "health": 1,
+            "until": "permanent"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-burial-grounds",
+    "name": "Burial Grounds",
+    "text": "On Death abilities happen twice here.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "repeatAbilities",
+          "abilities": "death",
+          "scope": "here"
+        },
+        "printed": "On Death abilities happen twice here."
+      }
+    ]
+  },
+  {
+    "id": "loc-burnturn-arena",
+    "name": "Burnturn Arena",
+    "text": "After combat, deal 1 damage to ALL characters here.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "afterCombat"
+        },
+        "printed": "After combat, deal 1 damage to ALL characters here.",
+        "do": [
+          {
+            "op": "damage",
+            "target": {
+              "pick": "all",
+              "side": "any",
+              "of": "character",
+              "scope": "here"
+            },
+            "amount": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-camelot-courtyard",
+    "name": "Camelot Courtyard",
+    "text": "When a character enters play here, it gets +1/+1.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "entersPlay",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "When a character enters play here, it gets +1/+1.",
+        "do": [
+          {
+            "op": "buff",
+            "target": {
+              "pick": "eventSubject"
+            },
+            "power": 1,
+            "health": 1,
+            "until": "permanent"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-castle-frankenstein",
+    "name": "Castle Frankenstein",
+    "text": "Give the first character you play here Rebirth.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "Give the first character you play here Rebirth.",
+        "do": [
+          {
+            "op": "grant",
+            "target": {
+              "pick": "eventSubject"
+            },
+            "traits": {
+              "rebirth": true
+            }
+          }
+        ],
+        "firstOnly": true
+      }
+    ]
+  },
+  {
+    "id": "loc-castle-in-the-clouds",
+    "name": "Castle in the Clouds",
+    "text": "Cards that cost 7 or more cost 1 less to play.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "cost",
+          "cards": {
+            "costMin": 7
+          },
+          "delta": -1
+        },
+        "printed": "Cards that cost 7 or more cost 1 less to play."
+      }
+    ]
+  },
+  {
+    "id": "loc-darkwood-trail",
+    "name": "Darkwood Trail",
+    "text": "After a character is revealed here, move a random enemy here to another random location.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "After a character is revealed here, move a random enemy here to another random location.",
+        "do": [
+          {
+            "op": "move",
+            "target": {
+              "pick": "random",
+              "side": "enemy",
+              "of": "character",
+              "scope": "here"
+            },
+            "to": "anotherLocation"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-echo-cavern",
+    "name": "Echo Cavern",
+    "text": "Summon a copy of the first character you play here to another random location.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "Summon a copy of the first character you play here to another random location.",
+        "do": [
+          {
+            "op": "summon",
+            "copyOf": {
+              "pick": "eventSubject"
+            },
+            "where": {
+              "space": "random",
+              "location": "anotherRandom",
+              "side": "ally"
+            }
+          }
+        ],
+        "firstOnly": true
+      }
+    ]
+  },
+  {
+    "id": "loc-field-of-mice",
+    "name": "Field of Mice",
+    "text": "After a character enters play here, stun it.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "entersPlay",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "After a character enters play here, stun it.",
+        "do": [
+          {
+            "op": "grant",
+            "target": {
+              "pick": "eventSubject"
+            },
+            "traits": {
+              "stun": true
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-giants-beacon",
+    "name": "Giant's Beacon",
+    "text": "Draw your highest-cost card. Set its cost to 5.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "reveal"
+        },
+        "printed": "Draw your highest-cost card. Set its cost to 5.",
+        "do": [
+          {
+            "op": "draw",
+            "player": "both",
+            "count": 1,
+            "from": "ownDeck",
+            "pick": "highestCost",
+            "setCost": 5
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-goblin-market",
+    "name": "Goblin Market",
+    "text": "On round 4, all cards cost 5 mana to play.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "cost",
+          "setTo": 5,
+          "round": 4
+        },
+        "printed": "On round 4, all cards cost 5 mana to play."
+      }
+    ]
+  },
+  {
+    "id": "loc-godmothers-cottage",
+    "name": "Godmother's Cottage",
+    "text": "The first character you play here gets +3/+3.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "The first character you play here gets +3/+3.",
+        "do": [
+          {
+            "op": "buff",
+            "target": {
+              "pick": "eventSubject"
+            },
+            "until": "permanent",
+            "power": 3,
+            "health": 3
+          }
+        ],
+        "firstOnly": true
+      }
+    ]
+  },
+  {
+    "id": "loc-gold-spinning-wheel",
+    "name": "Gold Spinning Wheel",
+    "text": "Spells cost 1 less to play.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "cost",
+          "cards": {
+            "kind": "spell"
+          },
+          "delta": -1
+        },
+        "printed": "Spells cost 1 less to play."
+      }
+    ]
+  },
+  {
+    "id": "loc-grendels-mere",
+    "name": "Grendel's Mere",
+    "text": "After combat, draw a card if you have a damaged character here.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "afterCombat"
+        },
+        "printed": "After combat, draw a card if you have a damaged character here.",
+        "do": [
+          {
+            "op": "if",
+            "cond": {
+              "is": "exists",
+              "what": {
+                "pick": "all",
+                "side": "ally",
+                "of": "character",
+                "scope": "here",
+                "filter": {
+                  "damaged": true
+                }
+              }
+            },
+            "then": [
+              {
+                "op": "draw",
+                "player": "self",
+                "count": 1
+              }
+            ]
+          },
+          {
+            "op": "if",
+            "cond": {
+              "is": "exists",
+              "what": {
+                "pick": "all",
+                "side": "enemy",
+                "of": "character",
+                "scope": "here",
+                "filter": {
+                  "damaged": true
+                }
+              }
+            },
+            "then": [
+              {
+                "op": "draw",
+                "player": "opponent",
+                "count": 1
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-hero-emerges",
+    "name": "Hero Emerges",
+    "text": "Draw your legendary card. If you can't, draw a card instead.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "reveal"
+        },
+        "printed": "Draw your legendary card. If you can't, draw a card instead.",
+        "do": [
+          {
+            "op": "if",
+            "cond": {
+              "is": "exists",
+              "what": {
+                "pick": "all",
+                "side": "ally",
+                "of": "card",
+                "zone": "deck",
+                "filter": {
+                  "legendary": true
+                }
+              }
+            },
+            "then": [
+              {
+                "op": "draw",
+                "player": "self",
+                "count": 1,
+                "from": "ownDeck",
+                "filter": {
+                  "legendary": true
+                }
+              }
+            ],
+            "else": [
+              {
+                "op": "draw",
+                "player": "self",
+                "count": 1
+              }
+            ]
+          },
+          {
+            "op": "if",
+            "cond": {
+              "is": "exists",
+              "what": {
+                "pick": "all",
+                "side": "enemy",
+                "of": "card",
+                "zone": "deck",
+                "filter": {
+                  "legendary": true
+                }
+              }
+            },
+            "then": [
+              {
+                "op": "draw",
+                "player": "opponent",
+                "count": 1,
+                "from": "ownDeck",
+                "filter": {
+                  "legendary": true
+                }
+              }
+            ],
+            "else": [
+              {
+                "op": "draw",
+                "player": "opponent",
+                "count": 1
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-hundred-acre-woods",
+    "name": "Hundred Acre Woods",
+    "text": "Summon Christopher Robin here for both players.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "reveal"
+        },
+        "printed": "Summon Christopher Robin here for both players.",
+        "do": [
+          {
+            "op": "summon",
+            "card": "christopher-robin",
+            "where": {
+              "space": "random",
+              "location": "here",
+              "side": "ally"
+            }
+          },
+          {
+            "op": "summon",
+            "card": "christopher-robin",
+            "where": {
+              "space": "random",
+              "location": "here",
+              "side": "enemy"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-junkyard",
+    "name": "Junkyard",
+    "text": "Both players discard a random card.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "reveal"
+        },
+        "printed": "Both players discard a random card.",
+        "do": [
+          {
+            "op": "discard",
+            "player": "both",
+            "target": {
+              "pick": "random",
+              "of": "card",
+              "zone": "hand"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-knowledge-vault",
+    "name": "Knowledge Vault",
+    "text": "The first player to fill this location draws a card.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "filled",
+          "side": "any",
+          "scope": "here"
+        },
+        "printed": "The first player to fill this location draws a card.",
+        "do": [
+          {
+            "op": "draw",
+            "count": 1
+          }
+        ],
+        "firstOnly": true
+      }
+    ]
+  },
+  {
+    "id": "loc-lake-sanctuary",
+    "name": "Lake Sanctuary",
+    "text": "The first character you play here gets Shield.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "The first character you play here gets Shield.",
+        "do": [
+          {
+            "op": "grant",
+            "target": {
+              "pick": "eventSubject"
+            },
+            "traits": {
+              "shield": true
+            }
+          }
+        ],
+        "firstOnly": true
+      }
+    ]
+  },
+  {
+    "id": "loc-london-bridge",
+    "name": "London Bridge",
+    "text": "After combat, deal 1 damage to both barriers here.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "afterCombat"
+        },
+        "printed": "After combat, deal 1 damage to both barriers here.",
+        "do": [
+          {
+            "op": "damage",
+            "target": {
+              "pick": "all",
+              "side": "any",
+              "of": "barrier",
+              "scope": "here"
+            },
+            "amount": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-mirror-dimension",
+    "name": "Mirror Dimension",
+    "text": "On Reveal abilities happen twice here.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "repeatAbilities",
+          "abilities": "reveal",
+          "scope": "here"
+        },
+        "printed": "On Reveal abilities happen twice here."
+      }
+    ]
+  },
+  {
+    "id": "loc-musketeer-manor",
+    "name": "Musketeer Manor",
+    "text": "The first character you play here gets First Strike.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "The first character you play here gets First Strike.",
+        "do": [
+          {
+            "op": "grant",
+            "target": {
+              "pick": "eventSubject"
+            },
+            "traits": {
+              "firstStrike": true
+            }
+          }
+        ],
+        "firstOnly": true
+      }
+    ]
+  },
+  {
+    "id": "loc-open-meadow",
+    "name": "Open Meadow",
+    "text": "When a character enters play here, it gets Move.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "entersPlay",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "When a character enters play here, it gets Move.",
+        "do": [
+          {
+            "op": "grant",
+            "target": {
+              "pick": "eventSubject"
+            },
+            "traits": {
+              "movable": true
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-overloaded-circuit",
+    "name": "Overloaded Circuit",
+    "text": "The first player to fill this location deals 5 damage to the opponent's barrier here.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "filled",
+          "side": "any",
+          "scope": "here"
+        },
+        "printed": "The first player to fill this location deals 5 damage to the opponent's barrier here.",
+        "do": [
+          {
+            "op": "damage",
+            "target": {
+              "pick": "all",
+              "side": "enemy",
+              "of": "barrier",
+              "scope": "here"
+            },
+            "amount": 5
+          }
+        ],
+        "firstOnly": true
+      }
+    ]
+  },
+  {
+    "id": "loc-poison-apple-orchard",
+    "name": "Poison Apple Orchard",
+    "text": "The first character you play here gets Deathtouch.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "The first character you play here gets Deathtouch.",
+        "do": [
+          {
+            "op": "grant",
+            "target": {
+              "pick": "eventSubject"
+            },
+            "traits": {
+              "deathtouch": true
+            }
+          }
+        ],
+        "firstOnly": true
+      }
+    ]
+  },
+  {
+    "id": "loc-poison-grounds",
+    "name": "Poison Grounds",
+    "text": "Evil characters here have Deathtouch.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "traits",
+          "target": {
+            "pick": "all",
+            "side": "any",
+            "of": "character",
+            "scope": "here",
+            "filter": {
+              "alignment": "evil"
+            }
+          },
+          "traits": {
+            "deathtouch": true
+          }
+        },
+        "printed": "Evil characters here have Deathtouch."
+      }
+    ]
+  },
+  {
+    "id": "loc-reflecting-pool",
+    "name": "Reflecting Pool",
+    "text": "After you play a character here, copy it in another location.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "After you play a character here, copy it in another location.",
+        "do": [
+          {
+            "op": "summon",
+            "copyOf": {
+              "pick": "eventSubject"
+            },
+            "where": {
+              "space": "random",
+              "location": "anotherRandom",
+              "side": "ally"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-sherwood-forest",
+    "name": "Sherwood Forest",
+    "text": "Summon a Merry Man at a random location every turn.",
+    "rarity": "rare",
+    "abilities": [
+      {
+        "on": {
+          "event": "roundStart"
+        },
+        "printed": "Summon a Merry Man at a random location every turn.",
+        "do": [
+          {
+            "op": "summon",
+            "card": "merry-man",
+            "where": {
+              "space": "random",
+              "location": "random"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-soul-artillery",
+    "name": "Soul Artillery",
+    "text": "After a character dies here, deal 1 damage to BOTH barriers.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "death"
+        },
+        "printed": "After a character dies here, deal 1 damage to BOTH barriers.",
+        "do": [
+          {
+            "op": "damage",
+            "target": {
+              "pick": "all",
+              "side": "any",
+              "of": "barrier",
+              "scope": "here"
+            },
+            "amount": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-spikestone-ridge",
+    "name": "Spikestone Ridge",
+    "text": "After a character is played here, deal 1 damage to it.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "After a character is played here, deal 1 damage to it.",
+        "do": [
+          {
+            "op": "damage",
+            "target": {
+              "pick": "eventSubject"
+            },
+            "amount": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-stomping-grounds",
+    "name": "Stomping Grounds",
+    "text": "Characters here have Trample.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "traits",
+          "target": {
+            "pick": "all",
+            "side": "any",
+            "of": "character",
+            "scope": "here"
+          },
+          "traits": {
+            "trample": true
+          }
+        },
+        "printed": "Characters here have Trample."
+      }
+    ]
+  },
+  {
+    "id": "loc-the-colosseum",
+    "name": "The Colosseum",
+    "text": "Characters here have Double Attack.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "traits",
+          "target": {
+            "pick": "all",
+            "side": "any",
+            "of": "character",
+            "scope": "here"
+          },
+          "traits": {
+            "doubleAttack": true
+          }
+        },
+        "printed": "Characters here have Double Attack."
+      }
+    ]
+  },
+  {
+    "id": "loc-the-gallows",
+    "name": "The Gallows",
+    "text": "When an ally enters play here, destroy a random enemy here.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "entersPlay",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "When an ally enters play here, destroy a random enemy here.",
+        "do": [
+          {
+            "op": "destroy",
+            "target": {
+              "pick": "random",
+              "side": "enemy",
+              "of": "character",
+              "scope": "here"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-the-hill",
+    "name": "The Hill",
+    "text": "After combat, destroy ALL characters here except for those that share the highest power.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "afterCombat"
+        },
+        "printed": "After combat, destroy ALL characters here except for those that share the highest power.",
+        "do": [
+          {
+            "op": "destroy",
+            "target": {
+              "pick": "allExceptHighest",
+              "side": "any",
+              "of": "character",
+              "scope": "here",
+              "by": "power"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-the-nursery",
+    "name": "The Nursery",
+    "text": "Characters here have +1 health.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "stats",
+          "target": {
+            "pick": "all",
+            "side": "any",
+            "of": "character",
+            "scope": "here"
+          },
+          "health": 1
+        },
+        "printed": "Characters here have +1 health."
+      }
+    ]
+  },
+  {
+    "id": "loc-the-old-womans-shoe",
+    "name": "The Old Woman's Shoe",
+    "text": "Characters without abilities here have +3 power.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "stats",
+          "target": {
+            "pick": "all",
+            "side": "any",
+            "of": "character",
+            "scope": "here",
+            "filter": {
+              "noAbilities": true
+            }
+          },
+          "power": 3
+        },
+        "printed": "Characters without abilities here have +3 power."
+      }
+    ]
+  },
+  {
+    "id": "loc-the-robbers-den",
+    "name": "The Robbers' Den",
+    "text": "Draw 2 cards from your opponent's deck.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "reveal"
+        },
+        "printed": "Draw 2 cards from your opponent's deck.",
+        "do": [
+          {
+            "op": "draw",
+            "player": "both",
+            "count": 2,
+            "from": "opponentDeck"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-the-sultans-court",
+    "name": "The Sultan's Court",
+    "text": "At the start of each round, draw a card. Discard it before combat.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "roundStart"
+        },
+        "printed": "At the start of each round, draw a card. Discard it before combat.",
+        "do": [
+          {
+            "op": "draw",
+            "player": "self",
+            "count": 1,
+            "as": "a"
+          },
+          {
+            "op": "delayed",
+            "at": "beforeCombat",
+            "do": [
+              {
+                "op": "discard",
+                "target": {
+                  "pick": "bound",
+                  "ref": "a"
+                }
+              }
+            ]
+          },
+          {
+            "op": "draw",
+            "player": "opponent",
+            "count": 1,
+            "as": "b"
+          },
+          {
+            "op": "delayed",
+            "at": "beforeCombat",
+            "do": [
+              {
+                "op": "discard",
+                "target": {
+                  "pick": "bound",
+                  "ref": "b"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-the-well",
+    "name": "The Well",
+    "text": "When you play a character here, heal 1 damage from your barrier here.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "When you play a character here, heal 1 damage from your barrier here.",
+        "do": [
+          {
+            "op": "heal",
+            "target": {
+              "pick": "all",
+              "side": "ally",
+              "of": "barrier",
+              "scope": "here"
+            },
+            "amount": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-tinkerers-toolbox",
+    "name": "Tinkerer's Toolbox",
+    "text": "Both players draw a random 1-cost card from their deck.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "reveal"
+        },
+        "printed": "Both players draw a random 1-cost card from their deck.",
+        "do": [
+          {
+            "op": "draw",
+            "player": "both",
+            "count": 1,
+            "from": "ownDeck",
+            "filter": {
+              "costMin": 1,
+              "costMax": 1
+            },
+            "pick": "random"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-training-dojo",
+    "name": "Training Dojo",
+    "text": "After combat, ALL characters here get +1 power.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "afterCombat"
+        },
+        "printed": "After combat, ALL characters here get +1 power.",
+        "do": [
+          {
+            "op": "buff",
+            "target": {
+              "pick": "all",
+              "side": "any",
+              "of": "character",
+              "scope": "here"
+            },
+            "power": 1,
+            "until": "permanent"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-treasure-cave",
+    "name": "Treasure Cave",
+    "text": "At the start of round 7, whoever is winning here gets +7 mana this round.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "atRound",
+          "round": 7
+        },
+        "printed": "At the start of round 7, whoever is winning here gets +7 mana this round.",
+        "do": [
+          {
+            "op": "if",
+            "cond": {
+              "is": "winningHere"
+            },
+            "then": [
+              {
+                "op": "mana",
+                "amount": 7,
+                "when": "now"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-treasurers-office",
+    "name": "Treasurer's Office",
+    "text": "Cards cost 1 more to play this round.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "cost",
+          "delta": 1,
+          "thisRound": true
+        },
+        "printed": "Cards cost 1 more to play this round."
+      }
+    ]
+  },
+  {
+    "id": "loc-troll-bridge",
+    "name": "Troll Bridge",
+    "text": "The first character you play here gets Defender.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "The first character you play here gets Defender.",
+        "do": [
+          {
+            "op": "grant",
+            "target": {
+              "pick": "eventSubject"
+            },
+            "traits": {
+              "defender": true
+            }
+          }
+        ],
+        "firstOnly": true
+      }
+    ]
+  },
+  {
+    "id": "loc-vacant-armory",
+    "name": "Vacant Armory",
+    "text": "Characters here have +1 power.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "stats",
+          "target": {
+            "pick": "all",
+            "side": "any",
+            "of": "character",
+            "scope": "here"
+          },
+          "power": 1
+        },
+        "printed": "Characters here have +1 power."
+      }
+    ]
+  },
+  {
+    "id": "loc-wild-boar-woods",
+    "name": "Wild Boar Woods",
+    "text": "The first character you play here gets Trample.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "The first character you play here gets Trample.",
+        "do": [
+          {
+            "op": "grant",
+            "target": {
+              "pick": "eventSubject"
+            },
+            "traits": {
+              "trample": true
+            }
+          }
+        ],
+        "firstOnly": true
+      }
+    ]
+  },
+  {
+    "id": "loc-windmill-ridge",
+    "name": "Windmill Ridge",
+    "text": "Characters here have Defender.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "traits",
+          "target": {
+            "pick": "all",
+            "side": "any",
+            "of": "character",
+            "scope": "here"
+          },
+          "traits": {
+            "defender": true
+          }
+        },
+        "printed": "Characters here have Defender."
+      }
+    ]
+  },
+  {
+    "id": "loc-wonderland",
+    "name": "Wonderland",
+    "text": "Characters here have Movable.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "static": {
+          "mod": "traits",
+          "target": {
+            "pick": "all",
+            "side": "any",
+            "of": "character",
+            "scope": "here"
+          },
+          "traits": {
+            "movable": true
+          }
+        },
+        "printed": "Characters here have Movable."
+      }
+    ]
+  },
+  {
+    "id": "loc-yellow-brick-road",
+    "name": "Yellow Brick Road",
+    "text": "The first character you play here gets Move.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "The first character you play here gets Move.",
+        "do": [
+          {
+            "op": "grant",
+            "target": {
+              "pick": "eventSubject"
+            },
+            "traits": {
+              "movable": true
+            }
+          }
+        ],
+        "firstOnly": true
+      }
+    ]
   }
 ]
