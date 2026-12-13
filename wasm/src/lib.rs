@@ -9,6 +9,7 @@ use kestrel_engine::rng::Rng;
 use kestrel_engine::sim;
 use kestrel_engine::snapshot;
 use kestrel_engine::state::{Outcome, Phase, State, LOCATIONS, SPACES};
+use kestrel_engine::view;
 use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 
@@ -397,7 +398,20 @@ fn view_json(db: &CardDb, st: &State, viewer: i32) -> Result<String, String> {
                 json!(pl
                     .hand
                     .iter()
-                    .map(|h| card_obj(db, h.card, Some(h.uid), h.cost_delta, h.temporary))
+                    .map(|h| {
+                        let id = db.card(h.card).id.clone();
+                        view::hand_card(
+                            db,
+                            st,
+                            p,
+                            h.card,
+                            Some(h.uid),
+                            Some(h),
+                            h.cost_delta,
+                            h.temporary,
+                            &card_text(&id),
+                        )
+                    })
                     .collect::<Vec<_>>())
             };
             json!({
@@ -430,19 +444,15 @@ fn view_json(db: &CardDb, st: &State, viewer: i32) -> Result<String, String> {
                     (0..SPACES)
                         .map(|s| match &st.board[p][l][s] {
                             None => Value::Null,
-                            Some(u) => json!({
-                                "uid": u.uid,
-                                "id": db.card(u.card).id,
-                                "name": db.card(u.card).name,
-                                "power": u.power,
-                                "health": u.health,
-                                "damage": u.damage,
-                                "remaining": u.remaining(),
-                                "traits": u.traits,
-                                "owner": u.owner,
-                                "movedThisRound": u.moved_this_round,
-                                "text": card_text(&db.card(u.card).id),
-                            }),
+                            Some(u) => view::board_unit_from(
+                                db,
+                                st,
+                                p,
+                                l,
+                                s,
+                                u,
+                                &card_text(&db.card(u.card).id),
+                            ),
                         })
                         .collect()
                 })
@@ -488,33 +498,6 @@ fn view_json(db: &CardDb, st: &State, viewer: i32) -> Result<String, String> {
         "movesThisGame": st.moves_this_game,
     }))
     .map_err(|e| e.to_string())
-}
-
-fn card_obj(
-    db: &CardDb,
-    card: CardId,
-    uid: Option<u32>,
-    cost_delta: i32,
-    temporary: bool,
-) -> Value {
-    let c = db.card(card);
-    json!({
-        "uid": uid,
-        "id": c.id,
-        "name": c.name,
-        "kind": c.kind,
-        "cost": (c.cost + cost_delta).max(0),
-        "printedCost": c.cost,
-        "costDelta": cost_delta,
-        "power": c.power,
-        "health": c.health,
-        "alignment": c.alignment,
-        "legendary": c.legendary,
-        "token": c.token,
-        "text": card_text(&c.id),
-        "traits": c.traits,
-        "temporary": temporary,
-    })
 }
 
 fn seed_from_js(seed: &JsValue) -> Result<u64, JsValue> {
