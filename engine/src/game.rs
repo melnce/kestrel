@@ -1409,15 +1409,19 @@ fn hand_name(db: &CardDb, st: &State, p: usize, uid: Uid) -> String {
 
 fn play_label(db: &CardDb, st: &State, p: usize, play: &Play) -> String {
     match play {
-        Play::Unit { hand, l, s, .. } => format!("P{p} plays {} at L{l} S{s}", hand_name(db, st, p, *hand)),
-        Play::Spell { hand, .. } => format!("P{p} casts {}", hand_name(db, st, p, *hand)),
+        Play::Unit { hand, l, s, .. } => format!(
+            "{} plays {} at L{l} S{s}",
+            owner_letter(p),
+            hand_name(db, st, p, *hand)
+        ),
+        Play::Spell { hand, .. } => format!("{} casts {}", owner_letter(p), hand_name(db, st, p, *hand)),
         Play::Move { unit, l, s } => {
             let name = st
                 .find_uid(*unit)
                 .and_then(|(q, a, b)| st.board[q][a][b].as_ref())
                 .map(|u| db.card(u.card).name.clone())
                 .unwrap_or_else(|| "?".into());
-            format!("P{p} moves {name} to L{l} S{s}")
+            format!("{} moves {name} to L{l} S{s}", owner_letter(p))
         }
     }
 }

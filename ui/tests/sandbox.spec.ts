@@ -3,6 +3,8 @@ import { artUrl } from "../src/art.ts";
 import {
   ART_OK_ID,
   boot,
+  DUP_UNIT_SEED,
+  duplicateUnitInHand,
   emptyRoundHotseat,
   godView,
   keepAll,
@@ -443,4 +445,105 @@ test("card art loads for a known id and falls back to the plain design on 404", 
   const plain = page.locator("#bottomHand button.card").filter({ hasNot: page.locator("img.card-art") });
   await expect(plain.first()).toBeVisible();
   await expect(plain.first().locator("img")).toHaveCount(0);
+});
+
+function parseRgb(css: string): [number, number, number] {
+  const m = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/.exec(css);
+  expect(m).toBeTruthy();
+  return [Number(m![1]), Number(m![2]), Number(m![3])];
+}
+
+function channelLinear(c: number): number {
+  const x = c / 255;
+  return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+}
+
+function relativeLuminance(rgb: [number, number, number]): number {
+  const [r, g, b] = rgb.map(channelLinear);
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+
+function wcagContrast(fg: string, bg: string): number {
+  const l1 = relativeLuminance(parseRgb(fg));
+  const l2 = relativeLuminance(parseRgb(bg));
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+async function expectStartFormContrast(page: import("@playwright/test").Page, colorScheme: "light" | "dark"): Promise<void> {
+  await page.emulateMedia({ colorScheme });
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("watch");
+  await expect(page.locator("#watchFields")).toBeVisible();
+  const probes = ["#startScreen select", "#seedInput"];
+  for (const sel of probes) {
+    const loc = page.locator(sel);
+    const n = await loc.count();
+    for (let i = 0; i < n; i++) {
+      const el = loc.nth(i);
+      const { color, backgroundColor } = await el.evaluate((node) => {
+        const s = getComputedStyle(node);
+        return { color: s.color, backgroundColor: s.backgroundColor };
+      });
+      const ratio = wcagContrast(color, backgroundColor);
+      expect(ratio, `${colorScheme} ${sel}[${i}] ${color} on ${backgroundColor}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+}
+
+test("start screen selects and seed input meet WCAG text contrast in light and dark color schemes", async ({ page }) => {
+  await expectStartFormContrast(page, "light");
+  await expectStartFormContrast(page, "dark");
+});
+
+async function hoverCardTip(page: import("@playwright/test").Page, cardId: string): Promise<void> {
+  const card = page.locator(`[data-card-id="${cardId}"]`).first();
+  await expect(card).toBeVisible({ timeout: 10_000 });
+  await card.hover();
+  const tip = page.locator("#cardTip");
+  await expect(tip).toBeVisible();
+  await expect(tip.locator(".tip-header")).toBeVisible();
+}
+
+test("card tooltips show alignment (Good / Evil)", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#deckASelect").selectOption("1");
+  await page.locator("#deckBSelect").selectOption("1");
+  await page.locator("#seedInput").fill("7");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible({ timeout: 10_000 });
+  await hoverCardTip(page, "rumple");
+  await expect(page.locator("#cardTip")).toContainText("Evil");
+  await expect(page.locator("#cardTip .tip-header")).toContainText("Unit");
+  await hoverCardTip(page, "bagheera");
+  await expect(page.locator("#cardTip")).toContainText("Good");
+});
+
+test("second copy of a hand card is playable on its own", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill(DUP_UNIT_SEED);
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible();
+  const { cardId, secondUid } = await duplicateUnitInHand(page);
+  const copies = page.locator(`#bottomHand button.card[data-card-id="${cardId}"]`);
+  await expect(copies).toHaveCount(2);
+  const second = page.locator(`#bottomHand button.card[data-uid="${secondUid}"]`);
+  await expect(second).toBeVisible();
+  await second.click();
+  await expect(second).toHaveClass(/highlight/);
+  await expect(page.locator("#board .space.highlight")).not.toHaveCount(0);
+  await page.locator("#board .space.highlight").first().click();
+  const choices = page.locator("#choiceRow button");
+  if (await choices.count()) await choices.first().click();
+  await expect(page.locator(`#planList [data-hand-uid="${secondUid}"]`)).toBeVisible();
+  await expect(second).toBeDisabled();
 });

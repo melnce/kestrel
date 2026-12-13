@@ -176,9 +176,9 @@ fn hand_built_round_has_eight_steps() {
         "{:?}",
         steps.iter().map(|s| &s.label).collect::<Vec<_>>()
     );
-    assert_eq!(steps[0].label, "P0 plays Vanilla at L0 S0");
-    assert_eq!(steps[1].label, "P0 plays Vanilla at L0 S1");
-    assert_eq!(steps[2].label, "P1 plays Vanilla at L1 S0");
+    assert_eq!(steps[0].label, "A plays Vanilla at L0 S0");
+    assert_eq!(steps[1].label, "A plays Vanilla at L0 S1");
+    assert_eq!(steps[2].label, "B plays Vanilla at L1 S0");
     assert_eq!(steps[3].label, "combat L0 S0: Vanilla (A) hits B's barrier for 1");
     assert_eq!(steps[4].label, "combat L0 S1: Vanilla (A) hits B's barrier for 1");
     assert_eq!(steps[5].label, "combat L1 S0: Vanilla (B) hits A's barrier for 1");
