@@ -1966,5 +1966,15 @@
   "health": 4,
   "alignment": "evil",
   "text": ""
+ },
+ {
+  "id": "itsy-bitsy-spider",
+  "name": "Itsy Bitsy Spider",
+  "kind": "unit",
+  "cost": 0,
+  "power": 1,
+  "health": 1,
+  "alignment": "evil",
+  "text": ""
  }
 ]
