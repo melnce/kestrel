@@ -1,0 +1,1980 @@
+[
+ {
+  "id": "aladdin",
+  "name": "Aladdin",
+  "kind": "unit",
+  "cost": 3,
+  "power": 3,
+  "health": 3,
+  "alignment": "good",
+  "text": "When I’m discarded, summon me on a random space.",
+  "abilities": [
+   {
+    "on": {
+     "event": "discarded"
+    },
+    "zone": "graveyard",
+    "printed": "When I’m discarded, summon me on a random space.",
+    "do": [
+     {
+      "op": "summon",
+      "fromGraveyard": {
+       "pick": "self"
+      },
+      "where": {
+       "space": "random",
+       "location": "random",
+       "side": "ally"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "asanbosam",
+  "name": "Asanbosam",
+  "kind": "unit",
+  "cost": 3,
+  "power": 5,
+  "health": 4,
+  "alignment": "evil",
+  "text": "On Reveal: Discard a random even-cost card.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Discard a random even-cost card.",
+    "do": [
+     {
+      "op": "discard",
+      "target": {
+       "pick": "random",
+       "side": "ally",
+       "of": "card",
+       "zone": "hand",
+       "filter": {
+        "costParity": "even"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "baba-yaga",
+  "name": "Baba Yaga",
+  "kind": "unit",
+  "cost": 4,
+  "power": 3,
+  "health": 3,
+  "alignment": "evil",
+  "text": "On Reveal: Deal 1 damage to ANY other character and give it +3⚔️.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Deal 1 damage to ANY other character and give it +3⚔️.",
+    "do": [
+     {
+      "op": "damage",
+      "target": {
+       "pick": "chosen",
+       "side": "any",
+       "of": "character",
+       "scope": "everywhere",
+       "filter": {
+        "other": true
+       }
+      },
+      "amount": 1,
+      "as": "t"
+     },
+     {
+      "op": "buff",
+      "target": {
+       "pick": "bound",
+       "ref": "t"
+      },
+      "power": 3,
+      "until": "permanent"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "baloo",
+  "name": "Baloo",
+  "kind": "unit",
+  "cost": 5,
+  "power": 6,
+  "health": 6,
+  "alignment": "good",
+  "text": ""
+ },
+ {
+  "id": "bandersnatch",
+  "name": "Bandersnatch",
+  "kind": "unit",
+  "cost": 8,
+  "power": 7,
+  "health": 7,
+  "alignment": "evil",
+  "text": "Trample",
+  "traits": {
+   "trample": true
+  }
+ },
+ {
+  "id": "banshee",
+  "name": "Banshee",
+  "kind": "unit",
+  "cost": 2,
+  "power": 2,
+  "health": 1,
+  "alignment": "evil",
+  "text": "On Death: Allies get +1⚔️.",
+  "abilities": [
+   {
+    "on": {
+     "event": "death"
+    },
+    "printed": "On Death: Allies get +1⚔️.",
+    "do": [
+     {
+      "op": "buff",
+      "target": {
+       "pick": "all",
+       "side": "ally",
+       "of": "character",
+       "scope": "everywhere"
+      },
+      "power": 1,
+      "until": "permanent"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "basilisk",
+  "name": "Basilisk",
+  "kind": "unit",
+  "cost": 2,
+  "power": 1,
+  "health": 2,
+  "alignment": "evil",
+  "text": "Deathtouch",
+  "traits": {
+   "deathtouch": true
+  }
+ },
+ {
+  "id": "beast",
+  "name": "Beast",
+  "kind": "unit",
+  "cost": 3,
+  "power": 2,
+  "health": 3,
+  "alignment": "evil",
+  "text": "When you play an ally, I get +1⚔️/+1❤️.",
+  "abilities": [
+   {
+    "on": {
+     "event": "played",
+     "side": "ally",
+     "filter": {
+      "kind": "character",
+      "other": true
+     }
+    },
+    "printed": "When you play an ally, I get +1⚔️/+1❤️.",
+    "do": [
+     {
+      "op": "buff",
+      "target": {
+       "pick": "self"
+      },
+      "power": 1,
+      "health": 1,
+      "until": "permanent"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "beauty",
+  "name": "Beauty",
+  "kind": "unit",
+  "cost": 4,
+  "power": 2,
+  "health": 1,
+  "alignment": "good",
+  "text": "When you play an ally, draw a card.",
+  "abilities": [
+   {
+    "on": {
+     "event": "played",
+     "side": "ally",
+     "filter": {
+      "kind": "character",
+      "other": true
+     }
+    },
+    "printed": "When you play an ally, draw a card.",
+    "do": [
+     {
+      "op": "draw",
+      "count": 1
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "bell-witch",
+  "name": "Bell Witch",
+  "kind": "unit",
+  "cost": 5,
+  "power": 1,
+  "health": 4,
+  "alignment": "evil",
+  "text": "Double all your damage here.",
+  "abilities": [
+   {
+    "static": {
+     "mod": "damageMultiplier",
+     "factor": 2,
+     "from": "ally",
+     "scope": "here"
+    },
+    "printed": "Double all your damage here."
+   }
+  ]
+ },
+ {
+  "id": "beowulf",
+  "name": "Beowulf",
+  "kind": "unit",
+  "legendary": true,
+  "cost": 4,
+  "power": 2,
+  "health": 5,
+  "alignment": "good",
+  "text": "When I survive damage, I get +2⚔️ and deal 2 damage to the opponent's barrier here.",
+  "abilities": [
+   {
+    "on": {
+     "event": "survivedDamage"
+    },
+    "printed": "When I survive damage, I get +2⚔️ and deal 2 damage to the opponent's barrier here.",
+    "do": [
+     {
+      "op": "buff",
+      "target": {
+       "pick": "self"
+      },
+      "power": 2,
+      "until": "permanent"
+     },
+     {
+      "op": "damage",
+      "target": {
+       "pick": "all",
+       "side": "enemy",
+       "of": "barrier",
+       "scope": "here"
+      },
+      "amount": 2
+     }
+    ]
+   }
+  ],
+  "gameStart": {
+   "printed": "Game Start: Add a Dragon's Breath to your hand.",
+   "do": [
+    {
+     "op": "addToHand",
+     "card": "dragons-breath"
+    }
+   ]
+  }
+ },
+ {
+  "id": "billy",
+  "name": "Billy",
+  "kind": "unit",
+  "cost": 2,
+  "power": 2,
+  "health": 2,
+  "alignment": "evil",
+  "text": "On Death: Deal 2 damage to a random enemy here.",
+  "abilities": [
+   {
+    "on": {
+     "event": "death"
+    },
+    "printed": "On Death: Deal 2 damage to a random enemy here.",
+    "do": [
+     {
+      "op": "damage",
+      "target": {
+       "pick": "random",
+       "side": "enemy",
+       "of": "character",
+       "scope": "here"
+      },
+      "amount": 2
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "boogeyman",
+  "name": "Boogeyman",
+  "kind": "unit",
+  "cost": 4,
+  "power": 7,
+  "health": 7,
+  "alignment": "evil",
+  "text": "On Reveal: Destroy the ally here with the lowest ⚔️, even if it's me.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Destroy the ally here with the lowest ⚔️, even if it's me.",
+    "do": [
+     {
+      "op": "destroy",
+      "target": {
+       "pick": "lowest",
+       "side": "ally",
+       "of": "character",
+       "scope": "here",
+       "by": "power"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "bridge-troll",
+  "name": "Bridge Troll",
+  "kind": "unit",
+  "cost": 5,
+  "power": 5,
+  "health": 6,
+  "alignment": "evil",
+  "text": "Defender",
+  "traits": {
+   "defender": true
+  }
+ },
+ {
+  "id": "christopher-robin",
+  "name": "Christopher Robin",
+  "kind": "unit",
+  "cost": 4,
+  "power": 5,
+  "health": 4,
+  "alignment": "good",
+  "text": ""
+ },
+ {
+  "id": "cockatrice",
+  "name": "Cockatrice",
+  "kind": "unit",
+  "cost": 6,
+  "power": 6,
+  "health": 6,
+  "alignment": "evil",
+  "text": "Deathtouch\nOn Death: Destroy a random enemy.",
+  "traits": {
+   "deathtouch": true
+  },
+  "abilities": [
+   {
+    "on": {
+     "event": "death"
+    },
+    "printed": "On Death: Destroy a random enemy.",
+    "do": [
+     {
+      "op": "destroy",
+      "target": {
+       "pick": "random",
+       "side": "enemy",
+       "of": "character",
+       "scope": "everywhere"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "count-orlok",
+  "name": "Count Orlok",
+  "kind": "unit",
+  "cost": 4,
+  "power": 3,
+  "health": 7,
+  "alignment": "evil",
+  "text": "Deathtouch\nOn Death and Rebirth abilities don't happen.",
+  "traits": {
+   "deathtouch": true
+  },
+  "abilities": [
+   {
+    "static": {
+     "mod": "suppress",
+     "abilities": [
+      "death",
+      "rebirth"
+     ],
+     "scope": "everywhere"
+    },
+    "printed": "On Death and Rebirth abilities don't happen."
+   }
+  ]
+ },
+ {
+  "id": "don-quixote",
+  "name": "Don Quixote",
+  "kind": "unit",
+  "cost": 2,
+  "power": 2,
+  "health": 3,
+  "alignment": "good",
+  "text": "Defender\nEnemies here have Defender.",
+  "traits": {
+   "defender": true
+  },
+  "abilities": [
+   {
+    "static": {
+     "mod": "traits",
+     "target": {
+      "pick": "all",
+      "side": "enemy",
+      "of": "character",
+      "scope": "here"
+     },
+     "traits": {
+      "defender": true
+     }
+    },
+    "printed": "Enemies here have Defender."
+   }
+  ]
+ },
+ {
+  "id": "doppelganger",
+  "name": "Doppelganger",
+  "kind": "unit",
+  "cost": 4,
+  "power": 2,
+  "health": 2,
+  "alignment": "evil",
+  "text": "When you discard a character, I transform into a copy of that character.",
+  "abilities": [
+   {
+    "on": {
+     "event": "discard",
+     "player": "self",
+     "filter": {
+      "kind": "character"
+     }
+    },
+    "printed": "When you discard a character, I transform into a copy of that character.",
+    "do": [
+     {
+      "op": "transform",
+      "target": {
+       "pick": "self"
+      },
+      "copyOf": {
+       "pick": "eventSubject"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dorothy",
+  "name": "Dorothy",
+  "kind": "unit",
+  "legendary": true,
+  "cost": 4,
+  "power": 3,
+  "health": 3,
+  "alignment": "good",
+  "text": "I can Move each round.\nI have +1⚔️/+1❤️ for each time an ally moved this game.",
+  "traits": {
+   "movable": true
+  },
+  "abilities": [
+   {
+    "static": {
+     "mod": "stats",
+     "target": {
+      "pick": "self"
+     },
+     "powerAmount": {
+      "counter": "alliesMovedThisGame"
+     },
+     "healthAmount": {
+      "counter": "alliesMovedThisGame"
+     }
+    },
+    "printed": "I have +1⚔️/+1❤️ for each time an ally moved this game."
+   }
+  ],
+  "gameStart": {
+   "printed": "Game Start: Add a Twister Toss to your hand.",
+   "do": [
+    {
+     "op": "addToHand",
+     "card": "twister-toss"
+    }
+   ]
+  }
+ },
+ {
+  "id": "dr-frank",
+  "name": "Dr. Frank",
+  "kind": "unit",
+  "legendary": true,
+  "cost": 5,
+  "power": 2,
+  "health": 2,
+  "alignment": "evil",
+  "text": "Before combat, summon a random character from your graveyard on a random space.",
+  "abilities": [
+   {
+    "on": {
+     "event": "beforeCombat"
+    },
+    "printed": "Before combat, summon a random character from your graveyard on a random space.",
+    "do": [
+     {
+      "op": "summon",
+      "fromGraveyard": {
+       "pick": "random",
+       "side": "ally",
+       "of": "character",
+       "zone": "graveyard"
+      },
+      "where": {
+       "space": "random",
+       "location": "random",
+       "side": "ally"
+      }
+     }
+    ]
+   }
+  ],
+  "gameStart": {
+   "printed": "Game Start: Add It's Alive! to your hand.",
+   "do": [
+    {
+     "op": "addToHand",
+     "card": "its-alive"
+    }
+   ]
+  }
+ },
+ {
+  "id": "dracula",
+  "name": "Dracula",
+  "kind": "unit",
+  "legendary": true,
+  "cost": 4,
+  "power": 3,
+  "health": 2,
+  "alignment": "evil",
+  "text": "When you discard, return me from your graveyard to hand.\nOn Reveal: Summon Brides of Dracula [2⚔️/2❤️] on a random space here.",
+  "abilities": [
+   {
+    "on": {
+     "event": "discard",
+     "player": "self"
+    },
+    "zone": "graveyard",
+    "printed": "When you discard, return me from your graveyard to hand.",
+    "do": [
+     {
+      "op": "returnToHand",
+      "target": {
+       "pick": "self"
+      }
+     }
+    ]
+   },
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Summon Brides of Dracula [2⚔️/2❤️] on a random space here.",
+    "do": [
+     {
+      "op": "summon",
+      "card": "brides-of-dracula",
+      "where": {
+       "space": "random",
+       "location": "here",
+       "side": "ally"
+      }
+     }
+    ]
+   }
+  ],
+  "gameStart": {
+   "printed": "Game Start: Add Brides of Dracula to your hand.",
+   "do": [
+    {
+     "op": "addToHand",
+     "card": "brides-of-dracula"
+    }
+   ]
+  }
+ },
+ {
+  "id": "eeyore",
+  "name": "Eeyore",
+  "kind": "unit",
+  "cost": 5,
+  "power": 3,
+  "health": 5,
+  "alignment": "good",
+  "text": "Trample\nWhen I'm damaged, I get +3⚔️.",
+  "traits": {
+   "trample": true
+  },
+  "abilities": [
+   {
+    "on": {
+     "event": "damaged"
+    },
+    "printed": "When I'm damaged, I get +3⚔️.",
+    "do": [
+     {
+      "op": "buff",
+      "target": {
+       "pick": "self"
+      },
+      "power": 3,
+      "until": "permanent"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "franks-monster",
+  "name": "Frank's Monster",
+  "kind": "unit",
+  "cost": 6,
+  "power": 5,
+  "health": 4,
+  "alignment": "evil",
+  "text": "Rebirth\nWhen I enter play from the graveyard, double my ⚔️.",
+  "traits": {
+   "rebirth": true
+  },
+  "abilities": [
+   {
+    "on": {
+     "event": "enterFromGraveyard"
+    },
+    "printed": "When I enter play from the graveyard, double my ⚔️.",
+    "do": [
+     {
+      "op": "buff",
+      "target": {
+       "pick": "self"
+      },
+      "multiplyPower": 2,
+      "until": "permanent"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "franken-bride",
+  "name": "Franken Bride",
+  "kind": "unit",
+  "cost": 5,
+  "power": 4,
+  "health": 4,
+  "alignment": "evil",
+  "text": "Rebirth\nWhen I enter play from the graveyard, heal 4 damage from your barrier here.",
+  "traits": {
+   "rebirth": true
+  },
+  "abilities": [
+   {
+    "on": {
+     "event": "enterFromGraveyard"
+    },
+    "printed": "When I enter play from the graveyard, heal 4 damage from your barrier here.",
+    "do": [
+     {
+      "op": "heal",
+      "target": {
+       "pick": "all",
+       "side": "ally",
+       "of": "barrier",
+       "scope": "here"
+      },
+      "amount": 4
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "galahad",
+  "name": "Galahad",
+  "kind": "unit",
+  "cost": 5,
+  "power": 4,
+  "health": 3,
+  "alignment": "good",
+  "text": "On Reveal: Give other allies +1⚔️/+1❤️.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Give other allies +1⚔️/+1❤️.",
+    "do": [
+     {
+      "op": "buff",
+      "target": {
+       "pick": "all",
+       "side": "ally",
+       "of": "character",
+       "scope": "everywhere",
+       "filter": {
+        "other": true
+       }
+      },
+      "power": 1,
+      "health": 1,
+      "until": "permanent"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "glinda",
+  "name": "Glinda",
+  "kind": "unit",
+  "cost": 4,
+  "power": 2,
+  "health": 3,
+  "alignment": "good",
+  "text": "When you play a spell, give allies +1⚔️.",
+  "abilities": [
+   {
+    "on": {
+     "event": "spellPlayed",
+     "player": "self"
+    },
+    "printed": "When you play a spell, give allies +1⚔️.",
+    "do": [
+     {
+      "op": "buff",
+      "target": {
+       "pick": "all",
+       "side": "ally",
+       "of": "character",
+       "scope": "everywhere"
+      },
+      "power": 1,
+      "until": "permanent"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "grendel",
+  "name": "Grendel",
+  "kind": "unit",
+  "cost": 5,
+  "power": 5,
+  "health": 5,
+  "alignment": "evil",
+  "text": "When I attack, deal 1 damage to ALL other characters and barriers here.",
+  "abilities": [
+   {
+    "on": {
+     "event": "attack"
+    },
+    "printed": "When I attack, deal 1 damage to ALL other characters and barriers here.",
+    "do": [
+     {
+      "op": "damage",
+      "target": {
+       "pick": "all",
+       "side": "any",
+       "of": "characterOrBarrier",
+       "scope": "here",
+       "filter": {
+        "other": true
+       }
+      },
+      "amount": 1
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "guy-of-gisborne",
+  "name": "Guy of Gisborne",
+  "kind": "unit",
+  "cost": 6,
+  "power": 3,
+  "health": 4,
+  "alignment": "evil",
+  "text": "Double Attack, Snipe 1",
+  "traits": {
+   "doubleAttack": true,
+   "snipe": 1
+  }
+ },
+ {
+  "id": "huck-finn",
+  "name": "Huck Finn",
+  "kind": "unit",
+  "cost": 2,
+  "power": 3,
+  "health": 2,
+  "alignment": "good",
+  "text": ""
+ },
+ {
+  "id": "humpty",
+  "name": "Humpty",
+  "kind": "unit",
+  "cost": 3,
+  "power": 4,
+  "health": 1,
+  "alignment": "evil",
+  "text": "On Death: Add a random card to your hand.",
+  "abilities": [
+   {
+    "on": {
+     "event": "death"
+    },
+    "printed": "On Death: Add a random card to your hand.",
+    "do": [
+     {
+      "op": "addToHand",
+      "random": {
+       "kind": "card"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "huntsman",
+  "name": "Huntsman",
+  "kind": "unit",
+  "cost": 4,
+  "power": 4,
+  "health": 4,
+  "alignment": "good",
+  "text": "On Kill: I get +1⚔️/+1❤️.",
+  "abilities": [
+   {
+    "on": {
+     "event": "kill"
+    },
+    "printed": "On Kill: I get +1⚔️/+1❤️.",
+    "do": [
+     {
+      "op": "buff",
+      "target": {
+       "pick": "self"
+      },
+      "power": 1,
+      "health": 1,
+      "until": "permanent"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "imhotep",
+  "name": "Imhotep",
+  "kind": "unit",
+  "cost": 3,
+  "power": 2,
+  "health": 2,
+  "alignment": "evil",
+  "text": "On Death: Deal 2 damage to all enemies here.",
+  "abilities": [
+   {
+    "on": {
+     "event": "death"
+    },
+    "printed": "On Death: Deal 2 damage to all enemies here.",
+    "do": [
+     {
+      "op": "damage",
+      "target": {
+       "pick": "all",
+       "side": "enemy",
+       "of": "character",
+       "scope": "here"
+      },
+      "amount": 2
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "jack-in-the-box",
+  "name": "Jack-in-the-Box",
+  "kind": "unit",
+  "cost": 2,
+  "power": 2,
+  "health": 1,
+  "alignment": "evil",
+  "text": "On Death: Deal 2 damage to the opponent's barrier here.",
+  "abilities": [
+   {
+    "on": {
+     "event": "death"
+    },
+    "printed": "On Death: Deal 2 damage to the opponent's barrier here.",
+    "do": [
+     {
+      "op": "damage",
+      "target": {
+       "pick": "all",
+       "side": "enemy",
+       "of": "barrier",
+       "scope": "here"
+      },
+      "amount": 2
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "jekyll",
+  "name": "Jekyll",
+  "kind": "unit",
+  "cost": 4,
+  "power": 3,
+  "health": 5,
+  "alignment": "good",
+  "text": "On Reveal: Heal 3 damage from ANY other character or barrier here.\nIf I'm in hand after combat, I transform into Hyde [5⚔️/3❤️].",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Heal 3 damage from ANY other character or barrier here.",
+    "do": [
+     {
+      "op": "heal",
+      "target": {
+       "pick": "chosen",
+       "side": "any",
+       "of": "characterOrBarrier",
+       "scope": "here",
+       "filter": {
+        "other": true
+       }
+      },
+      "amount": 3
+     }
+    ]
+   },
+   {
+    "on": {
+     "event": "afterCombat"
+    },
+    "zone": "hand",
+    "printed": "If I'm in hand after combat, I transform into Hyde [5⚔️/3❤️].",
+    "do": [
+     {
+      "op": "transform",
+      "target": {
+       "pick": "self"
+      },
+      "into": "hyde"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "kanga",
+  "name": "Kanga",
+  "kind": "unit",
+  "cost": 3,
+  "power": 2,
+  "health": 4,
+  "alignment": "good",
+  "text": "Before combat, give allies that moved this round +1⚔️/+1❤️.",
+  "abilities": [
+   {
+    "on": {
+     "event": "beforeCombat"
+    },
+    "printed": "Before combat, give allies that moved this round +1⚔️/+1❤️.",
+    "do": [
+     {
+      "op": "buff",
+      "target": {
+       "pick": "all",
+       "side": "ally",
+       "of": "character",
+       "scope": "everywhere",
+       "filter": {
+        "movedThisRound": true
+       }
+      },
+      "power": 1,
+      "health": 1,
+      "until": "permanent"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "king-shahryar",
+  "name": "King Shahryar",
+  "kind": "unit",
+  "cost": 3,
+  "power": 1,
+  "health": 4,
+  "alignment": "evil",
+  "text": "At the start of the round, draw a card. Discard it before combat.",
+  "abilities": [
+   {
+    "on": {
+     "event": "roundStart"
+    },
+    "printed": "At the start of the round, draw a card. Discard it before combat.",
+    "do": [
+     {
+      "op": "draw",
+      "count": 1,
+      "as": "drawn"
+     },
+     {
+      "op": "delayed",
+      "at": "beforeCombat",
+      "do": [
+       {
+        "op": "discard",
+        "target": {
+         "pick": "bound",
+         "ref": "drawn"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "koschei",
+  "name": "Koschei",
+  "kind": "unit",
+  "cost": 6,
+  "power": 3,
+  "health": 3,
+  "alignment": "evil",
+  "text": "On Death or when discarded: I return to your hand and get +2⚔️/+2❤️ permanently.",
+  "abilities": [
+   {
+    "on": {
+     "event": "deathOrDiscarded"
+    },
+    "zone": "graveyard",
+    "printed": "On Death or when discarded: I return to your hand and get +2⚔️/+2❤️ permanently.",
+    "do": [
+     {
+      "op": "returnToHand",
+      "target": {
+       "pick": "self"
+      }
+     },
+     {
+      "op": "buff",
+      "target": {
+       "pick": "self"
+      },
+      "power": 2,
+      "health": 2,
+      "until": "permanent"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "lady-of-the-lake",
+  "name": "Lady of the Lake",
+  "kind": "unit",
+  "cost": 2,
+  "power": 2,
+  "health": 2,
+  "alignment": "good",
+  "text": "When you play a Good character, give it Defender.",
+  "abilities": [
+   {
+    "on": {
+     "event": "played",
+     "side": "ally",
+     "filter": {
+      "alignment": "good",
+      "kind": "character"
+     }
+    },
+    "printed": "When you play a Good character, give it Defender.",
+    "do": [
+     {
+      "op": "grant",
+      "target": {
+       "pick": "eventSubject"
+      },
+      "traits": {
+       "defender": true
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "little-john",
+  "name": "Little John",
+  "kind": "unit",
+  "cost": 4,
+  "power": 4,
+  "health": 4,
+  "alignment": "good",
+  "text": "On Reveal: If an enemy was played here this round, I get +2⚔️/+2❤️.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: If an enemy was played here this round, I get +2⚔️/+2❤️.",
+    "do": [
+     {
+      "op": "if",
+      "cond": {
+       "is": "enemyPlayedHereThisRound"
+      },
+      "then": [
+       {
+        "op": "buff",
+        "target": {
+         "pick": "self"
+        },
+        "power": 2,
+        "health": 2,
+        "until": "permanent"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "magic-carpet",
+  "name": "Magic Carpet",
+  "kind": "unit",
+  "cost": 4,
+  "power": 4,
+  "health": 4,
+  "alignment": "good",
+  "text": "Choose One: On Reveal: Move other allies one space left OR On Reveal: Move other allies one space right.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "Choose One: On Reveal: Move other allies one space left OR On Reveal: Move other allies one space right.",
+    "do": [
+     {
+      "op": "choose",
+      "options": [
+       [
+        {
+         "op": "move",
+         "target": {
+          "pick": "all",
+          "side": "ally",
+          "of": "character",
+          "scope": "everywhere",
+          "filter": {
+           "other": true
+          }
+         },
+         "to": "left"
+        }
+       ],
+       [
+        {
+         "op": "move",
+         "target": {
+          "pick": "all",
+          "side": "ally",
+          "of": "character",
+          "scope": "everywhere",
+          "filter": {
+           "other": true
+          }
+         },
+         "to": "right"
+        }
+       ]
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "marian",
+  "name": "Marian",
+  "kind": "unit",
+  "cost": 4,
+  "power": 3,
+  "health": 3,
+  "alignment": "good",
+  "text": "Snipe 2",
+  "traits": {
+   "snipe": 2
+  }
+ },
+ {
+  "id": "morgan-le-fay",
+  "name": "Morgan le Fay",
+  "kind": "unit",
+  "cost": 2,
+  "power": 1,
+  "health": 1,
+  "alignment": "evil",
+  "text": "On Reveal: Discard your right-most card. Add a random spell to your hand and reduce its cost by 2.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Discard your right-most card. Add a random spell to your hand and reduce its cost by 2.",
+    "do": [
+     {
+      "op": "discard",
+      "target": {
+       "pick": "rightmost",
+       "side": "ally",
+       "of": "card",
+       "zone": "hand"
+      }
+     },
+     {
+      "op": "addToHand",
+      "random": {
+       "kind": "spell"
+      },
+      "costDelta": -2
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "morgiana",
+  "name": "Morgiana",
+  "kind": "unit",
+  "cost": 2,
+  "power": 2,
+  "health": 3,
+  "alignment": "good",
+  "text": "Prevent ALL On Reveal abilities from happening here.",
+  "abilities": [
+   {
+    "static": {
+     "mod": "suppress",
+     "abilities": [
+      "reveal"
+     ],
+     "scope": "here"
+    },
+    "printed": "Prevent ALL On Reveal abilities from happening here."
+   }
+  ]
+ },
+ {
+  "id": "mothman",
+  "name": "Mothman",
+  "kind": "unit",
+  "cost": 4,
+  "power": 4,
+  "health": 3,
+  "alignment": "evil",
+  "text": "On Reveal: Ruin this location.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Ruin this location.",
+    "do": [
+     {
+      "op": "ruinLocation",
+      "target": {
+       "pick": "all",
+       "of": "location",
+       "scope": "here"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "mowgli",
+  "name": "Mowgli",
+  "kind": "unit",
+  "cost": 6,
+  "power": 2,
+  "health": 2,
+  "alignment": "good",
+  "text": "On Reveal: Summon Baloo [6⚔️/6❤️] at another random location.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Summon Baloo [6⚔️/6❤️] at another random location.",
+    "do": [
+     {
+      "op": "summon",
+      "card": "baloo",
+      "where": {
+       "space": "random",
+       "location": "anotherRandom",
+       "side": "ally"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "mulan",
+  "name": "Mulan",
+  "kind": "unit",
+  "legendary": true,
+  "cost": 4,
+  "power": 2,
+  "health": 4,
+  "alignment": "good",
+  "text": "Double Attack\nWhen an ally On Reveal ability happens, repeat it.",
+  "traits": {
+   "doubleAttack": true
+  },
+  "abilities": [
+   {
+    "static": {
+     "mod": "repeatAbilities",
+     "abilities": "reveal",
+     "scope": "everywhere"
+    },
+    "printed": "When an ally On Reveal ability happens, repeat it."
+   }
+  ],
+  "gameStart": {
+   "printed": "Game Start: Add a Reflection to your hand.",
+   "do": [
+    {
+     "op": "addToHand",
+     "card": "reflection"
+    }
+   ]
+  }
+ },
+ {
+  "id": "mummy",
+  "name": "Mummy",
+  "kind": "unit",
+  "cost": 1,
+  "power": 1,
+  "health": 1,
+  "alignment": "evil",
+  "text": "Rebirth",
+  "traits": {
+   "rebirth": true
+  }
+ },
+ {
+  "id": "necromancer",
+  "name": "Necromancer",
+  "kind": "unit",
+  "cost": 4,
+  "power": 2,
+  "health": 2,
+  "alignment": "evil",
+  "text": "On Reveal: Discard a random card to add 2 Zombies [2⚔️/2❤️] to your hand. If you discarded an Evil card, summon those Zombies instead.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Discard a random card to add 2 Zombies [2⚔️/2❤️] to your hand. If you discarded an Evil card, summon those Zombies instead.",
+    "do": [
+     {
+      "op": "discard",
+      "target": {
+       "pick": "random",
+       "side": "ally",
+       "of": "card",
+       "zone": "hand"
+      },
+      "as": "d"
+     },
+     {
+      "op": "if",
+      "cond": {
+       "is": "boundMatches",
+       "ref": "d",
+       "filter": {
+        "alignment": "evil"
+       }
+      },
+      "then": [
+       {
+        "op": "summon",
+        "card": "zombie",
+        "count": 2,
+        "where": {
+         "space": "random",
+         "location": "random",
+         "side": "ally"
+        }
+       }
+      ],
+      "else": [
+       {
+        "op": "addToHand",
+        "card": "zombie",
+        "count": 2
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "pegasus",
+  "name": "Pegasus",
+  "kind": "unit",
+  "cost": 3,
+  "power": 2,
+  "health": 4,
+  "alignment": "good",
+  "text": "After I move, double my ⚔️.",
+  "abilities": [
+   {
+    "on": {
+     "event": "moved"
+    },
+    "printed": "After I move, double my ⚔️.",
+    "do": [
+     {
+      "op": "buff",
+      "target": {
+       "pick": "self"
+      },
+      "multiplyPower": 2,
+      "until": "permanent"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "quasimodo",
+  "name": "Quasimodo",
+  "kind": "unit",
+  "cost": 3,
+  "power": 3,
+  "health": 4,
+  "alignment": "good",
+  "text": "On Reveal: Discard your lowest-cost card. Draw a card.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Discard your lowest-cost card. Draw a card.",
+    "do": [
+     {
+      "op": "discard",
+      "target": {
+       "pick": "lowest",
+       "side": "ally",
+       "of": "card",
+       "zone": "hand",
+       "by": "cost"
+      }
+     },
+     {
+      "op": "draw",
+      "count": 1
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "queen-of-hearts",
+  "name": "Queen of Hearts",
+  "kind": "unit",
+  "legendary": true,
+  "cost": 4,
+  "power": 3,
+  "health": 3,
+  "alignment": "evil",
+  "text": "First Strike\nWhen an ally On Death ability happens, repeat it.",
+  "traits": {
+   "firstStrike": true
+  },
+  "abilities": [
+   {
+    "static": {
+     "mod": "repeatAbilities",
+     "abilities": "death",
+     "scope": "everywhere"
+    },
+    "printed": "When an ally On Death ability happens, repeat it."
+   }
+  ],
+  "gameStart": {
+   "printed": "Game Start: Add Off With Your Head! to your hand.",
+   "do": [
+    {
+     "op": "addToHand",
+     "card": "off-with-your-head"
+    }
+   ]
+  }
+ },
+ {
+  "id": "queen-of-the-night",
+  "name": "Queen of the Night",
+  "kind": "unit",
+  "cost": 3,
+  "power": 2,
+  "health": 3,
+  "alignment": "evil",
+  "text": "When you play a spell, deal 2 damage to the opponent's barrier here.",
+  "abilities": [
+   {
+    "on": {
+     "event": "spellPlayed",
+     "player": "self"
+    },
+    "printed": "When you play a spell, deal 2 damage to the opponent's barrier here.",
+    "do": [
+     {
+      "op": "damage",
+      "target": {
+       "pick": "all",
+       "side": "enemy",
+       "of": "barrier",
+       "scope": "here"
+      },
+      "amount": 2
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "robin-hood",
+  "name": "Robin Hood",
+  "kind": "unit",
+  "legendary": true,
+  "cost": 8,
+  "power": 4,
+  "health": 4,
+  "alignment": "good",
+  "text": "Snipe 3\nOn Reveal: Deal 2 damage to all enemies.",
+  "traits": {
+   "snipe": 3
+  },
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Deal 2 damage to all enemies.",
+    "do": [
+     {
+      "op": "damage",
+      "target": {
+       "pick": "all",
+       "side": "enemy",
+       "of": "character",
+       "scope": "everywhere"
+      },
+      "amount": 2
+     }
+    ]
+   }
+  ],
+  "gameStart": {
+   "printed": "Game Start: Add a Bullseye to your hand. It costs 1 less.",
+   "do": [
+    {
+     "op": "addToHand",
+     "card": "bullseye",
+     "costDelta": -1
+    }
+   ]
+  }
+ },
+ {
+  "id": "scarecrow",
+  "name": "Scarecrow",
+  "kind": "unit",
+  "cost": 2,
+  "power": 1,
+  "health": 1,
+  "alignment": "good",
+  "text": "On Reveal: Draw a card.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Draw a card.",
+    "do": [
+     {
+      "op": "draw",
+      "count": 1
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sinbad",
+  "name": "Sinbad",
+  "kind": "unit",
+  "cost": 5,
+  "power": 3,
+  "health": 5,
+  "alignment": "good",
+  "text": "When I take damage, you get +1 mana next round.",
+  "abilities": [
+   {
+    "on": {
+     "event": "damaged"
+    },
+    "printed": "When I take damage, you get +1 mana next round.",
+    "do": [
+     {
+      "op": "mana",
+      "amount": 1,
+      "when": "nextRound"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "slime",
+  "name": "Slime",
+  "kind": "unit",
+  "cost": 3,
+  "power": 2,
+  "health": 2,
+  "alignment": "evil",
+  "text": "When I survive damage, summon a Slime [2⚔️/2❤️] on a random space.",
+  "abilities": [
+   {
+    "on": {
+     "event": "survivedDamage"
+    },
+    "printed": "When I survive damage, summon a Slime [2⚔️/2❤️] on a random space.",
+    "do": [
+     {
+      "op": "summon",
+      "card": "slime",
+      "where": {
+       "space": "random",
+       "location": "random",
+       "side": "ally"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "three-musketeers",
+  "name": "Three Musketeers",
+  "kind": "unit",
+  "cost": 5,
+  "power": 2,
+  "health": 1,
+  "alignment": "good",
+  "text": "First Strike\nOn Reveal: Summon a Musketeer [2⚔️/1❤️] with First Strike on each space here.",
+  "traits": {
+   "firstStrike": true
+  },
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Summon a Musketeer [2⚔️/1❤️] with First Strike on each space here.",
+    "do": [
+     {
+      "op": "summon",
+      "card": "musketeer",
+      "where": {
+       "space": "each",
+       "location": "here",
+       "side": "ally"
+      },
+      "traits": {
+       "firstStrike": true
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "thumbelina",
+  "name": "Thumbelina",
+  "kind": "unit",
+  "cost": 1,
+  "power": 2,
+  "health": 2,
+  "alignment": "good",
+  "text": ""
+ },
+ {
+  "id": "tin-woodman",
+  "name": "Tin Woodman",
+  "kind": "unit",
+  "cost": 6,
+  "power": 3,
+  "health": 4,
+  "alignment": "good",
+  "text": "On Reveal: Heal 8 damage from ANY other character or barrier here.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Heal 8 damage from ANY other character or barrier here.",
+    "do": [
+     {
+      "op": "heal",
+      "target": {
+       "pick": "chosen",
+       "side": "any",
+       "of": "characterOrBarrier",
+       "scope": "here",
+       "filter": {
+        "other": true
+       }
+      },
+      "amount": 8
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "toto",
+  "name": "Toto",
+  "kind": "unit",
+  "cost": 1,
+  "power": 1,
+  "health": 1,
+  "alignment": "good",
+  "text": "After an enemy is played here, I move to another location and get +1⚔️.",
+  "abilities": [
+   {
+    "on": {
+     "event": "played",
+     "side": "enemy",
+     "scope": "here",
+     "filter": {
+      "kind": "character"
+     }
+    },
+    "printed": "After an enemy is played here, I move to another location and get +1⚔️.",
+    "do": [
+     {
+      "op": "move",
+      "target": {
+       "pick": "self"
+      },
+      "to": "anotherLocation"
+     },
+     {
+      "op": "buff",
+      "target": {
+       "pick": "self"
+      },
+      "power": 1,
+      "until": "permanent"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "van-helsing",
+  "name": "Van Helsing",
+  "kind": "unit",
+  "legendary": true,
+  "cost": 4,
+  "power": 3,
+  "health": 4,
+  "alignment": "good",
+  "text": "Before combat, add Van Helsing's Tools to your hand if it is not already there.",
+  "abilities": [
+   {
+    "on": {
+     "event": "beforeCombat"
+    },
+    "printed": "Before combat, add Van Helsing's Tools to your hand if it is not already there.",
+    "do": [
+     {
+      "op": "if",
+      "cond": {
+       "is": "notInHand",
+       "card": "van-helsings-tools"
+      },
+      "then": [
+       {
+        "op": "addToHand",
+        "card": "van-helsings-tools"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "gameStart": {
+   "printed": "Game Start: Add Van Helsing's Tools to your hand.",
+   "do": [
+    {
+     "op": "addToHand",
+     "card": "van-helsings-tools"
+    }
+   ]
+  }
+ },
+ {
+  "id": "wicked-stepmother",
+  "name": "Wicked Stepmother",
+  "kind": "unit",
+  "legendary": true,
+  "cost": 4,
+  "power": 4,
+  "health": 6,
+  "alignment": "evil",
+  "text": "Deathtouch\nOn Reveal: Give your Evil characters Deathtouch.",
+  "traits": {
+   "deathtouch": true
+  },
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Give your Evil characters Deathtouch.",
+    "do": [
+     {
+      "op": "grant",
+      "target": {
+       "pick": "all",
+       "side": "ally",
+       "of": "character",
+       "scope": "everywhere",
+       "filter": {
+        "alignment": "evil"
+       }
+      },
+      "traits": {
+       "deathtouch": true
+      }
+     }
+    ]
+   }
+  ],
+  "gameStart": {
+   "printed": "Game Start: Add Poison Apple to your hand. It costs 1 less.",
+   "do": [
+    {
+     "op": "addToHand",
+     "card": "poison-apple",
+     "costDelta": -1
+    }
+   ]
+  }
+ },
+ {
+  "id": "wicked-stepsisters",
+  "name": "Wicked Stepsisters",
+  "kind": "unit",
+  "cost": 3,
+  "power": 3,
+  "health": 4,
+  "alignment": "evil",
+  "text": ""
+ },
+ {
+  "id": "itsy-bitsy-spider",
+  "name": "Itsy Bitsy Spider",
+  "kind": "unit",
+  "cost": 0,
+  "power": 1,
+  "health": 1,
+  "alignment": "evil",
+  "text": ""
+ }
+]

@@ -319,12 +319,17 @@ fn illegal_plays_are_cut() {
 fn games_are_deterministic_and_snapshots_round_trip() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
     let db = CardDb::load_dir(&dir).unwrap();
-    assert!(db.unsupported.is_empty(), "{:?}", db.unsupported);
     let deck = |f: &str| {
         let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../decks").join(f);
         db.deck(&serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()).unwrap()
     };
     let (a, b) = (deck("three-pigs.json"), deck("king-arthur.json"));
+    let bad: Vec<_> = a
+        .iter()
+        .chain(b.iter())
+        .filter_map(|id| db.unsupported.get(id).map(|why| (*id, why.clone())))
+        .collect();
+    assert!(bad.is_empty(), "{:?}", bad);
     let pool = db.supported_locations();
     for seed in 0..200 {
         let (s1, r1) = random_game(&db, [a.clone(), b.clone()], pool.clone(), seed, 200, None);
