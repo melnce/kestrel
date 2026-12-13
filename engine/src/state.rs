@@ -1,0 +1,147 @@
+//! Flat, cloneable game state. Everything a game needs, the RNG included.
+
+use serde::{Deserialize, Serialize};
+
+use crate::card::Traits;
+use crate::db::{CardId, LocId};
+use crate::rng::Rng;
+
+pub const LOCATIONS: usize = 3;
+pub const SPACES: usize = 3;
+pub const HAND_LIMIT: usize = 10;
+pub const MANA_CAP: i32 = 10;
+pub const BARRIER_START: i32 = 20;
+pub const BARRIER_RESPAWN: i32 = 40;
+pub const BARRIERS_TO_LOSE: u8 = 2;
+
+pub type Uid = u32;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unit {
+    pub uid: Uid,
+    pub card: CardId,
+    pub owner: u8,
+    pub power: i32,
+    pub health: i32,
+    pub damage: i32,
+    pub traits: Traits,
+    pub moved_this_round: bool,
+    #[serde(default)]
+    pub doomed: bool,
+}
+
+impl Unit {
+    pub fn remaining(&self) -> i32 {
+        self.health - self.damage
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandCard {
+    pub uid: Uid,
+    pub card: CardId,
+    pub cost_delta: i32,
+    pub temporary: bool,
+    /// Discard before combat of round `n` (Impundulu's Lightning Strike).
+    pub discard_before_combat: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Barrier {
+    pub hp: i32,
+    pub max: i32,
+    pub respawned: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Player {
+    pub hand: Vec<HandCard>,
+    /// Unordered multiset: a draw is a uniform pick.
+    pub deck: Vec<CardId>,
+    pub graveyard: Vec<CardId>,
+    pub mana: i32,
+    pub max_mana: i32,
+    pub bonus_next_round: i32,
+    pub barriers: [Barrier; LOCATIONS],
+    pub destroyed: u8,
+    pub fatigue: i32,
+    pub legendary: CardId,
+    /// Round-long or game-long abilities created by spells (Spellbook).
+    pub emblems: Vec<Emblem>,
+    pub mulliganed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Emblem {
+    /// The card whose effect created it; its `emblem` op holds the ability.
+    pub card: CardId,
+    pub until_end_of_round: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Location {
+    pub id: LocId,
+    pub revealed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Phase {
+    Mulligan,
+    Plan,
+    Over,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Outcome {
+    Win(u8),
+    Draw,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct State {
+    pub round: u32,
+    /// Player whose plays resolve first this round.
+    pub priority: u8,
+    pub phase: Phase,
+    pub players: [Player; 2],
+    /// board[player][location][space]
+    pub board: [[[Option<Unit>; SPACES]; LOCATIONS]; 2],
+    pub locations: [Location; LOCATIONS],
+    pub rng: Rng,
+    pub next_uid: Uid,
+    pub outcome: Option<Outcome>,
+    /// Allies moved this game, per player (Dorothy).
+    pub moves_this_game: [u32; 2],
+}
+
+impl State {
+    pub fn unit(&self, p: usize, l: usize, s: usize) -> Option<&Unit> {
+        self.board[p][l][s].as_ref()
+    }
+
+    pub fn find_uid(&self, uid: Uid) -> Option<(usize, usize, usize)> {
+        for p in 0..2 {
+            for l in 0..LOCATIONS {
+                for s in 0..SPACES {
+                    if self.board[p][l][s].as_ref().is_some_and(|u| u.uid == uid) {
+                        return Some((p, l, s));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub fn empty_spaces(&self, p: usize, l: usize) -> Vec<usize> {
+        (0..SPACES).filter(|&s| self.board[p][l][s].is_none()).collect()
+    }
+
+    pub fn alloc_uid(&mut self) -> Uid {
+        self.next_uid += 1;
+        self.next_uid
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.outcome.is_some()
+    }
+}
