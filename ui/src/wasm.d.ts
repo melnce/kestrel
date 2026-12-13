@@ -11,6 +11,7 @@ declare module "../pkg/kestrel_wasm.js" {
     view(viewer: number): string;
     mulligan(p: number, mask: number): void;
     legalPlays(p: number, planSoFarJson: string): string;
+    planManaLeft(p: number, planJson: string): number;
     validate(p: number, planJson: string): number;
     resolve(planAJson: string, planBJson: string): string;
     botPlan(policy: string, p: number, seed: number | bigint | string): string;
@@ -18,4 +19,5 @@ declare module "../pkg/kestrel_wasm.js" {
   }
   export function catalog(): string;
   export function version(): string;
+  export function botPolicies(): string;
 }

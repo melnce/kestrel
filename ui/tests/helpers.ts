@@ -49,3 +49,37 @@ export async function godView(page: Page): Promise<{
 export function namesOf(hand: { name: string }[] | { count: number }): string[] {
   return Array.isArray(hand) ? hand.map((c) => c.name) : [];
 }
+
+export async function playFirstLegalUnit(page: Page): Promise<void> {
+  const units = page.locator("#bottomHand button.card[data-kind='unit']:not([disabled])");
+  const n = await units.count();
+  expect(n).toBeGreaterThan(0);
+  let placed = false;
+  for (let i = 0; i < n; i++) {
+    await units.nth(i).click();
+    const spots = page.locator("#board .space.highlight");
+    if ((await spots.count()) === 0) continue;
+    await spots.first().click();
+    for (let step = 0; step < 8; step++) {
+      const choices = page.locator("#choiceRow button");
+      if (await choices.count()) {
+        await choices.first().click();
+        continue;
+      }
+      const more = page.locator("#board .space.highlight");
+      if (await more.count()) {
+        await more.first().click();
+        continue;
+      }
+      const bars = page.locator("#board .barrier.highlight");
+      if (await bars.count()) {
+        await bars.first().click();
+        continue;
+      }
+      break;
+    }
+    placed = true;
+    break;
+  }
+  expect(placed).toBeTruthy();
+}
