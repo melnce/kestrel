@@ -1,4 +1,5 @@
 import init, { Game, catalog as catalogFn, version as versionFn, botPolicies as botPoliciesFn } from "../pkg/kestrel_wasm.js";
+import { artEnabled, artImgHtml, markArtFailed, setArtEnabled } from "./art.ts";
 import { workerBot, type Bot } from "./bot.ts";
 import { emptyPick, ghostSpaces, highlights, nextPick, type PickState } from "./plan.ts";
 import { esc, headerView, renderBoard, renderHand, renderPlanList, viewDiff } from "./render.ts";
@@ -149,6 +150,22 @@ function setAdvanceMode(kind: "plan" | "reveal"): void {
   $("revealSkip").hidden = !rev;
 }
 
+function idOf(uid: number, view: GameView): string {
+  for (const p of view.players) {
+    for (const c of handCards(p.hand)) {
+      if (c.uid === uid) return c.id;
+    }
+  }
+  for (const side of view.board) {
+    for (const lane of side) {
+      for (const u of lane) {
+        if (u && u.uid === uid) return u.id;
+      }
+    }
+  }
+  return "";
+}
+
 function nameOf(uid: number, view: GameView): string {
   for (const p of view.players) {
     for (const c of handCards(p.hand)) {
@@ -198,6 +215,7 @@ function paint(): void {
     l: g.l,
     s: g.s,
     name: nameOf(g.hand, godView),
+    id: idOf(g.hand, godView),
   }));
   renderBoard($("board"), view, { bottom, highlights: hls, ghosts });
   paintHands(view, {
@@ -1076,17 +1094,69 @@ function bind(): void {
     showBotHand = ($("showBotHandToggle") as HTMLInputElement).checked;
     if (game) paint();
   });
+  const artToggle = $("cardArtToggle") as HTMLInputElement;
+  artToggle.checked = artEnabled();
+  artToggle.addEventListener("change", () => {
+    setArtEnabled(artToggle.checked);
+    if (game) paint();
+  });
+  document.body.appendChild($("cardTip"));
+  document.addEventListener(
+    "error",
+    (ev) => {
+      const t = ev.target;
+      if (!(t instanceof HTMLImageElement) || !t.classList.contains("card-art")) return;
+      const id = t.dataset.artId;
+      if (id) markArtFailed(id);
+      t.closest(".has-art")?.classList.remove("has-art");
+      const tip = $("cardTip");
+      const inTip = tip.contains(t);
+      t.remove();
+      if (inTip && !tip.hidden) layoutTip(tip);
+    },
+    true,
+  );
+  let tipAnchor: HTMLElement | null = null;
+  const layoutTip = (tip: HTMLElement): void => {
+    if (!tipAnchor) return;
+    const pad = 8;
+    const r = tipAnchor.getBoundingClientRect();
+    const tw = tip.offsetWidth;
+    const th = tip.offsetHeight;
+    let left = r.left;
+    let top = r.bottom + 6;
+    if (top + th > window.innerHeight - pad) top = r.top - th - 6;
+    if (top < pad) top = pad;
+    if (left + tw > window.innerWidth - pad) left = window.innerWidth - pad - tw;
+    if (left < pad) left = pad;
+    if (top + th > window.innerHeight - pad) top = Math.max(pad, window.innerHeight - pad - th);
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+  };
   const placeTip = (t: HTMLElement | null): void => {
     const tip = $("cardTip");
     if (!t || !t.dataset.text) {
+      tipAnchor = null;
       tip.hidden = true;
+      tip.replaceChildren();
       return;
     }
+    const key = `${t.dataset.cardId ?? ""}:${t.dataset.text}`;
+    const same = !tip.hidden && tip.dataset.tipKey === key;
+    tipAnchor = t;
     tip.hidden = false;
-    tip.textContent = t.dataset.text;
-    const r = t.getBoundingClientRect();
-    tip.style.left = `${Math.min(r.left, window.innerWidth - 280)}px`;
-    tip.style.top = `${r.bottom + 6}px`;
+    if (!same) {
+      tip.dataset.tipKey = key;
+      const art = artImgHtml(t.dataset.cardId ?? "", "tip-art");
+      tip.innerHTML = `${art}<span class="tip-text"></span>`;
+      const textEl = tip.querySelector(".tip-text");
+      if (textEl) textEl.textContent = t.dataset.text;
+      const img = tip.querySelector("img.card-art");
+      if (img) {
+        img.addEventListener("load", () => layoutTip(tip));
+      }
+    }
+    layoutTip(tip);
   };
   document.addEventListener("mouseover", (ev) => {
     placeTip((ev.target as HTMLElement).closest("[data-text]") as HTMLElement | null);

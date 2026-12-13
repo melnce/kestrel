@@ -1,3 +1,4 @@
+import { artImgHtml } from "./art.ts";
 import type { CardView, GameView, Plan, UnitView } from "./types.ts";
 import { handCards, handCount, traitBadges } from "./types.ts";
 import { describePlay, type Highlight as HL } from "./plan.ts";
@@ -62,9 +63,12 @@ function unitHtml(u: UnitView, bottom: number, extraClass: string, extraAttr: st
     .map((b) => `<span class="badge">${esc(b)}</span>`)
     .join("");
   const hpClass = u.damage ? "hp dmg" : "hp";
-  return `<button type="button" class="space unit ${ownerClass} ${extraClass}" ${extraAttr}
-      data-card-name="${esc(u.name)}" data-unit-name="${esc(u.name)}" data-uid="${u.uid}"
+  const art = artImgHtml(u.id);
+  const hasArt = art ? "has-art" : "";
+  return `<button type="button" class="space unit ${ownerClass} ${hasArt} ${extraClass}" ${extraAttr}
+      data-card-name="${esc(u.name)}" data-unit-name="${esc(u.name)}" data-uid="${u.uid}" data-card-id="${esc(u.id)}"
       data-text="${esc(u.text)}" aria-label="${who} (${side}) ${esc(u.name)} ${u.power} power, ${u.remaining} of ${u.health} health">
+      ${art}
       <span class="owner-tag" aria-hidden="true">${side}</span>
       <span class="who">${who} · ${side}</span>
       <span class="card-name">${esc(u.name)}</span>
@@ -104,7 +108,7 @@ export function renderBoard(
   opts: {
     bottom: 0 | 1;
     highlights: HL[];
-    ghosts: { l: number; s: number; name: string }[];
+    ghosts: { l: number; s: number; name: string; id?: string }[];
     changed?: CellChange[];
   },
 ): void {
@@ -136,9 +140,13 @@ export function renderBoard(
             ),
           );
         } else if (ghost) {
+          const art = artImgHtml(ghost.id ?? "");
+          const hasArt = art ? "has-art" : "";
           bits.push(
-            `<button type="button" class="space ghost ${cls}" data-act="space" data-p="${p}" data-l="${l}" data-s="${s}"
+            `<button type="button" class="space ghost ${hasArt} ${cls}" data-act="space" data-p="${p}" data-l="${l}" data-s="${s}"
+              data-card-id="${esc(ghost.id ?? "")}"
               aria-label="${label}: planned ${esc(ghost.name)}. ${reason}">
+              ${art}
               <span class="who">Planned</span><span class="card-name">${esc(ghost.name)}</span>
             </button>`,
           );
@@ -173,9 +181,12 @@ function cardFace(c: CardView, extra: string, owner: 0 | 1 | null, selected: boo
     c.kind === "unit"
       ? `<span class="pow">⚔ ${c.power}</span> <span class="hp">❤ ${c.health}</span>`
       : `<span class="spell-kind">Spell</span>`;
-  return `<button type="button" class="card ${ownerClass} ${selected ? "highlight" : ""}" ${extra}
-      data-card-name="${esc(c.name)}" data-kind="${esc(c.kind)}" data-text="${esc(c.text)}"
+  const art = artImgHtml(c.id);
+  const hasArt = art ? "has-art" : "";
+  return `<button type="button" class="card ${ownerClass} ${hasArt} ${selected ? "highlight" : ""}" ${extra}
+      data-card-name="${esc(c.name)}" data-card-id="${esc(c.id)}" data-kind="${esc(c.kind)}" data-text="${esc(c.text)}"
       aria-label="${esc(c.name)}, cost ${c.cost}, ${c.kind === "unit" ? `${c.power} power ${c.health} health` : "spell"}">
+      ${art}
       <span class="cost-badge">${c.cost}</span>
       <span class="card-name">${esc(c.name)}</span>
       <span class="stats">${stats}</span>

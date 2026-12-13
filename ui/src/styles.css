@@ -221,6 +221,7 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
   padding: 0.28rem;
   text-align: left;
   width: 100%;
+  position: relative;
 }
 .space {
   position: relative;
@@ -548,17 +549,74 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
 }
 #passCover:hover { background: #141821; }
 
+.card-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  z-index: 0;
+  pointer-events: none;
+}
+.has-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    rgba(14, 17, 24, 0.88) 0%,
+    rgba(14, 17, 24, 0.22) 36%,
+    rgba(14, 17, 24, 0.18) 52%,
+    rgba(14, 17, 24, 0.9) 100%
+  );
+}
+.has-art .cost-badge,
+.has-art .owner-tag {
+  z-index: 2;
+}
+.has-art .who,
+.has-art .card-name,
+.has-art .stats,
+.has-art .badges {
+  position: relative;
+  z-index: 2;
+}
+.has-art .card-name,
+.has-art .stats,
+.has-art .who {
+  text-shadow: 0 1px 2px #000, 0 0 6px #000;
+}
+.space.ghost.has-art .card-art { opacity: 0.55; }
+
 .card-tip {
   position: fixed;
-  z-index: 20;
-  max-width: 18rem;
+  z-index: 50;
+  max-width: 320px;
+  width: max-content;
   background: #0e1118;
   border: 1px solid var(--gold);
   padding: 0.5rem 0.7rem;
   border-radius: 6px;
   pointer-events: none;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
 }
+.card-tip .tip-art {
+  position: relative;
+  inset: auto;
+  display: block;
+  width: calc(100% + 1.4rem);
+  height: 10rem;
+  margin: -0.5rem -0.7rem 0.45rem;
+  border-radius: 5px 5px 0 0;
+  object-fit: cover;
+  object-position: top center;
+}
+.card-tip .tip-text { display: block; }
 .dropped { color: #e07a6a; font-weight: 650; }
 #outcomeScreen .winner { font-size: 1.3rem; margin: 1rem 0; }
 .err { color: #e07a6a; }

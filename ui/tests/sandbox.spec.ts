@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { artUrl } from "../src/art.ts";
 import {
+  ART_OK_ID,
   boot,
   emptyRoundHotseat,
   godView,
@@ -383,4 +385,62 @@ test("reveal Prev and Next stay put while stepping through a round", async ({ pa
     boxClose(next!, next0!);
     boxClose(prev!, prev0!);
   }
+});
+
+test("hand-card tooltip stays fully inside the 1366x768 viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("2");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible();
+  const last = page.locator("#bottomHand button.card[data-text]").last();
+  await expect(last).toBeVisible();
+  await last.hover();
+  const tip = page.locator("#cardTip");
+  await expect(tip).toBeVisible();
+  await expect(tip).not.toHaveText("");
+  const vp = await page.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }));
+  await expect
+    .poll(async () => {
+      const box = await tip.boundingBox();
+      if (!box) return false;
+      return (
+        box.x >= -1 &&
+        box.y >= -1 &&
+        box.x + box.width <= vp.w + 1 &&
+        box.y + box.height <= vp.h + 1 &&
+        ((await tip.textContent()) ?? "").trim().length > 0
+      );
+    })
+    .toBeTruthy();
+});
+
+test("card art loads for a known id and falls back to the plain design on 404", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("2");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible();
+  const expected = artUrl(ART_OK_ID);
+  const withArt = page.locator(`#bottomHand button.card[data-card-id="${ART_OK_ID}"]`);
+  await expect(withArt.first()).toBeVisible();
+  await expect(withArt.first().locator("img.card-art")).toHaveAttribute("src", expected);
+  await expect
+    .poll(async () => {
+      const srcs = await page.locator("#bottomHand img.card-art").evaluateAll((imgs) =>
+        imgs.map((i) => (i as HTMLImageElement).getAttribute("src") ?? ""),
+      );
+      return srcs.length > 0 && srcs.every((s) => s === expected);
+    })
+    .toBeTruthy();
+  const plain = page.locator("#bottomHand button.card").filter({ hasNot: page.locator("img.card-art") });
+  await expect(plain.first()).toBeVisible();
+  await expect(plain.first().locator("img")).toHaveCount(0);
 });

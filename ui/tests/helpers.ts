@@ -1,6 +1,26 @@
 import { expect, type Page } from "@playwright/test";
 
+/** One known slug that tests serve as a 1×1 PNG; every other art URL 404s. */
+export const ART_OK_ID = "ali-baba";
+
+const PIXEL_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+export async function installArtRoute(page: Page): Promise<void> {
+  await page.route("https://originsmeta.com/**", async (route) => {
+    const url = route.request().url();
+    if (url.includes(`/cards/art/${ART_OK_ID}.webp`)) {
+      await route.fulfill({ status: 200, contentType: "image/png", body: PIXEL_PNG });
+      return;
+    }
+    await route.fulfill({ status: 404, contentType: "text/plain", body: "not found" });
+  });
+}
+
 export async function boot(page: Page): Promise<void> {
+  await installArtRoute(page);
   await page.goto("/");
   await expect(page.locator("#engineVersion")).not.toHaveText("…", { timeout: 30_000 });
   await expect(page.locator("#startScreen")).toBeVisible();
