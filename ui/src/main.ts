@@ -1,4 +1,5 @@
 import init, { Game, catalog as catalogFn, version as versionFn, botPolicies as botPoliciesFn } from "../pkg/kestrel_wasm.js";
+import { initAlignments, alignmentTipChip, kindTitle, normalizeAlignment } from "./alignment.ts";
 import { artEnabled, artImgHtml, markArtFailed, setArtEnabled } from "./art.ts";
 import { workerBot, type Bot } from "./bot.ts";
 import { emptyPick, ghostSpaces, highlights, nextPick, type PickState } from "./plan.ts";
@@ -295,8 +296,9 @@ function freezeRevealOrderHeader(steps: { label: string; view?: GameView }[], fa
 }
 
 function playOwner(label: string): 0 | 1 | null {
-  const m = /^P([01]) /.exec(label);
-  return m ? (Number(m[1]) as 0 | 1) : null;
+  const m = /^([AB]) /.exec(label);
+  if (!m) return null;
+  return m[1] === "A" ? 0 : 1;
 }
 
 function isCombatStep(label: string): boolean {
@@ -1141,14 +1143,20 @@ function bind(): void {
       tip.replaceChildren();
       return;
     }
-    const key = `${t.dataset.cardId ?? ""}:${t.dataset.text}`;
+    const kind = t.dataset.kind ?? "";
+    const align = normalizeAlignment(t.dataset.alignment);
+    const key = `${t.dataset.cardId ?? ""}:${t.dataset.text}:${kind}:${align}`;
     const same = !tip.hidden && tip.dataset.tipKey === key;
     tipAnchor = t;
     tip.hidden = false;
     if (!same) {
       tip.dataset.tipKey = key;
       const art = artImgHtml(t.dataset.cardId ?? "", "tip-art");
-      tip.innerHTML = `${art}<span class="tip-text"></span>`;
+      const header =
+        kind && align
+          ? `<div class="tip-header"><span class="tip-kind">${esc(kindTitle(kind))}</span><span class="tip-sep" aria-hidden="true">·</span>${alignmentTipChip(align)}</div>`
+          : "";
+      tip.innerHTML = `${art}${header}<span class="tip-text"></span>`;
       const textEl = tip.querySelector(".tip-text");
       if (textEl) textEl.textContent = t.dataset.text;
       const img = tip.querySelector("img.card-art");
@@ -1179,6 +1187,7 @@ function syncModeFields(): void {
 async function main(): Promise<void> {
   await init();
   cat = JSON.parse(catalogFn()) as Catalog;
+  initAlignments(cat.cards);
   version = versionFn();
   fillDecks();
   fillPolicies();
