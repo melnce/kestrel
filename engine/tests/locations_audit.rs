@@ -352,6 +352,24 @@ fn loc_reveal_leyline_beacon_woods_junkyard_robbers_toolbox() {
 }
 
 #[test]
+fn loc_old_womans_shoe_keywords_are_abilities() {
+    let db = load_sets();
+    assert_supported(&db, "loc-the-old-womans-shoe");
+
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-the-old-womans-shoe");
+    put_named(&db, &mut st, 0, 0, 0, "huck-finn");
+    put_named(&db, &mut st, 0, 0, 1, "musketeer");
+    put_named(&db, &mut st, 0, 0, 2, "roo");
+    put_named(&db, &mut st, 1, 0, 0, "basilisk");
+
+    assert_eq!(power(&db, &st, 0, 0, 0), 6, "no keyword: +3 power");
+    assert_eq!(power(&db, &st, 0, 0, 1), 2, "First Strike is an ability");
+    assert_eq!(power(&db, &st, 0, 0, 2), 2, "Move is an ability");
+    assert_eq!(power(&db, &st, 1, 0, 0), 1, "Deathtouch is an ability");
+}
+
+#[test]
 fn loc_sherwood_forest_summons_merry_man_each_round() {
     let db = load_sets();
     assert_supported(&db, "loc-sherwood-forest");
