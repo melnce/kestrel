@@ -85,6 +85,10 @@
             <div id="replayStepLabel"></div>
             <span id="replayStepCounter" class="step-counter"></span>
           </div>
+          <div id="replayRoundRow" class="history-rounds">
+            <label for="replayRoundSelect">Round</label>
+            <select id="replayRoundSelect"></select>
+          </div>
           <div class="reveal-controls">
             <button type="button" id="replayRevealPrev">Prev</button>
             <button type="button" id="replayRevealNext">Next</button>
@@ -109,6 +113,7 @@
         <p class="winner" id="outcomeText"></p>
         <div class="start-actions">
           <button type="button" id="saveGameOutcomeBtn">Save game</button>
+          <button type="button" id="outcomeHistoryBtn">History</button>
           <button type="button" id="outcomeMenuBtn">Start screen</button>
         </div>
       </section>
@@ -121,6 +126,10 @@
               <div id="stepLabel"></div>
               <span id="stepCounter" class="step-counter"></span>
               <span id="droppedNote" class="dropped" hidden></span>
+            </div>
+            <div id="historyRoundRow" class="history-rounds" hidden>
+              <label for="historyRoundSelect">Round</label>
+              <select id="historyRoundSelect"></select>
             </div>
             <ol id="stepList" class="step-list"></ol>
           </div>
@@ -160,6 +169,7 @@
             </div>
             <div class="action-slot">
               <button type="button" id="revealSkip" hidden>Skip</button>
+              <button type="button" id="historyBackBtn" hidden>Back to game</button>
             </div>
           </div>
         </aside>
@@ -182,6 +192,7 @@
         <button type="button" id="savePositionBtn">Save position</button>
         <button type="button" id="saveGameBtn">Save game</button>
         <button type="button" id="undoRoundBtn">Undo round</button>
+        <button type="button" id="historyBtn">History</button>
         <button type="button" id="showBotHandBtn" hidden>Show bot hand</button>
         <button type="button" id="menuBtn">Start screen</button>
       </div>

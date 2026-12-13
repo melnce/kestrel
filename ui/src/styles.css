@@ -551,6 +551,16 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
   border-top: 1px solid var(--line);
   margin-top: 0.15rem;
 }
+.history-rounds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.history-rounds select {
+  min-width: 8rem;
+}
 .step-counter { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 650; }
 .step-list {
   list-style: none;

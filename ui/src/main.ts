@@ -2,6 +2,22 @@ import init, { Game, catalog as catalogFn, version as versionFn, botPolicies as 
 import { initAlignments, alignmentTipChip, kindTitle, normalizeAlignment } from "./alignment.ts";
 import { artEnabled, artImgHtml, markArtFailed, setArtEnabled } from "./art.ts";
 import { workerBot, type Bot } from "./bot.ts";
+import {
+  atHistoryEnd,
+  atHistoryStart,
+  currentHistoryStep,
+  fillRoundSelect,
+  historyJumpRound,
+  historyJumpStep,
+  historyNext as stepHistoryNext,
+  historyPrev as stepHistoryPrev,
+  lastRoundCursor,
+  popLastRound,
+  previousHistoryStep,
+  rebuildHistoryFromRecord,
+  type HistoryCursor,
+  type HistoryRound,
+} from "./history.ts";
 import { emptyPick, ghostSpaces, highlights, nextPick, type PickState } from "./plan.ts";
 import { esc, headerView, renderBoard, renderHand, renderPlanList, viewDiff } from "./render.ts";
 import { downloadJson, loadRecent, saveRecent } from "./storage.ts";
@@ -37,8 +53,11 @@ let acting: 0 | 1 = 0;
 let pass: { player: 0 | 1; kind: "mulligan" | "plan" } | null = null;
 let mulliganBits = 0;
 let reveal: { result: ResolveResult; i: number; auto: boolean; timer: number | null } | null = null;
-let replayPlayback: { result: ResolveResult; i: number } | null = null;
+let replayPlayback: { roundIndex: number; i: number } | null = null;
 let undoSnap: string | null = null;
+let gameHistory: HistoryRound[] = [];
+let historyCursor: HistoryCursor | null = null;
+let historyFrom: "plan" | "reveal" | "outcome" | "watch" | null = null;
 let watchPlaying = false;
 let watchGen = 0;
 let loadedRecord: RecordJson | null = null;
@@ -140,15 +159,16 @@ function hideAll(): void {
   setAdvanceMode("plan");
 }
 
-function setAdvanceMode(kind: "plan" | "reveal"): void {
-  const rev = kind === "reveal";
-  $("planBody").hidden = rev;
-  $("clearPlanBtn").hidden = rev;
-  $("readyBtn").hidden = rev;
-  $("revealPrev").hidden = !rev;
-  $("revealNext").hidden = !rev;
-  $("revealAuto").hidden = !rev;
-  $("revealSkip").hidden = !rev;
+function setAdvanceMode(kind: "plan" | "reveal" | "history"): void {
+  $("planBody").hidden = kind !== "plan";
+  $("clearPlanBtn").hidden = kind !== "plan";
+  $("readyBtn").hidden = kind !== "plan";
+  $("revealPrev").hidden = kind === "plan";
+  $("revealNext").hidden = kind === "plan";
+  $("revealAuto").hidden = kind !== "reveal";
+  $("revealSkip").hidden = kind !== "reveal";
+  $("historyBackBtn").hidden = kind !== "history";
+  $("historyRoundRow").hidden = kind !== "history";
 }
 
 function idOf(uid: number, view: GameView): string {
@@ -195,6 +215,10 @@ function viewerForPaint(): number {
 function paint(): void {
   expose();
   const ver = version;
+  if (viewingHistory()) {
+    showHistoryStep();
+    return;
+  }
   if (!game) {
     headerView(null, mode, ver, null);
     return;
@@ -240,8 +264,8 @@ function paint(): void {
 function shouldHideHand(p: number): boolean {
   if (mode === "watch") return false;
   if (mode === "hotseat") {
-    // Shared screen: hide both hands on the pass cover and during reveal.
-    if (pass || reveal) return true;
+    // Shared screen: hide both hands on the pass cover, during reveal, and in history.
+    if (pass || reveal || historyFrom) return true;
     return p !== acting;
   }
   if (mode === "vs-bot") {
@@ -280,7 +304,12 @@ function paintRevealOrder(view: GameView): void {
   const top = $("topRevealOrder");
   const bot = $("bottomRevealOrder");
   let pri = view.priority;
-  if (reveal) pri = roundPriority(reveal.result.steps);
+  if (historyFrom && historyCursor) {
+    const steps = gameHistory[historyCursor.roundIndex]?.steps;
+    if (steps) pri = roundPriority(steps);
+  } else if (reveal) {
+    pri = roundPriority(reveal.result.steps);
+  }
   const first = pri;
   top.textContent = revealOrderText(topP, first);
   bot.textContent = revealOrderText(bottom, first);
@@ -510,8 +539,11 @@ async function commitReady(p: 0 | 1): Promise<void> {
 
 async function doResolve(): Promise<void> {
   if (!game) return;
+  const roundNum = god().round;
   undoSnap = game.snapshot();
+  const committed: [Plan, Plan] = [[...plans[0]], [...plans[1]]];
   const result = JSON.parse(game.resolve(JSON.stringify(plans[0]), JSON.stringify(plans[1]))) as ResolveResult;
+  rememberResolvedRound(undoSnap, committed, result, roundNum);
   const dropped = [0, 1].filter((p) => result.accepted[p]! < plans[p].length);
   reveal = { result, i: 0, auto: false, timer: null };
   hideAll();
@@ -530,7 +562,12 @@ async function doResolve(): Promise<void> {
   showRevealStep();
 }
 
-function fillStepList(el: HTMLElement, steps: { label: string; view?: GameView }[], current: number): void {
+function fillStepList(
+  el: HTMLElement,
+  steps: { label: string; view?: GameView }[],
+  current: number,
+  round?: number,
+): void {
   const pri = roundPriority(steps);
   const first = pri;
   const second = 1 - pri;
@@ -538,30 +575,31 @@ function fillStepList(el: HTMLElement, steps: { label: string; view?: GameView }
   let shownFirst = false;
   let shownSecond = false;
   let shownCombat = false;
+  const prefix = round != null ? `Round ${round} · ` : "";
   const divider = (text: string): string => `<li class="step-divider">${esc(text)}</li>`;
   for (let i = 0; i < steps.length; i++) {
     const label = steps[i]!.label;
     const owner = playOwner(label);
     const combat = isCombatStep(label);
     if (owner === first && !shownFirst) {
-      bits.push(divider(`${playerLetter(first)} reveals first`));
+      bits.push(divider(`${prefix}${playerLetter(first)} reveals first`));
       shownFirst = true;
     }
     if (owner === second && !shownSecond) {
       if (!shownFirst) {
-        bits.push(divider(`${playerLetter(first)} reveals first`));
+        bits.push(divider(`${prefix}${playerLetter(first)} reveals first`));
         shownFirst = true;
       }
-      bits.push(divider(`${playerLetter(second)} reveals second`));
+      bits.push(divider(`${prefix}${playerLetter(second)} reveals second`));
       shownSecond = true;
     }
     if (combat && !shownCombat) {
       if (!shownFirst) {
-        bits.push(divider(`${playerLetter(first)} reveals first`));
+        bits.push(divider(`${prefix}${playerLetter(first)} reveals first`));
         shownFirst = true;
       }
       if (!shownSecond) {
-        bits.push(divider(`${playerLetter(second)} reveals second`));
+        bits.push(divider(`${prefix}${playerLetter(second)} reveals second`));
         shownSecond = true;
       }
       bits.push(divider("Combat"));
@@ -571,6 +609,129 @@ function fillStepList(el: HTMLElement, steps: { label: string; view?: GameView }
     bits.push(`<li><button type="button" data-step="${i}"${cur}>${i + 1}. ${esc(label)}</button></li>`);
   }
   el.innerHTML = bits.join("");
+}
+
+function syncHistoryBtn(): void {
+  const disabled = gameHistory.length === 0;
+  ($("historyBtn") as HTMLButtonElement).disabled = disabled;
+  ($("outcomeHistoryBtn") as HTMLButtonElement).disabled = disabled;
+}
+
+function rememberResolvedRound(start: string, committed: [Plan, Plan], result: ResolveResult, round: number): void {
+  gameHistory.push({
+    round,
+    start,
+    plans: committed,
+    accepted: result.accepted,
+    steps: result.steps,
+  });
+  syncHistoryBtn();
+}
+
+function viewingHistory(): boolean {
+  return historyFrom != null && historyCursor != null;
+}
+
+function showHistoryStep(): void {
+  if (!viewingHistory() || !historyCursor) return;
+  const round = gameHistory[historyCursor.roundIndex];
+  if (!round) return;
+  const steps = round.steps;
+  const step = currentHistoryStep(gameHistory, historyCursor);
+  $("revealBanner").textContent = revealBannerText(steps, historyCursor.stepIndex);
+  $("stepLabel").textContent = step ? step.label : "End of round";
+  $("stepCounter").textContent = steps.length ? `${historyCursor.stepIndex + 1} / ${steps.length}` : "0 / 0";
+  ($("revealPrev") as HTMLButtonElement).disabled = atHistoryStart(gameHistory, historyCursor);
+  ($("revealNext") as HTMLButtonElement).disabled = atHistoryEnd(gameHistory, historyCursor);
+  fillRoundSelect($("historyRoundSelect") as HTMLSelectElement, gameHistory, historyCursor.roundIndex);
+  const view = step?.view;
+  if (!view) return;
+  const prev = previousHistoryStep(gameHistory, historyCursor)?.view;
+  headerView(view, mode, version, null);
+  freezeRevealOrderHeader(steps, view);
+  renderBoard($("board"), view, { bottom, highlights: [], ghosts: [], changed: viewDiff(prev, view) });
+  paintHands(view, { selectedUid: null, used: [] });
+  fillStepList($("stepList"), steps, historyCursor.stepIndex, round.round);
+}
+
+function openHistory(): void {
+  if (!gameHistory.length || historyFrom) return;
+  stopRevealAuto();
+  if (!$("outcomeScreen").hidden) historyFrom = "outcome";
+  else if (reveal && !$("revealBar").hidden) historyFrom = "reveal";
+  else if (mode === "watch" && $("planPanel").hidden) historyFrom = "watch";
+  else historyFrom = "plan";
+  historyCursor = lastRoundCursor(gameHistory);
+  $("outcomeScreen").hidden = true;
+  $("table").hidden = false;
+  $("planPanel").hidden = false;
+  $("revealBar").hidden = false;
+  $("sandboxBar").hidden = false;
+  setAdvanceMode("history");
+  showHistoryStep();
+}
+
+function closeHistory(): void {
+  const from = historyFrom;
+  historyFrom = null;
+  historyCursor = null;
+  if (from == null) return;
+  if (from === "outcome") {
+    showOutcome(god());
+    return;
+  }
+  if (from === "reveal") {
+    setAdvanceMode("reveal");
+    $("table").hidden = false;
+    $("planPanel").hidden = false;
+    $("revealBar").hidden = false;
+    $("sandboxBar").hidden = false;
+    showRevealStep();
+    return;
+  }
+  if (from === "watch") {
+    setAdvanceMode("plan");
+    $("revealBar").hidden = true;
+    $("planPanel").hidden = true;
+    $("table").hidden = false;
+    $("watchBar").hidden = false;
+    $("sandboxBar").hidden = false;
+    paint();
+    return;
+  }
+  setAdvanceMode("plan");
+  $("revealBar").hidden = true;
+  $("table").hidden = false;
+  $("planPanel").hidden = false;
+  $("sandboxBar").hidden = false;
+  paint();
+}
+
+function onRevealPrev(): void {
+  if (viewingHistory() && historyCursor) {
+    historyCursor = stepHistoryPrev(gameHistory, historyCursor);
+    showHistoryStep();
+    return;
+  }
+  revealPrev();
+}
+
+function onRevealNext(): void {
+  if (viewingHistory() && historyCursor) {
+    historyCursor = stepHistoryNext(gameHistory, historyCursor);
+    showHistoryStep();
+    return;
+  }
+  revealNext();
+}
+
+function onRevealJump(i: number): void {
+  if (viewingHistory() && historyCursor) {
+    historyCursor = historyJumpStep(gameHistory, historyCursor.roundIndex, i);
+    showHistoryStep();
+    return;
+  }
+  revealJump(i);
 }
 
 function stopRevealAuto(): void {
@@ -665,8 +826,11 @@ async function watchOneRound(): Promise<void> {
   } finally {
     setBotThinking(false);
   }
+  const roundNum = god().round;
   undoSnap = game.snapshot();
+  const committed: [Plan, Plan] = [[...plans[0]], [...plans[1]]];
   const result = JSON.parse(game.resolve(JSON.stringify(plans[0]), JSON.stringify(plans[1]))) as ResolveResult;
+  rememberResolvedRound(undoSnap, committed, result, roundNum);
   reveal = { result, i: result.steps.length - 1, auto: false, timer: null };
   showRevealStep();
   finishReveal();
@@ -697,7 +861,7 @@ function applyPickCommit(play: Play): void {
 
 function onTableClick(ev: Event): void {
   const t = (ev.target as HTMLElement).closest("[data-act]") as HTMLElement | null;
-  if (!t || !game || reveal) return;
+  if (!t || !game || reveal || viewingHistory()) return;
   const act = t.dataset.act;
   if (act === "hand") {
     if ($("mulliganBar").hidden === false) {
@@ -818,7 +982,10 @@ function startFromForm(): void {
   bootGame(new Game(seed, deckJson[0], deckJson[1]));
 }
 
-function bootGame(g: Game): void {
+function bootGame(g: Game, opts?: { keepHistory?: boolean }): void {
+  historyFrom = null;
+  historyCursor = null;
+  if (!opts?.keepHistory) gameHistory = [];
   game?.free();
   game = g;
   plans = [[], []];
@@ -845,12 +1012,15 @@ function bootGame(g: Game): void {
   hideAll();
   $("watchBar").hidden = mode !== "watch";
   $("showBotHandBtn").hidden = mode !== "vs-bot";
+  syncHistoryBtn();
   nextMulliganOrPlan();
 }
 
 function openRecord(rec: RecordJson): void {
   loadedRecord = rec;
   scrub = 0;
+  gameHistory = rebuildHistoryFromRecord(rec);
+  syncHistoryBtn();
   hideAll();
   $("replayScreen").hidden = false;
   const max = rec.rounds.length + 1;
@@ -894,58 +1064,62 @@ function paintReplay(): void {
 
 function showReplayPlayback(): void {
   if (!replayPlayback) return;
-  const steps = replayPlayback.result.steps;
-  const step = steps[replayPlayback.i];
+  const hist = gameHistory[replayPlayback.roundIndex];
+  if (!hist) return;
+  const steps = hist.steps;
+  const cursor: HistoryCursor = { roundIndex: replayPlayback.roundIndex, stepIndex: replayPlayback.i };
+  const step = currentHistoryStep(gameHistory, cursor);
   $("replayRevealBar").hidden = false;
   $("replayRevealBanner").textContent = revealBannerText(steps, replayPlayback.i);
   $("replayStepLabel").textContent = step ? step.label : "End of round";
   $("replayStepCounter").textContent = steps.length ? `${replayPlayback.i + 1} / ${steps.length}` : "0 / 0";
-  ($("replayRevealPrev") as HTMLButtonElement).disabled = replayPlayback.i <= 0;
-  ($("replayRevealNext") as HTMLButtonElement).disabled = replayPlayback.i + 1 >= steps.length;
+  ($("replayRevealPrev") as HTMLButtonElement).disabled = atHistoryStart(gameHistory, cursor);
+  ($("replayRevealNext") as HTMLButtonElement).disabled = atHistoryEnd(gameHistory, cursor);
+  fillRoundSelect($("replayRoundSelect") as HTMLSelectElement, gameHistory, replayPlayback.roundIndex);
   const view = step?.view;
   if (view) {
-    const prev = replayPlayback.i > 0 ? steps[replayPlayback.i - 1]?.view : undefined;
+    const prev = previousHistoryStep(gameHistory, cursor)?.view;
     headerView(view, "replay", version, null);
     freezeRevealOrderHeader(steps, view);
     const board = $("replayBoard");
     board.className = "lanes";
     renderBoard(board, view, { bottom: 0, highlights: [], ghosts: [], changed: viewDiff(prev, view) });
   }
-  fillStepList($("replayStepList"), steps, replayPlayback.i);
+  fillStepList($("replayStepList"), steps, replayPlayback.i, hist.round);
 }
 
 function playBackReplayRound(): void {
   if (!loadedRecord) return;
   const idx = scrub - 1;
-  const round = loadedRecord.rounds[idx];
-  if (idx < 0 || !round) return;
-  const [a, b] = round;
-  const g = Game.fromRecord(JSON.stringify(loadedRecord), idx);
-  const clone = g.clone();
-  g.free();
-  const result = JSON.parse(clone.resolve(JSON.stringify(a), JSON.stringify(b))) as ResolveResult;
-  clone.free();
-  replayPlayback = { result, i: 0 };
+  if (idx < 0 || !gameHistory[idx]) return;
+  replayPlayback = { roundIndex: idx, i: 0 };
   showReplayPlayback();
 }
 
 function replayRevealPrev(): void {
-  if (!replayPlayback || replayPlayback.i <= 0) return;
-  replayPlayback.i -= 1;
+  if (!replayPlayback) return;
+  const next = stepHistoryPrev(gameHistory, {
+    roundIndex: replayPlayback.roundIndex,
+    stepIndex: replayPlayback.i,
+  });
+  replayPlayback = { roundIndex: next.roundIndex, i: next.stepIndex };
   showReplayPlayback();
 }
 
 function replayRevealNext(): void {
   if (!replayPlayback) return;
-  if (replayPlayback.i + 1 >= replayPlayback.result.steps.length) return;
-  replayPlayback.i += 1;
+  const next = stepHistoryNext(gameHistory, {
+    roundIndex: replayPlayback.roundIndex,
+    stepIndex: replayPlayback.i,
+  });
+  replayPlayback = { roundIndex: next.roundIndex, i: next.stepIndex };
   showReplayPlayback();
 }
 
 function replayRevealJump(i: number): void {
   if (!replayPlayback) return;
-  if (i < 0 || i >= replayPlayback.result.steps.length) return;
-  replayPlayback.i = i;
+  const next = historyJumpStep(gameHistory, replayPlayback.roundIndex, i);
+  replayPlayback = { roundIndex: next.roundIndex, i: next.stepIndex };
   showReplayPlayback();
 }
 
@@ -960,8 +1134,9 @@ function playFromHere(): void {
   const g =
     scrub === 0 ? Game.fromSnapshot(rec.start) : Game.fromRecord(JSON.stringify(rec), Math.max(0, scrub - 1));
   loadedRecord = truncated;
+  gameHistory = rebuildHistoryFromRecord(truncated);
   if (mode === "vs-bot") human = 0;
-  bootGame(g);
+  bootGame(g, { keepHistory: true });
 }
 
 function bind(): void {
@@ -994,13 +1169,21 @@ function bind(): void {
     refreshLegal();
     paint();
   });
-  $("revealPrev").addEventListener("click", revealPrev);
-  $("revealNext").addEventListener("click", revealNext);
+  $("revealPrev").addEventListener("click", onRevealPrev);
+  $("revealNext").addEventListener("click", onRevealNext);
   $("revealSkip").addEventListener("click", finishReveal);
+  $("historyBackBtn").addEventListener("click", closeHistory);
+  $("historyBtn").addEventListener("click", openHistory);
+  $("outcomeHistoryBtn").addEventListener("click", openHistory);
+  $("historyRoundSelect").addEventListener("change", () => {
+    if (!viewingHistory()) return;
+    historyCursor = historyJumpRound(gameHistory, Number(($("historyRoundSelect") as HTMLSelectElement).value));
+    showHistoryStep();
+  });
   $("stepList").addEventListener("click", (ev) => {
     const t = (ev.target as HTMLElement).closest("[data-step]") as HTMLElement | null;
     if (!t) return;
-    revealJump(Number(t.dataset.step));
+    onRevealJump(Number(t.dataset.step));
   });
   $("revealAuto").addEventListener("click", () => {
     if (!reveal) return;
@@ -1019,6 +1202,12 @@ function bind(): void {
   $("replayPlayRoundBtn").addEventListener("click", playBackReplayRound);
   $("replayRevealPrev").addEventListener("click", replayRevealPrev);
   $("replayRevealNext").addEventListener("click", replayRevealNext);
+  $("replayRoundSelect").addEventListener("change", () => {
+    if (!gameHistory.length) return;
+    const i = Number(($("replayRoundSelect") as HTMLSelectElement).value);
+    replayPlayback = { roundIndex: i, i: 0 };
+    showReplayPlayback();
+  });
   $("replayStepList").addEventListener("click", (ev) => {
     const t = (ev.target as HTMLElement).closest("[data-step]") as HTMLElement | null;
     if (!t) return;
@@ -1028,13 +1217,17 @@ function bind(): void {
     if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
     const target = ev.target as HTMLElement | null;
     if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
-    const live = reveal && !$("revealBar").hidden;
+    const hist = viewingHistory() && !$("revealBar").hidden;
+    const live = !hist && reveal && !$("revealBar").hidden;
     const rec = replayPlayback && !$("replayRevealBar").hidden;
-    if (!live && !rec) return;
+    if (!hist && !live && !rec) return;
     ev.preventDefault();
     if (ev.key === "ArrowLeft") {
-      if (live) revealPrev();
+      if (hist) onRevealPrev();
+      else if (live) revealPrev();
       else replayRevealPrev();
+    } else if (hist) {
+      onRevealNext();
     } else if (live) {
       revealNext();
     } else {
@@ -1049,7 +1242,8 @@ function bind(): void {
   $("showBotHandBtn").addEventListener("click", () => {
     showBotHand = !showBotHand;
     $("showBotHandBtn").textContent = showBotHand ? "Hide bot hand" : "Show bot hand";
-    if (reveal) showRevealStep();
+    if (viewingHistory()) showHistoryStep();
+    else if (reveal) showRevealStep();
     else paint();
   });
   $("watchPlayBtn").addEventListener("click", () => {
@@ -1074,10 +1268,13 @@ function bind(): void {
   $("saveGameOutcomeBtn").addEventListener("click", () => $("saveGameBtn").click());
   $("undoRoundBtn").addEventListener("click", () => {
     if (!undoSnap) return;
-    bootGame(Game.fromSnapshot(undoSnap));
+    gameHistory = popLastRound(gameHistory);
+    bootGame(Game.fromSnapshot(undoSnap), { keepHistory: true });
   });
   $("menuBtn").addEventListener("click", () => {
     watchPlaying = false;
+    historyFrom = null;
+    historyCursor = null;
     hideAll();
     $("startScreen").hidden = false;
     fillRecent();
@@ -1094,7 +1291,8 @@ function bind(): void {
   $("planPanel").addEventListener("click", onTableClick);
   $("showBotHandToggle").addEventListener("change", () => {
     showBotHand = ($("showBotHandToggle") as HTMLInputElement).checked;
-    if (game) paint();
+    if (viewingHistory()) showHistoryStep();
+    else if (game) paint();
   });
   const artToggle = $("cardArtToggle") as HTMLInputElement;
   artToggle.checked = artEnabled();
@@ -1194,6 +1392,7 @@ async function main(): Promise<void> {
   fillRecent();
   bind();
   syncModeFields();
+  syncHistoryBtn();
   headerView(null, "start", version, null);
   expose();
 }
