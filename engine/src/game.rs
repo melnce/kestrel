@@ -178,7 +178,7 @@ fn card_filter(db: &CardDb, card: CardId, f: &Filter) -> bool {
     if f.legendary == Some(false) && c.legendary {
         return false;
     }
-    if f.no_abilities == Some(true) && !c.abilities.is_empty() {
+    if f.no_abilities == Some(true) && (!c.abilities.is_empty() || !c.traits.is_empty()) {
         return false;
     }
     if let Some(n) = &f.name {
