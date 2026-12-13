@@ -1151,3 +1151,96 @@ fn count_named_at(st: &State, db: &CardDb, p: usize, l: usize, name: &str) -> us
         .filter(|u| u.as_ref().is_some_and(|u| u.card == id))
         .count()
 }
+
+#[test]
+fn chosen_character_targets_follow_uid() {
+    let db = load_sets();
+    let omen = db.id("dark-omen").unwrap();
+    let monkey = db.id("flying-monkey").unwrap();
+
+    // (a) P1 (priority) Flying Monkey moves the Witch first; P0 Dark Omen still destroys her.
+    let mut st = board(&db);
+    st.priority = 1;
+    st.players[0].mana = 10;
+    st.players[1].mana = 10;
+    let uid = put_named(&db, &mut st, 1, 2, 0, "wicked-witch-of-the-west");
+    let omen_h = into_hand(&mut st, 0, omen);
+    let monkey_h = into_hand(&mut st, 1, monkey);
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(omen_h, vec![Target::Char { p: 1, l: 2, s: 0 }], vec![])],
+        &[play_unit_t(monkey_h, 0, 0, vec![Target::Char { p: 1, l: 2, s: 0 }], vec![])],
+    );
+    assert!(st.find_uid(uid).is_none(), "Dark Omen followed the Witch after she moved");
+    assert_eq!(count_named(&db, &st, 1, "wicked-witch-of-the-west"), 0);
+
+    // (b) another character occupies the original space: that one is not hit.
+    // Witch leaves L2S0; Bunyan is then moved onto L2S0 (only empty space there).
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    st.players[1].mana = 10;
+    put_named(&db, &mut st, 1, 2, 0, "wicked-witch-of-the-west");
+    put_named(&db, &mut st, 1, 1, 0, "paul-bunyan");
+    put_named(&db, &mut st, 1, 2, 1, "roo");
+    put_named(&db, &mut st, 1, 2, 2, "roo");
+    let omen_h = into_hand(&mut st, 0, omen);
+    let m1 = into_hand(&mut st, 0, monkey);
+    let m2 = into_hand(&mut st, 0, monkey);
+    resolve(
+        &db,
+        &mut st,
+        &[
+            play_unit_t(m1, 0, 0, vec![Target::Char { p: 1, l: 2, s: 0 }], vec![]),
+            play_unit_t(m2, 2, 0, vec![Target::Char { p: 1, l: 1, s: 0 }], vec![]),
+            play_spell(omen_h, vec![Target::Char { p: 1, l: 2, s: 0 }], vec![]),
+        ],
+        &[],
+    );
+    assert_eq!(count_named(&db, &st, 1, "wicked-witch-of-the-west"), 0);
+    assert_eq!(unit(&st, 1, 2, 0).card, db.id("paul-bunyan").unwrap(), "occupant of the old space is not the target");
+
+    // (c) target already destroyed: omen fizzles, mana spent (spell leaves hand to GY).
+    let mut st = board(&db);
+    st.priority = 1;
+    st.players[0].mana = 10;
+    st.players[1].mana = 10;
+    put_named(&db, &mut st, 1, 0, 0, "wicked-witch-of-the-west");
+    let omen0 = into_hand(&mut st, 0, omen);
+    let omen1 = into_hand(&mut st, 1, omen);
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(omen0, vec![Target::Char { p: 1, l: 0, s: 0 }], vec![])],
+        &[play_spell(omen1, vec![Target::Char { p: 1, l: 0, s: 0 }], vec![])],
+    );
+    assert_eq!(count_named(&db, &st, 1, "wicked-witch-of-the-west"), 0);
+    assert!(!hand_has(&st, 0, omen), "P0 spent Dark Omen");
+    assert!(st.players[0].graveyard.contains(&omen));
+}
+
+#[test]
+fn move_one_space_does_not_skip_occupied() {
+    let db = load_sets();
+    // Adjacent occupied: Witch survives 1 damage and tries to move left onto Roo.
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "roo");
+    let w = put_named(&db, &mut st, 0, 0, 1, "wicked-witch-of-the-west");
+    let h = into_hand(&mut st, 0, db.id("silver-bullet").unwrap());
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_spell(h, vec![Target::Char { p: 0, l: 0, s: 1 }], vec![])], &[]);
+    assert_eq!(st.find_uid(w), Some((0, 0, 1)), "occupied destination: stays (A16)");
+    assert_eq!(count_named(&db, &st, 0, "roo"), 1);
+
+    // Location boundary occupied: Witch on L1 S0, Roo on L0 S2.
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let roo = put_named(&db, &mut st, 0, 0, 2, "roo");
+    let w = put_named(&db, &mut st, 0, 1, 0, "wicked-witch-of-the-west");
+    let h = into_hand(&mut st, 0, db.id("silver-bullet").unwrap());
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_spell(h, vec![Target::Char { p: 0, l: 1, s: 0 }], vec![])], &[]);
+    assert_eq!(st.find_uid(w), Some((0, 1, 0)), "occupied entry space: does not cross");
+    assert_eq!(st.find_uid(roo), Some((0, 0, 2)));
+}

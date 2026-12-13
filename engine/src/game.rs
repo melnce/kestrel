@@ -69,6 +69,8 @@ struct Ctx {
     prev_space: Option<usize>,
     /// Set when a resolving spell returns itself to hand (Eeyore's Tail).
     spell_to_hand: bool,
+    /// `Target::Char` positions at the start of reveal → the uid that stood there.
+    chosen_chars: HashMap<(u8, u8, u8), Uid>,
 }
 
 impl Ctx {
@@ -91,6 +93,7 @@ impl Ctx {
             prev_loc: None,
             prev_space: None,
             spell_to_hand: false,
+            chosen_chars: HashMap::new(),
         }
     }
 }
@@ -1433,6 +1436,8 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
         accepted[p] = n;
     }
     // 5.4 Reveal: priority player's whole list, then the other's.
+    // Character targets are the uids that stood on those spaces at this moment.
+    let chosen_chars = snapshot_char_targets(st, &checked);
     let order = [st.priority as usize, 1 - st.priority as usize];
     for p in order {
         for play in &checked[p] {
@@ -1440,7 +1445,7 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
                 break;
             }
             let label = steps.is_some().then(|| play_label(db, st, p, play));
-            resolve_play(db, st, p, play);
+            resolve_play(db, st, p, play, &chosen_chars);
             settle(db, st);
             if let Some(label) = label {
                 push_step(&mut steps, label, st);
@@ -1482,7 +1487,27 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
     accepted
 }
 
-fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play) {
+fn snapshot_char_targets(st: &State, plans: &[Plan; 2]) -> HashMap<(u8, u8, u8), Uid> {
+    let mut m = HashMap::new();
+    for plan in plans {
+        for play in plan {
+            let targets: &[Target] = match play {
+                Play::Unit { targets, .. } | Play::Spell { targets, .. } => targets,
+                Play::Move { .. } => continue,
+            };
+            for t in targets {
+                if let Target::Char { p, l, s } = *t {
+                    if let Some(u) = st.board[p as usize][l as usize][s as usize].as_ref() {
+                        m.insert((p, l, s), u.uid);
+                    }
+                }
+            }
+        }
+    }
+    m
+}
+
+fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars: &HashMap<(u8, u8, u8), Uid>) {
     match play {
         Play::Unit { hand, l, s, targets, choices } => {
             let Some(hi) = st.players[p].hand.iter().position(|h| h.uid == *hand) else { return };
@@ -1509,6 +1534,7 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play) {
             let mut ctx = unit_ctx(st, p, l, s, uid);
             ctx.targets = targets.clone();
             ctx.choices = choices.clone();
+            ctx.chosen_chars = chosen_chars.clone();
             run_own_trigger(db, st, uid, |t| matches!(t, Trigger::Reveal), &mut ctx);
             fire_enters_play(db, st, uid);
             fire_played(db, st, uid, p, l);
@@ -1526,6 +1552,7 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play) {
             let mut ctx = Ctx::new(p, h.card);
             ctx.targets = targets.clone();
             ctx.choices = choices.clone();
+            ctx.chosen_chars = chosen_chars.clone();
             if let Some(b) = &db.card(h.card).spell {
                 let pending = st.repeat_next_spell[p];
                 let first = st.spells_this_round[p] == 0;
@@ -1536,6 +1563,7 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play) {
                     let mut ctxm = Ctx::new(p, h.card);
                     ctxm.targets = targets.clone();
                     ctxm.choices = choices.clone();
+                    ctxm.chosen_chars = chosen_chars.clone();
                     run(db, st, &b.effects, &mut ctxm);
                 }
                 // A prophecy sets the flag; it is not itself the "next spell".
@@ -1546,6 +1574,7 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play) {
                         let mut ctx2 = Ctx::new(p, h.card);
                         ctx2.targets = targets.clone();
                         ctx2.choices = choices.clone();
+                        ctx2.chosen_chars = chosen_chars.clone();
                         run(db, st, &b.effects, &mut ctx2);
                     }
                 }
@@ -2498,11 +2527,24 @@ fn select(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) -> Vec<Ref
             let t = ctx.targets.remove(0);
             match t {
                 Target::Char { p: q, l, s } => {
-                    let (q, l, s) = (q as usize, l as usize, s as usize);
+                    let planned = (q, l, s);
+                    let q = q as usize;
                     let side_ok = players_for(p, sel.side).contains(&q);
-                    match &st.board[q][l][s] {
-                        Some(u) if side_ok && matches_filter(db, u, sel.filter.as_ref(), ctx.self_uid) => vec![Ref::Unit(q, l, s)],
-                        _ => Vec::new(), // target gone: fizzle
+                    let Some(uid) = ctx.chosen_chars.get(&planned).copied() else {
+                        return Vec::new();
+                    };
+                    let Some((aq, al, as_)) = st.find_uid(uid) else {
+                        return Vec::new(); // destroyed, returned, or a new uid
+                    };
+                    match &st.board[aq][al][as_] {
+                        Some(u)
+                            if u.uid == uid
+                                && side_ok
+                                && matches_filter(db, u, sel.filter.as_ref(), ctx.self_uid) =>
+                        {
+                            vec![Ref::Unit(aq, al, as_)]
+                        }
+                        _ => Vec::new(),
                     }
                 }
                 Target::Barrier { p: q, l } => {
@@ -3155,7 +3197,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 let to_pos = match to.as_str() {
                     "left" => {
                         if s > 0 {
-                            Some((l, s - 1))
+                            st.board[q][l][s - 1].is_none().then_some((l, s - 1))
                         } else if l > 0 && st.board[q][l - 1][SPACES - 1].is_none() {
                             Some((l - 1, SPACES - 1))
                         } else {
@@ -3164,7 +3206,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     }
                     "right" => {
                         if s + 1 < SPACES {
-                            Some((l, s + 1))
+                            st.board[q][l][s + 1].is_none().then_some((l, s + 1))
                         } else if l + 1 < LOCATIONS && st.board[q][l + 1][0].is_none() {
                             Some((l + 1, 0))
                         } else {
