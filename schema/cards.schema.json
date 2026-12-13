@@ -1,0 +1,2443 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://github.com/melnce/kestrel/schema/cards.schema.json",
+ "title": "Origins TCG card or location",
+ "oneOf": [
+  {
+   "$ref": "#/$defs/Card"
+  },
+  {
+   "$ref": "#/$defs/Location"
+  }
+ ],
+ "$defs": {
+  "Card": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[a-z0-9-]+$"
+    },
+    "name": {
+     "type": "string",
+     "minLength": 1
+    },
+    "kind": {
+     "enum": [
+      "unit",
+      "spell"
+     ]
+    },
+    "token": {
+     "type": "boolean"
+    },
+    "legendary": {
+     "type": "boolean"
+    },
+    "cost": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "power": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "health": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "alignment": {
+     "enum": [
+      "good",
+      "evil",
+      "neutral"
+     ]
+    },
+    "text": {
+     "type": "string"
+    },
+    "traits": {
+     "$ref": "#/$defs/Traits"
+    },
+    "abilities": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Ability"
+     }
+    },
+    "gameStart": {
+     "type": "object",
+     "properties": {
+      "do": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/Effect"
+       },
+       "minItems": 1
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "do",
+      "printed"
+     ]
+    },
+    "spell": {
+     "type": "object",
+     "properties": {
+      "do": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/Effect"
+       },
+       "minItems": 1
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "do",
+      "printed"
+     ]
+    },
+    "uncastable": {
+     "type": "boolean"
+    },
+    "gameId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "patch": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "id",
+    "name",
+    "kind",
+    "cost",
+    "alignment",
+    "text"
+   ],
+   "allOf": [
+    {
+     "if": {
+      "properties": {
+       "kind": {
+        "const": "unit"
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "power",
+       "health"
+      ],
+      "not": {
+       "required": [
+        "spell"
+       ]
+      }
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "kind": {
+        "const": "spell"
+       }
+      }
+     },
+     "then": {
+      "not": {
+       "anyOf": [
+        {
+         "required": [
+          "power"
+         ]
+        },
+        {
+         "required": [
+          "health"
+         ]
+        }
+       ]
+      }
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "kind": {
+        "const": "spell"
+       }
+      },
+      "not": {
+       "required": [
+        "uncastable"
+       ]
+      }
+     },
+     "then": {
+      "required": [
+       "spell"
+      ]
+     }
+    },
+    {
+     "if": {
+      "required": [
+       "uncastable"
+      ]
+     },
+     "then": {
+      "properties": {
+       "uncastable": {
+        "const": true
+       }
+      },
+      "not": {
+       "required": [
+        "spell"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "Location": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[a-z0-9-]+$"
+    },
+    "name": {
+     "type": "string",
+     "minLength": 1
+    },
+    "text": {
+     "type": "string"
+    },
+    "rarity": {
+     "enum": [
+      "common",
+      "rare",
+      "veryRare",
+      "ultraRare",
+      "unknown"
+     ]
+    },
+    "inRankedPool": {
+     "type": "boolean"
+    },
+    "abilities": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Ability"
+     },
+     "minItems": 1
+    },
+    "patch": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "id",
+    "name",
+    "text",
+    "rarity",
+    "abilities"
+   ]
+  },
+  "Traits": {
+   "type": "object",
+   "properties": {
+    "firstStrike": {
+     "type": "boolean"
+    },
+    "doubleAttack": {
+     "type": "boolean"
+    },
+    "trample": {
+     "type": "boolean"
+    },
+    "deathtouch": {
+     "type": "boolean"
+    },
+    "defender": {
+     "type": "boolean"
+    },
+    "shield": {
+     "type": "boolean"
+    },
+    "rebirth": {
+     "type": "boolean"
+    },
+    "movable": {
+     "type": "boolean"
+    },
+    "stun": {
+     "type": "boolean"
+    },
+    "snipe": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "temporary": {
+     "type": "boolean"
+    }
+   },
+   "additionalProperties": false
+  },
+  "Filter": {
+   "type": "object",
+   "properties": {
+    "alignment": {
+     "enum": [
+      "good",
+      "evil",
+      "neutral"
+     ]
+    },
+    "kind": {
+     "enum": [
+      "unit",
+      "spell",
+      "character",
+      "card"
+     ]
+    },
+    "costMin": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "costMax": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "costParity": {
+     "enum": [
+      "even",
+      "odd"
+     ]
+    },
+    "powerMin": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "damaged": {
+     "type": "boolean"
+    },
+    "undamaged": {
+     "type": "boolean"
+    },
+    "noAbilities": {
+     "type": "boolean"
+    },
+    "other": {
+     "type": "boolean"
+    },
+    "name": {
+     "type": "string",
+     "minLength": 1
+    },
+    "movedThisRound": {
+     "type": "boolean"
+    },
+    "legendary": {
+     "type": "boolean"
+    },
+    "hasTrait": {
+     "enum": [
+      "firstStrike",
+      "doubleAttack",
+      "trample",
+      "deathtouch",
+      "defender",
+      "shield",
+      "rebirth",
+      "movable",
+      "stun",
+      "snipe",
+      "temporary"
+     ]
+    }
+   },
+   "additionalProperties": false
+  },
+  "Selector": {
+   "type": "object",
+   "properties": {
+    "pick": {
+     "enum": [
+      "self",
+      "across",
+      "chosen",
+      "random",
+      "all",
+      "lowest",
+      "highest",
+      "bound",
+      "eventSubject",
+      "rightmost",
+      "leftmost",
+      "top",
+      "allExceptHighest"
+     ]
+    },
+    "side": {
+     "enum": [
+      "ally",
+      "enemy",
+      "any"
+     ]
+    },
+    "of": {
+     "enum": [
+      "character",
+      "barrier",
+      "characterOrBarrier",
+      "space",
+      "card",
+      "location"
+     ]
+    },
+    "zone": {
+     "enum": [
+      "field",
+      "hand",
+      "deck",
+      "graveyard"
+     ]
+    },
+    "zones": {
+     "type": "array",
+     "minItems": 2,
+     "uniqueItems": true,
+     "items": {
+      "enum": [
+       "field",
+       "hand",
+       "deck",
+       "graveyard"
+      ]
+     }
+    },
+    "scope": {
+     "enum": [
+      "here",
+      "otherLocations",
+      "everywhere"
+     ]
+    },
+    "atRef": {
+     "type": "string",
+     "minLength": 1
+    },
+    "filter": {
+     "$ref": "#/$defs/Filter"
+    },
+    "count": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "by": {
+     "enum": [
+      "power",
+      "health",
+      "cost"
+     ]
+    },
+    "ref": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "pick"
+   ]
+  },
+  "Amount": {
+   "oneOf": [
+    {
+     "type": "integer",
+     "minimum": 0
+    },
+    {
+     "type": "object",
+     "properties": {
+      "stat": {
+       "enum": [
+        "power",
+        "health",
+        "cost",
+        "damage"
+       ]
+      },
+      "of": {
+       "$ref": "#/$defs/Selector"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "stat",
+      "of"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "count": {
+       "$ref": "#/$defs/Selector"
+      },
+      "times": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "count"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "counter": {
+       "enum": [
+        "alliesMovedThisGame",
+        "timesDiscardedThisGame"
+       ]
+      },
+      "times": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "counter"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "amount"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    }
+   ]
+  },
+  "Where": {
+   "type": "object",
+   "properties": {
+    "space": {
+     "enum": [
+      "this",
+      "chosen",
+      "random",
+      "each",
+      "fill",
+      "previous"
+     ]
+    },
+    "location": {
+     "enum": [
+      "here",
+      "other",
+      "eachOther",
+      "random",
+      "anotherRandom",
+      "each"
+     ]
+    },
+    "side": {
+     "enum": [
+      "ally",
+      "enemy"
+     ]
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "space"
+   ]
+  },
+  "Effect": {
+   "oneOf": [
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "damage"
+      },
+      "target": {
+       "$ref": "#/$defs/Selector"
+      },
+      "amount": {
+       "$ref": "#/$defs/Amount"
+      },
+      "source": {
+       "$ref": "#/$defs/Selector"
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "target",
+      "amount"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "destroy"
+      },
+      "target": {
+       "$ref": "#/$defs/Selector"
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "target"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "heal"
+      },
+      "target": {
+       "$ref": "#/$defs/Selector"
+      },
+      "amount": {
+       "oneOf": [
+        {
+         "$ref": "#/$defs/Amount"
+        },
+        {
+         "const": "all"
+        }
+       ]
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "target",
+      "amount"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "buff"
+      },
+      "target": {
+       "$ref": "#/$defs/Selector"
+      },
+      "power": {
+       "type": "integer"
+      },
+      "health": {
+       "type": "integer"
+      },
+      "powerAmount": {
+       "$ref": "#/$defs/Amount"
+      },
+      "healthAmount": {
+       "$ref": "#/$defs/Amount"
+      },
+      "multiplyPower": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "until": {
+       "enum": [
+        "permanent",
+        "endOfRound"
+       ]
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "target"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "grant"
+      },
+      "target": {
+       "$ref": "#/$defs/Selector"
+      },
+      "traits": {
+       "$ref": "#/$defs/Traits"
+      },
+      "until": {
+       "enum": [
+        "permanent",
+        "endOfRound"
+       ]
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "target",
+      "traits"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "removeAbilities"
+      },
+      "target": {
+       "$ref": "#/$defs/Selector"
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "target"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "summon"
+      },
+      "card": {
+       "type": "string",
+       "minLength": 1
+      },
+      "copyOf": {
+       "$ref": "#/$defs/Selector"
+      },
+      "fromGraveyard": {
+       "$ref": "#/$defs/Selector"
+      },
+      "where": {
+       "$ref": "#/$defs/Where"
+      },
+      "count": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "power": {
+       "type": "integer"
+      },
+      "health": {
+       "type": "integer"
+      },
+      "traits": {
+       "$ref": "#/$defs/Traits"
+      },
+      "base": {
+       "type": "boolean"
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "where"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "addToHand"
+      },
+      "card": {
+       "type": "string",
+       "minLength": 1
+      },
+      "random": {
+       "$ref": "#/$defs/Filter"
+      },
+      "count": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "costDelta": {
+       "type": "integer"
+      },
+      "traits": {
+       "$ref": "#/$defs/Traits"
+      },
+      "fromGraveyard": {
+       "$ref": "#/$defs/Selector"
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "draw"
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      },
+      "count": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "from": {
+       "enum": [
+        "ownDeck",
+        "opponentDeck"
+       ]
+      },
+      "filter": {
+       "$ref": "#/$defs/Filter"
+      },
+      "pick": {
+       "enum": [
+        "random",
+        "highestCost"
+       ]
+      },
+      "setCost": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "discard"
+      },
+      "target": {
+       "$ref": "#/$defs/Selector"
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "target"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "move"
+      },
+      "target": {
+       "$ref": "#/$defs/Selector"
+      },
+      "to": {
+       "enum": [
+        "chosenSpace",
+        "randomSpaceHere",
+        "anotherLocation",
+        "left",
+        "right",
+        "anySpaceSwap"
+       ]
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "target",
+      "to"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "returnToHand"
+      },
+      "target": {
+       "$ref": "#/$defs/Selector"
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "target"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "transform"
+      },
+      "target": {
+       "$ref": "#/$defs/Selector"
+      },
+      "into": {
+       "type": "string",
+       "minLength": 1
+      },
+      "copyOf": {
+       "$ref": "#/$defs/Selector"
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "target"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "mana"
+      },
+      "amount": {
+       "type": "integer"
+      },
+      "when": {
+       "enum": [
+        "now",
+        "nextRound",
+        "permanent"
+       ]
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "amount",
+      "when"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "repeat"
+      },
+      "what": {
+       "enum": [
+        "eventAbility",
+        "nextSpell"
+       ]
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "what"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "shuffleIntoDeck"
+      },
+      "card": {
+       "type": "string",
+       "minLength": 1
+      },
+      "count": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "card",
+      "count",
+      "player"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "ruinLocation"
+      },
+      "target": {
+       "$ref": "#/$defs/Selector"
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "target"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "destroyDeck"
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "player"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "cast"
+      },
+      "card": {
+       "type": "string",
+       "minLength": 1
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "card"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "choose"
+      },
+      "options": {
+       "type": "array",
+       "minItems": 2,
+       "items": {
+        "type": "array",
+        "items": {
+         "$ref": "#/$defs/Effect"
+        },
+        "minItems": 1
+       }
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "options"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "if"
+      },
+      "cond": {
+       "$ref": "#/$defs/Condition"
+      },
+      "then": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/Effect"
+       }
+      },
+      "else": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/Effect"
+       }
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "cond",
+      "then"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "emblem"
+      },
+      "ability": {
+       "$ref": "#/$defs/Ability"
+      },
+      "until": {
+       "enum": [
+        "endOfRound",
+        "endOfGame"
+       ]
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "ability",
+      "until"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "chance"
+      },
+      "percent": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 99
+      },
+      "do": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/Effect"
+       }
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "percent",
+      "do"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "op": {
+       "const": "delayed"
+      },
+      "at": {
+       "enum": [
+        "beforeCombatNextRound",
+        "beforeCombat",
+        "startOfRound"
+       ]
+      },
+      "do": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/Effect"
+       }
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      },
+      "as": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "op",
+      "at",
+      "do"
+     ]
+    }
+   ]
+  },
+  "Condition": {
+   "oneOf": [
+    {
+     "type": "object",
+     "properties": {
+      "is": {
+       "const": "onMiddleSpace"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "is"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "is": {
+       "const": "enemyPlayedHereThisRound"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "is"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "is": {
+       "const": "inHand"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "is"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "is": {
+       "const": "targetSurvived"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "is"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "is": {
+       "const": "boundMatches"
+      },
+      "ref": {
+       "type": "string",
+       "minLength": 1
+      },
+      "filter": {
+       "$ref": "#/$defs/Filter"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "is",
+      "ref",
+      "filter"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "is": {
+       "const": "exists"
+      },
+      "what": {
+       "$ref": "#/$defs/Selector"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "is",
+      "what"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "is": {
+       "const": "notInHand"
+      },
+      "card": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "is",
+      "card"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "is": {
+       "const": "winningHere"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "is"
+     ]
+    }
+   ]
+  },
+  "Trigger": {
+   "oneOf": [
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "reveal"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "cast"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "death"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "discarded"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "survivedDamage"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "damaged"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "kill"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "attack"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "damagesBarrier"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "beforeCombat"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "afterCombat"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "roundStart"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "enterFromGraveyard"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "moved"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "deathOrDiscarded"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "wouldBeDrawn"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "played"
+      },
+      "side": {
+       "enum": [
+        "ally",
+        "enemy",
+        "any"
+       ]
+      },
+      "scope": {
+       "enum": [
+        "here",
+        "otherLocations",
+        "everywhere"
+       ]
+      },
+      "filter": {
+       "$ref": "#/$defs/Filter"
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "spellPlayed"
+      },
+      "side": {
+       "enum": [
+        "ally",
+        "enemy",
+        "any"
+       ]
+      },
+      "scope": {
+       "enum": [
+        "here",
+        "otherLocations",
+        "everywhere"
+       ]
+      },
+      "filter": {
+       "$ref": "#/$defs/Filter"
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "discard"
+      },
+      "side": {
+       "enum": [
+        "ally",
+        "enemy",
+        "any"
+       ]
+      },
+      "scope": {
+       "enum": [
+        "here",
+        "otherLocations",
+        "everywhere"
+       ]
+      },
+      "filter": {
+       "$ref": "#/$defs/Filter"
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "entersHand"
+      },
+      "side": {
+       "enum": [
+        "ally",
+        "enemy",
+        "any"
+       ]
+      },
+      "scope": {
+       "enum": [
+        "here",
+        "otherLocations",
+        "everywhere"
+       ]
+      },
+      "filter": {
+       "$ref": "#/$defs/Filter"
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "entersPlay"
+      },
+      "side": {
+       "enum": [
+        "ally",
+        "enemy",
+        "any"
+       ]
+      },
+      "scope": {
+       "enum": [
+        "here",
+        "otherLocations",
+        "everywhere"
+       ]
+      },
+      "filter": {
+       "$ref": "#/$defs/Filter"
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "barrierDamaged"
+      },
+      "side": {
+       "enum": [
+        "ally",
+        "enemy",
+        "any"
+       ]
+      },
+      "scope": {
+       "enum": [
+        "here",
+        "otherLocations",
+        "everywhere"
+       ]
+      },
+      "filter": {
+       "$ref": "#/$defs/Filter"
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "healed"
+      },
+      "side": {
+       "enum": [
+        "ally",
+        "enemy",
+        "any"
+       ]
+      },
+      "scope": {
+       "enum": [
+        "here",
+        "otherLocations",
+        "everywhere"
+       ]
+      },
+      "filter": {
+       "$ref": "#/$defs/Filter"
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "allyAbility"
+      },
+      "side": {
+       "enum": [
+        "ally",
+        "enemy",
+        "any"
+       ]
+      },
+      "scope": {
+       "enum": [
+        "here",
+        "otherLocations",
+        "everywhere"
+       ]
+      },
+      "filter": {
+       "$ref": "#/$defs/Filter"
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "firstDiscardEachRound"
+      },
+      "side": {
+       "enum": [
+        "ally",
+        "enemy",
+        "any"
+       ]
+      },
+      "scope": {
+       "enum": [
+        "here",
+        "otherLocations",
+        "everywhere"
+       ]
+      },
+      "filter": {
+       "$ref": "#/$defs/Filter"
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "filled"
+      },
+      "side": {
+       "enum": [
+        "ally",
+        "enemy",
+        "any"
+       ]
+      },
+      "scope": {
+       "enum": [
+        "here",
+        "otherLocations",
+        "everywhere"
+       ]
+      },
+      "filter": {
+       "$ref": "#/$defs/Filter"
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "atRound"
+      },
+      "round": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event",
+      "round"
+     ]
+    }
+   ]
+  },
+  "Modifier": {
+   "oneOf": [
+    {
+     "type": "object",
+     "properties": {
+      "mod": {
+       "const": "cost"
+      },
+      "cards": {
+       "$ref": "#/$defs/Filter"
+      },
+      "delta": {
+       "type": "integer"
+      },
+      "setTo": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      },
+      "round": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "thisRound": {
+       "type": "boolean"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "mod"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "mod": {
+       "const": "damageMultiplier"
+      },
+      "factor": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "from": {
+       "enum": [
+        "ally",
+        "enemy",
+        "any"
+       ]
+      },
+      "scope": {
+       "enum": [
+        "here",
+        "otherLocations",
+        "everywhere"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "mod",
+      "factor"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "mod": {
+       "const": "traits"
+      },
+      "target": {
+       "$ref": "#/$defs/Selector"
+      },
+      "traits": {
+       "$ref": "#/$defs/Traits"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "mod",
+      "target",
+      "traits"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "mod": {
+       "const": "stats"
+      },
+      "target": {
+       "$ref": "#/$defs/Selector"
+      },
+      "power": {
+       "type": "integer"
+      },
+      "health": {
+       "type": "integer"
+      },
+      "powerAmount": {
+       "$ref": "#/$defs/Amount"
+      },
+      "healthAmount": {
+       "$ref": "#/$defs/Amount"
+      },
+      "powerEqualsHealth": {
+       "type": "boolean"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "mod",
+      "target"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "mod": {
+       "const": "suppress"
+      },
+      "abilities": {
+       "type": "array",
+       "items": {
+        "enum": [
+         "reveal",
+         "death",
+         "rebirth",
+         "discard"
+        ]
+       }
+      },
+      "scope": {
+       "enum": [
+        "here",
+        "otherLocations",
+        "everywhere"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "mod",
+      "abilities",
+      "scope"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "mod": {
+       "const": "repeatAbilities"
+      },
+      "abilities": {
+       "enum": [
+        "reveal",
+        "death"
+       ]
+      },
+      "scope": {
+       "enum": [
+        "here",
+        "otherLocations",
+        "everywhere"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "mod",
+      "abilities",
+      "scope"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "mod": {
+       "const": "redirectBarrierDamage"
+      },
+      "from": {
+       "enum": [
+        "spellOrAbility"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "mod",
+      "from"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "mod": {
+       "const": "healBecomesDamage"
+      },
+      "side": {
+       "enum": [
+        "ally",
+        "enemy",
+        "any"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "mod",
+      "side"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "mod": {
+       "const": "keepMana"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "mod"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "mod": {
+       "const": "barrierRespawn"
+      },
+      "health": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "mod",
+      "health"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "mod": {
+       "const": "removeAbilities"
+      },
+      "scope": {
+       "enum": [
+        "here",
+        "otherLocations",
+        "everywhere"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "mod",
+      "scope"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "mod": {
+       "const": "acrossHasTraits"
+      },
+      "traits": {
+       "$ref": "#/$defs/Traits"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "mod",
+      "traits"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "mod": {
+       "const": "repeatFirstSpellEachRound"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "mod"
+     ]
+    }
+   ]
+  },
+  "Ability": {
+   "oneOf": [
+    {
+     "type": "object",
+     "properties": {
+      "on": {
+       "$ref": "#/$defs/Trigger"
+      },
+      "do": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/Effect"
+       },
+       "minItems": 1
+      },
+      "if": {
+       "$ref": "#/$defs/Condition"
+      },
+      "zone": {
+       "enum": [
+        "field",
+        "hand",
+        "graveyard",
+        "deck"
+       ]
+      },
+      "firstOnly": {
+       "type": "boolean"
+      },
+      "oncePerRound": {
+       "type": "boolean"
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "on",
+      "do",
+      "printed"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "static": {
+       "$ref": "#/$defs/Modifier"
+      },
+      "printed": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "static",
+      "printed"
+     ]
+    }
+   ]
+  }
+ }
+}

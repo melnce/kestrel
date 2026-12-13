@@ -1,0 +1,117 @@
+# Origins TCG rulebook (engine synthesis)
+
+Game version: Early Access 0.9 (2026-12-08). This is the rule set the engine implements. Every rule carries its source tag. Where the sources are silent, the rule is marked **ASSUMED** and listed under [Open questions](#open-questions): the engine implements the assumption behind a named switch, so a later ruling changes one place.
+
+Source tags:
+
+- **[C]** Chris, owner ruling (2026-12-13 unless dated otherwise; see `owner-rulings.md`)
+- **[S]** Koin Games on Steam (patch notes, store page; `origins-data/raw/steam_news_app4429430.json`)
+- **[W]** originstcg.wiki beginners guide
+- **[M]** OriginsMeta (cards, locations, guides)
+- **[T]** printed card or location text (`origins-data/cards.json`, `locations.json`)
+
+Adjudication order: owner ruling > Koin (Steam, Discord) > printed text > fan sites.
+
+## 1. Components
+
+1.1 Each player has a deck of 25 cards: 1 Legendary and 12 different non-Legendary cards, two copies each. [W][M]
+1.2 Card types: **unit** (character with ⚔️ Power and ❤️ Health), **spell**, and **tokens** (units or spells created by effects, never in a decklist). [T]
+1.3 Alignment: Good, Evil or Neutral. Cards refer to "Good characters" and "Evil characters". [T]
+1.4 The deck is an unordered multiset unless a card refers to its top (Davy Crockett: "the top character of your deck"). ASSUMED: "top character" = a uniformly random character in the deck, because the deck is shuffled and hidden (switch `deck_top = random`). [A1]
+
+## 2. Board
+
+2.1 Three locations (lanes), left to right: L0, L1, L2. [W]
+2.2 Each player has three spaces per location, left to right: 9 spaces per player. [W]
+2.3 Spaces face each other: a player's space *i* at a location is **across from** the opponent's space *i* at that location. ASSUMED: a player's left-to-right order is the same as the opponent's as seen on screen (space 0 faces space 0). [A2]
+2.4 Each player has one barrier per location. [W]
+
+## 3. Barriers and winning
+
+3.1 A barrier starts at 20 HP. [W][C]
+3.2 When a barrier reaches 0 HP it is destroyed and immediately respawns at 40 HP, also mid-combat; Broken Gate makes it 10. [C][T]
+3.3 Damage beyond what destroys a barrier is lost. Each hit is separate: a Snipe hit and a Power hit are two hits. [C]
+3.4 A player loses when two of their barriers have been destroyed (two original barriers in different lanes, or an original barrier and then its respawn). [C]
+3.5 ASSUMED: if both players reach their second destruction in the same event, the game is a draw (switch `simultaneous_loss = draw`). [A3]
+3.6 Healing a barrier never raises it above its current maximum (20, or 40/10 after a respawn). ASSUMED. [A4]
+
+## 4. Game start
+
+4.1 Round-1 priority is a uniform random coin flip; the other player gets no compensation. [C]
+4.2 Each player draws 4 cards and may mulligan: swap any subset once for random cards from the deck. [W][S: "how many cards your opponent replaced"] ASSUMED: swapped cards return to the deck before the replacements are drawn (switch `mulligan_return = before`). [A5]
+4.3 Each Legendary's **Game Start** power resolves once at the start of round 1 (adds a card to hand, summons tokens). [W][T] ASSUMED: priority player's Game Start first. [A6]
+
+## 5. Round structure
+
+Each round runs these steps in order.
+
+5.1 **Start of round.** Increase round number. Maximum mana +1 (2 in round 1, cap 10); refill mana. [W] With Mana Battery revealed, unspent mana from last round carries over. [C] Reveal the location for this round: L0 in round 1, L1 in round 2, L2 in round 3; unrevealed locations have no effect. [M][C] Start-of-round abilities and location effects resolve (Sherwood Forest, Sultan's Court, Spellbook). ASSUMED: in priority order. [A7]
+5.2 **Draw.** Each player draws 1 card. [C] Hand limit 10: a card that would enter a full hand vanishes; it is not discarded, and discard triggers do not fire. [C] An empty deck deals fatigue instead: 1 damage to each of that player's barriers, then 2, 3, ... on later empty draws. [C]
+5.3 **Plan.** Both players secretly choose an ordered list of plays: a unit onto an empty own space (any revealed or unrevealed location), a spell with its targets, and Move actions for units that can move. Total cost ≤ available mana. [W] ASSUMED: a player may target or place only onto spaces empty at plan time; a planned unit whose space is filled when it resolves goes to a random empty own space at that location, or fizzles back to hand if none. [A8]
+5.4 **Reveal.** The priority player resolves their whole list first, then the other player. Within a list, plays resolve in the order they were planned. [W][C] Each play: pay, enter (or cast), then its On Reveal abilities, then reactions to it. A play whose target is gone fizzles; its mana is spent. [W]
+5.5 **Combat.** One continuous wave, location by location, left to right; within a location, space 0 to 2. [W][S] See section 7.
+5.6 **End of round.** After-combat abilities and location effects (Big Bad Wolf, Burnturn Arena, Conveyor Belt, The Hill); "discard before combat" cards from Impundulu/Sultan's Court/King Shahryar are discarded before 5.5 instead. Temporary cards leave hand. Priority passes to the other player. [W][T]
+
+There is no round cap; a planning timer exists but does not bind the bot. [C]
+
+## 6. Damage, death and states
+
+6.1 Damage on characters persists between rounds until healed. [W]
+6.2 A character at 0 Health dies after the event that damaged it finishes. ASSUMED: deaths are checked after each hit, before the next attacker. [A9]
+6.3 **Deathtouch**: any damage it deals to a character destroys that character. [T]
+6.4 **Shield**: prevents the next damage to that character, then is removed. [W] ASSUMED: Shield prevents the whole of one damage event. [A10]
+6.5 **Stun**: the character skips its next attack. [W]
+6.6 **Rebirth**: when it dies, it returns on the same space with 1 Health, keeping Power buffs; it loses Rebirth. [M] Count Orlok stops On Death and Rebirth while he is in play. [T]
+6.7 **Transform**: becomes a new card in place; damage, buffs and Shield are lost. [W]
+6.8 Stat buffs persist through graveyard, hand and deck; Shield and Double Attack grants do not. [M: roadmap AMA] ASSUMED applies to 0.9. [A11]
+
+## 7. Combat
+
+7.1 Each location, left to right; within a location, space 0 to 2. At each space pair, each side's character attacks the character across from it. [W][S]
+7.2 ASSUMED: the two characters of a space pair strike simultaneously; **First Strike** strikes first and, if the defender dies, takes no return damage. [A12]
+7.3 A blocked attack deals its full Power to the blocker; nothing reaches the barrier. [C]
+7.4 An attack with no character across hits that lane's barrier for its Power. [W][C]
+7.5 **Trample**: damage beyond the blocker's remaining Health hits the barrier. [C][M]
+7.6 **Snipe N**: deals N to the barrier even when blocked; when unblocked it deals N plus its Power, as two hits. [C]
+7.7 **Double Attack**: attacks twice. ASSUMED: the second attack follows immediately after the first. [A13]
+7.8 **Defender**: absorbs attacks aimed at allies at its location. A stunned Defender does not defend; with several Defenders, another one defends. [W][S 0.9] ASSUMED: the leftmost non-stunned Defender takes each attack against an ally at its location, unless the attack would hit the Defender itself. [A14]
+7.9 Location modifiers apply to combat at their location only (Amplifying Amphitheatre, Bell Witch "here", The Colosseum). [T]
+
+## 8. Movement
+
+8.1 **Move** and **Movable**: the character may move once per round during planning, as a planned action costing 0 mana, to any empty own space. [S 0.9: Movable is the new keyword for Move] ASSUMED: same location or another, and Dorothy's "I can Move each round" is the same right. [A15]
+8.2 Move effects (Twister Toss, Magic Carpet, Conveyor Belt, Flying Monkey) are effects, not the Move keyword. A move onto an occupied space swaps when the text says so; otherwise it fails. [T] ASSUMED for non-swap texts. [A16]
+8.3 "Moved this round/game" counts every move from any source. [M]
+
+## 9. Random choices
+
+9.1 Every "random" choice is uniform over the legal options at that moment (a random space = an empty space; a random target = a legal target). A random summon with no empty space fails. [C] Location draws use rarity weights that Koin has not published; the engine takes them as data. [C][M]
+
+## 10. Timing
+
+10.1 Triggered abilities fire in this order: the event's own card first, then the active player's other cards left to right by location and space, then the opponent's. ASSUMED. [A17]
+10.2 Repeat effects (Mulan, Queen of Hearts, Mirror Dimension, Burial Grounds, Merlin) resolve the repeat right after the original. [T]
+
+## Open questions
+
+The engine implements each assumption behind a switch. A Tracker log or a Koin ruling settles them; ask Chris only if neither does.
+
+| id | question | engine default |
+|---|---|---|
+| A1 | What is "the top character of your deck"? | random character in deck |
+| A2 | Which space faces which? | space i faces space i |
+| A3 | Simultaneous second barrier loss? | draw |
+| A4 | Barrier heal cap | current max (20/40/10) |
+| A5 | Mulligan return timing | before redraw |
+| A6 | Game Start order | priority player first |
+| A7 | Start-of-round effects order | priority player first |
+| A8 | Planned unit's space filled before it resolves | random empty space there, else back to hand |
+| A9 | When deaths are checked in combat | after each hit |
+| A10 | Shield scope | whole of one damage event |
+| A11 | Buff persistence in 0.9 | buffs persist, Shield/Double Attack do not |
+| A12 | Simultaneous strikes; First Strike | simultaneous; First Strike first |
+| A13 | Double Attack timing | second attack right after first |
+| A14 | Which Defender defends | leftmost non-stunned |
+| A15 | Move: where to, and cost | once per round, 0 mana, any empty own space |
+| A16 | Move effect onto an occupied space without "swap" | fails |
+| A17 | Trigger order | event card, then active player's L→R, then opponent's |
