@@ -4,9 +4,22 @@ import type { CardView, Catalog, GameView, Plan, UnitView } from "./types.ts";
 import { handCards, handCount, playHandUid, traitBadges } from "./types.ts";
 import { describePlay, type Highlight as HL } from "./plan.ts";
 
-export function baseStatsForId(cat: Catalog | undefined, id: string): { power: number; health: number } {
+export function baseStatsForId(
+  cat: Catalog | undefined,
+  id: string,
+): { power: number; health: number } | undefined {
   const c = cat?.cards.find((x) => x.id === id);
-  return { power: c?.power ?? 0, health: c?.health ?? 0 };
+  if (!c) return undefined;
+  return { power: c.power, health: c.health };
+}
+
+export function catalogBasesForUnit(
+  cat: Catalog | undefined,
+  u: UnitView,
+): { power: number; health: number } {
+  const fromCatalog = baseStatsForId(cat, u.id);
+  if (fromCatalog === undefined) return { power: u.power, health: u.health };
+  return fromCatalog;
 }
 
 export function unitHealthValue(u: UnitView): number {
@@ -167,9 +180,7 @@ function unitHtml(
   const badges = traitBadges(u.traits)
     .map((b) => `<span class="badge">${esc(b)}</span>`)
     .join("");
-  const catalog = baseStatsForId(cat, u.id);
-  const catalogPower = catalog.power || u.power;
-  const catalogHealth = catalog.health || u.health;
+  const { power: catalogPower, health: catalogHealth } = catalogBasesForUnit(cat, u);
   const hpVal = unitHealthValue(u);
   const powClass = statPowerClass(u, catalogPower);
   const hpClass = statHealthClass(u, catalogHealth);

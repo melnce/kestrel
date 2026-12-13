@@ -1,6 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { statHealthClass, statPowerClass, unitHealthValue } from "../src/render.ts";
-import type { UnitView } from "../src/types.ts";
+import {
+  baseStatsForId,
+  catalogBasesForUnit,
+  statHealthClass,
+  statPowerClass,
+  unitHealthValue,
+} from "../src/render.ts";
+import type { Catalog, UnitView } from "../src/types.ts";
 import { boot } from "./helpers.ts";
 import { findStatColorFixtures, loadSnapshot } from "./stat-seeds.ts";
 
@@ -25,6 +31,52 @@ test("stat class helpers cover damaged, buffed, and reduced power", () => {
   expect(statPowerClass(u({ power: 4 }), 2)).toBe("pow stat-buffed");
   expect(statPowerClass(u({ power: 1 }), 3)).toBe("pow stat-reduced");
   expect(unitHealthValue(u({ health: 5, damage: 2 }))).toBe(3);
+});
+
+test("printed 0 attack with effective 1 uses catalog base and is stat-buffed", () => {
+  const unit = (overrides: Partial<UnitView>): UnitView => ({
+    uid: 1,
+    id: "golden-egg",
+    name: "Golden Egg",
+    power: 1,
+    health: 1,
+    damage: 0,
+    remaining: 1,
+    traits: {},
+    owner: 0,
+    movedThisRound: false,
+    text: "",
+    ...overrides,
+  });
+  const catalog: Catalog = {
+    version: "test",
+    cards: [
+      {
+        id: "golden-egg",
+        name: "Golden Egg",
+        kind: "unit",
+        cost: 1,
+        power: 0,
+        health: 1,
+        alignment: "neutral",
+        legendary: false,
+        token: false,
+        text: "",
+        traits: {},
+      },
+    ],
+    locations: [],
+    decks: [],
+    unsupported: [],
+  };
+  expect(baseStatsForId(catalog, "golden-egg")).toEqual({ power: 0, health: 1 });
+  expect(baseStatsForId(catalog, "unknown-token")).toBeUndefined();
+  const u = unit();
+  const { power: basePower } = catalogBasesForUnit(catalog, u);
+  expect(basePower).toBe(0);
+  expect(statPowerClass(u, basePower)).toBe("pow stat-buffed");
+  // Bug with `catalog.power || u.power`: base became 1, so attack looked unbuffed.
+  expect(statPowerClass(u, u.power)).toBe("pow");
 });
 
 test("board units use one-number stats with colour classes", async ({ page }) => {
