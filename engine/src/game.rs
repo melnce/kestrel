@@ -67,6 +67,8 @@ struct Ctx {
     ability_index: u16,
     prev_loc: Option<usize>,
     prev_space: Option<usize>,
+    /// Set when a resolving spell returns itself to hand (Eeyore's Tail).
+    spell_to_hand: bool,
 }
 
 impl Ctx {
@@ -88,6 +90,7 @@ impl Ctx {
             ability_index: 0,
             prev_loc: None,
             prev_space: None,
+            spell_to_hand: false,
         }
     }
 }
@@ -1549,7 +1552,7 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play) {
             } else {
                 st.spells_this_round[p] = st.spells_this_round[p].saturating_add(1);
             }
-            if !db.card(h.card).token {
+            if !db.card(h.card).token && !ctx.spell_to_hand {
                 push_gy(st, p, h.card, 0, 0);
             }
             fire_spell_played(db, st, p, h.card);
@@ -1600,6 +1603,7 @@ fn fire_moved(db: &CardDb, st: &mut State, uid: Uid, from: (usize, usize), depth
     ctx.prev_loc = Some(from.0);
     ctx.prev_space = Some(from.1);
     run_own_trigger(db, st, uid, |t| matches!(t, Trigger::Moved), &mut ctx);
+    fire_location_event(db, st, l, |t| matches!(t, Trigger::Moved), Some(uid), None, p, depth);
 }
 
 fn move_unit(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (usize, usize), depth: u32) {
@@ -2216,11 +2220,12 @@ fn fire_location_event(
             }
             let loc_global = *first_only && matches!(&on, Trigger::Filled { .. });
             if let Some((side, scope, filter, player)) = subj_side_scope_filter(&on) {
-                if !player_ok(actor, actor, player, side) && player.is_some() {
+                // `actor` is the event owner; `side` is relative to the location's
+                // "you" (the acting player). Filter the event subject when present.
+                let subject_owner = subject.as_ref().map(|u| u.owner as usize).unwrap_or(actor);
+                if !player_ok(actor, subject_owner, player, side) {
                     continue;
                 }
-                // side:any on a location still runs in the acting player's context ("you").
-                let _ = side;
                 if !scope_ok(scope, Some(l), Some(l)) {
                     continue;
                 }
@@ -2229,7 +2234,6 @@ fn fire_location_event(
                         continue;
                     }
                 }
-                let _ = player;
             }
             let mut ctx = Ctx::new(actor, 0);
             ctx.loc = Some(l);
@@ -2245,6 +2249,7 @@ fn fire_location_event(
 fn fire_enters_play(db: &CardDb, st: &mut State, entered: Uid) {
     let Some((ep, el, _)) = st.find_uid(entered) else { return };
     fire_field_listeners(db, st, |t| matches!(t, Trigger::EntersPlay { .. }), ep, Some(el), Some(entered), None, 0);
+    fire_location_event(db, st, el, |t| matches!(t, Trigger::EntersPlay { .. }), Some(entered), None, ep, 0);
 }
 
 fn fire_played(db: &CardDb, st: &mut State, uid: Uid, p: usize, l: usize) {
@@ -2279,8 +2284,9 @@ fn fire_before_combat(db: &CardDb, st: &mut State) {
     settle(db, st);
 }
 
-fn fire_healed(db: &CardDb, st: &mut State, owner: usize, loc: usize, depth: u32) {
-    fire_field_listeners(db, st, |t| matches!(t, Trigger::Healed { .. }), owner, Some(loc), None, None, depth);
+fn fire_healed(db: &CardDb, st: &mut State, owner: usize, loc: usize, subject: Option<Uid>, depth: u32) {
+    fire_field_listeners(db, st, |t| matches!(t, Trigger::Healed { .. }), owner, Some(loc), subject, None, depth);
+    fire_location_event(db, st, loc, |t| matches!(t, Trigger::Healed { .. }), subject, None, owner, depth);
 }
 
 fn fire_this_gy_card(
@@ -2453,7 +2459,20 @@ fn select(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) -> Vec<Ref
     if of == Of::Location {
         return locs_for(scope, here_l).into_iter().map(Ref::Location).collect();
     }
-    if zone != Zone::Field && matches!(sel.pick, Pick::This | Pick::All | Pick::Random | Pick::Leftmost | Pick::Rightmost | Pick::Top) {
+    if zone != Zone::Field
+        && matches!(
+            sel.pick,
+            Pick::This
+                | Pick::All
+                | Pick::Random
+                | Pick::Leftmost
+                | Pick::Rightmost
+                | Pick::Top
+                | Pick::Lowest
+                | Pick::Highest
+                | Pick::AllExceptHighest
+        )
+    {
         return select_zone(db, st, sel, ctx, zone);
     }
     match sel.pick {
@@ -2678,7 +2697,42 @@ fn select_zone(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, zone:
                 vec![v[i]]
             }
         }
+        Pick::Lowest | Pick::Highest => {
+            if v.is_empty() {
+                return Vec::new();
+            }
+            let keys: Vec<i32> = v.iter().map(|r| zone_sort_key(db, st, r, sel.by.as_deref())).collect();
+            let best = if sel.pick == Pick::Lowest { keys.iter().min().copied() } else { keys.iter().max().copied() };
+            let Some(best) = best else { return Vec::new() };
+            let ties: Vec<Ref> = v.iter().copied().zip(keys.iter()).filter(|(_, k)| **k == best).map(|(r, _)| r).collect();
+            let i = st.rng.below(ties.len());
+            vec![ties[i]]
+        }
+        Pick::AllExceptHighest => {
+            if v.is_empty() {
+                return Vec::new();
+            }
+            let keys: Vec<i32> = v.iter().map(|r| zone_sort_key(db, st, r, sel.by.as_deref())).collect();
+            let Some(best) = keys.iter().max().copied() else { return Vec::new() };
+            v.into_iter().zip(keys).filter(|(_, k)| *k != best).map(|(r, _)| r).collect()
+        }
         _ => v,
+    }
+}
+
+fn zone_sort_key(db: &CardDb, st: &State, r: &Ref, by: Option<&str>) -> i32 {
+    let card = match r {
+        Ref::Hand(q, uid) => st.players[*q].hand.iter().find(|h| h.uid == *uid).map(|h| h.card),
+        Ref::Deck(q, i) => st.players[*q].deck.get(*i).copied(),
+        Ref::Graveyard(q, i) => st.players[*q].graveyard.get(*i).copied(),
+        Ref::Unit(q, l, s) => st.board[*q][*l][*s].as_ref().map(|u| u.card),
+        _ => None,
+    };
+    let Some(card) = card else { return 0 };
+    match by {
+        Some("power") => db.card(card).power,
+        Some("health") => db.card(card).health,
+        _ => db.card(card).cost,
     }
 }
 
@@ -2796,6 +2850,8 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         let uid = st.board[q][l][s].as_ref().map(|u| u.uid);
                         let (_dealt, _ex, survived) = damage_unit(db, st, q, l, s, n, src, ctx.depth);
                         ctx.target_survived = survived;
+                        ctx.loc = Some(l);
+                        ctx.space = Some(s);
                         if let (Some(b), Some(uid)) = (bind, uid) {
                             ctx.bindings.insert(b.clone(), Bound::Unit(uid));
                         }
@@ -2841,6 +2897,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                             damage_unit(db, st, q, l, s, amt, src, ctx.depth);
                             continue;
                         }
+                        let uid = st.board[q][l][s].as_ref().map(|u| u.uid);
                         let mut healed = false;
                         if let Some(u) = st.board[q][l][s].as_mut() {
                             if u.damage > 0 && n > 0 {
@@ -2849,7 +2906,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                             }
                         }
                         if healed {
-                            fire_healed(db, st, q, l, ctx.depth);
+                            fire_healed(db, st, q, l, uid, ctx.depth);
                         }
                     }
                     Ref::Barrier(q, l) => {
@@ -2868,7 +2925,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         let before = b.hp;
                         b.hp = (b.hp.saturating_add(n)).min(b.max); // A4
                         if b.hp > before {
-                            fire_healed(db, st, q, l, ctx.depth);
+                            fire_healed(db, st, q, l, None, ctx.depth);
                         }
                     }
                     Ref::Hand(..) | Ref::Deck(..) | Ref::Graveyard(..) | Ref::Location(_) => {}
@@ -3041,19 +3098,40 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 }
             }
         }
-        Effect::Discard { target, bind, .. } => {
-            for r in select(db, st, target, ctx) {
-                if let Ref::Hand(q, uid) = r {
-                    if let Some(i) = st.players[q].hand.iter().position(|h| h.uid == uid) {
-                        let h = st.players[q].hand.remove(i);
-                        let cid = h.card;
-                        discard_card(db, st, q, h, true, ctx.depth);
-                        if let Some(b) = bind {
-                            ctx.bindings.insert(b.clone(), Bound::Card(cid));
+        Effect::Discard { target, bind, player } => {
+            let per_player = matches!(player.as_deref(), Some("both" | "opponent" | "self"));
+            let actors: Vec<usize> = match player.as_deref() {
+                Some("both") => vec![p, 1 - p],
+                Some("opponent") => vec![1 - p],
+                Some("self") => vec![p],
+                _ => vec![p],
+            };
+            let saved = ctx.player;
+            for &w in &actors {
+                if per_player {
+                    ctx.player = w;
+                }
+                let mut sel = target.clone();
+                if per_player && sel.side.is_none() {
+                    sel.side = Some(Side::Ally);
+                }
+                for r in select(db, st, &sel, ctx) {
+                    if let Ref::Hand(q, uid) = r {
+                        if let Some(i) = st.players[q].hand.iter().position(|h| h.uid == uid) {
+                            let h = st.players[q].hand.remove(i);
+                            let cid = h.card;
+                            discard_card(db, st, q, h, true, ctx.depth);
+                            if let Some(b) = bind {
+                                ctx.bindings.insert(b.clone(), Bound::Card(cid));
+                            }
                         }
                     }
                 }
+                if !per_player {
+                    break;
+                }
             }
+            ctx.player = saved;
         }
         Effect::Move { target, to, bind } => {
             let mut refs = select(db, st, target, ctx);
@@ -3118,7 +3196,13 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
             }
         }
         Effect::ReturnToHand { target } => {
-            for r in select(db, st, target, ctx) {
+            let refs = select(db, st, target, ctx);
+            if refs.is_empty() && matches!(target.pick, Pick::This) && ctx.self_uid.is_none() {
+                if add_to_hand(db, st, p, ctx.card, 0, false).is_some() {
+                    ctx.spell_to_hand = true;
+                }
+            }
+            for r in refs {
                 match r {
                     Ref::Unit(q, l, s) => {
                         let u = st.board[q][l][s].take().unwrap();
@@ -3447,6 +3531,7 @@ fn after_summon(db: &CardDb, st: &mut State, uid: Uid, p: usize, l: usize, from_
     fire_enters_play(db, st, uid);
     if from_gy {
         fire_own(db, st, uid, |t| matches!(t, Trigger::EnterFromGraveyard), 0);
+        fire_location_event(db, st, l, |t| matches!(t, Trigger::EnterFromGraveyard), Some(uid), None, p, 0);
     }
     fire_filled(db, st, p, l);
 }
@@ -3629,11 +3714,16 @@ fn damage_unit(db: &CardDb, st: &mut State, q: usize, l: usize, s: usize, amount
     let uid = u.uid;
     // A21: damaged fires even if this damage kills the unit.
     fire_own(db, st, uid, |t| matches!(t, Trigger::Damaged), depth);
+    fire_location_event(db, st, l, |t| matches!(t, Trigger::Damaged), Some(uid), None, q, depth);
     if survived {
         fire_own(db, st, uid, |t| matches!(t, Trigger::SurvivedDamage), depth);
+        fire_location_event(db, st, l, |t| matches!(t, Trigger::SurvivedDamage), Some(uid), None, q, depth);
     } else if let Some(killer) = src.uid {
         if src.player.is_some_and(|sp| sp != q) {
             fire_own(db, st, killer, |t| matches!(t, Trigger::Kill), depth);
+            if let Some((kp, kl, _)) = st.find_uid(killer) {
+                fire_location_event(db, st, kl, |t| matches!(t, Trigger::Kill), Some(killer), None, kp, depth);
+            }
         }
     }
     (amount, excess, survived)
@@ -3692,8 +3782,12 @@ fn damage_barrier(db: &CardDb, st: &mut State, mut q: usize, l: usize, amount: i
         if sp != q {
             if let Some(uid) = src.uid {
                 fire_own(db, st, uid, |t| matches!(t, Trigger::DamagesBarrier), 0);
+                if let Some((kp, kl, _)) = st.find_uid(uid) {
+                    fire_location_event(db, st, kl, |t| matches!(t, Trigger::DamagesBarrier), Some(uid), None, kp, 0);
+                }
             }
             fire_field_listeners(db, st, |t| matches!(t, Trigger::BarrierDamaged { .. }), q, Some(l), src.uid, None, 0);
+            fire_location_event(db, st, l, |t| matches!(t, Trigger::BarrierDamaged { .. }), src.uid, None, q, 0);
         }
     }
 }
@@ -3776,6 +3870,9 @@ fn settle(db: &CardDb, st: &mut State) {
                 }
                 fire_this_gy_card(db, st, p, u.card, |t| matches!(t, Trigger::DeathOrDiscarded), Some(l), 0);
             }
+            // Location death listens at the lane where the character died, even if
+            // the unit's own On Death was silenced (A17: after the event card).
+            fire_location_event(db, st, l, |t| matches!(t, Trigger::Death), Some(u.uid), Some(u.card), p, 0);
             if rebirth && st.board[p][l][s].is_none() {
                 if !c.token {
                     let _ = pop_gy(st, p);
@@ -3786,6 +3883,7 @@ fn settle(db: &CardDb, st: &mut State) {
                 r.health = 1;
                 r.traits.rebirth = false;
                 fire_own(db, st, uid, |t| matches!(t, Trigger::EnterFromGraveyard), 0);
+                fire_location_event(db, st, l, |t| matches!(t, Trigger::EnterFromGraveyard), Some(uid), None, p, 0);
                 fire_filled(db, st, p, l);
             }
         }
@@ -3942,6 +4040,7 @@ fn combat(db: &CardDb, st: &mut State, steps: &mut Option<&mut Vec<Step>>) {
             for &p in &attackers {
                 let uid = st.board[p][l][s].as_ref().unwrap().uid;
                 fire_own(db, st, uid, |t| matches!(t, Trigger::Attack), 0);
+                fire_location_event(db, st, l, |t| matches!(t, Trigger::Attack), Some(uid), None, p, 0);
             }
             let mut waves: Vec<Vec<usize>> = Vec::new();
             match attackers.as_slice() {

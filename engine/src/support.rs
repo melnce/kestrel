@@ -98,7 +98,7 @@ fn walk_ability(v: &Value, on_location: bool) -> Option<String> {
         }
     }
     if let Some(on) = obj.get("on") {
-        if let Some(r) = walk_trigger(on) {
+        if let Some(r) = walk_trigger(on, on_location) {
             return Some(r);
         }
     }
@@ -137,7 +137,7 @@ fn walk_body(v: &Value) -> Option<String> {
     obj.get("do").and_then(walk_effects)
 }
 
-fn walk_trigger(v: &Value) -> Option<String> {
+fn walk_trigger(v: &Value, on_location: bool) -> Option<String> {
     let obj = v.as_object()?;
     let ev = match obj.get("event").and_then(|e| e.as_str()) {
         Some(e) => e,
@@ -199,6 +199,57 @@ fn walk_trigger(v: &Value) -> Option<String> {
     }
     if ev == "atRound" && obj.get("round").and_then(|r| r.as_u64()).is_none() {
         return Some("event:atRound".into());
+    }
+    // Honesty: the event must actually fire for this owner type, not merely parse.
+    const LOC_FIRED: &[&str] = &[
+        "reveal",
+        "atRound",
+        "roundStart",
+        "played",
+        "spellPlayed",
+        "filled",
+        "beforeCombat",
+        "afterCombat",
+        "survivedDamage",
+        "damaged",
+        "death",
+        "kill",
+        "healed",
+        "moved",
+        "entersPlay",
+        "attack",
+        "damagesBarrier",
+        "enterFromGraveyard",
+        "barrierDamaged",
+    ];
+    const CARD_FIRED: &[&str] = &[
+        "reveal",
+        "death",
+        "discarded",
+        "survivedDamage",
+        "damaged",
+        "kill",
+        "attack",
+        "damagesBarrier",
+        "beforeCombat",
+        "afterCombat",
+        "roundStart",
+        "enterFromGraveyard",
+        "moved",
+        "deathOrDiscarded",
+        "wouldBeDrawn",
+        "played",
+        "spellPlayed",
+        "discard",
+        "entersHand",
+        "entersPlay",
+        "barrierDamaged",
+        "healed",
+        "firstDiscardEachRound",
+    ];
+    let fired = if on_location { LOC_FIRED } else { CARD_FIRED };
+    if !fired.contains(&ev) {
+        return Some(format!("unfired:{ev}"));
     }
     None
 }
