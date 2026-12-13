@@ -3899,17 +3899,18 @@ fn alive_from(v: &BoardView, st: &State, p: usize, l: usize, s: usize) -> bool {
 
 fn attack_target_from(v: &BoardView, db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> Option<(usize, usize)> {
     let e = 1 - p;
+    // A14 (playtest): a living character directly across takes the hit, Defender
+    // or not. Defender only intercepts attacks that would otherwise hit the barrier.
+    if alive_from(v, st, e, l, s) {
+        return Some((l, s));
+    }
     let guards = |x: usize| {
         st.board[e][l][x].as_ref().is_some_and(|u| {
             let t = traits_from(v, db, st, e, l, x);
             t.defender && !t.stun && remaining_from(v, st, e, l, x) > 0 && !u.doomed
         })
     };
-    // A14: the leftmost non-stunned Defender at this location absorbs the attack.
-    if let Some(d) = (0..SPACES).find(|&x| guards(x)) {
-        return Some((l, d));
-    }
-    alive_from(v, st, e, l, s).then_some((l, s))
+    (0..SPACES).find(|&x| guards(x)).map(|d| (l, d))
 }
 
 /// One attack: Snipe hit, then the Power hit (blocked, trampling, or into the barrier).

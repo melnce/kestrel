@@ -77,7 +77,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 7.5 **Trample**: damage beyond the blocker's remaining Health hits the barrier. [C][M]
 7.6 **Snipe N**: deals N to the barrier even when blocked; when unblocked it deals N plus its Power, as two hits. [C]
 7.7 **Double Attack**: attacks twice. ASSUMED: the second attack follows immediately after the first. [A13]
-7.8 **Defender**: absorbs every enemy attack at its location, not only attacks in its own lane. A stunned Defender does not defend. With several non-stunned Defenders, the leftmost takes each attack, even when another character or a different Defender sits directly across. [W][S 0.9] ASSUMED. [A14]
+7.8 **Defender**: takes attacks that would otherwise hit the barrier at its location (nothing across); the leftmost non-stunned Defender first. An attack with a character across hits that character. [C] [A14]
 7.9 Location modifiers apply to combat at their location only (Amplifying Amphitheatre, Bell Witch "here", The Colosseum). [T]
 
 ## 8. Movement
@@ -128,7 +128,7 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A11 | Buff persistence in 0.9 | buffs persist, Shield/Double Attack do not |
 | A12 | Simultaneous strikes; First Strike | simultaneous; First Strike first |
 | A13 | Double Attack timing | second attack right after first |
-| A14 | Which Defender defends | leftmost non-stunned tanks every attack at the location |
+| A14 | Which Defender defends | Defender takes attacks that would otherwise hit the barrier at its location (nothing across); the leftmost non-stunned Defender first. An attack with a character across hits that character. |
 | A15 | Move: where to, and cost | once per round, 0 mana, any empty own space |
 | A16 | Move effect onto an occupied space without "swap" | fails |
 | A17 | Trigger order | event card, then active player's L→R, then opponent's |
