@@ -159,6 +159,14 @@ pub struct State {
     /// Spells played from hand this round (Merlin's first-spell repeat).
     #[serde(default)]
     pub spells_this_round: [u8; 2],
+    /// Planned characters sitting face-down during reveal: [player][location][space].
+    /// Empty (all false) is omitted so end-of-game snapshots stay stable. [A38]
+    #[serde(default, skip_serializing_if = "face_down_vacant")]
+    pub face_down: [[[bool; SPACES]; LOCATIONS]; 2],
+}
+
+fn face_down_vacant(fd: &[[[bool; SPACES]; LOCATIONS]; 2]) -> bool {
+    !fd.iter().flatten().flatten().any(|&b| b)
 }
 
 impl State {
@@ -180,7 +188,12 @@ impl State {
     }
 
     pub fn empty_spaces(&self, p: usize, l: usize) -> Vec<usize> {
-        (0..SPACES).filter(|&s| self.board[p][l][s].is_none()).collect()
+        (0..SPACES).filter(|&s| self.space_free(p, l, s)).collect()
+    }
+
+    /// No revealed unit and no face-down planned character on this space. [A38]
+    pub fn space_free(&self, p: usize, l: usize, s: usize) -> bool {
+        self.board[p][l][s].is_none() && !self.face_down[p][l][s]
     }
 
     pub fn alloc_uid(&mut self) -> Uid {

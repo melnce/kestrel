@@ -49,6 +49,7 @@ Each round runs these steps in order.
 5.2 **Draw.** Each player draws 1 card. [C] Hand limit 10: a card that would enter a full hand vanishes; it is not discarded, and discard triggers do not fire. [C] An empty deck deals fatigue instead: 1 damage to each of that player's barriers, then 2, 3, ... on later empty draws. [C]
 5.3 **Plan.** Both players secretly choose an ordered list of plays: a unit onto an empty own space (any revealed or unrevealed location), a spell with its targets, and Move actions for units that can move. Total cost ≤ available mana. [W] ASSUMED: a player may target or place only onto spaces empty at plan time; a planned unit whose space is filled when it resolves goes to a random empty own space at that location, or fizzles back to hand if none. [A8]
 5.4 **Reveal.** The priority player resolves their whole list first, then the other player. Within a list, plays resolve in the order they were planned. [W][C] Each play: pay, enter (or cast), then its On Reveal abilities, then reactions to it. Character targets are tracked by the character, not by space: if that character moved before the play resolved, the play still hits it. A play whose target is gone (destroyed, returned to hand, or replaced by a new uid) fizzles; its mana is spent. It never hits a different character that later occupied the original space. [C][W]
+5.4a **Face-down planned characters.** At the start of reveal, every planned character of both players sits face-down on its destination space. A face-down card occupies that space: summons, moves, and random spawns may not use it. It counts as a character of its owner for `count` / "for each … here" / `filled` / `exists` selectors of the matching side and scope. Face-down cards have no alignment, cost, name, stats, or abilities: they cannot be targeted, damaged, buffed, moved, or destroyed, and a count with a filter on alignment, cost, or name does not include them. Combat and Defender ignore them. When that play resolves the character enters as a normal unit and the face-down mark is removed; if the play fizzles the mark is removed. A play whose own space was taken by a summon before it resolves still uses A8. ASSUMED. [A38] [C]
 5.5 **Combat.** One continuous wave, location by location, left to right; within a location, space 0 to 2. [W][S] See section 7.
 5.6 **End of round.** After-combat abilities and location effects (Big Bad Wolf, Burnturn Arena, Conveyor Belt, The Hill); "discard before combat" cards from Impundulu/Sultan's Court/King Shahryar are discarded before 5.5 instead. Temporary cards leave hand. Priority passes to the other player. [W][T]
 
@@ -88,7 +89,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 
 ## 9. Random choices
 
-9.1 Every "random" choice is uniform over the legal options at that moment (a random space = an empty space; a random target = a legal target). A random summon with no empty space fails. [C] Location draws use rarity weights that Koin has not published; the engine takes them as data. [C][M]
+9.1 Every "random" choice is uniform over the legal options at that moment (a random space = an empty space, not occupied by a unit or a face-down planned character; a random target = a legal target). A random summon with no empty space fails. [C] [A38] Location draws use rarity weights that Koin has not published; the engine takes them as data. [C][M]
 9.2 `chance` rolls with the game's seeded RNG (deterministic). ASSUMED. [A28]
 
 ## 10. Timing
@@ -152,3 +153,4 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A35 | `repeatAbilities` who | unit/emblem: controller's allies; location: both; repeats skip gates |
 | A36 | `healBecomesDamage` | replace the heal amount with damage to that target |
 | A37 | Cost `setTo` vs delta | deltas first, then `setTo` replaces |
+| A38 | Face-down planned characters during reveal | occupy their spaces and count for unfiltered `count`/`exists`/`filled`; cannot be targeted, damaged, buffed, moved, or destroyed; no alignment/cost/name for filters |
