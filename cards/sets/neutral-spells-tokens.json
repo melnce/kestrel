@@ -1,0 +1,1888 @@
+[
+ {
+  "id": "animate-object",
+  "name": "Animate Object",
+  "kind": "spell",
+  "cost": 2,
+  "alignment": "neutral",
+  "text": "Choose a space. Summon a Broomstick there.",
+  "spell": {
+   "printed": "Choose a space. Summon a Broomstick there.",
+   "do": [
+    {
+     "op": "summon",
+     "card": "broomstick",
+     "where": {
+      "space": "chosen",
+      "side": "ally"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "baby-bear",
+  "name": "Baby Bear",
+  "kind": "unit",
+  "cost": 3,
+  "power": 1,
+  "health": 1,
+  "alignment": "neutral",
+  "text": "When an enemy damages your barrier here, deal 1 damage to that enemy.\nOn Death: Add Papa Bear [4⚔️/4❤️] to your hand.",
+  "abilities": [
+   {
+    "on": {
+     "event": "barrierDamaged",
+     "side": "ally",
+     "scope": "here"
+    },
+    "printed": "When an enemy damages your barrier here, deal 1 damage to that enemy.",
+    "do": [
+     {
+      "op": "damage",
+      "target": {
+       "pick": "eventSubject",
+       "side": "enemy",
+       "of": "character"
+      },
+      "amount": 1
+     }
+    ]
+   },
+   {
+    "on": {
+     "event": "death"
+    },
+    "printed": "On Death: Add Papa Bear [4⚔️/4❤️] to your hand.",
+    "do": [
+     {
+      "op": "addToHand",
+      "card": "papa-bear"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "beautiful-swan",
+  "name": "Beautiful Swan",
+  "kind": "unit",
+  "token": true,
+  "cost": 2,
+  "power": 4,
+  "health": 4,
+  "alignment": "neutral",
+  "text": "Move",
+  "traits": {
+   "movable": true
+  }
+ },
+ {
+  "id": "bigfoot",
+  "name": "Bigfoot",
+  "kind": "unit",
+  "cost": 5,
+  "power": 6,
+  "health": 3,
+  "alignment": "neutral",
+  "text": "Trample",
+  "traits": {
+   "trample": true
+  }
+ },
+ {
+  "id": "black-knight",
+  "name": "Black Knight",
+  "kind": "unit",
+  "cost": 3,
+  "power": 2,
+  "health": 2,
+  "alignment": "neutral",
+  "text": "On Reveal: Deal 2 damage to the enemy across from me.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Deal 2 damage to the enemy across from me.",
+    "do": [
+     {
+      "op": "damage",
+      "target": {
+       "pick": "across",
+       "side": "enemy",
+       "of": "character"
+      },
+      "amount": 2
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "brides-of-dracula",
+  "name": "Brides of Dracula",
+  "kind": "unit",
+  "token": true,
+  "cost": 2,
+  "power": 2,
+  "health": 2,
+  "alignment": "evil",
+  "text": "When you discard a card, I deal 1 damage to the enemy barrier here and I get +1❤️.",
+  "abilities": [
+   {
+    "on": {
+     "event": "discard",
+     "player": "self"
+    },
+    "printed": "When you discard a card, I deal 1 damage to the enemy barrier here and I get +1❤️.",
+    "do": [
+     {
+      "op": "damage",
+      "target": {
+       "pick": "all",
+       "side": "enemy",
+       "of": "barrier",
+       "scope": "here"
+      },
+      "amount": 1
+     },
+     {
+      "op": "buff",
+      "target": {
+       "pick": "self"
+      },
+      "health": 1,
+      "until": "permanent"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "broomstick",
+  "name": "Broomstick",
+  "kind": "unit",
+  "token": true,
+  "cost": 2,
+  "power": 1,
+  "health": 1,
+  "alignment": "neutral",
+  "text": "When you play a spell, I get +1⚔️/+1❤️.",
+  "abilities": [
+   {
+    "on": {
+     "event": "spellPlayed",
+     "player": "self"
+    },
+    "printed": "When you play a spell, I get +1⚔️/+1❤️.",
+    "do": [
+     {
+      "op": "buff",
+      "target": {
+       "pick": "self"
+      },
+      "power": 1,
+      "health": 1,
+      "until": "permanent"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "bullseye",
+  "name": "Bullseye",
+  "kind": "spell",
+  "cost": 1,
+  "alignment": "neutral",
+  "text": "Deal 3 damage to ANY character.",
+  "spell": {
+   "printed": "Deal 3 damage to ANY character.",
+   "do": [
+    {
+     "op": "damage",
+     "target": {
+      "pick": "chosen",
+      "side": "any",
+      "of": "character",
+      "scope": "everywhere"
+     },
+     "amount": 3
+    }
+   ]
+  }
+ },
+ {
+  "id": "burning-oil",
+  "name": "Burning Oil",
+  "kind": "spell",
+  "cost": 2,
+  "alignment": "neutral",
+  "text": "Deal 1 damage to ALL characters.",
+  "spell": {
+   "printed": "Deal 1 damage to ALL characters.",
+   "do": [
+    {
+     "op": "damage",
+     "target": {
+      "pick": "all",
+      "side": "any",
+      "of": "character",
+      "scope": "everywhere"
+     },
+     "amount": 1
+    }
+   ]
+  }
+ },
+ {
+  "id": "captain-ahab",
+  "name": "Captain Ahab",
+  "kind": "unit",
+  "cost": 5,
+  "power": 4,
+  "health": 2,
+  "alignment": "neutral",
+  "text": "On Reveal: Discard your highest-cost card to deal its cost as damage to an enemy.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Discard your highest-cost card to deal its cost as damage to an enemy.",
+    "do": [
+     {
+      "op": "discard",
+      "target": {
+       "pick": "highest",
+       "side": "ally",
+       "of": "card",
+       "zone": "hand",
+       "by": "cost"
+      },
+      "as": "c"
+     },
+     {
+      "op": "damage",
+      "target": {
+       "pick": "chosen",
+       "side": "enemy",
+       "of": "character",
+       "scope": "everywhere"
+      },
+      "amount": {
+       "stat": "cost",
+       "of": {
+        "pick": "bound",
+        "ref": "c"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "card-soldier",
+  "name": "Card Soldier",
+  "kind": "unit",
+  "cost": 2,
+  "power": 3,
+  "health": 1,
+  "alignment": "neutral",
+  "text": "After I move, summon a copy of me on my previous space.",
+  "abilities": [
+   {
+    "on": {
+     "event": "moved"
+    },
+    "printed": "After I move, summon a copy of me on my previous space.",
+    "do": [
+     {
+      "op": "summon",
+      "copyOf": {
+       "pick": "self"
+      },
+      "where": {
+       "space": "previous",
+       "location": "here",
+       "side": "ally"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "davy-crockett",
+  "name": "Davy Crockett",
+  "kind": "unit",
+  "cost": 3,
+  "power": 2,
+  "health": 2,
+  "alignment": "neutral",
+  "text": "Defender\nOn Death: The top character of your deck gets +2⚔️/+2❤️.",
+  "traits": {
+   "defender": true
+  },
+  "abilities": [
+   {
+    "on": {
+     "event": "death"
+    },
+    "printed": "On Death: The top character of your deck gets +2⚔️/+2❤️.",
+    "do": [
+     {
+      "op": "buff",
+      "target": {
+       "pick": "top",
+       "side": "ally",
+       "of": "character",
+       "zone": "deck"
+      },
+      "power": 2,
+      "health": 2,
+      "until": "permanent"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dragons-breath",
+  "name": "Dragon's Breath",
+  "kind": "spell",
+  "cost": 1,
+  "alignment": "neutral",
+  "text": "Deal 1 damage to an ally. It deals damage equal to its ⚔️ to the enemy across from it.",
+  "spell": {
+   "printed": "Deal 1 damage to an ally. It deals damage equal to its ⚔️ to the enemy across from it.",
+   "do": [
+    {
+     "op": "damage",
+     "target": {
+      "pick": "chosen",
+      "side": "ally",
+      "of": "character",
+      "scope": "everywhere"
+     },
+     "amount": 1,
+     "as": "a"
+    },
+    {
+     "op": "damage",
+     "source": {
+      "pick": "bound",
+      "ref": "a"
+     },
+     "target": {
+      "pick": "across",
+      "side": "enemy",
+      "of": "character"
+     },
+     "amount": {
+      "stat": "power",
+      "of": {
+       "pick": "bound",
+       "ref": "a"
+      }
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "eeyores-tail",
+  "name": "Eeyore's Tail",
+  "kind": "spell",
+  "cost": 1,
+  "alignment": "neutral",
+  "text": "Deal 1 damage to a character. If this doesn't kill it, return this to your hand.",
+  "spell": {
+   "printed": "Deal 1 damage to a character. If this doesn't kill it, return this to your hand.",
+   "do": [
+    {
+     "op": "damage",
+     "target": {
+      "pick": "chosen",
+      "side": "any",
+      "of": "character",
+      "scope": "everywhere"
+     },
+     "amount": 1,
+     "as": "t"
+    },
+    {
+     "op": "if",
+     "cond": {
+      "is": "targetSurvived"
+     },
+     "then": [
+      {
+       "op": "returnToHand",
+       "target": {
+        "pick": "self"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "esmeralda",
+  "name": "Esmeralda",
+  "kind": "unit",
+  "cost": 2,
+  "power": 2,
+  "health": 3,
+  "alignment": "neutral",
+  "text": "When I'm discarded, give a random ally Shield.",
+  "abilities": [
+   {
+    "on": {
+     "event": "discarded"
+    },
+    "zone": "graveyard",
+    "printed": "When I'm discarded, give a random ally Shield.",
+    "do": [
+     {
+      "op": "grant",
+      "target": {
+       "pick": "random",
+       "side": "ally",
+       "of": "character",
+       "scope": "everywhere"
+      },
+      "traits": {
+       "shield": true
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "first-aid",
+  "name": "First Aid",
+  "kind": "spell",
+  "cost": 2,
+  "alignment": "neutral",
+  "text": "Heal 6 damage from ANY character or barrier.",
+  "spell": {
+   "printed": "Heal 6 damage from ANY character or barrier.",
+   "do": [
+    {
+     "op": "heal",
+     "target": {
+      "pick": "chosen",
+      "side": "any",
+      "of": "characterOrBarrier",
+      "scope": "everywhere"
+     },
+     "amount": 6
+    }
+   ]
+  }
+ },
+ {
+  "id": "forbidden-knowledge",
+  "name": "Forbidden Knowledge",
+  "kind": "spell",
+  "cost": 8,
+  "alignment": "neutral",
+  "text": "Destroy ALL characters.",
+  "spell": {
+   "printed": "Destroy ALL characters.",
+   "do": [
+    {
+     "op": "destroy",
+     "target": {
+      "pick": "all",
+      "side": "any",
+      "of": "character",
+      "scope": "everywhere"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "freeze",
+  "name": "Freeze!",
+  "kind": "spell",
+  "cost": 1,
+  "alignment": "neutral",
+  "text": "Stun ANY character.",
+  "spell": {
+   "printed": "Stun ANY character.",
+   "do": [
+    {
+     "op": "grant",
+     "target": {
+      "pick": "chosen",
+      "side": "any",
+      "of": "character",
+      "scope": "everywhere"
+     },
+     "traits": {
+      "stun": true
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "garlic",
+  "name": "Garlic",
+  "kind": "spell",
+  "token": true,
+  "cost": 0,
+  "alignment": "neutral",
+  "text": "Stun ANY character.",
+  "spell": {
+   "printed": "Stun ANY character.",
+   "do": [
+    {
+     "op": "grant",
+     "target": {
+      "pick": "chosen",
+      "side": "any",
+      "of": "character",
+      "scope": "everywhere"
+     },
+     "traits": {
+      "stun": true
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "genie",
+  "name": "Genie",
+  "kind": "unit",
+  "cost": 5,
+  "power": 3,
+  "health": 2,
+  "alignment": "neutral",
+  "text": "On Reveal: Discard your hand. Add 3 random spells to your hand.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Discard your hand. Add 3 random spells to your hand.",
+    "do": [
+     {
+      "op": "discard",
+      "target": {
+       "pick": "all",
+       "side": "ally",
+       "of": "card",
+       "zone": "hand"
+      }
+     },
+     {
+      "op": "addToHand",
+      "random": {
+       "kind": "spell"
+      },
+      "count": 3
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "golden-egg",
+  "name": "Golden Egg",
+  "kind": "unit",
+  "cost": 3,
+  "power": 0,
+  "health": 1,
+  "alignment": "neutral",
+  "text": "On Death: Summon a Golden Goose [5⚔️/5❤️] on this space.",
+  "abilities": [
+   {
+    "on": {
+     "event": "death"
+    },
+    "printed": "On Death: Summon a Golden Goose [5⚔️/5❤️] on this space.",
+    "do": [
+     {
+      "op": "summon",
+      "card": "golden-goose",
+      "where": {
+       "space": "this",
+       "location": "here",
+       "side": "ally"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "golden-goose",
+  "name": "Golden Goose",
+  "kind": "unit",
+  "token": true,
+  "cost": 3,
+  "power": 5,
+  "health": 5,
+  "alignment": "neutral",
+  "text": ""
+ },
+ {
+  "id": "hare",
+  "name": "Hare",
+  "kind": "unit",
+  "cost": 5,
+  "power": 4,
+  "health": 1,
+  "alignment": "neutral",
+  "text": "First Strike, Move",
+  "traits": {
+   "firstStrike": true,
+   "movable": true
+  }
+ },
+ {
+  "id": "heroic-charge",
+  "name": "Heroic Charge",
+  "kind": "spell",
+  "cost": 6,
+  "alignment": "neutral",
+  "text": "Allies have +2⚔️ and Trample this round.",
+  "spell": {
+   "printed": "Allies have +2⚔️ and Trample this round.",
+   "do": [
+    {
+     "op": "buff",
+     "target": {
+      "pick": "all",
+      "side": "ally",
+      "of": "character",
+      "scope": "everywhere"
+     },
+     "power": 2,
+     "until": "endOfRound"
+    },
+    {
+     "op": "grant",
+     "target": {
+      "pick": "all",
+      "side": "ally",
+      "of": "character",
+      "scope": "everywhere"
+     },
+     "traits": {
+      "trample": true
+     },
+     "until": "endOfRound"
+    }
+   ]
+  }
+ },
+ {
+  "id": "holy-water",
+  "name": "Holy Water",
+  "kind": "spell",
+  "token": true,
+  "cost": 0,
+  "alignment": "neutral",
+  "text": "Remove all abilities from ANY character.",
+  "spell": {
+   "printed": "Remove all abilities from ANY character.",
+   "do": [
+    {
+     "op": "removeAbilities",
+     "target": {
+      "pick": "chosen",
+      "side": "any",
+      "of": "character",
+      "scope": "everywhere"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "hyde",
+  "name": "Hyde",
+  "kind": "unit",
+  "token": true,
+  "cost": 4,
+  "power": 5,
+  "health": 3,
+  "alignment": "evil",
+  "text": "Trample\nIf I’m in your hand after combat, I transform into Jekyll [3⚔️/5❤️].",
+  "traits": {
+   "trample": true
+  },
+  "abilities": [
+   {
+    "on": {
+     "event": "afterCombat"
+    },
+    "zone": "hand",
+    "printed": "If I’m in your hand after combat, I transform into Jekyll [3⚔️/5❤️].",
+    "do": [
+     {
+      "op": "transform",
+      "target": {
+       "pick": "self"
+      },
+      "into": "jekyll"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "its-alive",
+  "name": "It's Alive",
+  "kind": "spell",
+  "cost": 3,
+  "alignment": "neutral",
+  "text": "Summon a random character from your graveyard to a random space.",
+  "spell": {
+   "printed": "Summon a random character from your graveyard to a random space.",
+   "do": [
+    {
+     "op": "summon",
+     "fromGraveyard": {
+      "pick": "random",
+      "side": "ally",
+      "of": "character",
+      "zone": "graveyard"
+     },
+     "where": {
+      "space": "random",
+      "location": "random",
+      "side": "ally"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "jack",
+  "name": "Jack",
+  "kind": "unit",
+  "cost": 3,
+  "power": 4,
+  "health": 2,
+  "alignment": "neutral",
+  "text": "On Reveal: Destroy a random enemy that has 7 or more ⚔️.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Destroy a random enemy that has 7 or more ⚔️.",
+    "do": [
+     {
+      "op": "destroy",
+      "target": {
+       "pick": "random",
+       "side": "enemy",
+       "of": "character",
+       "scope": "everywhere",
+       "filter": {
+        "powerMin": 7
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "jill",
+  "name": "Jill",
+  "kind": "unit",
+  "cost": 3,
+  "power": 2,
+  "health": 4,
+  "alignment": "neutral",
+  "text": "When I take damage, heal 2 damage from your barrier here.",
+  "abilities": [
+   {
+    "on": {
+     "event": "damaged"
+    },
+    "printed": "When I take damage, heal 2 damage from your barrier here.",
+    "do": [
+     {
+      "op": "heal",
+      "target": {
+       "pick": "all",
+       "side": "ally",
+       "of": "barrier",
+       "scope": "here"
+      },
+      "amount": 2
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "legion-of-the-dead",
+  "name": "Legion of the Dead",
+  "kind": "spell",
+  "legendary": true,
+  "cost": 7,
+  "alignment": "neutral",
+  "text": "Fill your board with Zombies [2⚔️/2❤️].",
+  "spell": {
+   "printed": "Fill your board with Zombies [2⚔️/2❤️].",
+   "do": [
+    {
+     "op": "summon",
+     "card": "zombie",
+     "where": {
+      "space": "fill",
+      "location": "each",
+      "side": "ally"
+     }
+    }
+   ]
+  },
+  "gameStart": {
+   "printed": "Game Start: Summon a Zombie [2⚔️/2❤️] on a random space.",
+   "do": [
+    {
+     "op": "summon",
+     "card": "zombie",
+     "where": {
+      "space": "random",
+      "location": "random",
+      "side": "ally"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "little-lamb",
+  "name": "Little Lamb",
+  "kind": "unit",
+  "token": true,
+  "cost": 1,
+  "power": 1,
+  "health": 1,
+  "alignment": "neutral",
+  "text": ""
+ },
+ {
+  "id": "magic-lamp",
+  "name": "Magic Lamp",
+  "kind": "unit",
+  "cost": 2,
+  "power": 0,
+  "health": 3,
+  "alignment": "neutral",
+  "text": "When I take damage, add a random spell to your hand.",
+  "abilities": [
+   {
+    "on": {
+     "event": "damaged"
+    },
+    "printed": "When I take damage, add a random spell to your hand.",
+    "do": [
+     {
+      "op": "addToHand",
+      "random": {
+       "kind": "spell"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "mama-bear",
+  "name": "Mama Bear",
+  "kind": "unit",
+  "token": true,
+  "cost": 7,
+  "power": 6,
+  "health": 6,
+  "alignment": "neutral",
+  "text": "When an enemy damages your barrier here, destroy that enemy.",
+  "abilities": [
+   {
+    "on": {
+     "event": "barrierDamaged",
+     "side": "ally",
+     "scope": "here"
+    },
+    "printed": "When an enemy damages your barrier here, destroy that enemy.",
+    "do": [
+     {
+      "op": "destroy",
+      "target": {
+       "pick": "eventSubject",
+       "side": "enemy",
+       "of": "character"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "mary",
+  "name": "Mary",
+  "kind": "unit",
+  "cost": 3,
+  "power": 1,
+  "health": 1,
+  "alignment": "neutral",
+  "text": "On Reveal: Add a Little Lamb [1⚔️/1❤️] to your hand.\nOn Death: Your Little Lambs everywhere get +3⚔️/+3❤️ permanently.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Add a Little Lamb [1⚔️/1❤️] to your hand.",
+    "do": [
+     {
+      "op": "addToHand",
+      "card": "little-lamb"
+     }
+    ]
+   },
+   {
+    "on": {
+     "event": "death"
+    },
+    "printed": "On Death: Your Little Lambs everywhere get +3⚔️/+3❤️ permanently.",
+    "do": [
+     {
+      "op": "buff",
+      "target": {
+       "pick": "all",
+       "side": "ally",
+       "of": "character",
+       "zones": [
+        "field",
+        "hand",
+        "deck",
+        "graveyard"
+       ],
+       "filter": {
+        "name": "little-lamb"
+       }
+      },
+      "power": 3,
+      "health": 3,
+      "until": "permanent"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "merlin",
+  "name": "Merlin",
+  "kind": "unit",
+  "legendary": true,
+  "cost": 5,
+  "power": 5,
+  "health": 5,
+  "alignment": "neutral",
+  "text": "Repeat the first spell you play each round.",
+  "abilities": [
+   {
+    "static": {
+     "mod": "repeatFirstSpellEachRound"
+    },
+    "printed": "Repeat the first spell you play each round."
+   }
+  ],
+  "gameStart": {
+   "printed": "Game Start: Add Merlin's Prophecy to your hand.",
+   "do": [
+    {
+     "op": "addToHand",
+     "card": "merlins-prophecy"
+    }
+   ]
+  }
+ },
+ {
+  "id": "merlins-prophecy",
+  "name": "Merlin's Prophecy",
+  "kind": "spell",
+  "cost": 2,
+  "alignment": "neutral",
+  "text": "Repeat the next spell you play this round.",
+  "spell": {
+   "printed": "Repeat the next spell you play this round.",
+   "do": [
+    {
+     "op": "repeat",
+     "what": "nextSpell"
+    }
+   ]
+  }
+ },
+ {
+  "id": "merry-man",
+  "name": "Merry Man",
+  "kind": "unit",
+  "token": true,
+  "cost": 1,
+  "power": 1,
+  "health": 1,
+  "alignment": "good",
+  "text": ""
+ },
+ {
+  "id": "mouse",
+  "name": "Mouse",
+  "kind": "unit",
+  "token": true,
+  "cost": 1,
+  "power": 1,
+  "health": 1,
+  "alignment": "neutral",
+  "text": ""
+ },
+ {
+  "id": "obliterate",
+  "name": "Obliterate",
+  "kind": "spell",
+  "cost": 10,
+  "alignment": "neutral",
+  "text": "Deal 10 damage to ANY character or barrier.",
+  "spell": {
+   "printed": "Deal 10 damage to ANY character or barrier.",
+   "do": [
+    {
+     "op": "damage",
+     "target": {
+      "pick": "chosen",
+      "side": "any",
+      "of": "characterOrBarrier",
+      "scope": "everywhere"
+     },
+     "amount": 10
+    }
+   ]
+  }
+ },
+ {
+  "id": "off-with-your-head",
+  "name": "Off With Your Head!",
+  "kind": "spell",
+  "token": true,
+  "cost": 3,
+  "alignment": "neutral",
+  "text": "Destroy an ally to summon a base copy of it at each other location.",
+  "spell": {
+   "printed": "Destroy an ally to summon a base copy of it at each other location.",
+   "do": [
+    {
+     "op": "destroy",
+     "target": {
+      "pick": "chosen",
+      "side": "ally",
+      "of": "character",
+      "scope": "everywhere"
+     },
+     "as": "a"
+    },
+    {
+     "op": "summon",
+     "copyOf": {
+      "pick": "bound",
+      "ref": "a"
+     },
+     "base": true,
+     "where": {
+      "space": "random",
+      "location": "eachOther",
+      "side": "ally"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "old-macdonald",
+  "name": "Old MacDonald",
+  "kind": "unit",
+  "cost": 4,
+  "power": 4,
+  "health": 4,
+  "alignment": "neutral",
+  "text": "The first time ANY player discards each round, shuffle three Pumpkins into your opponent's deck.",
+  "abilities": [
+   {
+    "on": {
+     "event": "firstDiscardEachRound",
+     "player": "both"
+    },
+    "printed": "The first time ANY player discards each round, shuffle three Pumpkins into your opponent's deck.",
+    "do": [
+     {
+      "op": "shuffleIntoDeck",
+      "card": "pumpkin",
+      "count": 3,
+      "player": "opponent"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "papa-bear",
+  "name": "Papa Bear",
+  "kind": "unit",
+  "token": true,
+  "cost": 5,
+  "power": 4,
+  "health": 4,
+  "alignment": "neutral",
+  "text": "When an enemy damages your barrier here, deal 3 damage to that enemy.\nOn Death: Add Mama Bear [6⚔️/6❤️] to your hand.",
+  "abilities": [
+   {
+    "on": {
+     "event": "barrierDamaged",
+     "side": "ally",
+     "scope": "here"
+    },
+    "printed": "When an enemy damages your barrier here, deal 3 damage to that enemy.",
+    "do": [
+     {
+      "op": "damage",
+      "target": {
+       "pick": "eventSubject",
+       "side": "enemy",
+       "of": "character"
+      },
+      "amount": 3
+     }
+    ]
+   },
+   {
+    "on": {
+     "event": "death"
+    },
+    "printed": "On Death: Add Mama Bear [6⚔️/6❤️] to your hand.",
+    "do": [
+     {
+      "op": "addToHand",
+      "card": "mama-bear"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "paul-bunyan",
+  "name": "Paul Bunyan",
+  "kind": "unit",
+  "cost": 7,
+  "power": 10,
+  "health": 10,
+  "alignment": "neutral",
+  "text": ""
+ },
+ {
+  "id": "phuong-hoang",
+  "name": "Phuong Hoang",
+  "kind": "unit",
+  "cost": 4,
+  "power": 2,
+  "health": 3,
+  "alignment": "neutral",
+  "text": "Rebirth, Move\nWhen an ally or barrier is healed, I get +1⚔️/+1❤️.",
+  "traits": {
+   "rebirth": true,
+   "movable": true
+  },
+  "abilities": [
+   {
+    "on": {
+     "event": "healed",
+     "side": "ally"
+    },
+    "printed": "When an ally or barrier is healed, I get +1⚔️/+1❤️.",
+    "do": [
+     {
+      "op": "buff",
+      "target": {
+       "pick": "self"
+      },
+      "power": 1,
+      "health": 1,
+      "until": "permanent"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "piggy-bank",
+  "name": "Piggy Bank",
+  "kind": "spell",
+  "cost": 3,
+  "alignment": "neutral",
+  "text": "You get +1 mana permanently.",
+  "spell": {
+   "printed": "You get +1 mana permanently.",
+   "do": [
+    {
+     "op": "mana",
+     "amount": 1,
+     "when": "permanent"
+    }
+   ]
+  }
+ },
+ {
+  "id": "poison-apple",
+  "name": "Poison Apple",
+  "kind": "spell",
+  "cost": 1,
+  "alignment": "neutral",
+  "text": "Give ANY character Deathtouch.",
+  "spell": {
+   "printed": "Give ANY character Deathtouch.",
+   "do": [
+    {
+     "op": "grant",
+     "target": {
+      "pick": "chosen",
+      "side": "any",
+      "of": "character",
+      "scope": "everywhere"
+     },
+     "traits": {
+      "deathtouch": true
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "puck",
+  "name": "Puck",
+  "kind": "unit",
+  "cost": 4,
+  "power": 3,
+  "health": 5,
+  "alignment": "neutral",
+  "text": "When an enemy or an opponent's barrier is healed, deal that much damage to it instead.",
+  "abilities": [
+   {
+    "static": {
+     "mod": "healBecomesDamage",
+     "side": "enemy"
+    },
+    "printed": "When an enemy or an opponent's barrier is healed, deal that much damage to it instead."
+   }
+  ]
+ },
+ {
+  "id": "pumpkin",
+  "name": "Pumpkin",
+  "kind": "spell",
+  "token": true,
+  "cost": 0,
+  "alignment": "neutral",
+  "text": "If this would be drawn, burn it to deal 5 damage to one of your barriers at random instead, then draw a card.",
+  "uncastable": true,
+  "abilities": [
+   {
+    "on": {
+     "event": "wouldBeDrawn"
+    },
+    "zone": "deck",
+    "printed": "If this would be drawn, burn it to deal 5 damage to one of your barriers at random instead, then draw a card.",
+    "do": [
+     {
+      "op": "damage",
+      "target": {
+       "pick": "random",
+       "side": "ally",
+       "of": "barrier",
+       "scope": "everywhere"
+      },
+      "amount": 5
+     },
+     {
+      "op": "draw",
+      "count": 1
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "rain-of-arrows",
+  "name": "Rain of Arrows",
+  "kind": "spell",
+  "cost": 5,
+  "alignment": "neutral",
+  "text": "Deal 2 damage to all enemies.",
+  "spell": {
+   "printed": "Deal 2 damage to all enemies.",
+   "do": [
+    {
+     "op": "damage",
+     "target": {
+      "pick": "all",
+      "side": "enemy",
+      "of": "character",
+      "scope": "everywhere"
+     },
+     "amount": 2
+    }
+   ]
+  }
+ },
+ {
+  "id": "red-knight",
+  "name": "Red Knight",
+  "kind": "unit",
+  "cost": 2,
+  "power": 4,
+  "health": 1,
+  "alignment": "neutral",
+  "text": "Trample\nThe character across from me has Trample.",
+  "traits": {
+   "trample": true
+  },
+  "abilities": [
+   {
+    "static": {
+     "mod": "acrossHasTraits",
+     "traits": {
+      "trample": true
+     }
+    },
+    "printed": "The character across from me has Trample."
+   }
+  ]
+ },
+ {
+  "id": "reflection",
+  "name": "Reflection",
+  "kind": "spell",
+  "token": true,
+  "cost": 1,
+  "alignment": "neutral",
+  "text": "For the rest of the round, when an ally On Reveal ability happens, repeat it.",
+  "spell": {
+   "printed": "For the rest of the round, when an ally On Reveal ability happens, repeat it.",
+   "do": [
+    {
+     "op": "emblem",
+     "until": "endOfRound",
+     "ability": {
+      "static": {
+       "mod": "repeatAbilities",
+       "abilities": "reveal",
+       "scope": "everywhere"
+      },
+      "printed": "when an ally On Reveal ability happens, repeat it."
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "reinforcements",
+  "name": "Reinforcements",
+  "kind": "spell",
+  "cost": 1,
+  "alignment": "neutral",
+  "text": "Summon a Merry Man [1⚔️/1❤️] on two random spaces.",
+  "spell": {
+   "printed": "Summon a Merry Man [1⚔️/1❤️] on two random spaces.",
+   "do": [
+    {
+     "op": "summon",
+     "card": "merry-man",
+     "where": {
+      "space": "random",
+      "location": "random",
+      "side": "ally"
+     },
+     "count": 2
+    }
+   ]
+  }
+ },
+ {
+  "id": "sandman",
+  "name": "Sandman",
+  "kind": "unit",
+  "cost": 2,
+  "power": 1,
+  "health": 2,
+  "alignment": "neutral",
+  "text": "Your spells cost 1 less to play.",
+  "abilities": [
+   {
+    "static": {
+     "mod": "cost",
+     "cards": {
+      "kind": "spell"
+     },
+     "delta": -1,
+     "player": "self"
+    },
+    "printed": "Your spells cost 1 less to play."
+   }
+  ]
+ },
+ {
+  "id": "searing-light",
+  "name": "Searing Light",
+  "kind": "spell",
+  "cost": 3,
+  "alignment": "neutral",
+  "text": "Deal 4 damage to an enemy. Heal 4 damage from your barrier there.",
+  "spell": {
+   "printed": "Deal 4 damage to an enemy. Heal 4 damage from your barrier there.",
+   "do": [
+    {
+     "op": "damage",
+     "target": {
+      "pick": "chosen",
+      "side": "enemy",
+      "of": "character",
+      "scope": "everywhere"
+     },
+     "amount": 4,
+     "as": "t"
+    },
+    {
+     "op": "heal",
+     "target": {
+      "pick": "all",
+      "side": "ally",
+      "of": "barrier",
+      "atRef": "t"
+     },
+     "amount": 4
+    }
+   ]
+  }
+ },
+ {
+  "id": "silver-bullet",
+  "name": "Silver Bullet",
+  "kind": "spell",
+  "token": true,
+  "cost": 0,
+  "alignment": "neutral",
+  "text": "Deal 1 damage to ANY character or barrier.",
+  "spell": {
+   "printed": "Deal 1 damage to ANY character or barrier.",
+   "do": [
+    {
+     "op": "damage",
+     "target": {
+      "pick": "chosen",
+      "side": "any",
+      "of": "characterOrBarrier",
+      "scope": "everywhere"
+     },
+     "amount": 1
+    }
+   ]
+  }
+ },
+ {
+  "id": "sorcerers-apprentice",
+  "name": "Sorcerer's Apprentice",
+  "kind": "unit",
+  "cost": 6,
+  "power": 4,
+  "health": 4,
+  "alignment": "neutral",
+  "text": "When you play a spell, summon a Broomstick [1⚔️/1❤️] on a random space.",
+  "abilities": [
+   {
+    "on": {
+     "event": "spellPlayed",
+     "player": "self"
+    },
+    "printed": "When you play a spell, summon a Broomstick [1⚔️/1❤️] on a random space.",
+    "do": [
+     {
+      "op": "summon",
+      "card": "broomstick",
+      "where": {
+       "space": "random",
+       "location": "random",
+       "side": "ally"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "stroke-of-midnight",
+  "name": "Stroke of Midnight",
+  "kind": "spell",
+  "cost": 1,
+  "alignment": "neutral",
+  "text": "Return ANY character to its owner's hand.",
+  "spell": {
+   "printed": "Return ANY character to its owner's hand.",
+   "do": [
+    {
+     "op": "returnToHand",
+     "target": {
+      "pick": "chosen",
+      "side": "any",
+      "of": "character",
+      "scope": "everywhere"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "the-green-knight",
+  "name": "The Green Knight",
+  "kind": "unit",
+  "cost": 5,
+  "power": 5,
+  "health": 5,
+  "alignment": "neutral",
+  "text": "After combat, I heal all damage from myself.",
+  "abilities": [
+   {
+    "on": {
+     "event": "afterCombat"
+    },
+    "printed": "After combat, I heal all damage from myself.",
+    "do": [
+     {
+      "op": "heal",
+      "target": {
+       "pick": "self"
+      },
+      "amount": "all"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "three-blind-mice",
+  "name": "Three Blind Mice",
+  "kind": "unit",
+  "cost": 2,
+  "power": 1,
+  "health": 1,
+  "alignment": "neutral",
+  "text": "On Death: Summon a Mouse [1⚔️/1❤️] on two random spaces.",
+  "abilities": [
+   {
+    "on": {
+     "event": "death"
+    },
+    "printed": "On Death: Summon a Mouse [1⚔️/1❤️] on two random spaces.",
+    "do": [
+     {
+      "op": "summon",
+      "card": "mouse",
+      "where": {
+       "space": "random",
+       "location": "random",
+       "side": "ally"
+      },
+      "count": 2
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "trash-for-treasure",
+  "name": "Trash for Treasure",
+  "kind": "spell",
+  "cost": 2,
+  "alignment": "neutral",
+  "text": "Destroy an ally to draw 2 cards.",
+  "spell": {
+   "printed": "Destroy an ally to draw 2 cards.",
+   "do": [
+    {
+     "op": "destroy",
+     "target": {
+      "pick": "chosen",
+      "side": "ally",
+      "of": "character",
+      "scope": "everywhere"
+     }
+    },
+    {
+     "op": "draw",
+     "count": 2
+    }
+   ]
+  }
+ },
+ {
+  "id": "tweedledee",
+  "name": "Tweedledee",
+  "kind": "unit",
+  "token": true,
+  "cost": 4,
+  "power": 2,
+  "health": 2,
+  "alignment": "neutral",
+  "text": ""
+ },
+ {
+  "id": "tweedledum",
+  "name": "Tweedledum",
+  "kind": "unit",
+  "cost": 4,
+  "power": 2,
+  "health": 2,
+  "alignment": "neutral",
+  "text": "On Reveal: Summon Tweedledee, who is a copy of me, at another random location.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Summon Tweedledee, who is a copy of me, at another random location.",
+    "do": [
+     {
+      "op": "summon",
+      "card": "tweedledee",
+      "copyOf": {
+       "pick": "self"
+      },
+      "where": {
+       "space": "random",
+       "location": "anotherRandom",
+       "side": "ally"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "twister-toss",
+  "name": "Twister Toss",
+  "kind": "spell",
+  "cost": 1,
+  "alignment": "neutral",
+  "text": "Move an ally to any space. If a card is already there, they swap spaces.",
+  "spell": {
+   "printed": "Move an ally to any space. If a card is already there, they swap spaces.",
+   "do": [
+    {
+     "op": "move",
+     "target": {
+      "pick": "chosen",
+      "side": "ally",
+      "of": "character",
+      "scope": "everywhere"
+     },
+     "to": "anySpaceSwap"
+    }
+   ]
+  }
+ },
+ {
+  "id": "ugly-duckling",
+  "name": "Ugly Duckling",
+  "kind": "unit",
+  "cost": 2,
+  "power": 0,
+  "health": 4,
+  "alignment": "neutral",
+  "text": "When you discard a card, I transform into Beautiful Swan [4⚔️/4❤️].",
+  "abilities": [
+   {
+    "on": {
+     "event": "discard",
+     "player": "self"
+    },
+    "printed": "When you discard a card, I transform into Beautiful Swan [4⚔️/4❤️].",
+    "do": [
+     {
+      "op": "transform",
+      "target": {
+       "pick": "self"
+      },
+      "into": "beautiful-swan"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "underworld-flare",
+  "name": "Underworld Flare",
+  "kind": "spell",
+  "cost": 4,
+  "alignment": "neutral",
+  "text": "Deal 6 damage to an enemy. When this is discarded, deal 6 damage to a random enemy.",
+  "spell": {
+   "printed": "Deal 6 damage to an enemy.",
+   "do": [
+    {
+     "op": "damage",
+     "target": {
+      "pick": "chosen",
+      "side": "enemy",
+      "of": "character",
+      "scope": "everywhere"
+     },
+     "amount": 6
+    }
+   ]
+  },
+  "abilities": [
+   {
+    "on": {
+     "event": "discarded"
+    },
+    "zone": "graveyard",
+    "printed": "When this is discarded, deal 6 damage to a random enemy.",
+    "do": [
+     {
+      "op": "damage",
+      "target": {
+       "pick": "random",
+       "side": "enemy",
+       "of": "character",
+       "scope": "everywhere"
+      },
+      "amount": 6
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "van-helsings-tools",
+  "name": "Van Helsing's Tools",
+  "kind": "spell",
+  "token": true,
+  "cost": 0,
+  "alignment": "neutral",
+  "text": "Choose One: Play Holy Water OR Silver Bullet OR Garlic OR Wooden Stake.",
+  "spell": {
+   "printed": "Choose One: Play Holy Water OR Silver Bullet OR Garlic OR Wooden Stake.",
+   "do": [
+    {
+     "op": "choose",
+     "options": [
+      [
+       {
+        "op": "cast",
+        "card": "holy-water"
+       }
+      ],
+      [
+       {
+        "op": "cast",
+        "card": "silver-bullet"
+       }
+      ],
+      [
+       {
+        "op": "cast",
+        "card": "garlic"
+       }
+      ],
+      [
+       {
+        "op": "cast",
+        "card": "wooden-stake"
+       }
+      ]
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "white-queen",
+  "name": "White Queen",
+  "kind": "unit",
+  "cost": 4,
+  "power": 3,
+  "health": 3,
+  "alignment": "neutral",
+  "text": "On Reveal: Return ANY character to its owner's hand.",
+  "abilities": [
+   {
+    "on": {
+     "event": "reveal"
+    },
+    "printed": "On Reveal: Return ANY character to its owner's hand.",
+    "do": [
+     {
+      "op": "returnToHand",
+      "target": {
+       "pick": "chosen",
+       "side": "any",
+       "of": "character",
+       "scope": "everywhere"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "wooden-stake",
+  "name": "Wooden Stake",
+  "kind": "spell",
+  "token": true,
+  "cost": 0,
+  "alignment": "neutral",
+  "text": "Destroy ANY damaged character.",
+  "spell": {
+   "printed": "Destroy ANY damaged character.",
+   "do": [
+    {
+     "op": "destroy",
+     "target": {
+      "pick": "chosen",
+      "side": "any",
+      "of": "character",
+      "scope": "everywhere",
+      "filter": {
+       "damaged": true
+      }
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "zombie",
+  "name": "Zombie",
+  "kind": "unit",
+  "token": true,
+  "cost": 1,
+  "power": 2,
+  "health": 2,
+  "alignment": "evil",
+  "text": ""
+ }
+]
