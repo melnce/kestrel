@@ -1,0 +1,132 @@
+//! Hand-written position value in `[0, 1]`, from `me`'s seat.
+
+use crate::db::CardDb;
+use crate::state::{Outcome, State, BARRIERS_TO_LOSE, LOCATIONS, SPACES};
+
+/// Named weights on the linear advantage. Tune later; `Default` is the v1 bot.
+#[derive(Debug, Clone)]
+pub struct EvalWeights {
+    /// Per enemy destroyed barrier, minus own.
+    pub destroyed: f32,
+    /// Per current barrier HP (own minus enemy), summed over lanes.
+    pub barrier_hp: f32,
+    /// Near-break: `1 / (hp + 1)` on enemy barriers minus own.
+    pub near_break: f32,
+    /// Near-break: (max-hp)^2 / max^2 on enemy barriers minus own.
+    pub barrier_sq: f32,
+    /// Sum of unit power on the board, own minus enemy.
+    pub unit_power: f32,
+    /// Sum of remaining unit health, own minus enemy.
+    pub unit_health: f32,
+    /// Power in a space with no character across (hits the barrier next combat).
+    pub unblocked: f32,
+    /// Cards in hand, own minus enemy.
+    pub hand: f32,
+    /// Fatigue counters: enemy minus own (higher fatigue is worse).
+    pub fatigue: f32,
+    /// Cards left in deck, own minus enemy.
+    pub deck: f32,
+}
+
+impl Default for EvalWeights {
+    fn default() -> Self {
+        EvalWeights {
+            destroyed: 2.2,
+            barrier_hp: 0.035,
+            near_break: 2.4,
+            barrier_sq: 0.84,
+            unit_power: 0.07,
+            unit_health: 0.035,
+            unblocked: 0.09,
+            hand: 0.035,
+            fatigue: 0.25,
+            deck: 0.015,
+        }
+    }
+}
+
+fn logistic(x: f32) -> f32 {
+    if x > 16.0 {
+        1.0
+    } else if x < -16.0 {
+        0.0
+    } else {
+        1.0 / (1.0 + (-x).exp())
+    }
+}
+
+/// Win estimate from `me`'s view. Terminal positions are exact; else a logistic
+/// of a weighted sum of board, hand and fatigue features.
+pub fn evaluate(st: &State, db: &CardDb, me: usize) -> f32 {
+    evaluate_weighted(st, db, me, &EvalWeights::default())
+}
+
+pub fn evaluate_weighted(st: &State, db: &CardDb, me: usize, w: &EvalWeights) -> f32 {
+    let _ = db;
+    match st.outcome {
+        Some(Outcome::Win(p)) if p as usize == me => return 1.0,
+        Some(Outcome::Win(_)) => return 0.0,
+        Some(Outcome::Draw) => return 0.5,
+        None => {}
+    }
+    let opp = 1 - me;
+    if st.players[me].destroyed >= BARRIERS_TO_LOSE {
+        return 0.0;
+    }
+    if st.players[opp].destroyed >= BARRIERS_TO_LOSE {
+        return 1.0;
+    }
+
+    let mut x = 0.0f32;
+    x += w.destroyed * (st.players[opp].destroyed as f32 - st.players[me].destroyed as f32);
+
+    for l in 0..LOCATIONS {
+        let mh = st.players[me].barriers[l].hp as f32;
+        let oh = st.players[opp].barriers[l].hp as f32;
+        x += w.barrier_hp * (mh - oh);
+        x += w.near_break * (1.0 / (oh + 1.0) - 1.0 / (mh + 1.0));
+        let mm = st.players[me].barriers[l].max.max(1) as f32;
+        let om = st.players[opp].barriers[l].max.max(1) as f32;
+        x += w.barrier_sq * (((om - oh) / om).powi(2) - ((mm - mh) / mm).powi(2));
+    }
+
+    let mut my_pow = 0.0;
+    let mut their_pow = 0.0;
+    let mut my_hp = 0.0;
+    let mut their_hp = 0.0;
+    let mut my_unb = 0.0;
+    let mut their_unb = 0.0;
+    for l in 0..LOCATIONS {
+        for s in 0..SPACES {
+            let mine = st.board[me][l][s]
+                .as_ref()
+                .filter(|u| u.remaining() > 0 && !u.doomed);
+            let theirs = st.board[opp][l][s]
+                .as_ref()
+                .filter(|u| u.remaining() > 0 && !u.doomed);
+            if let Some(u) = mine {
+                my_pow += u.power as f32;
+                my_hp += u.remaining() as f32;
+                // Rulebook 2.3 / 7.4: space *s* faces space *s*; empty across hits the barrier.
+                if theirs.is_none() && !u.traits.stun {
+                    my_unb += u.power as f32;
+                }
+            }
+            if let Some(u) = theirs {
+                their_pow += u.power as f32;
+                their_hp += u.remaining() as f32;
+                if mine.is_none() && !u.traits.stun {
+                    their_unb += u.power as f32;
+                }
+            }
+        }
+    }
+    x += w.unit_power * (my_pow - their_pow);
+    x += w.unit_health * (my_hp - their_hp);
+    x += w.unblocked * (my_unb - their_unb);
+    x += w.hand * (st.players[me].hand.len() as f32 - st.players[opp].hand.len() as f32);
+    x += w.fatigue * (st.players[opp].fatigue as f32 - st.players[me].fatigue as f32);
+    x += w.deck * (st.players[me].deck.len() as f32 - st.players[opp].deck.len() as f32);
+
+    logistic(x).clamp(0.0, 1.0)
+}
