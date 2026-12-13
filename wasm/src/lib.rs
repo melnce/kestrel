@@ -1,6 +1,7 @@
 //! Thin WASM wrapper. JSON strings in and out — the client has no game logic.
 
-use kestrel_engine::db::{CardDb, CardId, Deck};
+use kestrel_engine::bot::{GreedyPolicy, MatrixPolicy, Policy};
+use kestrel_engine::db::{CardDb, CardId, Deck, LocId};
 use kestrel_engine::game::{self, Setup};
 use kestrel_engine::plan::{self, Plan, PlanState};
 use kestrel_engine::record::{self, Record};
@@ -10,6 +11,10 @@ use kestrel_engine::snapshot;
 use kestrel_engine::state::{Outcome, Phase, State, LOCATIONS, SPACES};
 use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
+
+/// When true, matrix/greedy see only a masked copy of the state (player `p`'s
+/// information set). Flip to false to demonstrate the no-peek test failing.
+const APPLY_INFO_MASK: bool = true;
 
 mod bundle;
 use crate::bundle::{bundle, card_text, catalog_json, loc_text, version as bundle_version};
@@ -24,6 +29,30 @@ pub fn version() -> String {
     bundle_version().to_string()
 }
 
+/// Policies the sandbox can run, with a one-line description each.
+#[wasm_bindgen(js_name = botPolicies)]
+pub fn bot_policies() -> String {
+    json!([
+        {
+            "id": "matrix",
+            "description": "B1: determinized worlds + regret matching"
+        },
+        {
+            "id": "greedy",
+            "description": "B1: greedy hill-climb on one determinized world"
+        },
+        {
+            "id": "random",
+            "description": "Uniform random legal plays (including stop)"
+        },
+        {
+            "id": "eager",
+            "description": "Random legal plays until none remain"
+        }
+    ])
+    .to_string()
+}
+
 pub(crate) fn db() -> &'static CardDb {
     &bundle().db
 }
@@ -31,6 +60,7 @@ pub(crate) fn db() -> &'static CardDb {
 struct Inner {
     state: State,
     rec: Record,
+    loc_pool: Vec<LocId>,
 }
 
 impl Clone for Inner {
@@ -38,6 +68,7 @@ impl Clone for Inner {
         Inner {
             state: self.state.clone(),
             rec: self.rec.clone(),
+            loc_pool: self.loc_pool.clone(),
         }
     }
 }
@@ -57,7 +88,7 @@ impl Inner {
             db,
             &Setup {
                 decks: [ids_a, ids_b],
-                location_pool: pool,
+                location_pool: pool.clone(),
                 seed,
             },
         );
@@ -71,7 +102,11 @@ impl Inner {
                 "decks": [a.name, b.name],
             }),
         };
-        Ok(Inner { state, rec })
+        Ok(Inner {
+            state,
+            rec,
+            loc_pool: pool,
+        })
     }
 
     fn from_snapshot(json: &str) -> Result<Self, String> {
@@ -84,7 +119,11 @@ impl Inner {
             rounds: Vec::new(),
             meta: json!({ "from": "snapshot" }),
         };
-        Ok(Inner { state, rec })
+        Ok(Inner {
+            state,
+            rec,
+            loc_pool: db.supported_locations(),
+        })
     }
 
     fn from_record(json: &str, upto_rounds: usize) -> Result<Self, String> {
@@ -93,7 +132,11 @@ impl Inner {
         let n = upto_rounds.min(rec.rounds.len());
         rec.rounds.truncate(n);
         let state = record::replay(db, &rec, n)?;
-        Ok(Inner { state, rec })
+        Ok(Inner {
+            state,
+            rec,
+            loc_pool: db.supported_locations(),
+        })
     }
 
     fn snapshot(&self) -> String {
@@ -184,15 +227,127 @@ impl Inner {
         if p > 1 {
             return Err("player must be 0 or 1".into());
         }
-        let mut rng = Rng::new(seed);
-        let plan = sim::bot_plan(policy, &self.state, db(), p, &mut rng)?;
+        let plan = match policy {
+            "random" | "eager" => {
+                let mut rng = Rng::new(seed);
+                sim::bot_plan(policy, &self.state, db(), p, &mut rng)?
+            }
+            "matrix" | "greedy" => {
+                let st = policy_state(&self.state, p, seed);
+                match policy {
+                    "matrix" => {
+                        let mut pol = MatrixPolicy::new(seed);
+                        pol.plan(&st, db(), p, &self.loc_pool)
+                    }
+                    "greedy" => {
+                        let mut pol = GreedyPolicy::new(seed);
+                        pol.plan(&st, db(), p, &self.loc_pool)
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            other => return Err(format!("unknown policy {other}")),
+        };
         serde_json::to_string(&plan).map_err(|e| e.to_string())
     }
 
-    fn bot_mulligan(&self, policy: &str, _p: usize, seed: u64) -> Result<u8, String> {
-        let mut rng = Rng::new(seed);
-        sim::bot_mulligan(policy, &mut rng)
+    fn bot_mulligan(&self, policy: &str, p: usize, seed: u64) -> Result<u8, String> {
+        if p > 1 {
+            return Err("player must be 0 or 1".into());
+        }
+        match policy {
+            "random" | "eager" => {
+                let mut rng = Rng::new(seed);
+                sim::bot_mulligan(policy, &mut rng)
+            }
+            "matrix" => {
+                let st = policy_state(&self.state, p, seed);
+                Ok(MatrixPolicy::new(seed).mulligan(&st, db(), p))
+            }
+            "greedy" => {
+                let st = policy_state(&self.state, p, seed);
+                Ok(GreedyPolicy::new(seed).mulligan(&st, db(), p))
+            }
+            other => Err(format!("unknown policy {other}")),
+        }
     }
+}
+
+fn policy_state(st: &State, p: usize, seed: u64) -> State {
+    if APPLY_INFO_MASK {
+        mask_hidden(st, p, seed)
+    } else {
+        st.clone()
+    }
+}
+
+/// Mask `st` to player `p`'s information, then resample hidden cards with `seed`.
+///
+/// Opponent non-temporary, cost-unmodified hand cards and the opponent's deck
+/// are pooled, sorted, and redealt. `p`'s own deck is sorted. Unrevealed
+/// locations get a fixed placeholder id. The state's RNG is `Rng::new(seed)`.
+/// Temporary or cost-modified opponent hand cards (created by effects) stay.
+fn mask_hidden(st: &State, p: usize, seed: u64) -> State {
+    let mut out = st.clone();
+    let opp = 1 - p;
+    let mut rng = Rng::new(seed);
+
+    let unknown_idx: Vec<usize> = out.players[opp]
+        .hand
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| !h.temporary && h.cost_delta == 0)
+        .map(|(i, _)| i)
+        .collect();
+    let n_unknown = unknown_idx.len();
+    let mut pool: Vec<(CardId, (i32, i32))> = unknown_idx
+        .iter()
+        .map(|&i| (out.players[opp].hand[i].card, (0, 0)))
+        .collect();
+    pool.extend(out.players[opp].deck.iter().enumerate().map(|(i, &c)| {
+        let d = out.deck_delta[opp].get(i).copied().unwrap_or((0, 0));
+        (c, d)
+    }));
+    pool.sort_unstable();
+    if n_unknown > 0 && !pool.is_empty() {
+        for i in 0..n_unknown {
+            let j = i + rng.below(pool.len() - i);
+            pool.swap(i, j);
+            out.players[opp].hand[unknown_idx[i]].card = pool[i].0;
+        }
+    }
+    out.players[opp].deck = pool[n_unknown..].iter().map(|(c, _)| *c).collect();
+    let rest_delta: Vec<(i32, i32)> = pool[n_unknown..].iter().map(|(_, d)| *d).collect();
+    if rest_delta.iter().all(|&d| d == (0, 0)) {
+        out.deck_delta[opp].clear();
+    } else {
+        out.deck_delta[opp] = rest_delta;
+    }
+
+    let n_me = out.players[p].deck.len();
+    let mut mine: Vec<(CardId, (i32, i32))> = (0..n_me)
+        .map(|i| {
+            (
+                out.players[p].deck[i],
+                out.deck_delta[p].get(i).copied().unwrap_or((0, 0)),
+            )
+        })
+        .collect();
+    mine.sort_unstable();
+    out.players[p].deck = mine.iter().map(|(c, _)| *c).collect();
+    if out.deck_delta[p].is_empty() && mine.iter().all(|(_, d)| *d == (0, 0)) {
+        // keep empty
+    } else {
+        out.deck_delta[p] = mine.iter().map(|(_, d)| *d).collect();
+    }
+
+    for loc in &mut out.locations {
+        if !loc.revealed {
+            loc.id = 0;
+        }
+    }
+    out.rng = Rng::new(seed);
+    out
 }
 
 fn parse_deck(s: &str) -> Result<Deck, String> {
@@ -644,5 +799,250 @@ mod tests {
         let parsed: Record = serde_json::from_str(&rec).unwrap();
         let g2 = Inner::from_record(&rec, parsed.rounds.len()).unwrap();
         assert_eq!(g2.snapshot(), snap);
+    }
+
+    fn play_to_midgame(seed: u64, min_round: u32, max_round: u32) -> Option<Inner> {
+        let a = deck_json("three-pigs.json");
+        let b = deck_json("king-arthur.json");
+        let mut g = Inner::new(seed, &a, &b).unwrap();
+        g.mulligan(0, 0).unwrap();
+        g.mulligan(1, 0).unwrap();
+        let target = min_round + (seed % (max_round - min_round + 1) as u64) as u32;
+        let mut rng = Rng::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 1);
+        while g.state.phase == Phase::Plan && g.state.round < target {
+            let pa = sim::random_plan(&g.state, db(), 0, &mut rng);
+            let pb = sim::random_plan(&g.state, db(), 1, &mut rng);
+            let pa = serde_json::to_string(&pa).unwrap();
+            let pb = serde_json::to_string(&pb).unwrap();
+            g.resolve(&pa, &pb).unwrap();
+        }
+        if g.state.phase != Phase::Plan {
+            return None;
+        }
+        if g.state.round < min_round || g.state.round > max_round {
+            return None;
+        }
+        Some(g)
+    }
+
+    fn perturb_hidden_p0(st: &mut State) -> bool {
+        let opp = 1;
+        let mut swapped = false;
+        let hand_n = st.players[opp].hand.len();
+        let deck_n = st.players[opp].deck.len();
+        'swap: for hi in 0..hand_n {
+            let h = &st.players[opp].hand[hi];
+            if h.temporary || h.cost_delta != 0 {
+                continue;
+            }
+            for di in 0..deck_n {
+                if st.players[opp].deck[di] != st.players[opp].hand[hi].card {
+                    let card = st.players[opp].hand[hi].card;
+                    st.players[opp].hand[hi].card = st.players[opp].deck[di];
+                    st.players[opp].deck[di] = card;
+                    if di < st.deck_delta[opp].len() {
+                        st.deck_delta[opp][di] = (0, 0);
+                    }
+                    swapped = true;
+                    break 'swap;
+                }
+            }
+        }
+        if !swapped {
+            return false;
+        }
+        if st.players[0].deck.len() >= 2 {
+            st.players[0].deck.rotate_left(1);
+            if !st.deck_delta[0].is_empty() {
+                while st.deck_delta[0].len() < st.players[0].deck.len() {
+                    st.deck_delta[0].push((0, 0));
+                }
+                st.deck_delta[0].rotate_left(1);
+            }
+        } else {
+            return false;
+        }
+        let pool = db().supported_locations();
+        let revealed: Vec<LocId> = st
+            .locations
+            .iter()
+            .filter(|l| l.revealed)
+            .map(|l| l.id)
+            .collect();
+        for loc in st.locations.iter_mut() {
+            if loc.revealed {
+                continue;
+            }
+            if let Some(&id) = pool
+                .iter()
+                .find(|id| **id != loc.id && !revealed.contains(id))
+            {
+                loc.id = id;
+            } else {
+                loc.id = loc.id.wrapping_add(17);
+            }
+        }
+        true
+    }
+
+    #[test]
+    fn bot_policies_lists_matrix_greedy_random_eager() {
+        let v: Value = serde_json::from_str(&bot_policies()).unwrap();
+        let ids: Vec<&str> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["matrix", "greedy", "random", "eager"]);
+        for p in v.as_array().unwrap() {
+            assert!(!p["description"].as_str().unwrap().is_empty(), "{p}");
+        }
+    }
+
+    #[test]
+    fn no_peek_matrix_and_greedy_ignore_hidden_info() {
+        let mut rng_seed = 1u64;
+        let mut cases = Vec::new();
+        while cases.len() < 30 && rng_seed < 400 {
+            if let Some(g) = play_to_midgame(rng_seed, 3, 6) {
+                let mut hidden = g.state.clone();
+                if perturb_hidden_p0(&mut hidden) {
+                    assert_ne!(
+                        hidden.players[1].hand, g.state.players[1].hand,
+                        "seed {rng_seed}: swap should change P1 hand"
+                    );
+                    cases.push((g, hidden, rng_seed));
+                }
+            }
+            rng_seed += 1;
+        }
+        assert_eq!(cases.len(), 30, "could not collect 30 mid-game states");
+
+        let mut matrix_ok = 0u32;
+        let mut greedy_ok = 0u32;
+        for (i, (g, hidden, seed)) in cases.iter().enumerate() {
+            let plan_seed = 10_000 + *seed;
+            let masked_a = mask_hidden(&g.state, 0, plan_seed);
+            let masked_b = mask_hidden(hidden, 0, plan_seed);
+            assert_eq!(
+                masked_a.players[0].deck, masked_b.players[0].deck,
+                "mask: P0 deck seed {seed}"
+            );
+            assert_eq!(
+                masked_a.players[1].deck, masked_b.players[1].deck,
+                "mask: P1 deck seed {seed}"
+            );
+            assert_eq!(masked_a.rng, masked_b.rng, "mask: rng seed {seed}");
+            for l in 0..LOCATIONS {
+                if !g.state.locations[l].revealed {
+                    assert_eq!(masked_a.locations[l].id, 0);
+                    assert_eq!(masked_b.locations[l].id, 0);
+                }
+            }
+            let mut g2 = g.clone();
+            g2.state = hidden.clone();
+            let pm_a = g.bot_plan("matrix", 0, plan_seed).unwrap();
+            let pm_b = g2.bot_plan("matrix", 0, plan_seed).unwrap();
+            if pm_a == pm_b {
+                matrix_ok += 1;
+            } else {
+                eprintln!(
+                    "matrix mismatch case {i} seed {seed}: {pm_a} vs {pm_b} (mask={APPLY_INFO_MASK})"
+                );
+            }
+            let pg_a = g.bot_plan("greedy", 0, plan_seed).unwrap();
+            let pg_b = g2.bot_plan("greedy", 0, plan_seed).unwrap();
+            if pg_a == pg_b {
+                greedy_ok += 1;
+            } else {
+                eprintln!(
+                    "greedy mismatch case {i} seed {seed}: {pg_a} vs {pg_b} (mask={APPLY_INFO_MASK})"
+                );
+            }
+        }
+        println!(
+            "no-peek: matrix {matrix_ok}/30 identical, greedy {greedy_ok}/30 identical (APPLY_INFO_MASK={APPLY_INFO_MASK})"
+        );
+        assert_eq!(
+            matrix_ok, 30,
+            "matrix no-peek {matrix_ok}/30 (APPLY_INFO_MASK={APPLY_INFO_MASK})"
+        );
+        assert_eq!(
+            greedy_ok, 30,
+            "greedy no-peek {greedy_ok}/30 (APPLY_INFO_MASK={APPLY_INFO_MASK})"
+        );
+    }
+
+    #[test]
+    fn matrix_vs_greedy_twenty_games() {
+        let a = deck_json("three-pigs.json");
+        let b = deck_json("king-arthur.json");
+        let mut matrix_wins = 0u32;
+        let mut greedy_wins = 0u32;
+        let mut draws = 0u32;
+        for seed in 1u64..=20 {
+            let mut g = Inner::new(seed, &a, &b).unwrap();
+            let m0 = g
+                .bot_mulligan("matrix", 0, seed.wrapping_mul(3) + 1)
+                .unwrap();
+            let m1 = g
+                .bot_mulligan("greedy", 1, seed.wrapping_mul(5) + 2)
+                .unwrap();
+            g.mulligan(0, m0).unwrap();
+            g.mulligan(1, m1).unwrap();
+            let mut n = 0u32;
+            while n < 200 {
+                if g.state.phase == Phase::Over {
+                    break;
+                }
+                n += 1;
+                let pa = g
+                    .bot_plan("matrix", 0, 100_000 + seed * 200 + n as u64)
+                    .unwrap();
+                let pb = g
+                    .bot_plan("greedy", 1, 200_000 + seed * 200 + n as u64)
+                    .unwrap();
+                g.resolve(&pa, &pb).unwrap();
+            }
+            assert!(
+                g.state.phase == Phase::Over || n == 200,
+                "seed {seed} stuck phase={:?} rounds={n}",
+                g.state.phase
+            );
+            match g.state.outcome {
+                Some(Outcome::Win(0)) => matrix_wins += 1,
+                Some(Outcome::Win(1)) => greedy_wins += 1,
+                _ => draws += 1,
+            }
+        }
+        let pct = 100.0 * matrix_wins as f64 / 20.0;
+        println!(
+            "matrix vs greedy (20 games, P0=matrix P1=greedy): matrix {matrix_wins} greedy {greedy_wins} draws/cap {draws}; matrix win {pct:.1}%"
+        );
+    }
+
+    #[test]
+    fn matrix_bot_plan_native_timing() {
+        let mut samples = Vec::new();
+        let mut seed = 7u64;
+        while samples.len() < 12 && seed < 80 {
+            if let Some(g) = play_to_midgame(seed, 3, 6) {
+                let t0 = std::time::Instant::now();
+                let plan = g.bot_plan("matrix", 0, 9_000 + seed).unwrap();
+                let ms = t0.elapsed().as_secs_f64() * 1000.0;
+                assert!(plan.starts_with('['), "{plan}");
+                samples.push(ms);
+            }
+            seed += 1;
+        }
+        assert!(samples.len() >= 8, "only {} timing samples", samples.len());
+        samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let med = samples[samples.len() / 2];
+        let max = samples[samples.len() - 1];
+        println!(
+            "native botPlan(matrix): n={} median {med:.2} ms, max {max:.2} ms samples={samples:?}",
+            samples.len()
+        );
     }
 }

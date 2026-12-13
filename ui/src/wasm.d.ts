@@ -18,4 +18,5 @@ declare module "../pkg/kestrel_wasm.js" {
   }
   export function catalog(): string;
   export function version(): string;
+  export function botPolicies(): string;
 }

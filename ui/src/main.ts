@@ -1,9 +1,9 @@
-import init, { Game, catalog as catalogFn, version as versionFn } from "../pkg/kestrel_wasm.js";
-import { wasmBot, type Bot } from "./bot.ts";
+import init, { Game, catalog as catalogFn, version as versionFn, botPolicies as botPoliciesFn } from "../pkg/kestrel_wasm.js";
+import { workerBot, type Bot } from "./bot.ts";
 import { emptyPick, ghostSpaces, highlights, nextPick, type PickState } from "./plan.ts";
 import { headerView, renderBoard, renderHand, renderPlanList } from "./render.ts";
 import { downloadJson, loadRecent, saveRecent } from "./storage.ts";
-import type { Catalog, CatalogDeck, GameView, Mode, Plan, Play, Policy, RecordJson, ResolveResult } from "./types.ts";
+import type { BotPolicyInfo, Catalog, CatalogDeck, GameView, Mode, Plan, Play, Policy, RecordJson, ResolveResult } from "./types.ts";
 import { handCards, isRecordJson, isSnapshotJson, playHandUid } from "./types.ts";
 
 type KestrelWindow = Window & {
@@ -24,7 +24,9 @@ let seed = 1;
 let deckJson: [string, string] = ["", ""];
 let human: 0 | 1 | null = null;
 let bots: [Bot | null, Bot | null] = [null, null];
-let policies: [Policy, Policy] = ["eager", "random"];
+let policies: [Policy, Policy] = ["matrix", "matrix"];
+let planGen = 0;
+let botPlanWait: Promise<void> | null = null;
 let showBotHand = false;
 let plans: [Plan, Plan] = [[], []];
 let pick: PickState = emptyPick();
@@ -69,6 +71,21 @@ function err(msg: string): void {
 
 function deckPayload(d: CatalogDeck): string {
   return JSON.stringify({ name: d.name, legendary: d.legendary, cards: d.cards });
+}
+
+function fillPolicies(): void {
+  const list = JSON.parse(botPoliciesFn()) as BotPolicyInfo[];
+  for (const id of ["policyASelect", "policyBSelect", "vsBotPolicy"] as const) {
+    const sel = $(id) as HTMLSelectElement;
+    sel.innerHTML = "";
+    for (const p of list) {
+      const o = document.createElement("option");
+      o.value = p.id;
+      o.textContent = `${p.id} — ${p.description}`;
+      sel.appendChild(o);
+    }
+    sel.value = "matrix";
+  }
 }
 
 function fillDecks(): void {
@@ -116,6 +133,7 @@ function hideAll(): void {
   $("watchBar").hidden = true;
   $("sandboxBar").hidden = true;
   $("passCover").hidden = true;
+  $("botThinking").hidden = true;
 }
 
 function nameOf(uid: number, view: GameView): string {
@@ -298,16 +316,52 @@ function nextMulliganOrPlan(): void {
   beginPlanning();
 }
 
+function setBotThinking(on: boolean): void {
+  $("botThinking").hidden = !on;
+}
+
+function snapshotNow(): string {
+  if (!game) throw new Error("no game");
+  return game.snapshot();
+}
+
+function startBotPlan(p: 0 | 1): Promise<void> {
+  const bot = bots[p];
+  if (!game || !bot) return Promise.resolve();
+  const gen = planGen;
+  setBotThinking(true);
+  return bot
+    .plan(god())
+    .then((plan) => {
+      if (gen !== planGen) return;
+      plans[p] = plan;
+      setBotThinking(false);
+    })
+    .catch((e) => {
+      if (gen !== planGen) return;
+      setBotThinking(false);
+      err(String(e));
+      throw e;
+    });
+}
+
 async function botMulligan(p: 0 | 1): Promise<void> {
   const bot = bots[p];
   if (!game || !bot) return;
-  const mask = await bot.mulligan(god());
-  game.mulligan(p, mask);
+  setBotThinking(true);
+  try {
+    const mask = await bot.mulligan(god());
+    if (!game) return;
+    game.mulligan(p, mask);
+  } finally {
+    setBotThinking(false);
+  }
   nextMulliganOrPlan();
 }
 
 function beginPlanning(): void {
   if (!game) return;
+  planGen += 1;
   const v = god();
   if (v.phase !== "Plan") {
     paint();
@@ -334,6 +388,8 @@ function beginPlanning(): void {
     $("sandboxBar").hidden = false;
     $("showBotHandBtn").hidden = false;
     $("showBotHandBtn").textContent = showBotHand ? "Hide bot hand" : "Show bot hand";
+    const botP = (1 - (human ?? 0)) as 0 | 1;
+    botPlanWait = startBotPlan(botP);
     paint();
     return;
   }
@@ -350,9 +406,8 @@ async function commitReady(p: 0 | 1): Promise<void> {
     return;
   }
   if (mode === "vs-bot") {
-    const botP = (1 - (human ?? 0)) as 0 | 1;
-    const bot = bots[botP];
-    if (bot) plans[botP] = await bot.plan(god());
+    if (botPlanWait) await botPlanWait;
+    setBotThinking(false);
     await doResolve();
   }
 }
@@ -430,8 +485,13 @@ async function watchOneRound(): Promise<void> {
   const b0 = bots[0];
   const b1 = bots[1];
   if (!b0 || !b1) return;
-  plans[0] = await b0.plan(god());
-  plans[1] = await b1.plan(god());
+  setBotThinking(true);
+  try {
+    plans[0] = await b0.plan(god());
+    plans[1] = await b1.plan(god());
+  } finally {
+    setBotThinking(false);
+  }
   undoSnap = game.snapshot();
   const result = JSON.parse(game.resolve(JSON.stringify(plans[0]), JSON.stringify(plans[1]))) as ResolveResult;
   reveal = { result, i: result.steps.length - 1, auto: false, timer: null };
@@ -594,14 +654,17 @@ function bootGame(g: Game): void {
   watchPlaying = mode === "watch";
   watchGen += 1;
   bots = [null, null];
+  botPlanWait = null;
+  planGen += 1;
+  setBotThinking(false);
   if (mode === "watch") {
-    bots = [wasmBot(g, policies[0], 0, seed + 11), wasmBot(g, policies[1], 1, seed + 29)];
+    bots = [workerBot(snapshotNow, policies[0], 0, seed + 11), workerBot(snapshotNow, policies[1], 1, seed + 29)];
     human = null;
     bottom = 0;
   } else if (mode === "vs-bot") {
     const bp = (1 - (human ?? 0)) as 0 | 1;
     const pol = ($("vsBotPolicy") as HTMLSelectElement).value as Policy;
-    bots[bp] = wasmBot(g, pol, bp, seed + 17);
+    bots[bp] = workerBot(snapshotNow, pol, bp, seed + 17);
     bottom = (human ?? 0) as 0 | 1;
   } else {
     bottom = 0;
@@ -767,8 +830,7 @@ function bind(): void {
     showBotHand = ($("showBotHandToggle") as HTMLInputElement).checked;
     if (game) paint();
   });
-  document.addEventListener("mouseover", (ev) => {
-    const t = (ev.target as HTMLElement).closest("[data-text]") as HTMLElement | null;
+  const placeTip = (t: HTMLElement | null): void => {
     const tip = $("cardTip");
     if (!t || !t.dataset.text) {
       tip.hidden = true;
@@ -779,6 +841,16 @@ function bind(): void {
     const r = t.getBoundingClientRect();
     tip.style.left = `${Math.min(r.left, window.innerWidth - 280)}px`;
     tip.style.top = `${r.bottom + 6}px`;
+  };
+  document.addEventListener("mouseover", (ev) => {
+    placeTip((ev.target as HTMLElement).closest("[data-text]") as HTMLElement | null);
+  });
+  document.addEventListener("focusin", (ev) => {
+    placeTip((ev.target as HTMLElement).closest("[data-text]") as HTMLElement | null);
+  });
+  document.addEventListener("click", (ev) => {
+    const t = (ev.target as HTMLElement).closest("[data-text]") as HTMLElement | null;
+    if (t) placeTip(t);
   });
 }
 
@@ -793,6 +865,7 @@ async function main(): Promise<void> {
   cat = JSON.parse(catalogFn()) as Catalog;
   version = versionFn();
   fillDecks();
+  fillPolicies();
   fillRecent();
   bind();
   syncModeFields();

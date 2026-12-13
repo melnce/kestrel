@@ -1,5 +1,7 @@
 export type Mode = "hotseat" | "watch" | "vs-bot";
-export type Policy = "random" | "eager";
+export type Policy = "random" | "eager" | "matrix" | "greedy";
+
+export type BotPolicyInfo = { id: Policy; description: string };
 export type HumanSide = "a" | "b" | "coin";
 
 export type Target =
