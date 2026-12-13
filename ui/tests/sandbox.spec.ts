@@ -117,3 +117,31 @@ test("play vs bot: three empty human plans, bot hand stays hidden", async ({ pag
   await expect(page.locator("#topHand [data-card-name]")).toHaveCount(0);
   await expect(page.locator("#topHand .card.back").first()).toBeVisible();
 });
+
+test("play vs bot: bot hand stays hidden during reveal", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("vs-bot");
+  await page.locator("#humanSideSelect").selectOption("a");
+  await page.locator("#vsBotPolicy").selectOption("eager");
+  await expect(page.locator("#showBotHandToggle")).not.toBeChecked();
+  await page.locator("#seedInput").fill("5");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await expect(page.locator("#readyBtn")).toBeVisible({ timeout: 10_000 });
+  await page.locator("#readyBtn").click();
+  await expect(page.locator("#revealBar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("#topHand [data-card-name]")).toHaveCount(0);
+});
+
+test("hot-seat: both hands face-down during reveal", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("1");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await readyEmpty(page);
+  await readyEmpty(page);
+  await expect(page.locator("#revealBar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("#bottomHand [data-card-name]")).toHaveCount(0);
+});

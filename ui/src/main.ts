@@ -157,8 +157,6 @@ function paint(): void {
     showOutcome(godView);
     return;
   }
-  const hideTop = shouldHideHand(other(bottom));
-  const hideBottom = shouldHideHand(bottom);
   const used = plans[acting].map(playHandUid).filter((u): u is number => u != null);
   const next = nextPick(legal, pick, acting);
   const hls = highlights(next, acting);
@@ -168,17 +166,9 @@ function paint(): void {
     name: nameOf(g.hand, godView),
   }));
   renderBoard($("board"), view, { bottom, highlights: hls, ghosts });
-  renderHand($("topHand"), view, other(bottom), {
-    hidden: hideTop,
-    selectedUid: null,
-    used: [],
-    ownerLabel: (other(bottom) === 0 ? "Player A" : "Player B") + " hand",
-  });
-  renderHand($("bottomHand"), view, bottom, {
-    hidden: hideBottom,
+  paintHands(view, {
     selectedUid: pick.hand,
     used: acting === bottom ? used : [],
-    ownerLabel: (bottom === 0 ? "Player A" : "Player B") + " hand",
   });
   renderPlanList($("planList"), isHuman(acting) && !pass ? plans[acting] : [], (uid) => nameOf(uid, godView));
   const choiceRow = $("choiceRow");
@@ -197,7 +187,8 @@ function paint(): void {
 function shouldHideHand(p: number): boolean {
   if (mode === "watch") return false;
   if (mode === "hotseat") {
-    if (pass) return true;
+    // Shared screen: hide both hands on the pass cover and during reveal.
+    if (pass || reveal) return true;
     return p !== acting;
   }
   if (mode === "vs-bot") {
@@ -207,7 +198,23 @@ function shouldHideHand(p: number): boolean {
   return false;
 }
 
+function paintHands(view: GameView, extra: { selectedUid: number | null; used: number[] }): void {
+  renderHand($("topHand"), view, other(bottom), {
+    hidden: shouldHideHand(other(bottom)),
+    selectedUid: null,
+    used: [],
+    ownerLabel: (other(bottom) === 0 ? "Player A" : "Player B") + " hand",
+  });
+  renderHand($("bottomHand"), view, bottom, {
+    hidden: shouldHideHand(bottom),
+    selectedUid: extra.selectedUid,
+    used: extra.used,
+    ownerLabel: (bottom === 0 ? "Player A" : "Player B") + " hand",
+  });
+}
+
 function showOutcome(view: GameView): void {
+  // Winner/draw text only — no hands. God-view review of the finished game.
   hideAll();
   $("outcomeScreen").hidden = false;
   $("sandboxBar").hidden = false;
@@ -377,26 +384,7 @@ function showRevealStep(): void {
   const view = step?.view ?? god();
   headerView(view, mode, version, null);
   renderBoard($("board"), view, { bottom, highlights: [], ghosts: [] });
-  renderHand($("topHand"), view, other(bottom), {
-    hidden: false,
-    selectedUid: null,
-    used: [],
-    ownerLabel: "Player " + (other(bottom) === 0 ? "A" : "B"),
-  });
-  renderHand($("bottomHand"), view, bottom, {
-    hidden: false,
-    selectedUid: null,
-    used: [],
-    ownerLabel: "Player " + (bottom === 0 ? "A" : "B"),
-  });
-  if (mode === "hotseat") {
-    renderHand($("topHand"), view, other(bottom), {
-      hidden: true,
-      selectedUid: null,
-      used: [],
-      ownerLabel: "Player " + (other(bottom) === 0 ? "A" : "B"),
-    });
-  }
+  paintHands(view, { selectedUid: null, used: [] });
 }
 
 function finishReveal(): void {
@@ -643,6 +631,8 @@ function paintReplay(): void {
   $("scrubRound").textContent = String(scrub);
   const upto = Math.max(0, scrub - 1);
   const g = scrub === 0 ? Game.fromSnapshot(rec.start) : Game.fromRecord(JSON.stringify(rec), upto);
+  // God view is intentional: replay is post-game review. Hands are not
+  // rendered here — only the board and committed-plan counts.
   const view = JSON.parse(g.view(-1)) as GameView;
   headerView(view, "replay", version, null);
   $("replayStatus").textContent =
@@ -730,7 +720,8 @@ function bind(): void {
   $("showBotHandBtn").addEventListener("click", () => {
     showBotHand = !showBotHand;
     $("showBotHandBtn").textContent = showBotHand ? "Hide bot hand" : "Show bot hand";
-    paint();
+    if (reveal) showRevealStep();
+    else paint();
   });
   $("watchPlayBtn").addEventListener("click", () => {
     watchPlaying = true;

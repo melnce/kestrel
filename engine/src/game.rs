@@ -375,10 +375,12 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
             if st.is_over() {
                 break;
             }
-            let label = play_label(db, st, p, play);
+            let label = steps.is_some().then(|| play_label(db, st, p, play));
             resolve_play(db, st, p, play);
             settle(db, st);
-            push_step(&mut steps, label, st);
+            if let Some(label) = label {
+                push_step(&mut steps, label, st);
+            }
         }
     }
     let fight = !st.is_over();
