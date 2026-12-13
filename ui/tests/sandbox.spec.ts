@@ -1,5 +1,15 @@
 import { expect, test } from "@playwright/test";
-import { boot, emptyRoundHotseat, godView, keepAll, namesOf, passIfNeeded, readyEmpty, skipReveal } from "./helpers.ts";
+import {
+  boot,
+  emptyRoundHotseat,
+  godView,
+  keepAll,
+  namesOf,
+  passIfNeeded,
+  playFirstLegalUnit,
+  readyEmpty,
+  skipReveal,
+} from "./helpers.ts";
 
 test("hot-seat empty plans reach round 3 without leaking B's hand", async ({ page }) => {
   await boot(page);
@@ -144,4 +154,123 @@ test("hot-seat: both hands face-down during reveal", async ({ page }) => {
   await readyEmpty(page);
   await expect(page.locator("#revealBar")).toBeVisible({ timeout: 10_000 });
   await expect(page.locator("#bottomHand [data-card-name]")).toHaveCount(0);
+});
+
+test("play vs bot matrix: three unit rounds, thinking, hidden bot hand", async ({ page }) => {
+  test.setTimeout(90_000);
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("vs-bot");
+  await page.locator("#humanSideSelect").selectOption("a");
+  await page.locator("#vsBotPolicy").selectOption("matrix");
+  await expect(page.locator("#showBotHandToggle")).not.toBeChecked();
+  await page.locator("#seedInput").fill("8");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  const thinking = page.locator("#botThinking");
+  await expect(thinking).toBeVisible({ timeout: 15_000 });
+  for (let i = 0; i < 3; i++) {
+    await expect(page.locator("#readyBtn")).toBeVisible({ timeout: 30_000 });
+    if (i > 0) await expect(thinking).toBeVisible({ timeout: 15_000 });
+    await playFirstLegalUnit(page);
+    await page.locator("#readyBtn").click();
+    await expect(thinking).toBeHidden({ timeout: 60_000 });
+    await skipReveal(page);
+  }
+  await expect(page.locator("#topHand [data-card-name]")).toHaveCount(0);
+  await expect(page.locator("#topHand .card.back").first()).toBeVisible();
+  const ms = await page.evaluate(() => {
+    const g = (
+      window as unknown as { __kestrel: { game: { botPlan: (p: string, s: number, seed: number) => string } } }
+    ).__kestrel.game;
+    const t0 = performance.now();
+    g.botPlan("matrix", 0, 4242);
+    return performance.now() - t0;
+  });
+  console.log(`browser botPlan(matrix) ${ms.toFixed(2)} ms`);
+});
+
+test("watch matrix vs greedy reaches outcome at max speed", async ({ page }) => {
+  test.setTimeout(120_000);
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("watch");
+  await page.locator("#policyASelect").selectOption("matrix");
+  await page.locator("#policyBSelect").selectOption("greedy");
+  await page.locator("#watchSpeed").evaluate((el) => {
+    const input = el as HTMLInputElement;
+    input.value = "10";
+  });
+  await page.locator("#seedInput").fill("9");
+  await page.locator("#startBtn").click();
+  await expect(page.locator("#outcomeScreen")).toBeVisible({ timeout: 120_000 });
+});
+
+test("planning layout fits 1366x768 without page scroll", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("vs-bot");
+  await page.locator("#humanSideSelect").selectOption("a");
+  await page.locator("#vsBotPolicy").selectOption("greedy");
+  await page.locator("#seedInput").fill("10");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await expect(page.locator("#readyBtn")).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator("#board")).toBeVisible();
+  await expect(page.locator("#bottomHand")).toBeVisible();
+  const metrics = await page.evaluate(() => {
+    const se = document.scrollingElement!;
+    const board = document.getElementById("board")!.getBoundingClientRect();
+    const hand = document.getElementById("bottomHand")!.getBoundingClientRect();
+    return {
+      scrollHeight: se.scrollHeight,
+      innerHeight: window.innerHeight,
+      boardTop: board.top,
+      boardBottom: board.bottom,
+      handTop: hand.top,
+      handBottom: hand.bottom,
+    };
+  });
+  expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.innerHeight + 1);
+  expect(metrics.boardTop).toBeGreaterThanOrEqual(-1);
+  expect(metrics.boardBottom).toBeLessThanOrEqual(metrics.innerHeight + 1);
+  expect(metrics.handTop).toBeGreaterThanOrEqual(-1);
+  expect(metrics.handBottom).toBeLessThanOrEqual(metrics.innerHeight + 1);
+});
+
+test("sidebar mana drops by the played card's cost and returns on undo", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("2");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible();
+  const before = (await page.locator("#planMana").textContent())?.trim() ?? "";
+  const start = Number(before.split("/")[0]);
+  expect(start).toBeGreaterThan(0);
+  const units = page.locator("#bottomHand button.card[data-kind='unit']:not([disabled])");
+  const n = await units.count();
+  expect(n).toBeGreaterThan(0);
+  let cost = 0;
+  let placed = false;
+  for (let i = 0; i < n; i++) {
+    const card = units.nth(i);
+    await card.click();
+    const spots = page.locator("#board .space.highlight");
+    if ((await spots.count()) === 0) continue;
+    cost = Number((await card.locator(".cost-badge").textContent()) ?? "0");
+    expect(cost).toBeGreaterThan(0);
+    await spots.first().click();
+    const choices = page.locator("#choiceRow button");
+    if (await choices.count()) await choices.first().click();
+    placed = true;
+    break;
+  }
+  expect(placed).toBeTruthy();
+  const expected = `${start - cost}/${start}`;
+  await expect(page.locator("#planMana")).toHaveText(expected);
+  await expect(page.locator("#manaLeft")).toHaveText(expected);
+  await page.locator("[data-act='undo-item']").click();
+  await expect(page.locator("#planMana")).toHaveText(before);
+  await expect(page.locator("#manaLeft")).toHaveText(before);
 });

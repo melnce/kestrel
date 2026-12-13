@@ -36,15 +36,9 @@
         </div>
         <div id="watchFields" hidden>
           <label for="policyASelect">Bot A policy</label>
-          <select id="policyASelect">
-            <option value="eager">eager</option>
-            <option value="random">random</option>
-          </select>
+          <select id="policyASelect"></select>
           <label for="policyBSelect">Bot B policy</label>
-          <select id="policyBSelect">
-            <option value="random">random</option>
-            <option value="eager">eager</option>
-          </select>
+          <select id="policyBSelect"></select>
         </div>
         <div id="vsBotFields" hidden>
           <label for="humanSideSelect">Human side</label>
@@ -54,10 +48,7 @@
             <option value="coin">coin flip</option>
           </select>
           <label for="vsBotPolicy">Bot policy</label>
-          <select id="vsBotPolicy">
-            <option value="eager">eager</option>
-            <option value="random">random</option>
-          </select>
+          <select id="vsBotPolicy"></select>
           <label for="showBotHandToggle">
             <input id="showBotHandToggle" type="checkbox" />
             Show bot hand
@@ -102,30 +93,38 @@
         </div>
       </section>
 
-      <div id="table" hidden>
-        <div id="topHand" class="hand-row them" aria-label="Top hand"></div>
-        <div id="board" class="lanes"></div>
-        <div id="bottomHand" class="hand-row you" aria-label="Bottom hand"></div>
+      <div id="playLayout">
+        <div id="table" hidden>
+          <div id="revealBar" hidden>
+            <span id="stepLabel"></span>
+            <span id="droppedNote" class="dropped" hidden></span>
+            <button type="button" id="revealNext">Next</button>
+            <button type="button" id="revealAuto">Auto</button>
+            <button type="button" id="revealSkip">Skip to end</button>
+          </div>
+          <div class="hand-strip">
+            <span id="botThinking" hidden>Bot is thinking…</span>
+            <div id="topHand" class="hand-row them" aria-label="Top hand"></div>
+          </div>
+          <div id="board" class="lanes"></div>
+          <div id="bottomHand" class="hand-row you" aria-label="Bottom hand"></div>
+        </div>
+        <aside id="planPanel" hidden>
+          <span id="planHint">Click a card, then a highlighted space or target.</span>
+          <div id="planManaRow">Mana left <strong id="planMana">—</strong></div>
+          <div id="choiceRow"></div>
+          <div id="planList"></div>
+          <div class="plan-actions">
+            <button type="button" id="clearPlanBtn">Clear</button>
+            <button type="button" class="primary" id="readyBtn">Ready</button>
+          </div>
+        </aside>
       </div>
 
       <div id="mulliganBar" hidden>
         <span id="mulliganHint">Select cards to replace, then confirm.</span>
         <button type="button" id="keepAllBtn">Keep all</button>
         <button type="button" class="primary" id="mulliganConfirmBtn">Confirm mulligan</button>
-      </div>
-      <div id="planPanel" hidden>
-        <span id="planHint">Click a card, then a highlighted space or target.</span>
-        <div id="choiceRow"></div>
-        <div id="planList"></div>
-        <button type="button" id="clearPlanBtn">Clear</button>
-        <button type="button" class="primary" id="readyBtn">Ready</button>
-      </div>
-      <div id="revealBar" hidden>
-        <span id="stepLabel"></span>
-        <span id="droppedNote" class="dropped" hidden></span>
-        <button type="button" id="revealNext">Next</button>
-        <button type="button" id="revealAuto">Auto</button>
-        <button type="button" id="revealSkip">Skip to end</button>
       </div>
       <div id="watchBar" hidden>
         <button type="button" id="watchStepBtn">Step round</button>

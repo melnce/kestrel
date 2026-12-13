@@ -14,22 +14,51 @@ function isHl(hls: HL[], kind: HL["kind"], p: number, l: number, s?: number): HL
   });
 }
 
+function ownerLetter(owner: number): "A" | "B" {
+  return owner === 0 ? "A" : "B";
+}
+
 function unitHtml(u: UnitView, bottom: number, extraClass: string, extraAttr: string): string {
   const you = u.owner === bottom;
   const ownerClass = u.owner === 0 ? "owner-a" : "owner-b";
   const who = you ? "Yours" : "Opponent";
-  const side = u.owner === 0 ? "A" : "B";
+  const side = ownerLetter(u.owner);
   const badges = traitBadges(u.traits)
     .map((b) => `<span class="badge">${esc(b)}</span>`)
     .join("");
-  return `<button type="button" class="space ${ownerClass} ${extraClass}" ${extraAttr}
+  const hpClass = u.damage ? "hp dmg" : "hp";
+  return `<button type="button" class="space unit ${ownerClass} ${extraClass}" ${extraAttr}
       data-card-name="${esc(u.name)}" data-unit-name="${esc(u.name)}" data-uid="${u.uid}"
       data-text="${esc(u.text)}" aria-label="${who} (${side}) ${esc(u.name)} ${u.power} power, ${u.remaining} of ${u.health} health">
+      <span class="owner-tag" aria-hidden="true">${side}</span>
       <span class="who">${who} · ${side}</span>
       <span class="card-name">${esc(u.name)}</span>
-      <span class="stats">⚔ ${u.power} / ❤ ${u.remaining}/${u.health}${u.damage ? ` (−${u.damage})` : ""}</span>
+      <span class="stats"><span class="pow">⚔ ${u.power}</span> <span class="${hpClass}">❤ ${u.remaining}/${u.health}</span></span>
       <span class="badges">${badges}</span>
     </button>`;
+}
+
+function barrierHtml(
+  view: GameView,
+  p: 0 | 1,
+  l: number,
+  bottom: number,
+  highlights: HL[],
+): string {
+  const b = view.players[p].barriers[l]!;
+  const hl = isHl(highlights, "barrier", p, l);
+  const who = p === bottom ? "Your" : "Opponent";
+  const side = ownerLetter(p);
+  const resp = b.respawned ? "respawned" : "original";
+  const pct = b.max > 0 ? Math.max(0, Math.min(100, (100 * b.hp) / b.max)) : 0;
+  const hpLabel = b.respawned ? `${b.hp}/${b.max}` : `${b.hp}/${b.max}`;
+  return `<button type="button" class="barrier ${hl ? "highlight" : ""} ${b.respawned ? "respawned" : ""} ${p === 0 ? "owner-a" : "owner-b"}"
+        data-act="barrier" data-p="${p}" data-l="${l}"
+        aria-label="${who} (${side}) barrier at L${l}: ${b.hp} of ${b.max} HP, ${resp}${hl ? ". Legal barrier target" : ""}">
+        <span class="owner-tag" aria-hidden="true">${side}</span>
+        <span class="hp-readout">${hpLabel}${b.respawned ? " <span class=\"respawn-mark\" title=\"respawned\">↺</span>" : ""}</span>
+        <span class="hp-track" aria-hidden="true"><span class="hp-fill" style="width:${pct}%"></span></span>
+      </button>`;
 }
 
 export function renderBoard(
@@ -42,9 +71,9 @@ export function renderBoard(
   for (let l = 0; l < 3; l++) {
     const loc = view.locations[l]!;
     const locBody = loc.revealed
-      ? `<span class="card-name">${esc(loc.name ?? "Location")}</span><span class="who">${esc(loc.text ?? "")}</span>`
-      : `<span class="card-name">Unrevealed</span><span class="who">Hidden location</span>`;
-    const spaces = (p: 0 | 1, row: "top" | "bottom"): string => {
+      ? `<span class="card-name">${esc(loc.name ?? "Location")}</span><span class="loc-text">${esc(loc.text ?? "")}</span>`
+      : `<span class="card-name">Unrevealed (reveals round ${l + 1})</span>`;
+    const spaces = (p: 0 | 1): string => {
       const bits: string[] = [];
       for (let s = 0; s < 3; s++) {
         const u = view.board[p][l]![s];
@@ -71,37 +100,21 @@ export function renderBoard(
           );
         } else {
           bits.push(
-            `<button type="button" class="space ${cls}" data-act="space" data-p="${p}" data-l="${l}" data-s="${s}"
-              aria-label="${label}. ${reason}">
-              <span class="who">${label}</span>
-            </button>`,
+            `<button type="button" class="space empty ${cls}" data-act="space" data-p="${p}" data-l="${l}" data-s="${s}"
+              aria-label="${label}. ${reason}"></button>`,
           );
         }
       }
-      void row;
       return `<div class="spaces">${bits.join("")}</div>`;
     };
-    const bar = (p: 0 | 1): string => {
-      const b = view.players[p].barriers[l]!;
-      const hl = isHl(opts.highlights, "barrier", p, l);
-      const who = p === opts.bottom ? "Your" : "Opponent";
-      const side = p === 0 ? "A" : "B";
-      const resp = b.respawned ? "respawned" : "original";
-      return `<button type="button" class="barrier ${hl ? "highlight" : ""} ${b.respawned ? "respawned" : ""}"
-        data-act="barrier" data-p="${p}" data-l="${l}"
-        aria-label="${who} (${side}) barrier at L${l}: ${b.hp} of ${b.max} HP, ${resp}${hl ? ". Legal barrier target" : ""}">
-        <span class="who">${who} · ${side} barrier</span>
-        ❤ ${b.hp}/${b.max}${b.respawned ? " · respawned" : ""}
-      </button>`;
-    };
     lanes.push(`<div class="lane">
-      ${spaces(top, "top")}
-      <div class="mid">
-        ${bar(top)}
-        <div class="loc-card ${loc.revealed ? "" : "hidden"}">${locBody}</div>
-        ${bar(opts.bottom)}
+      ${spaces(top)}
+      <div class="loc-card ${loc.revealed ? "" : "hidden"}">${locBody}</div>
+      <div class="barrier-row">
+        ${barrierHtml(view, top, l, opts.bottom, opts.highlights)}
+        ${barrierHtml(view, opts.bottom, l, opts.bottom, opts.highlights)}
       </div>
-      ${spaces(opts.bottom, "bottom")}
+      ${spaces(opts.bottom)}
     </div>`);
   }
   el.innerHTML = lanes.join("");
@@ -113,11 +126,13 @@ function cardFace(c: CardView, extra: string, owner: 0 | 1 | null, selected: boo
     .join("");
   const ownerClass = owner === 0 ? "owner-a" : owner === 1 ? "owner-b" : "";
   const stats =
-    c.kind === "unit" ? `⚔ ${c.power} / ❤ ${c.health}` : "Spell";
+    c.kind === "unit"
+      ? `<span class="pow">⚔ ${c.power}</span> <span class="hp">❤ ${c.health}</span>`
+      : `<span class="spell-kind">Spell</span>`;
   return `<button type="button" class="card ${ownerClass} ${selected ? "highlight" : ""}" ${extra}
       data-card-name="${esc(c.name)}" data-kind="${esc(c.kind)}" data-text="${esc(c.text)}"
-      aria-label="${esc(c.name)}, cost ${c.cost}, ${stats}">
-      <span class="who">Cost ${c.cost}</span>
+      aria-label="${esc(c.name)}, cost ${c.cost}, ${c.kind === "unit" ? `${c.power} power ${c.health} health` : "spell"}">
+      <span class="cost-badge">${c.cost}</span>
       <span class="card-name">${esc(c.name)}</span>
       <span class="stats">${stats}</span>
       <span class="badges">${badges}</span>
@@ -134,19 +149,19 @@ export function renderHand(
   if (opts.hidden) {
     const n = handCount(pl.hand);
     const backs = Array.from({ length: n }, (_, i) => {
-      return `<button type="button" class="card back" aria-label="${opts.ownerLabel} face-down card ${i + 1} of ${n}">Face-down card</button>`;
+      return `<button type="button" class="card back" aria-label="${opts.ownerLabel} face-down card ${i + 1} of ${n}"></button>`;
     }).join("");
-    el.innerHTML = backs || `<span class="who">${opts.ownerLabel}: empty hand</span>`;
+    el.innerHTML = `<div class="hand-inner">${backs || `<span class="who">${opts.ownerLabel}: empty hand</span>`}</div>`;
     return;
   }
   const cards = handCards(pl.hand);
-  el.innerHTML = cards
+  el.innerHTML = `<div class="hand-inner">${cards
     .map((c) => {
       const used = opts.used.includes(c.uid ?? -1);
       const extra = `data-act="hand" data-uid="${c.uid ?? ""}" data-owner="${player}" ${used ? "disabled" : ""}`;
       return cardFace(c, extra, player, (c.uid ?? null) === opts.selectedUid);
     })
-    .join("");
+    .join("")}</div>`;
 }
 
 export function renderPlanList(el: HTMLElement, plan: Plan, nameOf: (uid: number) => string): void {
@@ -165,7 +180,13 @@ export function renderPlanList(el: HTMLElement, plan: Plan, nameOf: (uid: number
     .join("");
 }
 
-export function headerView(view: GameView | null, mode: string, version: string, acting: number | null): void {
+export function headerView(
+  view: GameView | null,
+  mode: string,
+  version: string,
+  acting: number | null,
+  planManaLeft: number | null = null,
+): void {
   const round = document.getElementById("roundNumber")!;
   const pri = document.getElementById("priorityPlayer")!;
   const mana = document.getElementById("manaLeft")!;
@@ -179,11 +200,20 @@ export function headerView(view: GameView | null, mode: string, version: string,
     pri.textContent = "—";
     mana.textContent = "—";
     phase.textContent = "—";
+    const planMana = document.getElementById("planMana");
+    if (planMana) planMana.textContent = "—";
     return;
   }
   round.textContent = String(view.round);
   pri.textContent = view.priority === 0 ? "A" : "B";
   const who = acting != null ? view.players[acting] : view.players[0];
-  mana.textContent = view.phase === "Plan" ? `${who.mana}/${who.maxMana}` : "—";
+  let manaText = "—";
+  if (view.phase === "Plan") {
+    manaText =
+      planManaLeft != null ? `${planManaLeft}/${who.mana}` : `${who.mana}/${who.maxMana}`;
+  }
+  mana.textContent = manaText;
+  const planMana = document.getElementById("planMana");
+  if (planMana) planMana.textContent = manaText;
   phase.textContent = view.phase;
 }
