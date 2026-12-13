@@ -178,7 +178,7 @@ fn card_filter(db: &CardDb, card: CardId, f: &Filter) -> bool {
     if f.legendary == Some(false) && c.legendary {
         return false;
     }
-    if f.no_abilities == Some(true) && !c.abilities.is_empty() {
+    if f.no_abilities == Some(true) && (!c.abilities.is_empty() || !c.traits.is_empty()) {
         return false;
     }
     if let Some(n) = &f.name {
@@ -303,6 +303,7 @@ pub fn new_game(db: &CardDb, setup: &Setup) -> State {
         deck_delta: [Vec::new(), Vec::new()],
         repeat_next_spell: [0; 2],
         spells_this_round: [0; 2],
+        face_down: Default::default(),
     };
     // The Legendary starts in the deck with the rest (it is a playable card).
     for p in 0..2 {
@@ -1442,6 +1443,7 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
     // 5.4 Reveal: priority player's whole list, then the other's.
     // Character targets are the uids that stood on those spaces at this moment.
     let chosen_chars = snapshot_char_targets(st, &checked);
+    place_face_down_plans(st, &checked);
     let order = [st.priority as usize, 1 - st.priority as usize];
     for p in order {
         for play in &checked[p] {
@@ -1456,6 +1458,7 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
             }
         }
     }
+    st.face_down = Default::default();
     let fight = !st.is_over();
     if fight {
         // "Discard it before combat" cards.
@@ -1491,6 +1494,17 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
     accepted
 }
 
+fn place_face_down_plans(st: &mut State, plans: &[Plan; 2]) {
+    st.face_down = Default::default();
+    for p in 0..2 {
+        for play in &plans[p] {
+            if let Play::Unit { l, s, .. } = play {
+                st.face_down[p][*l as usize][*s as usize] = true;
+            }
+        }
+    }
+}
+
 fn snapshot_char_targets(st: &State, plans: &[Plan; 2]) -> HashMap<(u8, u8, u8), Uid> {
     let mut m = HashMap::new();
     for plan in plans {
@@ -1514,13 +1528,15 @@ fn snapshot_char_targets(st: &State, plans: &[Plan; 2]) -> HashMap<(u8, u8, u8),
 fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars: &HashMap<(u8, u8, u8), Uid>) {
     match play {
         Play::Unit { hand, l, s, targets, choices } => {
+            let (l, mut s) = (*l as usize, *s as usize);
+            // A38: this play's face-down mark lifts whether it enters or fizzles.
+            st.face_down[p][l][s] = false;
             let Some(hi) = st.players[p].hand.iter().position(|h| h.uid == *hand) else { return };
             let h = st.players[p].hand[hi].clone();
             let cost = card_cost(st, db, p, &h);
             if cost > st.players[p].mana {
                 return;
             }
-            let (l, mut s) = (*l as usize, *s as usize);
             if st.board[p][l][s].is_some() {
                 // A8: the planned space was filled; take a random empty one there.
                 let empty = st.empty_spaces(p, l);
@@ -1592,7 +1608,7 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
         }
         Play::Move { unit, l, s } => {
             let Some((q, l0, s0)) = st.find_uid(*unit) else { return };
-            if q != p || st.board[p][*l as usize][*s as usize].is_some() {
+            if q != p || !st.space_free(p, *l as usize, *s as usize) {
                 return;
             }
             let ok = st.board[p][l0][s0].as_ref().is_some_and(|u| {
@@ -1608,6 +1624,7 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
 fn place_unit(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, card: CardId) -> Uid {
     let c = db.card(card);
     let uid = st.alloc_uid();
+    st.face_down[p][l][s] = false;
     st.board[p][l][s] = Some(Unit {
         uid,
         card,
@@ -1640,7 +1657,7 @@ fn fire_moved(db: &CardDb, st: &mut State, uid: Uid, from: (usize, usize), depth
 }
 
 fn move_unit(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (usize, usize), depth: u32) {
-    if from == to || st.board[p][to.0][to.1].is_some() {
+    if from == to || !st.space_free(p, to.0, to.1) {
         return;
     }
     let mut u = st.board[p][from.0][from.1].take().expect("unit to move");
@@ -1653,6 +1670,10 @@ fn move_unit(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (u
 
 fn swap_units(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (usize, usize), depth: u32) {
     if from == to {
+        return;
+    }
+    // A face-down card occupies its space and is not a character you can swap with. [A38]
+    if st.board[p][to.0][to.1].is_none() && st.face_down[p][to.0][to.1] {
         return;
     }
     let a = st.board[p][from.0][from.1].take();
@@ -2782,6 +2803,76 @@ fn zone_sort_key(db: &CardDb, st: &State, r: &Ref, by: Option<&str>) -> i32 {
     }
 }
 
+/// Face-down planned characters count for `Amount::count` / `exists` when the
+/// selector is `pick: all` of characters and has no alignment/cost/name (or
+/// other printed/stat) filter. They never appear in targeting `select`. [A38]
+fn count_face_down(st: &State, sel: &Selector, ctx: &Ctx) -> usize {
+    if !matches!(sel.pick, Pick::All) {
+        return 0;
+    }
+    let of = sel.of.unwrap_or(Of::Character);
+    if !matches!(of, Of::Character | Of::CharacterOrBarrier) {
+        return 0;
+    }
+    if matches!(sel.zone, Some(Zone::Hand | Zone::Deck | Zone::Graveyard)) {
+        return 0;
+    }
+    if let Some(z) = &sel.zones {
+        if !z.contains(&Zone::Field) {
+            return 0;
+        }
+    }
+    if !face_down_passes_filter(sel.filter.as_ref()) {
+        return 0;
+    }
+    let here_l = match &sel.at_ref {
+        Some(r) => match bound_loc(st, ctx, r) {
+            Some((l, _)) => Some(l),
+            None => return 0,
+        },
+        None => ctx.loc,
+    };
+    let scope = if sel.at_ref.is_some() { sel.scope.or(Some(Scope::Here)) } else { sel.scope };
+    let mut n = 0;
+    for q in players_for(ctx.player, sel.side) {
+        for l in locs_for(scope, here_l) {
+            for s in 0..SPACES {
+                if st.face_down[q][l][s] {
+                    n += 1;
+                }
+            }
+        }
+    }
+    n
+}
+
+fn face_down_passes_filter(f: Option<&Filter>) -> bool {
+    let Some(f) = f else { return true };
+    // Face-down cards have no alignment, cost, or name. Any filter on those —
+    // or on other printed/stat attributes — excludes them. `other` alone still
+    // matches: a face-down card is never the source.
+    f.alignment.is_none()
+        && f.kind.is_none()
+        && f.cost_min.is_none()
+        && f.cost_max.is_none()
+        && f.cost_parity.is_none()
+        && f.power_min.is_none()
+        && f.damaged.is_none()
+        && f.undamaged.is_none()
+        && f.no_abilities.is_none()
+        && f.name.is_none()
+        && f.moved_this_round.is_none()
+        && f.legendary.is_none()
+        && f.has_trait.is_none()
+}
+
+/// Count characters a selector sees, including unfiltered face-down cards. [A38]
+pub fn count_characters(db: &CardDb, st: &mut State, player: usize, loc: Option<usize>, sel: &Selector) -> i32 {
+    let mut ctx = Ctx::new(player, 0);
+    ctx.loc = loc;
+    eval(db, st, &Amount::Count { count: Box::new(sel.clone()), times: None }, &mut ctx)
+}
+
 fn eval(db: &CardDb, st: &mut State, a: &Amount, ctx: &mut Ctx) -> i32 {
     match a {
         Amount::Fixed(n) => *n,
@@ -2803,7 +2894,9 @@ fn eval(db: &CardDb, st: &mut State, a: &Amount, ctx: &mut Ctx) -> i32 {
                 _ => 0,
             }
         }
-        Amount::Count { count, times } => select(db, st, count, ctx).len() as i32 * times.unwrap_or(1),
+        Amount::Count { count, times } => {
+            (select(db, st, count, ctx).len() as i32 + count_face_down(st, count, ctx) as i32) * times.unwrap_or(1)
+        }
         Amount::Counter { counter, times } => {
             let n = match counter.as_str() {
                 "alliesMovedThisGame" => st.moves_this_game[ctx.player] as i32,
@@ -2820,7 +2913,7 @@ fn cond_ok(db: &CardDb, st: &mut State, cond: &Condition, ctx: &mut Ctx) -> bool
     match cond {
         Condition::OnMiddleSpace => ctx.space == Some(1),
         Condition::TargetSurvived => ctx.target_survived,
-        Condition::Exists { what } => !select(db, st, what, ctx).is_empty(),
+        Condition::Exists { what } => !select(db, st, what, ctx).is_empty() || count_face_down(st, what, ctx) > 0,
         Condition::WinningHere => {
             let Some(l) = ctx.loc else { return false };
             with_view(db, st, |v| {
@@ -3201,8 +3294,8 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 let to_pos = match to.as_str() {
                     "left" => {
                         if s > 0 {
-                            st.board[q][l][s - 1].is_none().then_some((l, s - 1))
-                        } else if l > 0 && st.board[q][l - 1][SPACES - 1].is_none() {
+                            st.space_free(q, l, s - 1).then_some((l, s - 1))
+                        } else if l > 0 && st.space_free(q, l - 1, SPACES - 1) {
                             Some((l - 1, SPACES - 1))
                         } else {
                             None
@@ -3210,8 +3303,8 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     }
                     "right" => {
                         if s + 1 < SPACES {
-                            st.board[q][l][s + 1].is_none().then_some((l, s + 1))
-                        } else if l + 1 < LOCATIONS && st.board[q][l + 1][0].is_none() {
+                            st.space_free(q, l, s + 1).then_some((l, s + 1))
+                        } else if l + 1 < LOCATIONS && st.space_free(q, l + 1, 0) {
                             Some((l + 1, 0))
                         } else {
                             None
@@ -3532,16 +3625,16 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
     };
     for l in locs {
         let spaces: Vec<usize> = match w.space.as_str() {
-            "this" => ctx.space.filter(|&s| st.board[p][l][s].is_none()).into_iter().collect(),
-            "previous" => ctx.prev_space.filter(|&s| st.board[p][l][s].is_none()).into_iter().collect(),
+            "this" => ctx.space.filter(|&s| st.space_free(p, l, s)).into_iter().collect(),
+            "previous" => ctx.prev_space.filter(|&s| st.space_free(p, l, s)).into_iter().collect(),
             "chosen" => match ctx.targets.first().copied() {
                 Some(Target::Space { l: tl, s }) => {
                     ctx.targets.remove(0);
                     let l2 = tl as usize;
                     let s = s as usize;
-                    if l2 == l && st.board[p][l][s].is_none() {
+                    if l2 == l && st.space_free(p, l, s) {
                         vec![s]
-                    } else if st.board[p][l2][s].is_none() {
+                    } else if st.space_free(p, l2, s) {
                         let uid = place_copied(db, st, p, l2, s, &spec);
                         after_summon(db, st, uid, p, l2, from_gy);
                         Vec::new()
