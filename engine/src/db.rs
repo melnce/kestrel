@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::card::{Ability, CardDef, Kind, LocationDef};
+use crate::card::{Ability, CardDef, Kind, LocationDef, Modifier};
 
 pub type CardId = u16;
 pub type LocId = u16;
@@ -20,6 +20,14 @@ pub struct CardDb {
     pub random_spells: Vec<CardId>,
     /// Cards whose data uses a construct the engine cannot run yet.
     pub unsupported: HashMap<CardId, String>,
+    /// Some unit card has a BoardView-affecting static (skip unit walks if not).
+    pub any_unit_view_statics: bool,
+    /// Some unit card has `mod:removeAbilities`.
+    pub any_unit_silence: bool,
+    /// Some unit card has `mod:damageMultiplier`.
+    pub any_unit_damage_mult: bool,
+    /// Some unit card has `mod:redirectBarrierDamage`.
+    pub any_unit_redirect: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -105,6 +113,26 @@ impl CardDb {
         self.unsupported = (0..self.cards.len() as CardId)
             .filter_map(|i| self.cards[i as usize].unsupported().map(|m| (i, m)))
             .collect();
+        for c in &mut self.cards {
+            let f = static_flags(&c.abilities);
+            c.has_statics = f.has;
+            c.has_view_statics = f.view;
+            c.has_silence = f.silence;
+            c.has_damage_mult = f.damage_mult;
+            c.has_redirect = f.redirect;
+            c.has_triggered = c.abilities.iter().any(|a| matches!(a, Ability::Triggered { .. }));
+        }
+        for l in &mut self.locations {
+            let f = static_flags(&l.abilities);
+            l.has_statics = f.has;
+            l.has_view_statics = f.view;
+            l.has_silence = f.silence;
+            l.has_damage_mult = f.damage_mult;
+        }
+        self.any_unit_view_statics = self.cards.iter().any(|c| c.has_view_statics);
+        self.any_unit_silence = self.cards.iter().any(|c| c.has_silence);
+        self.any_unit_damage_mult = self.cards.iter().any(|c| c.has_damage_mult);
+        self.any_unit_redirect = self.cards.iter().any(|c| c.has_redirect);
     }
 
     pub fn id(&self, name: &str) -> Result<CardId, LoadError> {
@@ -159,6 +187,41 @@ impl CardDb {
         }
         Ok(out)
     }
+}
+
+struct StaticFlags {
+    has: bool,
+    view: bool,
+    silence: bool,
+    damage_mult: bool,
+    redirect: bool,
+}
+
+fn static_flags(abilities: &[Ability]) -> StaticFlags {
+    let mut f = StaticFlags { has: false, view: false, silence: false, damage_mult: false, redirect: false };
+    for a in abilities {
+        if let Ability::Static { modifier, .. } = a {
+            f.has = true;
+            match modifier {
+                Modifier::RemoveAbilities { .. } => {
+                    f.view = true;
+                    f.silence = true;
+                }
+                Modifier::DamageMultiplier { .. } => f.damage_mult = true,
+                Modifier::RedirectBarrierDamage => f.redirect = true,
+                Modifier::Stats { .. }
+                | Modifier::Traits { .. }
+                | Modifier::AcrossHasTraits { .. }
+                | Modifier::Cost { .. }
+                | Modifier::HealBecomesDamage { .. }
+                | Modifier::RepeatAbilities { .. }
+                | Modifier::RepeatFirstSpellEachRound
+                | Modifier::Suppress { .. } => f.view = true,
+                _ => {}
+            }
+        }
+    }
+    f
 }
 
 fn collect(dir: &Path, out: &mut Vec<std::path::PathBuf>) -> std::io::Result<()> {
