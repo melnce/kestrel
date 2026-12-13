@@ -38,6 +38,11 @@ pub struct Traits {
 }
 
 impl Traits {
+    /// No keyword traits printed on the card (Move, First Strike, Snipe, etc.).
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
     /// Add every trait set in `g` (a grant never removes).
     pub fn merge(&mut self, g: &Traits) {
         self.first_strike |= g.first_strike;
