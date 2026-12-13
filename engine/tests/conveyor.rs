@@ -1,4 +1,4 @@
-//! Conveyor Belt `rightCrossing` move and Magic Carpet `right` (no crossing).
+//! Crossing `left`/`right` moves (Conveyor Belt, Magic Carpet).
 
 mod common;
 
@@ -72,17 +72,16 @@ fn conveyor_belt_at_last_location_does_not_cross() {
         st.board[1][2][s] = None;
     }
     fight(&db, &mut st);
-    assert_eq!(unit(&st, 0, 2, 2).uid, arthur, "rightmost on last location does not leave the lane");
+    assert_eq!(unit(&st, 0, 2, 2).uid, arthur);
 }
 
 #[test]
-fn magic_carpet_right_does_not_cross_locations() {
+fn magic_carpet_right_crosses_from_location_0_to_1() {
     let db = load_sets();
     assert_supported(&db, "magic-carpet");
     let mut st = board(&db);
     st.players[0].mana = 10;
     let carpet = into_hand(&mut st, 0, db.id("magic-carpet").unwrap());
-    put_named(&db, &mut st, 0, 0, 0, "musketeer");
     let at_right = put_named(&db, &mut st, 0, 0, 2, "shield-maiden");
     stun_blockers(&db, &mut st);
     resolve(
@@ -90,15 +89,65 @@ fn magic_carpet_right_does_not_cross_locations() {
         &mut st,
         &[Play::Unit {
             hand: carpet,
-            l: 1,
+            l: 0,
             s: 0,
             targets: vec![],
             choices: vec![1],
         }],
         &[],
     );
-    assert_eq!(unit(&st, 0, 0, 1).card, db.id("musketeer").unwrap());
-    assert_eq!(unit(&st, 0, 0, 2).uid, at_right);
-    assert_eq!(unit(&st, 0, 1, 0).card, db.id("magic-carpet").unwrap());
-    assert!(st.board[0][1][1].is_none() && st.board[0][1][2].is_none(), "no ally crossed into location 1");
+    assert_eq!(unit(&st, 0, 1, 0).uid, at_right);
+    assert!(st.board[0][0][2].is_none());
+}
+
+#[test]
+fn magic_carpet_left_crosses_from_location_1_to_0() {
+    let db = load_sets();
+    assert_supported(&db, "magic-carpet");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let carpet = into_hand(&mut st, 0, db.id("magic-carpet").unwrap());
+    let at_left = put_named(&db, &mut st, 0, 1, 0, "shield-maiden");
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[Play::Unit {
+            hand: carpet,
+            l: 1,
+            s: 2,
+            targets: vec![],
+            choices: vec![0],
+        }],
+        &[],
+    );
+    assert_eq!(unit(&st, 0, 0, 2).uid, at_left);
+    assert!(st.board[0][1][0].is_none());
+}
+
+#[test]
+fn magic_carpet_left_crossing_blocked_when_entry_occupied() {
+    let db = load_sets();
+    assert_supported(&db, "magic-carpet");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let carpet = into_hand(&mut st, 0, db.id("magic-carpet").unwrap());
+    stun_blockers(&db, &mut st);
+    put_named(&db, &mut st, 0, 0, 0, "king-arthur");
+    put_named(&db, &mut st, 0, 0, 1, "musketeer");
+    put_named(&db, &mut st, 0, 0, 2, "paul-bunyan");
+    let at_left = put_named(&db, &mut st, 0, 1, 0, "shield-maiden");
+    resolve(
+        &db,
+        &mut st,
+        &[Play::Unit {
+            hand: carpet,
+            l: 1,
+            s: 2,
+            targets: vec![],
+            choices: vec![0],
+        }],
+        &[],
+    );
+    assert_eq!(st.find_uid(at_left), Some((0, 1, 0)));
 }

@@ -617,7 +617,7 @@ fn walk_effect(v: &Value) -> Option<String> {
         }
     }
     if let Some(to) = obj.get("to").and_then(|t| t.as_str()) {
-        if !["chosenSpace", "randomSpaceHere", "anotherLocation", "left", "right", "rightCrossing", "anySpaceSwap"].contains(&to) {
+        if !["chosenSpace", "randomSpaceHere", "anotherLocation", "left", "right", "anySpaceSwap"].contains(&to) {
             return Some(format!("move.to:{to}"));
         }
     }

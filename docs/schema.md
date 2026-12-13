@@ -29,7 +29,6 @@ Selector { pick, side, of, zone|zones, scope|atRef, filter, count, by, ref, as? 
 |---|---|
 | `if onMiddleSpace` | Bagheera |
 | `choose` | Frog Prince, Magic Carpet, Van Helsing's Tools |
-| `move` `to: rightCrossing` | Conveyor Belt (like `right`, but the last space may enter the next location's leftmost space) |
 | `delayed beforeCombat` (same round) | King Shahryar, Sultan's Court |
 | `delayed beforeCombatNextRound` | Impundulu |
 | `emblem` (an effect lasting the round or the game) | Reflection, Spellbook |
