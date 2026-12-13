@@ -48,7 +48,7 @@ Each round runs these steps in order.
 5.1 **Start of round.** Increase round number. Maximum mana +1 (2 in round 1, cap 10); refill mana. [W] With Mana Battery revealed, unspent mana from last round carries over. [C] Reveal the location for this round: L0 in round 1, L1 in round 2, L2 in round 3; unrevealed locations have no effect. [M][C] Start-of-round abilities and location effects resolve (Sherwood Forest, Sultan's Court, Spellbook). ASSUMED: in priority order. [A7]
 5.2 **Draw.** Each player draws 1 card. [C] Hand limit 10: a card that would enter a full hand vanishes; it is not discarded, and discard triggers do not fire. [C] An empty deck deals fatigue instead: 1 damage to each of that player's barriers, then 2, 3, ... on later empty draws. [C]
 5.3 **Plan.** Both players secretly choose an ordered list of plays: a unit onto an empty own space (any revealed or unrevealed location), a spell with its targets, and Move actions for units that can move. Total cost ≤ available mana. [W] ASSUMED: a player may target or place only onto spaces empty at plan time; a planned unit whose space is filled when it resolves goes to a random empty own space at that location, or fizzles back to hand if none. [A8]
-5.4 **Reveal.** The priority player resolves their whole list first, then the other player. Within a list, plays resolve in the order they were planned. [W][C] Each play: pay, enter (or cast), then its On Reveal abilities, then reactions to it. A play whose target is gone fizzles; its mana is spent. [W]
+5.4 **Reveal.** The priority player resolves their whole list first, then the other player. Within a list, plays resolve in the order they were planned. [W][C] Each play: pay, enter (or cast), then its On Reveal abilities, then reactions to it. Character targets are tracked by the character, not by space: if that character moved before the play resolved, the play still hits it. A play whose target is gone (destroyed, returned to hand, or replaced by a new uid) fizzles; its mana is spent. It never hits a different character that later occupied the original space. [C][W]
 5.5 **Combat.** One continuous wave, location by location, left to right; within a location, space 0 to 2. [W][S] See section 7.
 5.6 **End of round.** After-combat abilities and location effects (Big Bad Wolf, Burnturn Arena, Conveyor Belt, The Hill); "discard before combat" cards from Impundulu/Sultan's Court/King Shahryar are discarded before 5.5 instead. Temporary cards leave hand. Priority passes to the other player. [W][T]
 
@@ -77,7 +77,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 7.5 **Trample**: damage beyond the blocker's remaining Health hits the barrier. [C][M]
 7.6 **Snipe N**: deals N to the barrier even when blocked; when unblocked it deals N plus its Power, as two hits. [C]
 7.7 **Double Attack**: attacks twice. ASSUMED: the second attack follows immediately after the first. [A13]
-7.8 **Defender**: absorbs every enemy attack at its location, not only attacks in its own lane. A stunned Defender does not defend. With several non-stunned Defenders, the leftmost takes each attack, even when another character or a different Defender sits directly across. [W][S 0.9] ASSUMED. [A14]
+7.8 **Defender**: takes attacks that would otherwise hit the barrier at its location (nothing across); the leftmost non-stunned Defender first. An attack with a character across hits that character. [C] [A14]
 7.9 Location modifiers apply to combat at their location only (Amplifying Amphitheatre, Bell Witch "here", The Colosseum). [T]
 
 ## 8. Movement
@@ -128,7 +128,7 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A11 | Buff persistence in 0.9 | buffs persist, Shield/Double Attack do not |
 | A12 | Simultaneous strikes; First Strike | simultaneous; First Strike first |
 | A13 | Double Attack timing | second attack right after first |
-| A14 | Which Defender defends | leftmost non-stunned tanks every attack at the location |
+| A14 | Which Defender defends | Defender takes attacks that would otherwise hit the barrier at its location (nothing across); the leftmost non-stunned Defender first. An attack with a character across hits that character. |
 | A15 | Move: where to, and cost | once per round, 0 mana, any empty own space |
 | A16 | Move effect onto an occupied space without "swap" | fails |
 | A17 | Trigger order | event card, then active player's L→R, then opponent's |
