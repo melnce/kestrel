@@ -91,7 +91,7 @@ fn slots_in<'a>(effects: &'a [Effect], out: &mut Vec<Slot<'a>>) {
             | Effect::Heal { target, .. }
             | Effect::Buff { target, .. }
             | Effect::Grant { target, .. }
-            | Effect::Discard { target }
+            | Effect::Discard { target, .. }
             | Effect::ReturnToHand { target } => {
                 if target.pick == Pick::Chosen {
                     out.push(Slot::Target(target));
@@ -245,7 +245,7 @@ pub fn legal_plays(state: &State, db: &CardDb, p: usize, ps: &PlanState) -> Vec<
         if ps.used_hand.contains(&h.uid) {
             continue;
         }
-        if db.unsupported.contains_key(&h.card) {
+        if db.unsupported.contains_key(&h.card) || db.card(h.card).uncastable {
             continue;
         }
         let cost = crate::game::card_cost(state, db, p, h);

@@ -9,3 +9,5 @@ pub mod rng;
 pub mod sim;
 pub mod snapshot;
 pub mod state;
+pub mod bot;
+pub mod support;

@@ -91,6 +91,12 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 
 10.1 Triggered abilities fire in this order: the event's own card first, then the active player's other cards left to right by location and space, then the opponent's. ASSUMED. [A17]
 10.2 Repeat effects (Mulan, Queen of Hearts, Mirror Dimension, Burial Grounds, Merlin) resolve the repeat right after the original. [T]
+10.3 A location's "you" is each player. `firstOnly` on a location ability with `side: any` (e.g. "The first character you play here") fires once per player. `filled` + `firstOnly` ("The first player to fill this location") fires once in total. ASSUMED. [A20]
+10.4 `damaged` / "When I'm damaged" / "When I take damage" fires even if that damage kills the unit. ASSUMED. [A21]
+10.5 `played` fires when a card is played from hand, not when it is summoned. `entersPlay` includes summons. ASSUMED. [A22]
+10.6 `beforeCombat` fires after both players' reveals, before combat, in priority order (same order as A7). ASSUMED. [A23]
+10.7 Discarding from a full-hand overdraw is not a discard: the card evaporates and on-discard triggers do not fire. [C] Recorded here as [A24].
+10.8 `winningHere` is true for the player whose characters at that location have strictly greater combined Power; a tie means neither is winning. ASSUMED. [A25]
 
 ## Open questions
 
@@ -117,3 +123,9 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A17 | Trigger order | event card, then active player's L→R, then opponent's |
 | A18 | Is there a draw in round 1? | yes: 4 opening cards, then 1 drawn in round 1 |
 | A19 | How long does Stun last? | through the next combat; a Stun applied during combat after the unit's attack ends with that combat |
+| A20 | Location "you" / `firstOnly` | per player for `played` + `side: any`; once total for `filled` |
+| A21 | Does `damaged` fire if the damage kills the unit? | yes |
+| A22 | `played` vs `entersPlay` | `played` = from hand; `entersPlay` includes summons |
+| A23 | When does `beforeCombat` fire? | after both reveals, before combat, priority order |
+| A24 | Is overdraw a discard? | no: the card evaporates; no on-discard triggers |
+| A25 | What is `winningHere`? | strictly greater combined Power of characters here |

@@ -1,0 +1,136 @@
+//! A small set of distinct plans: pass, greedy, noisy greedy, random.
+
+use crate::bot::eval::{evaluate_weighted, EvalWeights};
+use crate::bot::{argmax, sample_discrete};
+use crate::db::CardDb;
+use crate::game;
+use crate::plan::{legal_plays, Plan, PlanState, Play};
+use crate::rng::Rng;
+use crate::sim::random_plan;
+use crate::state::State;
+
+/// Score at most this many extensions at each greedy step.
+const EXT_CAP: usize = 48;
+
+const TEMPS: &[f32] = &[0.02, 0.05, 0.1, 0.2, 0.45];
+
+/// Up to `n` distinct plans for player `p` in `st`.
+pub fn candidates(
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    n: usize,
+    rng: &mut Rng,
+    eval: &EvalWeights,
+) -> Vec<Plan> {
+    let n = n.max(1);
+    let mut out: Vec<Plan> = Vec::new();
+    push_unique(&mut out, Vec::new());
+
+    push_unique(&mut out, greedy_plan(st, db, p, rng, eval));
+    for &temp in TEMPS {
+        if out.len() >= n {
+            break;
+        }
+        push_unique(&mut out, climb(st, db, p, rng, eval, Some(temp)));
+    }
+    let mut attempts = 0;
+    while out.len() < n && attempts < n.saturating_mul(6) {
+        attempts += 1;
+        push_unique(&mut out, random_plan(st, db, p, rng));
+    }
+    out.truncate(n);
+    out
+}
+
+/// Hill-climb: keep the best legal extension while it improves `evaluate`.
+pub fn greedy_plan(st: &State, db: &CardDb, p: usize, rng: &mut Rng, eval: &EvalWeights) -> Plan {
+    climb(st, db, p, rng, eval, None)
+}
+
+fn climb(
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    rng: &mut Rng,
+    eval: &EvalWeights,
+    temp: Option<f32>,
+) -> Plan {
+    let mut ps = PlanState::new(st, p);
+    let mut plan: Plan = Vec::new();
+    let mut best = score_vs_pass(st, db, p, &plan, eval);
+    loop {
+        let legal = legal_plays(st, db, p, &ps);
+        if legal.is_empty() {
+            break;
+        }
+        let legal = cap_plays(legal, EXT_CAP, rng);
+        let mut scores = Vec::with_capacity(legal.len());
+        for play in &legal {
+            let mut ext = plan.clone();
+            ext.push(play.clone());
+            scores.push(score_vs_pass(st, db, p, &ext, eval));
+        }
+        let i = match temp {
+            None => argmax(&scores),
+            Some(t) => softmax_sample(rng, &scores, t),
+        };
+        if scores[i] > best {
+            best = scores[i];
+            ps.apply(st, db, p, &legal[i]);
+            plan.push(legal[i].clone());
+        } else {
+            break;
+        }
+    }
+    plan
+}
+
+fn score_vs_pass(st: &State, db: &CardDb, p: usize, plan: &Plan, eval: &EvalWeights) -> f32 {
+    let mut fork = st.clone();
+    let empty: Plan = Vec::new();
+    if p == 0 {
+        game::resolve_round(db, &mut fork, [plan, &empty]);
+    } else {
+        game::resolve_round(db, &mut fork, [&empty, plan]);
+    }
+    evaluate_weighted(&fork, db, p, eval)
+}
+
+fn cap_plays(mut plays: Vec<Play>, cap: usize, rng: &mut Rng) -> Vec<Play> {
+    if plays.len() <= cap {
+        return plays;
+    }
+    for i in 0..cap {
+        let j = i + rng.below(plays.len() - i);
+        plays.swap(i, j);
+    }
+    plays.truncate(cap);
+    plays
+}
+
+fn softmax_sample(rng: &mut Rng, scores: &[f32], temp: f32) -> usize {
+    if scores.is_empty() {
+        return 0;
+    }
+    let t = temp.max(1e-6);
+    let m = scores.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let mut w: Vec<f32> = scores.iter().map(|s| ((s - m) / t).exp()).collect();
+    let z: f32 = w.iter().sum();
+    if !z.is_finite() || z <= 0.0 {
+        return argmax(scores);
+    }
+    for x in &mut w {
+        *x /= z;
+    }
+    sample_discrete(rng, &w)
+}
+
+fn push_unique(out: &mut Vec<Plan>, plan: Plan) -> bool {
+    if out.iter().any(|q| q == &plan) {
+        false
+    } else {
+        out.push(plan);
+        true
+    }
+}
