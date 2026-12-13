@@ -21,7 +21,6 @@ fn loc(db: &CardDb, st: &mut State, l: usize, name: &str) {
     st.locations[l].id = db.loc_id(name).expect(name);
     st.locations[l].revealed = true;
     st.locations[l].ruined = false;
-    game::invalidate_statics();
 }
 
 fn play_unit(hand: Uid, l: u8, s: u8) -> Play {

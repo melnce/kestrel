@@ -34,12 +34,10 @@ pub fn board(db: &CardDb) -> State {
         l.id = blank;
         l.revealed = true;
     }
-    game::invalidate_statics();
     st
 }
 
 pub fn put_named(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, name: &str) -> Uid {
-    game::invalidate_statics();
     let id = db.id(name).expect(name);
     let c = db.card(id);
     let uid = st.alloc_uid();

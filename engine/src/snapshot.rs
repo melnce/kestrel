@@ -55,6 +55,5 @@ pub fn load(db: &CardDb, text: &str) -> Result<State, String> {
         }
         l.id = id;
     }
-    crate::game::invalidate_statics();
     Ok(st)
 }

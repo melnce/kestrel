@@ -312,6 +312,7 @@ fn expand(state: &State, db: &CardDb, p: usize, ps: &PlanState, slots: &[Slot], 
 /// Ending the plan ("Ready") is always legal and not listed.
 pub fn legal_plays(state: &State, db: &CardDb, p: usize, ps: &PlanState) -> Vec<Play> {
     let mut out = Vec::new();
+    let snap = crate::game::statics_snap(db, state);
     let pl = &state.players[p];
     let mut seen_cards = Vec::new();
     for h in &pl.hand {
@@ -321,7 +322,7 @@ pub fn legal_plays(state: &State, db: &CardDb, p: usize, ps: &PlanState) -> Vec<
         if db.unsupported.contains_key(&h.card) || db.card(h.card).uncastable {
             continue;
         }
-        let cost = crate::game::card_cost(state, db, p, h);
+        let cost = crate::game::card_cost_snap(state, db, p, h, &snap);
         if cost > ps.mana_left {
             continue;
         }
@@ -356,7 +357,7 @@ pub fn legal_plays(state: &State, db: &CardDb, p: usize, ps: &PlanState) -> Vec<
     for l in 0..LOCATIONS {
         for s in 0..SPACES {
             if let Some(u) = &state.board[p][l][s] {
-                if crate::game::unit_traits(db, state, p, l, s).movable && !ps.moved.contains(&u.uid) {
+                if crate::game::unit_traits_snap(db, state, p, l, s, &snap).movable && !ps.moved.contains(&u.uid) {
                     for l2 in 0..LOCATIONS as u8 {
                         for s2 in 0..SPACES as u8 {
                             if state.board[p][l2 as usize][s2 as usize].is_none() && !ps.reserved.contains(&(l2, s2)) {
@@ -373,16 +374,18 @@ pub fn legal_plays(state: &State, db: &CardDb, p: usize, ps: &PlanState) -> Vec<
 
 /// Check a whole plan step by step. Returns the index of the first illegal play.
 pub fn validate(state: &State, db: &CardDb, p: usize, plan: &Plan) -> Result<(), usize> {
-    let mut ps = PlanState::new(state, p);
-    for (i, play) in plan.iter().enumerate() {
-        let legal = legal_plays(state, db, p, &ps);
-        let ok = legal.iter().any(|q| same_play(state, p, q, play));
-        if !ok {
-            return Err(i);
+    crate::game::with_statics_pin(db, state, || {
+        let mut ps = PlanState::new(state, p);
+        for (i, play) in plan.iter().enumerate() {
+            let legal = legal_plays(state, db, p, &ps);
+            let ok = legal.iter().any(|q| same_play(state, p, q, play));
+            if !ok {
+                return Err(i);
+            }
+            ps.apply(state, db, p, play);
         }
-        ps.apply(state, db, p, play);
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// Equal, treating identical copies in hand as the same card.

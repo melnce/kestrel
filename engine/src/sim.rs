@@ -10,32 +10,36 @@ use crate::state::{Outcome, Phase, State};
 
 /// Build a plan by picking uniformly among legal plays plus "stop", until stop.
 pub fn random_plan(st: &State, db: &CardDb, p: usize, rng: &mut Rng) -> Plan {
-    let mut ps = PlanState::new(st, p);
-    let mut plan = Vec::new();
-    loop {
-        let legal = legal_plays(st, db, p, &ps);
-        let i = rng.below(legal.len() + 1);
-        if i == legal.len() {
-            return plan;
+    crate::game::with_statics_pin(db, st, || {
+        let mut ps = PlanState::new(st, p);
+        let mut plan = Vec::new();
+        loop {
+            let legal = legal_plays(st, db, p, &ps);
+            let i = rng.below(legal.len() + 1);
+            if i == legal.len() {
+                return plan;
+            }
+            ps.apply(st, db, p, &legal[i]);
+            plan.push(legal[i].clone());
         }
-        ps.apply(st, db, p, &legal[i]);
-        plan.push(legal[i].clone());
-    }
+    })
 }
 
 /// Like [`random_plan`], but never stops while a legal play exists.
 pub fn eager_plan(st: &State, db: &CardDb, p: usize, rng: &mut Rng) -> Plan {
-    let mut ps = PlanState::new(st, p);
-    let mut plan = Vec::new();
-    loop {
-        let legal = legal_plays(st, db, p, &ps);
-        if legal.is_empty() {
-            return plan;
+    crate::game::with_statics_pin(db, st, || {
+        let mut ps = PlanState::new(st, p);
+        let mut plan = Vec::new();
+        loop {
+            let legal = legal_plays(st, db, p, &ps);
+            if legal.is_empty() {
+                return plan;
+            }
+            let i = rng.below(legal.len());
+            ps.apply(st, db, p, &legal[i]);
+            plan.push(legal[i].clone());
         }
-        let i = rng.below(legal.len());
-        ps.apply(st, db, p, &legal[i]);
-        plan.push(legal[i].clone());
-    }
+    })
 }
 
 /// `"random"` or `"eager"`. Unknown names are an error.

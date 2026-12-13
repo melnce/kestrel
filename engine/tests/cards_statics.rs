@@ -21,7 +21,6 @@ fn loc(db: &CardDb, st: &mut State, l: usize, name: &str) {
     st.locations[l].id = db.loc_id(name).expect(name);
     st.locations[l].revealed = true;
     st.locations[l].ruined = false;
-    game::invalidate_statics();
 }
 
 fn play_unit(hand: Uid, l: u8, s: u8) -> Play {
@@ -395,6 +394,55 @@ fn statics_switch_off_when_source_gone_or_ruined() {
     put_named(&db, &mut st, 0, 0, 0, "roo");
     assert_eq!(power(&db, &st, 0, 0, 0), 4);
     st.locations[0].ruined = true;
-    game::invalidate_statics();
     assert_eq!(power(&db, &st, 0, 0, 0), 2, "ruined location statics stop");
+}
+
+#[test]
+fn statics_cache_does_not_leak_across_states() {
+    let db = load_sets();
+    let mut a = board(&db);
+    loc(&db, &mut a, 0, "loc-foot-race");
+    put_named(&db, &mut a, 0, 0, 0, "roo"); // 2/4
+    assert_eq!(power(&db, &a, 0, 0, 0), 4, "A: powerEqualsHealth");
+
+    let mut b = board(&db);
+    put_named(&db, &mut b, 1, 0, 1, "little-pig");
+    assert!(!traits(&db, &b, 1, 0, 1).defender);
+
+    // Direct write, no engine helper: copy Don Quixote onto B.
+    let qid = db.id("don-quixote").unwrap();
+    let qc = db.card(qid);
+    b.board[0][0][0] = Some(Unit {
+        uid: 99,
+        card: qid,
+        owner: 0,
+        power: qc.power,
+        health: qc.health,
+        damage: 0,
+        traits: qc.traits,
+        moved_this_round: false,
+        doomed: false,
+        muted: false,
+        eor_power: 0,
+        eor_health: 0,
+        eor_grant: Default::default(),
+    });
+    assert!(traits(&db, &b, 1, 0, 1).defender, "B sees quixote after a direct board write");
+    assert_eq!(power(&db, &a, 0, 0, 0), 4, "A still foot-race");
+}
+
+#[test]
+fn statics_cache_sees_direct_mutation_of_same_state() {
+    let db = load_sets();
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "roo");
+    assert_eq!(power(&db, &st, 0, 0, 0), 2);
+
+    st.locations[0].id = db.loc_id("loc-foot-race").unwrap();
+    st.locations[0].revealed = true;
+    st.locations[0].ruined = false;
+    assert_eq!(power(&db, &st, 0, 0, 0), 4, "direct location write applies statics");
+
+    st.locations[0].ruined = true;
+    assert_eq!(power(&db, &st, 0, 0, 0), 2, "direct ruin drops statics");
 }
