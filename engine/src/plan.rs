@@ -80,19 +80,33 @@ pub fn hand_cost(state: &State, db: &CardDb, p: usize, uid: Uid) -> i32 {
 enum Slot<'a> {
     Target(&'a Selector),
     Space,
+    /// Own spaces, occupied allowed (Twister Toss).
+    SwapSpace,
     Choice(usize),
+    ChoiceBranches(Vec<Vec<Slot<'a>>>),
 }
 
-fn slots_in<'a>(effects: &'a [Effect], out: &mut Vec<Slot<'a>>) {
+fn slots_in<'a>(db: &'a CardDb, effects: &'a [Effect], out: &mut Vec<Slot<'a>>) {
     for e in effects {
         match e {
-            Effect::Damage { target, .. }
-            | Effect::Destroy { target, .. }
+            Effect::Damage { target, source, .. } => {
+                if let Some(s) = source {
+                    if s.pick == Pick::Chosen {
+                        out.push(Slot::Target(s));
+                    }
+                }
+                if target.pick == Pick::Chosen {
+                    out.push(Slot::Target(target));
+                }
+            }
+            Effect::Destroy { target, .. }
             | Effect::Heal { target, .. }
             | Effect::Buff { target, .. }
             | Effect::Grant { target, .. }
             | Effect::Discard { target, .. }
-            | Effect::ReturnToHand { target } => {
+            | Effect::ReturnToHand { target }
+            | Effect::RemoveAbilities { target }
+            | Effect::Transform { target, .. } => {
                 if target.pick == Pick::Chosen {
                     out.push(Slot::Target(target));
                 }
@@ -104,12 +118,42 @@ fn slots_in<'a>(effects: &'a [Effect], out: &mut Vec<Slot<'a>>) {
                 if to == "chosenSpace" {
                     out.push(Slot::Space);
                 }
+                if to == "anySpaceSwap" {
+                    out.push(Slot::SwapSpace);
+                }
             }
-            Effect::Choose { options } => out.push(Slot::Choice(options.len())),
+            Effect::Summon { place, .. } => {
+                if place.space == "chosen" {
+                    out.push(Slot::Space);
+                }
+            }
+            Effect::Choose { options } => {
+                let branches: Vec<Vec<Slot<'a>>> = options
+                    .iter()
+                    .map(|opt| {
+                        let mut s = Vec::new();
+                        slots_in(db, opt, &mut s);
+                        s
+                    })
+                    .collect();
+                if branches.iter().all(|b| b.is_empty()) {
+                    out.push(Slot::Choice(options.len()));
+                } else {
+                    out.push(Slot::ChoiceBranches(branches));
+                }
+            }
             Effect::If { then, otherwise, .. } => {
-                slots_in(then, out);
+                slots_in(db, then, out);
                 if let Some(o) = otherwise {
-                    slots_in(o, out);
+                    slots_in(db, o, out);
+                }
+            }
+            Effect::Chance { effects, .. } | Effect::Delayed { effects, .. } => slots_in(db, effects, out),
+            Effect::Cast { card } => {
+                if let Ok(id) = db.id(card) {
+                    if let Some(b) = &db.card(id).spell {
+                        slots_in(db, &b.effects, out);
+                    }
                 }
             }
             _ => {}
@@ -125,13 +169,13 @@ fn play_slots(db: &CardDb, card: crate::db::CardId) -> Vec<Slot<'_>> {
         Kind::Unit => {
             for a in &c.abilities {
                 if let Ability::Triggered { on: Trigger::Reveal, effects, .. } = a {
-                    slots_in(effects, &mut out);
+                    slots_in(db, effects, &mut out);
                 }
             }
         }
         Kind::Spell => {
             if let Some(b) = &c.spell {
-                slots_in(&b.effects, &mut out);
+                slots_in(db, &b.effects, &mut out);
             }
         }
     }
@@ -151,6 +195,7 @@ fn side_players(p: usize, side: Option<Side>) -> Vec<usize> {
 fn candidates(state: &State, db: &CardDb, p: usize, ps: &PlanState, slot: &Slot, at: Option<(u8, u8)>) -> Vec<Option<Target>> {
     match slot {
         Slot::Choice(n) => (0..*n).map(|_| None).collect(), // expanded by the caller
+        Slot::ChoiceBranches(_) => Vec::new(), // expanded by the caller
         Slot::Space => {
             let mut v = Vec::new();
             for l in 0..LOCATIONS as u8 {
@@ -158,6 +203,15 @@ fn candidates(state: &State, db: &CardDb, p: usize, ps: &PlanState, slot: &Slot,
                     if state.board[p][l as usize][s as usize].is_none() && !ps.reserved.contains(&(l, s)) && at != Some((l, s)) {
                         v.push(Some(Target::Space { l, s }));
                     }
+                }
+            }
+            v
+        }
+        Slot::SwapSpace => {
+            let mut v = Vec::new();
+            for l in 0..LOCATIONS as u8 {
+                for s in 0..SPACES as u8 {
+                    v.push(Some(Target::Space { l, s }));
                 }
             }
             v
@@ -210,6 +264,25 @@ fn expand(state: &State, db: &CardDb, p: usize, ps: &PlanState, slots: &[Slot], 
                         let mut c2 = c.clone();
                         c2.push(i);
                         next.push((t.clone(), c2));
+                    }
+                }
+            }
+            Slot::ChoiceBranches(branches) => {
+                for (t, c) in &acc {
+                    for (i, branch) in branches.iter().enumerate() {
+                        let mut c2 = c.clone();
+                        c2.push(i as u8);
+                        if branch.is_empty() {
+                            next.push((t.clone(), c2));
+                        } else {
+                            for (t3, c3) in expand(state, db, p, ps, branch, at, is_unit) {
+                                let mut t4 = t.clone();
+                                t4.extend(t3);
+                                let mut c4 = c2.clone();
+                                c4.extend(c3);
+                                next.push((t4, c4));
+                            }
+                        }
                     }
                 }
             }

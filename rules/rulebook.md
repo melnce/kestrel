@@ -62,7 +62,8 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 6.4 **Shield**: prevents the next damage to that character, then is removed. [W] ASSUMED: Shield prevents the whole of one damage event. [A10]
 6.5 **Stun**: the character skips its next attack. [W]
 6.6 **Rebirth**: when it dies, it returns on the same space with 1 Health, keeping Power buffs; it loses Rebirth. [M] Count Orlok stops On Death and Rebirth while he is in play. [T]
-6.7 **Transform**: becomes a new card in place; damage, buffs and Shield are lost. [W]
+6.7 **Transform**: the character becomes the new card on the same space, with the new card's printed stats, traits and abilities, no buffs and no damage; it does not trigger On Reveal or `entersPlay`. In hand, the card is replaced by the new card. ASSUMED. [A26] [W]
+6.7a **Copy** (`copyOf`): the copy is the source card with the source's current power, max health and traits (buffs included) but undamaged; it does not trigger the source's On Reveal unless the effect says so. ASSUMED. [A27]
 6.8 Stat buffs persist through graveyard, hand and deck; Shield and Double Attack grants do not. [M: roadmap AMA] ASSUMED applies to 0.9. [A11]
 
 ## 7. Combat
@@ -86,6 +87,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 ## 9. Random choices
 
 9.1 Every "random" choice is uniform over the legal options at that moment (a random space = an empty space; a random target = a legal target). A random summon with no empty space fails. [C] Location draws use rarity weights that Koin has not published; the engine takes them as data. [C][M]
+9.2 `chance` rolls with the game's seeded RNG (deterministic). ASSUMED. [A28]
 
 ## 10. Timing
 
@@ -97,6 +99,9 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.6 `beforeCombat` fires after both players' reveals, before combat, in priority order (same order as A7). ASSUMED. [A23]
 10.7 Discarding from a full-hand overdraw is not a discard: the card evaporates and on-discard triggers do not fire. [C] Recorded here as [A24].
 10.8 `winningHere` is true for the player whose characters at that location have strictly greater combined Power; a tie means neither is winning. ASSUMED. [A25]
+10.9 `cast` resolves a spell without paying mana and without it being "played" (no `spellPlayed` triggers) unless the schema says otherwise. ASSUMED. [A29]
+10.10 **Ruin a location**: the location loses all its abilities for the rest of the game. ASSUMED. [A30]
+10.11 `delayed.at: beforeCombat` discards (or otherwise runs) in the same round, after both reveals and before combat. `beforeCombatNextRound` is the following round. ASSUMED. [A31]
 
 ## Open questions
 
@@ -129,3 +134,9 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A23 | When does `beforeCombat` fire? | after both reveals, before combat, priority order |
 | A24 | Is overdraw a discard? | no: the card evaporates; no on-discard triggers |
 | A25 | What is `winningHere`? | strictly greater combined Power of characters here |
+| A26 | Transform | printed stats/traits/abilities of the new card; no buffs, no damage; no On Reveal / `entersPlay`; in hand, replace the card |
+| A27 | Copy (`copyOf`) | source's current power, max health and traits, undamaged; no On Reveal unless the effect says so |
+| A28 | How does `chance` roll? | the game's seeded RNG (`rng.chance`) |
+| A29 | `cast` | no mana, not "played" (no `spellPlayed`) |
+| A30 | Ruin a location | it loses all abilities for the rest of the game |
+| A31 | `delayed.at: beforeCombat` | same round, after reveals, before combat |

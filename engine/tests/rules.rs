@@ -48,7 +48,21 @@ fn board(db: &CardDb) -> State {
 
 fn put(st: &mut State, p: usize, l: usize, s: usize, power: i32, health: i32, traits: Traits) -> Uid {
     let uid = st.alloc_uid();
-    st.board[p][l][s] = Some(Unit { uid, card: 0, owner: p as u8, power, health, damage: 0, traits, moved_this_round: false, doomed: false });
+    st.board[p][l][s] = Some(Unit {
+        uid,
+        card: 0,
+        owner: p as u8,
+        power,
+        health,
+        damage: 0,
+        traits,
+        moved_this_round: false,
+        doomed: false,
+        muted: false,
+        eor_power: 0,
+        eor_health: 0,
+        eor_grant: Traits::default(),
+    });
     uid
 }
 

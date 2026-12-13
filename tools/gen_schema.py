@@ -77,6 +77,7 @@ SELECTOR = obj({
     "count": POS,
     "by": {"enum": ["power", "health", "cost"]},
     "ref": STR,
+    "as": STR,             # bind this selection (Blow the House Down: damage.source.as)
 }, ["pick"])
 
 AMOUNT = {"oneOf": [
