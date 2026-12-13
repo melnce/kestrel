@@ -70,6 +70,31 @@ export function namesOf(hand: { name: string }[] | { count: number }): string[] 
   return Array.isArray(hand) ? hand.map((c) => c.name) : [];
 }
 
+/** Three-pigs vs king-arthur, keep-all: A's opening hand has two Bagheeras. */
+export const DUP_UNIT_SEED = "16";
+
+export async function duplicateUnitInHand(page: Page): Promise<{ cardId: string; secondUid: number }> {
+  return page.evaluate(() => {
+    type HandCard = { uid: number | null; id: string; kind: string };
+    const k = (
+      window as unknown as { __kestrel: { view: (v: number) => { players: { hand: HandCard[] | { count: number } }[] } } }
+    ).__kestrel;
+    const hand = k.view(-1).players[0]!.hand;
+    if (!Array.isArray(hand)) throw new Error("A's hand is hidden");
+    const byId = new Map<string, number[]>();
+    for (const c of hand) {
+      if (c.kind !== "unit" || c.uid == null) continue;
+      const list = byId.get(c.id) ?? [];
+      list.push(c.uid);
+      byId.set(c.id, list);
+    }
+    for (const [cardId, uids] of byId) {
+      if (uids.length >= 2) return { cardId, secondUid: uids[1]! };
+    }
+    throw new Error("no duplicate unit in A's opening hand");
+  });
+}
+
 export async function playFirstLegalUnit(page: Page): Promise<void> {
   const units = page.locator("#bottomHand button.card[data-kind='unit']:not([disabled])");
   const n = await units.count();

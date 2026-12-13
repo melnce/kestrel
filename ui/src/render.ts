@@ -1,7 +1,7 @@
 import { alignmentFaceChip, alignmentForId, alignmentTitle } from "./alignment.ts";
 import { artImgHtml } from "./art.ts";
 import type { CardView, GameView, Plan, UnitView } from "./types.ts";
-import { handCards, handCount, traitBadges } from "./types.ts";
+import { handCards, handCount, playHandUid, traitBadges } from "./types.ts";
 import { describePlay, type Highlight as HL } from "./plan.ts";
 
 export type CellChange =
@@ -232,13 +232,14 @@ export function renderPlanList(el: HTMLElement, plan: Plan, nameOf: (uid: number
     return;
   }
   el.innerHTML = plan
-    .map(
-      (p, i) =>
-        `<div class="plan-item">
+    .map((p, i) => {
+      const hand = playHandUid(p);
+      const handAttr = hand != null ? ` data-hand-uid="${hand}"` : "";
+      return `<div class="plan-item"${handAttr}>
           <span>${i + 1}. ${esc(describePlay(p, nameOf))}</span>
           <button type="button" data-act="undo-item" data-i="${i}" aria-label="Undo ${esc(describePlay(p, nameOf))}">Undo</button>
-        </div>`,
-    )
+        </div>`;
+    })
     .join("");
 }
 
