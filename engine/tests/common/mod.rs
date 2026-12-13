@@ -34,10 +34,12 @@ pub fn board(db: &CardDb) -> State {
         l.id = blank;
         l.revealed = true;
     }
+    game::invalidate_statics();
     st
 }
 
 pub fn put_named(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, name: &str) -> Uid {
+    game::invalidate_statics();
     let id = db.id(name).expect(name);
     let c = db.card(id);
     let uid = st.alloc_uid();
@@ -94,6 +96,18 @@ pub fn stun_blockers(db: &CardDb, st: &mut State) {
             }
         }
     }
+}
+
+pub fn power(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> i32 {
+    kestrel_engine::game::unit_power(db, st, p, l, s)
+}
+
+pub fn health(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> i32 {
+    kestrel_engine::game::unit_health(db, st, p, l, s)
+}
+
+pub fn traits(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> kestrel_engine::card::Traits {
+    kestrel_engine::game::unit_traits(db, st, p, l, s)
 }
 
 pub fn count_named(db: &CardDb, st: &State, p: usize, name: &str) -> usize {

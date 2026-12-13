@@ -20,7 +20,7 @@ pub enum Alignment {
     Neutral,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Traits {
     pub first_strike: bool,
@@ -433,6 +433,40 @@ pub enum Modifier {
     KeepMana,
     BarrierRespawn { health: i32 },
     DamageMultiplier { factor: i32, from: Option<Side>, scope: Option<Scope> },
+    Cost {
+        cards: Option<Filter>,
+        delta: Option<i32>,
+        #[serde(rename = "setTo")]
+        set_to: Option<u32>,
+        player: Option<String>,
+        round: Option<u32>,
+        #[serde(rename = "thisRound")]
+        this_round: Option<bool>,
+    },
+    Traits { target: Selector, traits: Traits },
+    Stats {
+        target: Selector,
+        power: Option<i32>,
+        health: Option<i32>,
+        #[serde(rename = "powerAmount")]
+        power_amount: Option<Amount>,
+        #[serde(rename = "healthAmount")]
+        health_amount: Option<Amount>,
+        #[serde(rename = "powerEqualsHealth")]
+        power_equals_health: Option<bool>,
+    },
+    Suppress {
+        abilities: Vec<String>,
+        scope: Option<Scope>,
+    },
+    RepeatAbilities {
+        abilities: String,
+        scope: Option<Scope>,
+    },
+    HealBecomesDamage { side: Side },
+    RemoveAbilities { scope: Option<Scope> },
+    AcrossHasTraits { traits: Traits },
+    RepeatFirstSpellEachRound,
     #[serde(other)]
     Unknown,
 }

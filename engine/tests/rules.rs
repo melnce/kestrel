@@ -43,10 +43,12 @@ fn board(db: &CardDb) -> State {
         l.id = plain;
         l.revealed = true;
     }
+    game::invalidate_statics();
     st
 }
 
 fn put(st: &mut State, p: usize, l: usize, s: usize, power: i32, health: i32, traits: Traits) -> Uid {
+    game::invalidate_statics();
     let uid = st.alloc_uid();
     st.board[p][l][s] = Some(Unit {
         uid,

@@ -356,7 +356,7 @@ pub fn legal_plays(state: &State, db: &CardDb, p: usize, ps: &PlanState) -> Vec<
     for l in 0..LOCATIONS {
         for s in 0..SPACES {
             if let Some(u) = &state.board[p][l][s] {
-                if u.traits.movable && !ps.moved.contains(&u.uid) {
+                if crate::game::unit_traits(db, state, p, l, s).movable && !ps.moved.contains(&u.uid) {
                     for l2 in 0..LOCATIONS as u8 {
                         for s2 in 0..SPACES as u8 {
                             if state.board[p][l2 as usize][s2 as usize].is_none() && !ps.reserved.contains(&(l2, s2)) {
