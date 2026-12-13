@@ -145,6 +145,9 @@ pub struct Selector {
     pub by: Option<String>,
     #[serde(rename = "ref")]
     pub reference: Option<String>,
+    /// Bind this selection (`damage.source.as`, etc.).
+    #[serde(rename = "as")]
+    pub bind: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -216,9 +219,18 @@ pub enum Effect {
     },
     Summon {
         card: Option<String>,
+        #[serde(rename = "copyOf")]
+        copy_of: Option<Selector>,
+        #[serde(rename = "fromGraveyard")]
+        from_graveyard: Option<Selector>,
         #[serde(rename = "where")]
         place: Where,
         count: Option<u32>,
+        traits: Option<Traits>,
+        #[serde(default)]
+        base: bool,
+        power: Option<i32>,
+        health: Option<i32>,
     },
     AddToHand {
         card: Option<String>,
@@ -227,6 +239,8 @@ pub enum Effect {
         #[serde(rename = "costDelta")]
         cost_delta: Option<i32>,
         traits: Option<Traits>,
+        #[serde(rename = "fromGraveyard")]
+        from_graveyard: Option<Selector>,
         #[serde(rename = "as")]
         bind: Option<String>,
     },
@@ -238,6 +252,8 @@ pub enum Effect {
         pick: Option<String>,
         #[serde(rename = "setCost")]
         set_cost: Option<u32>,
+        #[serde(rename = "as")]
+        bind: Option<String>,
     },
     Discard {
         target: Selector,
@@ -276,6 +292,37 @@ pub enum Effect {
     Emblem {
         ability: Box<Ability>,
         until: String,
+    },
+    Transform {
+        target: Selector,
+        into: Option<String>,
+        #[serde(rename = "copyOf")]
+        copy_of: Option<Selector>,
+    },
+    Chance {
+        percent: u32,
+        #[serde(rename = "do")]
+        effects: Vec<Effect>,
+    },
+    DestroyDeck {
+        player: String,
+    },
+    RuinLocation {
+        target: Selector,
+    },
+    RemoveAbilities {
+        target: Selector,
+    },
+    Repeat {
+        what: String,
+    },
+    ShuffleIntoDeck {
+        card: String,
+        count: u32,
+        player: String,
+    },
+    Cast {
+        card: String,
     },
     #[serde(other)]
     Unknown,
@@ -474,17 +521,27 @@ impl Effect {
     pub fn has_unknown(&self) -> bool {
         match self {
             Effect::Unknown => true,
-            // copyOf / fromGraveyard summons are not implemented yet
-            Effect::Summon { card: None, .. } => true,
-            Effect::AddToHand { card: None, random: None, .. } => true,
+            Effect::Summon { card, copy_of, from_graveyard, .. } => {
+                card.is_none() && copy_of.is_none() && from_graveyard.is_none()
+            }
+            Effect::AddToHand { card, random, from_graveyard, .. } => {
+                card.is_none() && random.is_none() && from_graveyard.is_none()
+            }
             Effect::Choose { options } => options.iter().flatten().any(Effect::has_unknown),
             Effect::If { cond, then, otherwise } => {
                 matches!(cond, Condition::Unknown)
                     || then.iter().any(Effect::has_unknown)
                     || otherwise.iter().flatten().any(Effect::has_unknown)
             }
-            Effect::Delayed { effects, .. } => effects.iter().any(Effect::has_unknown),
+            Effect::Delayed { effects, .. } | Effect::Chance { effects, .. } => {
+                effects.iter().any(Effect::has_unknown)
+            }
             Effect::Emblem { ability, .. } => ability.is_unknown(),
+            Effect::Transform { copy_of, .. } => copy_of.as_ref().is_some_and(|s| {
+                // nested unknown is walked by support.rs; serde always succeeds
+                let _ = s;
+                false
+            }),
             _ => false,
         }
     }

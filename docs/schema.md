@@ -15,12 +15,13 @@ Location { id, name, text, rarity, abilities: [Ability] }
 Ability  = { on: Trigger, do: [Effect], if?, zone?, firstOnly?, oncePerRound?, printed }
          | { static: Modifier, printed }
 Traits   { firstStrike, doubleAttack, trample, deathtouch, defender, shield, rebirth, movable, stun, snipe: N, temporary }
-Selector { pick, side, of, zone|zones, scope|atRef, filter, count, by, ref }
+Selector { pick, side, of, zone|zones, scope|atRef, filter, count, by, ref, as? }
 ```
 
 - `pick` is one of: `self`, `across`, `chosen` (a target chosen at plan time), `random`, `all`, `lowest`, `highest`, `bound`, `eventSubject`, `leftmost`, `rightmost`, `top`, `allExceptHighest`.
 - `scope` is relative to the card that owns the ability (`here` = its location). `atRef` scopes to the location of a bound value (Searing Light's "there").
 - Effects bind their result with `as`; later effects read it with `{pick: "bound", ref}`.
+- `damage.source` may carry `as` to bind the damage source (Blow the House Down: the chosen ally deals the damage).
 
 ## Constructs and the cards that need them
 
@@ -28,7 +29,8 @@ Selector { pick, side, of, zone|zones, scope|atRef, filter, count, by, ref }
 |---|---|
 | `if onMiddleSpace` | Bagheera |
 | `choose` | Frog Prince, Magic Carpet, Van Helsing's Tools |
-| `delayed beforeCombatNextRound` | Impundulu, King Shahryar, Sultan's Court |
+| `delayed beforeCombat` (same round) | King Shahryar, Sultan's Court |
+| `delayed beforeCombatNextRound` | Impundulu |
 | `emblem` (an effect lasting the round or the game) | Reflection, Spellbook |
 | `chance` | Bandersnatch Burrow |
 | `mod repeatAbilities` | Mulan, Queen of Hearts, Mirror Dimension, Burial Grounds |
@@ -48,6 +50,6 @@ I read all 142 live collectibles, 22 tokens and 66 locations, and each one maps 
 
 ## Known gaps (rules, not schema)
 
-- **"Ruin this location"** (Mothman): no source defines it. Assumed: the location loses its effect for the rest of the game.
+- **"Ruin this location"** (Mothman): no source defines it. Assumed [A30]: the location loses its effect for the rest of the game.
 - **Mary's "Little Lambs everywhere"**: authored with `zones: [field, hand, deck, graveyard]`. Not checked in the client.
 - Location rarity is `unknown` for all but Sherwood Forest (Rare). Spawn weights are data, to be estimated from match logs.

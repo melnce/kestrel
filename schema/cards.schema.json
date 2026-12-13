@@ -463,6 +463,10 @@
     "ref": {
      "type": "string",
      "minLength": 1
+    },
+    "as": {
+     "type": "string",
+     "minLength": 1
     }
    },
    "additionalProperties": false,

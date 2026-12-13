@@ -51,6 +51,10 @@ pub fn put_named(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, name
         traits: c.traits.clone(),
         moved_this_round: false,
         doomed: false,
+        muted: false,
+        eor_power: 0,
+        eor_health: 0,
+        eor_grant: Default::default(),
     });
     uid
 }

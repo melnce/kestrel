@@ -28,6 +28,17 @@ pub struct Unit {
     pub moved_this_round: bool,
     #[serde(default)]
     pub doomed: bool,
+    /// Holy Water: triggered abilities do not run.
+    #[serde(default)]
+    pub muted: bool,
+    /// Power added by `until: endOfRound` buffs; subtracted at end of round.
+    #[serde(default)]
+    pub eor_power: i32,
+    #[serde(default)]
+    pub eor_health: i32,
+    /// Traits granted only until end of round (Heroic Charge).
+    #[serde(default)]
+    pub eor_grant: Traits,
 }
 
 impl Unit {
@@ -82,6 +93,9 @@ pub struct Emblem {
 pub struct Location {
     pub id: LocId,
     pub revealed: bool,
+    /// Mothman: this location has no abilities for the rest of the game. [A30]
+    #[serde(default)]
+    pub ruined: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +150,12 @@ pub struct State {
     /// Parallel to each player's graveyard: power/health deltas of those cards.
     #[serde(default)]
     pub gy_delta: [Vec<(i32, i32)>; 2],
+    /// Parallel to each player's deck: power/health deltas (Mary).
+    #[serde(default)]
+    pub deck_delta: [Vec<(i32, i32)>; 2],
+    /// Merlin's Prophecy: extra resolutions remaining for the next spell this round.
+    #[serde(default)]
+    pub repeat_next_spell: [u8; 2],
 }
 
 impl State {

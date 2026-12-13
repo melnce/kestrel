@@ -28,7 +28,7 @@ const FILTER_KEYS: &[&str] = &[
     "alignment", "kind", "costMin", "costMax", "costParity", "powerMin", "damaged", "undamaged", "noAbilities",
     "other", "name", "movedThisRound", "legendary", "hasTrait",
 ];
-const SEL_KEYS: &[&str] = &["pick", "side", "of", "zone", "scope", "atRef", "filter", "count", "by", "ref"];
+const SEL_KEYS: &[&str] = &["pick", "side", "of", "zone", "zones", "scope", "atRef", "filter", "count", "by", "ref", "as"];
 const ABILITY_KEYS: &[&str] = &["on", "do", "if", "zone", "firstOnly", "oncePerRound", "printed", "static"];
 const WHERE_KEYS: &[&str] = &["space", "location", "side"];
 
@@ -238,7 +238,7 @@ fn walk_sel(v: &Value) -> Option<String> {
     match obj.get("pick").and_then(|p| p.as_str()) {
         Some(
             "self" | "across" | "chosen" | "random" | "all" | "lowest" | "highest" | "bound" | "eventSubject"
-            | "leftmost" | "rightmost" | "top",
+            | "leftmost" | "rightmost" | "top" | "allExceptHighest",
         ) => {}
         Some(p) => return Some(format!("pick:{p}")),
         None => return Some("selector".into()),
@@ -246,6 +246,16 @@ fn walk_sel(v: &Value) -> Option<String> {
     if let Some(z) = obj.get("zone").and_then(|z| z.as_str()) {
         if !["field", "hand", "deck", "graveyard"].contains(&z) {
             return Some(format!("zone:{z}"));
+        }
+    }
+    if let Some(zs) = obj.get("zones") {
+        let Some(arr) = zs.as_array() else { return Some("zones".into()) };
+        for z in arr {
+            match z.as_str() {
+                Some("field" | "hand" | "deck" | "graveyard") => {}
+                Some(z) => return Some(format!("zone:{z}")),
+                None => return Some("zones".into()),
+            }
         }
     }
     if let Some(b) = obj.get("by").and_then(|b| b.as_str()) {
@@ -302,7 +312,7 @@ fn walk_where(v: &Value) -> Option<String> {
         }
     }
     match obj.get("space").and_then(|s| s.as_str()) {
-        Some("this" | "random" | "each" | "fill") => {}
+        Some("this" | "random" | "each" | "fill" | "chosen" | "previous") => {}
         Some(s) => return Some(format!("where.space:{s}")),
         None => return Some("where".into()),
     }
@@ -404,8 +414,8 @@ fn walk_effect(v: &Value) -> Option<String> {
         "heal" => &["target", "amount"],
         "buff" => &["target", "power", "health", "powerAmount", "healthAmount", "multiplyPower", "until"],
         "grant" => &["target", "traits", "until"],
-        "summon" => &["card", "where", "count"],
-        "addToHand" => &["card", "random", "count", "costDelta", "traits"],
+        "summon" => &["card", "copyOf", "fromGraveyard", "where", "count", "traits", "base", "power", "health"],
+        "addToHand" => &["card", "random", "count", "costDelta", "traits", "fromGraveyard"],
         "draw" => &["player", "count", "from", "filter", "pick", "setCost"],
         "discard" => &["target", "player"],
         "move" => &["target", "to"],
@@ -415,6 +425,14 @@ fn walk_effect(v: &Value) -> Option<String> {
         "if" => &["cond", "then", "else"],
         "emblem" => &["ability", "until"],
         "delayed" => &["at", "do"],
+        "transform" => &["target", "into", "copyOf"],
+        "chance" => &["percent", "do"],
+        "destroyDeck" => &["player"],
+        "ruinLocation" => &["target"],
+        "removeAbilities" => &["target"],
+        "repeat" => &["what"],
+        "shuffleIntoDeck" => &["card", "count", "player"],
+        "cast" => &["card"],
         other => return Some(format!("op:{other}")),
     };
     for k in obj.keys() {
@@ -423,10 +441,15 @@ fn walk_effect(v: &Value) -> Option<String> {
         }
         return Some(format!("field:{k}"));
     }
-    if op == "summon" && !obj.contains_key("card") {
+    if op == "summon" && !obj.contains_key("card") && !obj.contains_key("copyOf") && !obj.contains_key("fromGraveyard")
+    {
         return Some("summon without card".into());
     }
-    if op == "addToHand" && !obj.contains_key("card") && !obj.contains_key("random") {
+    if op == "addToHand"
+        && !obj.contains_key("card")
+        && !obj.contains_key("random")
+        && !obj.contains_key("fromGraveyard")
+    {
         return Some("addToHand without card".into());
     }
     if let Some(t) = obj.get("target") {
@@ -455,7 +478,7 @@ fn walk_effect(v: &Value) -> Option<String> {
     }
     if let Some(t) = obj.get("until").and_then(|t| t.as_str()) {
         match (op, t) {
-            ("buff" | "grant", "permanent") => {}
+            ("buff" | "grant", "permanent" | "endOfRound") => {}
             ("emblem", "endOfRound" | "endOfGame") => {}
             (_, t) => return Some(format!("until:{t}")),
         }
@@ -494,13 +517,33 @@ fn walk_effect(v: &Value) -> Option<String> {
         }
     }
     if let Some(to) = obj.get("to").and_then(|t| t.as_str()) {
-        if !["chosenSpace", "randomSpaceHere", "anotherLocation", "left", "right"].contains(&to) {
+        if !["chosenSpace", "randomSpaceHere", "anotherLocation", "left", "right", "anySpaceSwap"].contains(&to) {
             return Some(format!("move.to:{to}"));
         }
     }
     if let Some(at) = obj.get("at").and_then(|a| a.as_str()) {
-        if op == "delayed" && at != "beforeCombatNextRound" {
+        if op == "delayed" && at != "beforeCombatNextRound" && at != "beforeCombat" {
             return Some(format!("delayed.at:{at}"));
+        }
+    }
+    if let Some(w) = obj.get("what").and_then(|w| w.as_str()) {
+        if op == "repeat" && w != "nextSpell" {
+            return Some(format!("repeat.what:{w}"));
+        }
+    }
+    if let Some(p) = obj.get("percent") {
+        if op == "chance" && p.as_u64().is_none() {
+            return Some("chance.percent".into());
+        }
+    }
+    if let Some(s) = obj.get("copyOf") {
+        if let Some(r) = walk_sel(s) {
+            return Some(r);
+        }
+    }
+    if let Some(s) = obj.get("fromGraveyard") {
+        if let Some(r) = walk_sel(s) {
+            return Some(r);
         }
     }
     if let Some(w) = obj.get("when").and_then(|w| w.as_str()) {
@@ -537,7 +580,7 @@ fn walk_effect(v: &Value) -> Option<String> {
         }
     }
     if let Some(d) = obj.get("do") {
-        if op == "delayed" {
+        if op == "delayed" || op == "chance" {
             if let Some(r) = walk_effects(d) {
                 return Some(r);
             }

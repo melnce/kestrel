@@ -120,6 +120,42 @@
   ]
  },
  {
+  "id": "blow-the-house-down",
+  "name": "Blow the House Down",
+  "kind": "spell",
+  "cost": 4,
+  "alignment": "neutral",
+  "text": "Choose an ally. It deals damage equal to its ⚔️ to ALL enemies there.",
+  "spell": {
+   "printed": "Choose an ally. It deals damage equal to its ⚔️ to ALL enemies there.",
+   "do": [
+    {
+     "op": "damage",
+     "source": {
+      "pick": "chosen",
+      "side": "ally",
+      "of": "character",
+      "scope": "everywhere",
+      "as": "src"
+     },
+     "target": {
+      "pick": "all",
+      "side": "enemy",
+      "of": "character",
+      "atRef": "src"
+     },
+     "amount": {
+      "stat": "power",
+      "of": {
+       "pick": "bound",
+       "ref": "src"
+      }
+     }
+    }
+   ]
+  }
+ },
+ {
   "id": "brides-of-dracula",
   "name": "Brides of Dracula",
   "kind": "unit",
