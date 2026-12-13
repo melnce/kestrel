@@ -528,6 +528,24 @@ pub struct CardDef {
     /// First construct this engine does not execute, filled when loading.
     #[serde(skip)]
     pub unhandled: Option<String>,
+    /// Printed static ability. Set in `CardDb::finish`.
+    #[serde(skip)]
+    pub has_statics: bool,
+    /// Static that populates `BoardView` (not KeepMana / damageMultiplier / etc.).
+    #[serde(skip)]
+    pub has_view_statics: bool,
+    /// `mod:removeAbilities` static.
+    #[serde(skip)]
+    pub has_silence: bool,
+    /// `mod:damageMultiplier` static.
+    #[serde(skip)]
+    pub has_damage_mult: bool,
+    /// `mod:redirectBarrierDamage` static.
+    #[serde(skip)]
+    pub has_redirect: bool,
+    /// Printed triggered ability. Set in `CardDb::finish`.
+    #[serde(skip)]
+    pub has_triggered: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -538,6 +556,18 @@ pub struct LocationDef {
     pub abilities: Vec<Ability>,
     #[serde(skip)]
     pub unhandled: Option<String>,
+    /// Printed static ability. Set in `CardDb::finish`.
+    #[serde(skip)]
+    pub has_statics: bool,
+    /// Static that populates `BoardView` (not KeepMana / damageMultiplier / etc.).
+    #[serde(skip)]
+    pub has_view_statics: bool,
+    /// `mod:removeAbilities` static.
+    #[serde(skip)]
+    pub has_silence: bool,
+    /// `mod:damageMultiplier` static.
+    #[serde(skip)]
+    pub has_damage_mult: bool,
 }
 
 impl Ability {
