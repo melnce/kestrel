@@ -19,3 +19,4 @@ Chris's answers, verbatim where short. Newest last. A ruling supersedes printed 
 - **Defender (Chris, 2026-12-13, revised after playtest):** a Defender only tanks attacks that would hit the barrier, from any space at its location; leftmost first. An attack with a character across stays with that character.
 - **Targets follow the character (Chris, 2026-12-13):** a targeted spell still hits its target if the target moved before the spell resolved.
 - **Defender strikes back (Chris, 2026-12-13):** a Defender that tanks an attack deals damage back to the attacker like a normal blocker.
+- **Face-down cards (Chris, 2026-12-13):** planned characters sit face-down on their spaces during reveal; they count for 'cards here' but cannot be affected until they reveal.
