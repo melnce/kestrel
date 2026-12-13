@@ -167,15 +167,15 @@ function unitHtml(
   const badges = traitBadges(u.traits)
     .map((b) => `<span class="badge">${esc(b)}</span>`)
     .join("");
-  const base = baseStatsForId(cat, u.id);
-  const basePower = base.power || u.power;
-  const baseHealth = base.health || u.health;
+  const catalog = baseStatsForId(cat, u.id);
+  const catalogPower = catalog.power || u.power;
+  const catalogHealth = catalog.health || u.health;
   const hpVal = unitHealthValue(u);
-  const powClass = statPowerClass(u, basePower);
-  const hpClass = statHealthClass(u, baseHealth);
-  const powLabel = powerStatLabel(u, basePower);
-  const hpLabel = healthStatLabel(u, baseHealth);
-  const tipStats = unitTipStats(u, basePower, baseHealth);
+  const powClass = statPowerClass(u, catalogPower);
+  const hpClass = statHealthClass(u, catalogHealth);
+  const powLabel = powerStatLabel(u, catalogPower);
+  const hpLabel = healthStatLabel(u, catalogHealth);
+  const tipStats = unitTipStats(u, catalogPower, catalogHealth);
   const align = alignmentForId(u.id);
   const art = artImgHtml(u.id);
   const hasArt = art ? "has-art" : "";
@@ -189,7 +189,7 @@ function unitHtml(
       <span class="owner-tag" aria-hidden="true">${side}</span>
       <span class="who">${who} · ${side}</span>
       <span class="card-name">${esc(u.name)}</span>
-      <span class="stats"><span class="${powClass}" title="${esc(powLabel)}">⚔ ${u.power}${powerMarker(u, basePower)}</span> <span class="${hpClass}" title="${esc(hpLabel)}">❤ ${hpVal}</span></span>
+      <span class="stats"><span class="${powClass}" title="${esc(powLabel)}">⚔ ${u.power}${powerMarker(u, catalogPower)}</span> <span class="${hpClass}" title="${esc(hpLabel)}">❤ ${hpVal}</span></span>
       <span class="badges">${badges}</span>
     </button>`;
 }

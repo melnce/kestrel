@@ -1,6 +1,7 @@
 //! Hand-written position value in `[0, 1]`, from `me`'s seat.
 
 use crate::db::CardDb;
+use crate::game::{self};
 use crate::state::{Outcome, State, BARRIERS_TO_LOSE, LOCATIONS, SPACES};
 
 /// Named weights on the linear advantage. Tune later; `Default` is the v1 bot.
@@ -62,7 +63,6 @@ pub fn evaluate(st: &State, db: &CardDb, me: usize) -> f32 {
 }
 
 pub fn evaluate_weighted(st: &State, db: &CardDb, me: usize, w: &EvalWeights) -> f32 {
-    let _ = db;
     match st.outcome {
         Some(Outcome::Win(p)) if p as usize == me => return 1.0,
         Some(Outcome::Win(_)) => return 0.0,
@@ -100,23 +100,27 @@ pub fn evaluate_weighted(st: &State, db: &CardDb, me: usize, w: &EvalWeights) ->
         for s in 0..SPACES {
             let mine = st.board[me][l][s]
                 .as_ref()
-                .filter(|u| u.remaining() > 0 && !u.doomed);
+                .filter(|u| !u.doomed)
+                .filter(|_| game::unit_remaining(db, st, me, l, s) > 0);
             let theirs = st.board[opp][l][s]
                 .as_ref()
-                .filter(|u| u.remaining() > 0 && !u.doomed);
-            if let Some(u) = mine {
-                my_pow += u.power as f32;
-                my_hp += u.remaining() as f32;
+                .filter(|u| !u.doomed)
+                .filter(|_| game::unit_remaining(db, st, opp, l, s) > 0);
+            if mine.is_some() {
+                let pow = game::unit_power(db, st, me, l, s) as f32;
+                my_pow += pow;
+                my_hp += game::unit_remaining(db, st, me, l, s) as f32;
                 // Rulebook 2.3 / 7.4: space *s* faces space *s*; empty across hits the barrier.
-                if theirs.is_none() && !u.traits.stun {
-                    my_unb += u.power as f32;
+                if theirs.is_none() && !game::unit_traits(db, st, me, l, s).stun {
+                    my_unb += pow;
                 }
             }
-            if let Some(u) = theirs {
-                their_pow += u.power as f32;
-                their_hp += u.remaining() as f32;
-                if mine.is_none() && !u.traits.stun {
-                    their_unb += u.power as f32;
+            if theirs.is_some() {
+                let pow = game::unit_power(db, st, opp, l, s) as f32;
+                their_pow += pow;
+                their_hp += game::unit_remaining(db, st, opp, l, s) as f32;
+                if mine.is_none() && !game::unit_traits(db, st, opp, l, s).stun {
+                    their_unb += pow;
                 }
             }
         }

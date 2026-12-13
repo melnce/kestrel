@@ -54,6 +54,8 @@ export type UnitView = {
   name: string;
   power: number;
   health: number;
+  basePower?: number;
+  baseHealth?: number;
   damage: number;
   remaining: number;
   traits: Traits;
