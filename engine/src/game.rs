@@ -2848,8 +2848,24 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 let Ref::Unit(q, l, s) = r else { continue };
                 let uid = st.board[q][l][s].as_ref().unwrap().uid;
                 let to_pos = match to.as_str() {
-                    "left" => (s > 0).then(|| (l, s - 1)),
-                    "right" => (s + 1 < SPACES).then(|| (l, s + 1)),
+                    "left" => {
+                        if s > 0 {
+                            Some((l, s - 1))
+                        } else if l > 0 && st.board[q][l - 1][SPACES - 1].is_none() {
+                            Some((l - 1, SPACES - 1))
+                        } else {
+                            None
+                        }
+                    }
+                    "right" => {
+                        if s + 1 < SPACES {
+                            Some((l, s + 1))
+                        } else if l + 1 < LOCATIONS && st.board[q][l + 1][0].is_none() {
+                            Some((l + 1, 0))
+                        } else {
+                            None
+                        }
+                    }
                     "chosenSpace" | "anySpaceSwap" => dest,
                     "randomSpaceHere" => {
                         let here = ctx.loc.unwrap_or(l);
@@ -3515,13 +3531,8 @@ fn attack_target(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> Optio
             t.defender && !t.stun && unit_remaining(db, st, e, l, x) > 0 && !u.doomed
         })
     };
-    // A14: a Defender across takes its own hit; otherwise the leftmost
-    // non-stunned Defender of the enemy at this location takes it.
-    if guards(st, s) {
-        return Some((l, s));
-    }
-    let defender = (0..SPACES).find(|&x| guards(st, x));
-    if let Some(d) = defender {
+    // A14: the leftmost non-stunned Defender at this location absorbs the attack.
+    if let Some(d) = (0..SPACES).find(|&x| guards(st, x)) {
         return Some((l, d));
     }
     alive(db, st, e, l, s).then_some((l, s))

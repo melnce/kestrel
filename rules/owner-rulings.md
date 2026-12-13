@@ -15,3 +15,5 @@ Chris's answers, verbatim where short. Newest last. A ruling supersedes printed 
 - **Randomness.** Uniform among legal options; a random spawn with one space left is forced. Locations spawn by rarity.
 - **Rounds and timer.** No round cap. A timer exists; it should not limit the bot for now.
 - **Draw and hand.** 1 card per round. Hand limit 10. A card drawn into a full hand "gets evaporated", not discarded: on-discard effects do not fire.
+- **Conveyor Belt and Magic Carpet (Chris, 2026-12-13):** a character moving one space right (left) from the last (first) space of a location moves onto the first (last) space of the next (previous) location if it is free.
+- **Defender (Chris, 2026-12-13):** a Defender tanks every attack at its location, not just its own lane; with several Defenders the leftmost tanks first. A rightmost Defender still tanks the opponent's leftmost attack that would have hit the barrier.
