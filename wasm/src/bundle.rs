@@ -104,6 +104,10 @@ pub fn catalog_json() -> String {
                 "token": c.get("token").cloned().unwrap_or(json!(false)),
                 "text": c.get("text").cloned().unwrap_or(json!("")),
                 "traits": c.get("traits").cloned().unwrap_or(json!({})),
+                "gameStart": c
+                    .get("gameStart")
+                    .and_then(|g| g.get("printed"))
+                    .cloned(),
             })
         })
         .collect();

@@ -98,6 +98,8 @@ export type GameView = {
   board: [[(UnitView | null)[], (UnitView | null)[], (UnitView | null)[]], [(UnitView | null)[], (UnitView | null)[], (UnitView | null)[]]];
   locations: LocView[];
   movesThisGame: [number, number];
+  /** [player][location][space] — bools only, no card identity. */
+  faceDown?: boolean[][][];
 };
 
 export type StepView = { label: string; view: GameView };
@@ -116,6 +118,8 @@ export type CatalogCard = {
   token: boolean;
   text: string;
   traits: Traits;
+  gameStart?: string | null;
+  legendaryPower?: string | null;
 };
 
 export type CatalogLoc = { id: string; name: string; text: string };

@@ -550,6 +550,7 @@ fn view_json(db: &CardDb, st: &State, viewer: i32) -> Result<String, String> {
         "board": board,
         "locations": locations,
         "movesThisGame": st.moves_this_game,
+        "faceDown": st.face_down,
     }))
     .map_err(|e| e.to_string())
 }
@@ -780,6 +781,17 @@ mod tests {
             .find(|c| c["id"] == "piglet")
             .unwrap();
         assert!(piglet["text"].as_str().unwrap().contains("On Reveal"));
+        let pigs = cat["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "three-not-so-little-pigs")
+            .unwrap();
+        assert!(
+            pigs["gameStart"].as_str().unwrap().contains("Game Start"),
+            "{}",
+            pigs["gameStart"]
+        );
     }
 
     #[test]
@@ -827,6 +839,20 @@ mod tests {
         );
         assert!(hidden_v["players"][1]["hand"].as_array().is_none());
         assert!(hidden_v["players"][1]["deck"].is_null());
+        let empty_fd = json!([
+            [
+                [false, false, false],
+                [false, false, false],
+                [false, false, false]
+            ],
+            [
+                [false, false, false],
+                [false, false, false],
+                [false, false, false]
+            ]
+        ]);
+        assert_eq!(god["faceDown"], empty_fd);
+        assert_eq!(hidden_v["faceDown"], empty_fd);
         let p0: std::collections::HashSet<String> = god["players"][0]["hand"]
             .as_array()
             .unwrap()
@@ -854,6 +880,61 @@ mod tests {
                 assert!(!hidden.contains(&needle), "view(0) leaked P1 hand id {id}");
             }
         }
+    }
+
+    fn first_unit_play(legal: &[Value]) -> Option<Value> {
+        legal.iter().find(|p| p["play"] == "unit").cloned()
+    }
+
+    #[test]
+    fn resolve_step_views_carry_face_down() {
+        let a = deck_json("three-pigs.json");
+        let b = deck_json("king-arthur.json");
+        let mut found: Option<(Inner, Value, Value)> = None;
+        for seed in 0u64..200 {
+            let mut g = Inner::new(seed, &a, &b).unwrap();
+            g.mulligan(0, 0).unwrap();
+            g.mulligan(1, 0).unwrap();
+            let legal0: Vec<Value> =
+                serde_json::from_str(&g.legal_plays(0, "[]").unwrap()).unwrap();
+            let legal1: Vec<Value> =
+                serde_json::from_str(&g.legal_plays(1, "[]").unwrap()).unwrap();
+            if let (Some(u0), Some(u1)) = (first_unit_play(&legal0), first_unit_play(&legal1)) {
+                found = Some((g, u0, u1));
+                break;
+            }
+        }
+        let (mut g, u0, u1) = found.expect("some seed has a legal unit for both players");
+        let pa = serde_json::to_string(&json!([u0])).unwrap();
+        let pb = serde_json::to_string(&json!([u1])).unwrap();
+        let result: Value = serde_json::from_str(&g.resolve(&pa, &pb).unwrap()).unwrap();
+        let steps = result["steps"].as_array().unwrap();
+        assert!(!steps.is_empty());
+        for step in steps {
+            let fd = &step["view"]["faceDown"];
+            assert_eq!(fd.as_array().unwrap().len(), 2, "{fd}");
+            for p in 0..2 {
+                assert_eq!(fd[p].as_array().unwrap().len(), 3);
+                for l in 0..3 {
+                    assert_eq!(fd[p][l].as_array().unwrap().len(), 3);
+                    for s in 0..3 {
+                        assert!(fd[p][l][s].as_bool().is_some());
+                    }
+                }
+            }
+        }
+        let l0 = u0["l"].as_u64().unwrap() as usize;
+        let s0 = u0["s"].as_u64().unwrap() as usize;
+        let l1 = u1["l"].as_u64().unwrap() as usize;
+        let s1 = u1["s"].as_u64().unwrap() as usize;
+        let pri = steps[0]["view"]["priority"].as_u64().unwrap() as usize;
+        let other = 1 - pri;
+        let (ol, os) = if other == 0 { (l0, s0) } else { (l1, s1) };
+        assert_eq!(
+            steps[0]["view"]["faceDown"][other][ol][os],
+            json!(true),
+            "other player's planned unit is still face-down after the first play"
+        );
     }
 
     #[test]
