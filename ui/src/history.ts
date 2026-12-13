@@ -1,6 +1,53 @@
 import { Game } from "../pkg/kestrel_wasm.js";
 import type { GameView, Plan, RecordJson, ResolveResult, StepView } from "./types.ts";
 
+export const REVEAL_START_LABEL = "Reveal: all planned characters placed face-down";
+
+function emptyFaceDown(): boolean[][][] {
+  return [
+    [
+      [false, false, false],
+      [false, false, false],
+      [false, false, false],
+    ],
+    [
+      [false, false, false],
+      [false, false, false],
+      [false, false, false],
+    ],
+  ];
+}
+
+/** Face-down marks for `Play::Unit` only — not space-targeting moves. */
+export function faceDownFromUnitPlans(plans: [Plan, Plan]): boolean[][][] {
+  const fd = emptyFaceDown();
+  for (let p = 0; p < 2; p++) {
+    for (const play of plans[p] ?? []) {
+      if (play.play === "unit") {
+        fd[p]![play.l]![play.s] = true;
+      }
+    }
+  }
+  return fd;
+}
+
+/** Prepend the synthetic reveal-start step (round-start board + plan backs). */
+export function withRevealStart(
+  startView: GameView,
+  plans: [Plan, Plan],
+  result: ResolveResult,
+): ResolveResult {
+  const view = JSON.parse(JSON.stringify(startView)) as GameView;
+  view.faceDown = faceDownFromUnitPlans([
+    plans[0]!.slice(0, result.accepted[0]),
+    plans[1]!.slice(0, result.accepted[1]),
+  ]);
+  return {
+    accepted: result.accepted,
+    steps: [{ label: REVEAL_START_LABEL, view }, ...result.steps],
+  };
+}
+
 /** One fully resolved round, kept in the session for cross-round playback. */
 export type HistoryRound = {
   round: number;
@@ -99,7 +146,8 @@ export function rebuildHistoryFromRecord(rec: RecordJson): HistoryRound[] {
       const start = g.snapshot();
       const view = JSON.parse(g.view(-1)) as GameView;
       const [a, b] = rec.rounds[i]!;
-      const result = JSON.parse(g.resolve(JSON.stringify(a), JSON.stringify(b))) as ResolveResult;
+      const resolved = JSON.parse(g.resolve(JSON.stringify(a), JSON.stringify(b))) as ResolveResult;
+      const result = withRevealStart(view, [a, b], resolved);
       out.push({
         round: view.round || i + 1,
         start,

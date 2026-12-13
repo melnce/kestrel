@@ -1,6 +1,6 @@
 import { alignmentFaceChip, alignmentForId, alignmentTitle } from "./alignment.ts";
 import { artImgHtml } from "./art.ts";
-import type { CardView, Catalog, GameView, Plan, UnitView } from "./types.ts";
+import type { CardView, Catalog, CatalogCard, GameView, Plan, UnitView } from "./types.ts";
 import { handCards, handCount, playHandUid, traitBadges } from "./types.ts";
 import { describePlay, type Highlight as HL } from "./plan.ts";
 
@@ -116,7 +116,9 @@ export function viewDiff(prev: GameView | undefined, cur: GameView): CellChange[
       for (let s = 0; s < 3; s++) {
         const pu = prev.board[p]![l]![s];
         const cu = cur.board[p]![l]![s];
-        if (JSON.stringify(pu) !== JSON.stringify(cu)) {
+        const prevFd = Boolean(prev.faceDown?.[p]?.[l]?.[s]);
+        const curFd = Boolean(cur.faceDown?.[p]?.[l]?.[s]);
+        if (JSON.stringify(pu) !== JSON.stringify(cu) || prevFd !== curFd) {
           let movedFrom: { l: number; s: number } | undefined;
           if (cu) {
             const from = prevPos.get(cu.uid);
@@ -275,6 +277,15 @@ export function renderBoard(
               cat,
             ),
           );
+        } else if (view.faceDown?.[p]?.[l]?.[s]) {
+          const side = ownerLetter(p);
+          const who = p === opts.bottom ? "Your" : "Opponent";
+          bits.push(
+            `<button type="button" class="space card back ${p === 0 ? "owner-a" : "owner-b"} ${cls}" data-act="space" data-p="${p}" data-l="${l}" data-s="${s}"${movedAttr}
+              aria-label="${who} (${side}) L${l} S${s}. Face-down${movedNote ? `. ${movedNote}` : ""}">
+              <span class="owner-tag" aria-hidden="true">${side}</span>
+            </button>`,
+          );
         } else if (ghost) {
           const art = artImgHtml(ghost.id ?? "");
           const hasArt = art ? "has-art" : "";
@@ -361,6 +372,44 @@ export function renderHand(
       return cardFace(c, extra, player, (c.uid ?? null) === opts.selectedUid);
     })
     .join("")}</div>`;
+}
+
+function legendaryTipText(c: CatalogCard): string {
+  const bits: string[] = [];
+  const start = c.gameStart || c.legendaryPower;
+  if (start) bits.push(start);
+  if (c.text) bits.push(c.text);
+  return bits.join("\n") || c.name;
+}
+
+export function renderLegendary(
+  el: HTMLElement,
+  view: GameView,
+  player: 0 | 1,
+  cat: Catalog | undefined,
+  opts: { ownerLabel: string },
+): void {
+  const id = view.players[player]?.legendary;
+  const c = id ? cat?.cards.find((x) => x.id === id) : undefined;
+  const name = c?.name ?? id ?? "Legendary";
+  const cost = c?.cost ?? "";
+  const align = c ? alignmentForId(c.id, c.alignment) : "";
+  const art = id ? artImgHtml(id) : "";
+  const hasArt = art ? "has-art" : "";
+  const ownerClass = player === 0 ? "owner-a" : "owner-b";
+  const side = ownerLetter(player);
+  const text = c ? legendaryTipText(c) : "";
+  const kind = c?.kind ?? "unit";
+  el.innerHTML = `<button type="button" class="card legendary ${ownerClass} ${hasArt}" data-legendary="1"
+      data-card-name="${esc(name)}" data-card-id="${esc(id ?? "")}" data-kind="${esc(kind)}" data-alignment="${esc(align)}"
+      data-text="${esc(text)}"
+      aria-label="${opts.ownerLabel} Legendary: ${esc(name)}${cost !== "" ? `, cost ${cost}` : ""}">
+      ${art}
+      ${cost !== "" ? `<span class="cost-badge">${cost}</span>` : ""}
+      <span class="align-face">${align ? alignmentFaceChip(align) : ""}</span>
+      <span class="who">Legendary · ${side}</span>
+      <span class="card-name">${esc(name)}</span>
+    </button>`;
 }
 
 export function renderPlanList(el: HTMLElement, plan: Plan, nameOf: (uid: number) => string): void {

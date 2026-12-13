@@ -15,11 +15,13 @@ import {
   popLastRound,
   previousHistoryStep,
   rebuildHistoryFromRecord,
+  withRevealStart,
+  REVEAL_START_LABEL,
   type HistoryCursor,
   type HistoryRound,
 } from "./history.ts";
 import { emptyPick, ghostSpaces, highlights, nextPick, type PickState } from "./plan.ts";
-import { esc, headerView, renderBoard, renderHand, renderPlanList, viewDiff } from "./render.ts";
+import { esc, headerView, renderBoard, renderHand, renderLegendary, renderPlanList, viewDiff } from "./render.ts";
 import { downloadJson, loadRecent, saveRecent } from "./storage.ts";
 import type { BotPolicyInfo, Catalog, CatalogDeck, GameView, Mode, Plan, Play, Policy, RecordJson, ResolveResult } from "./types.ts";
 import { handCards, isRecordJson, isSnapshotJson, playHandUid } from "./types.ts";
@@ -30,6 +32,8 @@ type KestrelWindow = Window & {
     catalog: Catalog;
     game: Game | null;
     Game: typeof Game;
+    plans: () => [Plan, Plan];
+    setPlan: (p: 0 | 1, plan: Plan) => void;
   };
 };
 
@@ -88,6 +92,10 @@ function expose(): void {
     catalog: cat,
     game,
     Game,
+    plans: () => plans,
+    setPlan: (p, plan) => {
+      if (p === 0 || p === 1) plans[p] = plan;
+    },
   };
 }
 
@@ -294,6 +302,13 @@ function paintHands(view: GameView, extra: { selectedUid: number | null; used: n
     used: extra.used,
     ownerLabel: (bottom === 0 ? "Player A" : "Player B") + " hand",
   });
+  const topP = other(bottom);
+  renderLegendary($("topLegendary"), view, topP, cat, {
+    ownerLabel: topP === 0 ? "Player A" : "Player B",
+  });
+  renderLegendary($("bottomLegendary"), view, bottom, cat, {
+    ownerLabel: bottom === 0 ? "Player A" : "Player B",
+  });
   paintRevealOrder(view);
 }
 
@@ -348,6 +363,7 @@ function roundPriority(steps: { label: string; view?: GameView }[]): number {
 function revealBannerText(steps: { label: string; view?: GameView }[], i: number): string {
   const step = steps[i];
   if (!step) return "";
+  if (step.label === REVEAL_START_LABEL) return "Reveal";
   const owner = playOwner(step.label);
   if (owner != null) {
     const pri = roundPriority(steps);
@@ -547,8 +563,10 @@ async function doResolve(): Promise<void> {
   if (!game) return;
   const roundNum = god().round;
   undoSnap = game.snapshot();
+  const startView = god();
   const committed: [Plan, Plan] = [[...plans[0]], [...plans[1]]];
-  const result = JSON.parse(game.resolve(JSON.stringify(plans[0]), JSON.stringify(plans[1]))) as ResolveResult;
+  const resolved = JSON.parse(game.resolve(JSON.stringify(plans[0]), JSON.stringify(plans[1]))) as ResolveResult;
+  const result = withRevealStart(startView, committed, resolved);
   rememberResolvedRound(undoSnap, committed, result, roundNum);
   const dropped = [0, 1].filter((p) => result.accepted[p]! < plans[p].length);
   reveal = { result, i: 0, auto: false, timer: null };
@@ -568,11 +586,41 @@ async function doResolve(): Promise<void> {
   showRevealStep();
 }
 
+function botMaskOwner(): number | null {
+  if (mode !== "vs-bot" || showBotHand || human == null) return null;
+  return 1 - human;
+}
+
+function maskNamedOwner(label: string, hideOwner: number): string {
+  const letter = playerLetter(hideOwner);
+  return label.replace(/([A-Za-z][\w .'-]*?) \(([AB])\)/g, (full, _name, who: string) =>
+    who === letter ? `a character (${who})` : full,
+  );
+}
+
+function maskPlayLabel(label: string, hideOwner: number): string {
+  const letter = playerLetter(hideOwner);
+  if (label.startsWith(`${letter} `)) {
+    const at = / at L(\d) S(\d)\s*$/.exec(label);
+    if (label.startsWith(`${letter} plays `) && at) {
+      return `${letter} plays a face-down character at L${at[1]} S${at[2]}`;
+    }
+    if (label.startsWith(`${letter} casts `)) return `${letter} casts a spell`;
+    const to = / to L(\d) S(\d)\s*$/.exec(label);
+    if (label.startsWith(`${letter} moves `) && to) {
+      return `${letter} moves a character to L${to[1]} S${to[2]}`;
+    }
+  }
+  if (label.startsWith("combat ")) return maskNamedOwner(label, hideOwner);
+  return label;
+}
+
 function fillStepList(
   el: HTMLElement,
   steps: { label: string; view?: GameView }[],
   current: number,
   round?: number,
+  maskOwner: number | null = null,
 ): void {
   const pri = roundPriority(steps);
   const first = pri;
@@ -584,7 +632,8 @@ function fillStepList(
   const prefix = round != null ? `Round ${round} · ` : "";
   const divider = (text: string): string => `<li class="step-divider">${esc(text)}</li>`;
   for (let i = 0; i < steps.length; i++) {
-    const label = steps[i]!.label;
+    let label = steps[i]!.label;
+    if (maskOwner != null && i > current) label = maskPlayLabel(label, maskOwner);
     const owner = playOwner(label);
     const combat = isCombatStep(label);
     if (owner === first && !shownFirst) {
@@ -657,7 +706,7 @@ function showHistoryStep(): void {
   freezeRevealOrderHeader(steps, view);
   renderBoard($("board"), view, { bottom, highlights: [], ghosts: [], changed: viewDiff(prev, view), catalog: cat });
   paintHands(view, { selectedUid: null, used: [] });
-  fillStepList($("stepList"), steps, historyCursor.stepIndex, round.round);
+  fillStepList($("stepList"), steps, historyCursor.stepIndex, round.round, botMaskOwner());
 }
 
 function openHistory(): void {
@@ -763,7 +812,7 @@ function showRevealStep(): void {
   freezeRevealOrderHeader(steps, view);
   renderBoard($("board"), view, { bottom, highlights: [], ghosts: [], changed: viewDiff(prev, view), catalog: cat });
   paintHands(view, { selectedUid: null, used: [] });
-  fillStepList($("stepList"), steps, reveal.i);
+  fillStepList($("stepList"), steps, reveal.i, undefined, botMaskOwner());
 }
 
 function finishReveal(): void {
@@ -834,8 +883,10 @@ async function watchOneRound(): Promise<void> {
   }
   const roundNum = god().round;
   undoSnap = game.snapshot();
+  const startView = god();
   const committed: [Plan, Plan] = [[...plans[0]], [...plans[1]]];
-  const result = JSON.parse(game.resolve(JSON.stringify(plans[0]), JSON.stringify(plans[1]))) as ResolveResult;
+  const resolved = JSON.parse(game.resolve(JSON.stringify(plans[0]), JSON.stringify(plans[1]))) as ResolveResult;
+  const result = withRevealStart(startView, committed, resolved);
   rememberResolvedRound(undoSnap, committed, result, roundNum);
   reveal = { result, i: result.steps.length - 1, auto: false, timer: null };
   showRevealStep();

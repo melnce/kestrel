@@ -58,11 +58,13 @@ export async function emptyRoundHotseat(page: Page): Promise<void> {
 }
 
 export async function godView(page: Page): Promise<{
-  players: { hand: { name: string }[] | { count: number } }[];
+  players: { hand: { name: string }[] | { count: number }; legendary?: string }[];
 }> {
   return page.evaluate(() => {
     const k = (window as unknown as { __kestrel: { view: (v: number) => unknown } }).__kestrel;
-    return k.view(-1) as { players: { hand: { name: string }[] | { count: number } }[] };
+    return k.view(-1) as {
+      players: { hand: { name: string }[] | { count: number }; legendary?: string }[];
+    };
   });
 }
 
@@ -95,15 +97,18 @@ export async function duplicateUnitInHand(page: Page): Promise<{ cardId: string;
   });
 }
 
-export async function playFirstLegalUnit(page: Page): Promise<void> {
+export async function playFirstLegalUnit(page: Page): Promise<{ l: number; s: number; name: string }> {
   const units = page.locator("#bottomHand button.card[data-kind='unit']:not([disabled])");
   const n = await units.count();
   expect(n).toBeGreaterThan(0);
-  let placed = false;
+  let placed: { l: number; s: number; name: string } | null = null;
   for (let i = 0; i < n; i++) {
     await units.nth(i).click();
     const spots = page.locator("#board .space.highlight");
     if ((await spots.count()) === 0) continue;
+    const name = (await units.nth(i).getAttribute("data-card-name")) ?? "";
+    const l = Number(await spots.first().getAttribute("data-l"));
+    const s = Number(await spots.first().getAttribute("data-s"));
     await spots.first().click();
     for (let step = 0; step < 8; step++) {
       const choices = page.locator("#choiceRow button");
@@ -123,8 +128,9 @@ export async function playFirstLegalUnit(page: Page): Promise<void> {
       }
       break;
     }
-    placed = true;
+    placed = { l, s, name };
     break;
   }
   expect(placed).toBeTruthy();
+  return placed!;
 }

@@ -28,10 +28,18 @@ test("hot-seat empty plans reach round 3 without leaking B's hand", async ({ pag
   await expect(page.locator("#roundNumber")).toHaveText("3");
   await expect(page.locator("#readyBtn")).toBeVisible();
   const god = await godView(page);
-  const aNames = new Set(namesOf(god.players[0]!.hand));
+  const cat = await page.evaluate(
+    () => (window as unknown as { __kestrel: { catalog: { cards: { id: string; name: string }[] } } }).__kestrel.catalog,
+  );
+  const nameOfId = (id: string | undefined): string | undefined => cat.cards.find((c) => c.id === id)?.name;
+  const publicNames = new Set(
+    [nameOfId(god.players[0]!.legendary), nameOfId(god.players[1]!.legendary), ...namesOf(god.players[0]!.hand)].filter(
+      (n): n is string => Boolean(n),
+    ),
+  );
   const bNames = namesOf(god.players[1]!.hand);
   for (const name of bNames) {
-    if (aNames.has(name)) continue;
+    if (publicNames.has(name)) continue;
     await expect(page.locator(`text=${name}`)).toHaveCount(0);
     await expect(page.locator(`[data-card-name="${name}"]`)).toHaveCount(0);
   }
@@ -343,7 +351,9 @@ test("hot-seat planning shows who reveals first, and the first play banner names
   await page.locator("#readyBtn").click();
   await readyEmpty(page);
   await expect(page.locator("#revealBar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("#stepLabel")).toContainText("placed face-down");
   await expect(page.locator("#stepList .step-divider").first()).toContainText(`${pri} reveals first`);
+  await page.locator("#revealNext").click();
   await expect(page.locator("#revealBanner")).toContainText(`${pri} reveals first`);
 });
 
