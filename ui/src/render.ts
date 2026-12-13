@@ -1,8 +1,93 @@
 import { alignmentFaceChip, alignmentForId, alignmentTitle } from "./alignment.ts";
 import { artImgHtml } from "./art.ts";
-import type { CardView, GameView, Plan, UnitView } from "./types.ts";
+import type { CardView, Catalog, GameView, Plan, UnitView } from "./types.ts";
 import { handCards, handCount, playHandUid, traitBadges } from "./types.ts";
 import { describePlay, type Highlight as HL } from "./plan.ts";
+
+export function baseStatsForId(
+  cat: Catalog | undefined,
+  id: string,
+): { power: number; health: number } | undefined {
+  const c = cat?.cards.find((x) => x.id === id);
+  if (!c) return undefined;
+  return { power: c.power, health: c.health };
+}
+
+export function catalogBasesForUnit(
+  cat: Catalog | undefined,
+  u: UnitView,
+): { power: number; health: number } {
+  const fromCatalog = baseStatsForId(cat, u.id);
+  if (fromCatalog === undefined) return { power: u.power, health: u.health };
+  return fromCatalog;
+}
+
+export function unitHealthValue(u: UnitView): number {
+  return u.health - u.damage;
+}
+
+export function statHealthClass(u: UnitView, baseHealth: number): string {
+  if (u.damage > 0) return "hp stat-damaged";
+  if (u.health > baseHealth) return "hp stat-buffed";
+  return "hp";
+}
+
+export function statPowerClass(u: UnitView, basePower: number): string {
+  if (u.power > basePower) return "pow stat-buffed";
+  if (u.power < basePower) return "pow stat-reduced";
+  return "pow";
+}
+
+export function statCostClass(c: CardView): string {
+  const base = c.printedCost ?? c.cost;
+  if (c.cost < base) return "cost-badge stat-buffed";
+  if (c.cost > base) return "cost-badge stat-reduced";
+  return "cost-badge";
+}
+
+export function healthStatDetail(u: UnitView, baseHealth: number): string {
+  const cur = unitHealthValue(u);
+  if (u.damage > 0) return `Health ${cur} (max ${u.health}, ${u.damage} damage)`;
+  if (u.health > baseHealth) return `Health ${cur} (max ${u.health}, base ${baseHealth})`;
+  return `Health ${cur}`;
+}
+
+export function attackStatDetail(u: UnitView, basePower: number): string {
+  const delta = u.power - basePower;
+  if (delta > 0) return `Attack ${u.power} (base ${basePower}, +${delta})`;
+  if (delta < 0) return `Attack ${u.power} (base ${basePower}, ${delta})`;
+  return `Attack ${u.power}`;
+}
+
+export function unitTipStats(u: UnitView, basePower: number, baseHealth: number): string {
+  return `${attackStatDetail(u, basePower)}\n${healthStatDetail(u, baseHealth)}`;
+}
+
+function powerMarker(u: UnitView, basePower: number): string {
+  if (u.power > basePower) return `<span class="stat-marker" aria-hidden="true">▲</span>`;
+  if (u.power < basePower) return `<span class="stat-marker" aria-hidden="true">▼</span>`;
+  return "";
+}
+
+function healthStatLabel(u: UnitView, baseHealth: number): string {
+  if (u.damage > 0) return "damaged";
+  if (u.health > baseHealth) return "buffed";
+  return "health";
+}
+
+function powerStatLabel(u: UnitView, basePower: number): string {
+  if (u.power > basePower) return "buffed attack";
+  if (u.power < basePower) return "reduced attack";
+  return "attack";
+}
+
+function costStatDetail(c: CardView): string {
+  const base = c.printedCost ?? c.cost;
+  if (c.cost === base) return `Cost ${c.cost}`;
+  const delta = c.cost - base;
+  const sign = delta > 0 ? `+${delta}` : String(delta);
+  return `Cost ${c.cost} (base ${base}, ${sign})`;
+}
 
 export type CellChange =
   | { kind: "space"; p: number; l: number; s: number; movedFrom?: { l: number; s: number } }
@@ -81,7 +166,13 @@ function ownerLetter(owner: number): "A" | "B" {
   return owner === 0 ? "A" : "B";
 }
 
-function unitHtml(u: UnitView, bottom: number, extraClass: string, extraAttr: string): string {
+function unitHtml(
+  u: UnitView,
+  bottom: number,
+  extraClass: string,
+  extraAttr: string,
+  cat: Catalog | undefined,
+): string {
   const you = u.owner === bottom;
   const ownerClass = u.owner === 0 ? "owner-a" : "owner-b";
   const who = you ? "Yours" : "Opponent";
@@ -89,21 +180,27 @@ function unitHtml(u: UnitView, bottom: number, extraClass: string, extraAttr: st
   const badges = traitBadges(u.traits)
     .map((b) => `<span class="badge">${esc(b)}</span>`)
     .join("");
-  const powClass = u.basePower !== undefined && u.basePower !== u.power ? "pow modified" : "pow";
-  const hpClass = u.damage ? "hp dmg" : u.baseHealth !== undefined && u.baseHealth !== u.health ? "hp modified" : "hp";
+  const { power: catalogPower, health: catalogHealth } = catalogBasesForUnit(cat, u);
+  const hpVal = unitHealthValue(u);
+  const powClass = statPowerClass(u, catalogPower);
+  const hpClass = statHealthClass(u, catalogHealth);
+  const powLabel = powerStatLabel(u, catalogPower);
+  const hpLabel = healthStatLabel(u, catalogHealth);
+  const tipStats = unitTipStats(u, catalogPower, catalogHealth);
   const align = alignmentForId(u.id);
   const art = artImgHtml(u.id);
   const hasArt = art ? "has-art" : "";
   return `<button type="button" class="space unit ${ownerClass} ${hasArt} ${extraClass}" ${extraAttr}
       data-card-name="${esc(u.name)}" data-unit-name="${esc(u.name)}" data-uid="${u.uid}" data-card-id="${esc(u.id)}"
       data-kind="unit" data-alignment="${esc(align)}"
-      data-text="${esc(u.text)}" aria-label="${who} (${side}) ${esc(u.name)}, ${esc(alignmentTitle(align))}, ${u.power} power, ${u.remaining} of ${u.health} health">
+      data-text="${esc(u.text)}" data-tip-stats="${esc(tipStats)}"
+      aria-label="${who} (${side}) ${esc(u.name)}, ${esc(alignmentTitle(align))}, ${powLabel} ${u.power}, ${hpLabel} ${hpVal}">
       ${art}
       <span class="align-face">${alignmentFaceChip(align)}</span>
       <span class="owner-tag" aria-hidden="true">${side}</span>
       <span class="who">${who} · ${side}</span>
       <span class="card-name">${esc(u.name)}</span>
-      <span class="stats"><span class="${powClass}">⚔ ${u.power}</span> <span class="${hpClass}">❤ ${u.remaining}/${u.health}</span></span>
+      <span class="stats"><span class="${powClass}" title="${esc(powLabel)}">⚔ ${u.power}${powerMarker(u, catalogPower)}</span> <span class="${hpClass}" title="${esc(hpLabel)}">❤ ${hpVal}</span></span>
       <span class="badges">${badges}</span>
     </button>`;
 }
@@ -141,8 +238,10 @@ export function renderBoard(
     highlights: HL[];
     ghosts: { l: number; s: number; name: string; id?: string }[];
     changed?: CellChange[];
+    catalog?: Catalog;
   },
 ): void {
+  const cat = opts.catalog;
   const top = (1 - opts.bottom) as 0 | 1;
   const changed = opts.changed ?? [];
   const lanes: string[] = [];
@@ -173,6 +272,7 @@ export function renderBoard(
               opts.bottom,
               cls,
               `data-act="space" data-p="${p}" data-l="${l}" data-s="${s}" data-uid="${u.uid}"${movedAttr} aria-label="${label}: ${esc(u.name)}. ${reason}${movedNote ? `. ${movedNote}` : ""}"`,
+              cat,
             ),
           );
         } else if (ghost) {
@@ -213,21 +313,24 @@ function cardFace(c: CardView, extra: string, owner: 0 | 1 | null, selected: boo
     .map((b) => `<span class="badge">${esc(b)}</span>`)
     .join("");
   const ownerClass = owner === 0 ? "owner-a" : owner === 1 ? "owner-b" : "";
-  const costClass =
-    c.printedCost !== undefined && c.printedCost !== c.cost ? "cost-badge modified" : "cost-badge";
   const stats =
     c.kind === "unit"
       ? `<span class="pow">⚔ ${c.power}</span> <span class="hp">❤ ${c.health}</span>`
       : `<span class="spell-kind">Spell</span>`;
+  const base = c.printedCost ?? c.cost;
+  const costClass = statCostClass(c);
+  const costLabel =
+    c.cost < base ? "discounted cost" : c.cost > base ? "increased cost" : "cost";
+  const tipStats = costStatDetail(c);
   const align = alignmentForId(c.id, c.alignment);
   const art = artImgHtml(c.id);
   const hasArt = art ? "has-art" : "";
   return `<button type="button" class="card ${ownerClass} ${hasArt} ${selected ? "highlight" : ""}" ${extra}
       data-card-name="${esc(c.name)}" data-card-id="${esc(c.id)}" data-kind="${esc(c.kind)}" data-alignment="${esc(align)}"
-      data-text="${esc(c.text)}"
-      aria-label="${esc(c.name)}, ${esc(alignmentTitle(align))}, cost ${c.cost}, ${c.kind === "unit" ? `${c.power} power ${c.health} health` : "spell"}">
+      data-text="${esc(c.text)}" data-tip-stats="${esc(tipStats)}"
+      aria-label="${esc(c.name)}, ${esc(alignmentTitle(align))}, ${costLabel} ${c.cost}, ${c.kind === "unit" ? `${c.power} power ${c.health} health` : "spell"}">
       ${art}
-      <span class="${costClass}">${c.cost}</span>
+      <span class="${costClass}" title="${esc(costLabel)}">${c.cost}</span>
       <span class="align-face">${alignmentFaceChip(align)}</span>
       <span class="card-name">${esc(c.name)}</span>
       <span class="stats">${stats}</span>

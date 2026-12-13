@@ -25,7 +25,12 @@ import type { BotPolicyInfo, Catalog, CatalogDeck, GameView, Mode, Plan, Play, P
 import { handCards, isRecordJson, isSnapshotJson, playHandUid } from "./types.ts";
 
 type KestrelWindow = Window & {
-  __kestrel?: { view: (v: number) => GameView; catalog: Catalog; game: Game | null };
+  __kestrel?: {
+    view: (v: number) => GameView;
+    catalog: Catalog;
+    game: Game | null;
+    Game: typeof Game;
+  };
 };
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -82,6 +87,7 @@ function expose(): void {
     view: (v) => (game ? (JSON.parse(game.view(v)) as GameView) : ({} as GameView)),
     catalog: cat,
     game,
+    Game,
   };
 }
 
@@ -242,7 +248,7 @@ function paint(): void {
     name: nameOf(g.hand, godView),
     id: idOf(g.hand, godView),
   }));
-  renderBoard($("board"), view, { bottom, highlights: hls, ghosts });
+  renderBoard($("board"), view, { bottom, highlights: hls, ghosts, catalog: cat });
   paintHands(view, {
     selectedUid: pick.hand,
     used: acting === bottom ? used : [],
@@ -649,7 +655,7 @@ function showHistoryStep(): void {
   const prev = previousHistoryStep(gameHistory, historyCursor)?.view;
   headerView(view, mode, version, null);
   freezeRevealOrderHeader(steps, view);
-  renderBoard($("board"), view, { bottom, highlights: [], ghosts: [], changed: viewDiff(prev, view) });
+  renderBoard($("board"), view, { bottom, highlights: [], ghosts: [], changed: viewDiff(prev, view), catalog: cat });
   paintHands(view, { selectedUid: null, used: [] });
   fillStepList($("stepList"), steps, historyCursor.stepIndex, round.round);
 }
@@ -755,7 +761,7 @@ function showRevealStep(): void {
   const prev = reveal.i > 0 ? steps[reveal.i - 1]?.view : undefined;
   headerView(view, mode, version, null);
   freezeRevealOrderHeader(steps, view);
-  renderBoard($("board"), view, { bottom, highlights: [], ghosts: [], changed: viewDiff(prev, view) });
+  renderBoard($("board"), view, { bottom, highlights: [], ghosts: [], changed: viewDiff(prev, view), catalog: cat });
   paintHands(view, { selectedUid: null, used: [] });
   fillStepList($("stepList"), steps, reveal.i);
 }
@@ -1047,7 +1053,7 @@ function paintReplay(): void {
     scrub === 0 ? "Mulligan (round 0)" : `Start of round ${view.round || scrub}.`;
   const board = $("replayBoard");
   board.className = "lanes";
-  renderBoard(board, view, { bottom: 0, highlights: [], ghosts: [] });
+  renderBoard(board, view, { bottom: 0, highlights: [], ghosts: [], catalog: cat });
   const plansEl = $("replayPlans");
   const idx = scrub - 1;
   const playBtn = $("replayPlayRoundBtn") as HTMLButtonElement;
@@ -1083,7 +1089,7 @@ function showReplayPlayback(): void {
     freezeRevealOrderHeader(steps, view);
     const board = $("replayBoard");
     board.className = "lanes";
-    renderBoard(board, view, { bottom: 0, highlights: [], ghosts: [], changed: viewDiff(prev, view) });
+    renderBoard(board, view, { bottom: 0, highlights: [], ghosts: [], changed: viewDiff(prev, view), catalog: cat });
   }
   fillStepList($("replayStepList"), steps, replayPlayback.i, hist.round);
 }
@@ -1343,7 +1349,8 @@ function bind(): void {
     }
     const kind = t.dataset.kind ?? "";
     const align = normalizeAlignment(t.dataset.alignment);
-    const key = `${t.dataset.cardId ?? ""}:${t.dataset.text}:${kind}:${align}`;
+    const tipStats = t.dataset.tipStats ?? "";
+    const key = `${t.dataset.cardId ?? ""}:${t.dataset.text}:${tipStats}:${kind}:${align}`;
     const same = !tip.hidden && tip.dataset.tipKey === key;
     tipAnchor = t;
     tip.hidden = false;
@@ -1356,7 +1363,10 @@ function bind(): void {
           : "";
       tip.innerHTML = `${art}${header}<span class="tip-text"></span>`;
       const textEl = tip.querySelector(".tip-text");
-      if (textEl) textEl.textContent = t.dataset.text;
+      if (textEl) {
+        const body = t.dataset.text ?? "";
+        textEl.textContent = tipStats ? `${body}\n\n${tipStats}` : body;
+      }
       const img = tip.querySelector("img.card-art");
       if (img) {
         img.addEventListener("load", () => layoutTip(tip));
