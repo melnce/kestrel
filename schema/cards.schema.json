@@ -968,6 +968,7 @@
         "anotherLocation",
         "left",
         "right",
+        "rightCrossing",
         "anySpaceSwap"
        ]
       },

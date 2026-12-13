@@ -15,3 +15,4 @@ Chris's answers, verbatim where short. Newest last. A ruling supersedes printed 
 - **Randomness.** Uniform among legal options; a random spawn with one space left is forced. Locations spawn by rarity.
 - **Rounds and timer.** No round cap. A timer exists; it should not limit the bot for now.
 - **Draw and hand.** 1 card per round. Hand limit 10. A card drawn into a full hand "gets evaporated", not discarded: on-discard effects do not fire.
+- **Conveyor Belt (Chris, 2026-12-13, not fully sure):** the character on the rightmost space also moves onto the leftmost space of the next location to the right if it is free.

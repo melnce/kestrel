@@ -116,7 +116,7 @@ EFFECTS = [
                "filter": ref("Filter"), "pick": {"enum": ["random", "highestCost"]}, "setCost": NAT}),
     E("discard", {"target": ref("Selector"), "player": PLAYER}, ["target"]),
     E("move", {"target": ref("Selector"), "to": {"enum": [
-        "chosenSpace", "randomSpaceHere", "anotherLocation", "left", "right", "anySpaceSwap"]}}, ["target", "to"]),
+        "chosenSpace", "randomSpaceHere", "anotherLocation", "left", "right", "rightCrossing", "anySpaceSwap"]}}, ["target", "to"]),
     E("returnToHand", {"target": ref("Selector")}, ["target"]),
     E("transform", {"target": ref("Selector"), "into": STR, "copyOf": ref("Selector")}, ["target"]),
     E("mana", {"amount": INT, "when": {"enum": ["now", "nextRound", "permanent"]}, "player": PLAYER}, ["amount", "when"]),

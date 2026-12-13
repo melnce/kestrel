@@ -2830,7 +2830,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
         }
         Effect::Move { target, to, bind } => {
             let mut refs = select(db, st, target, ctx);
-            if to == "right" {
+            if to == "right" || to == "rightCrossing" {
                 refs.reverse(); // the rightmost moves first, making room
             }
             let dest = if to == "chosenSpace" || to == "anySpaceSwap" {
@@ -2850,6 +2850,15 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 let to_pos = match to.as_str() {
                     "left" => (s > 0).then(|| (l, s - 1)),
                     "right" => (s + 1 < SPACES).then(|| (l, s + 1)),
+                    "rightCrossing" => {
+                        if s + 1 < SPACES {
+                            Some((l, s + 1))
+                        } else if l + 1 < LOCATIONS && st.board[q][l + 1][0].is_none() {
+                            Some((l + 1, 0))
+                        } else {
+                            None
+                        }
+                    }
                     "chosenSpace" | "anySpaceSwap" => dest,
                     "randomSpaceHere" => {
                         let here = ctx.loc.unwrap_or(l);
