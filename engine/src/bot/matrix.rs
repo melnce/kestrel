@@ -2,22 +2,26 @@
 
 use crate::bot::candidates::candidates;
 use crate::bot::determinize::determinize;
-use crate::bot::eval::{evaluate_weighted, EvalWeights};
-use crate::bot::{argmax, mulligan_cost_over, sample_discrete, Policy};
+use crate::bot::eval::EvalWeights;
+use crate::bot::hidden::{DeckInfo, OppPrior};
+use crate::bot::{argmax, mulligan_cost_over, sample_discrete, try_resolve_eval, Policy};
 use crate::db::{CardDb, LocId};
-use crate::game;
 use crate::plan::Plan;
 use crate::rng::Rng;
 use crate::state::State;
 
 /// Per-round matrix bot. Defaults: 8 worlds, 12 candidates, 2000 CFR iterations.
+/// `deck_info` defaults to `Closed` (ladder); `prior` is filled from the card
+/// db on the first `plan`/`mulligan` if unset. `OppPrior` is only used in Closed.
 pub struct MatrixPolicy {
     pub worlds: usize,
     pub cands: usize,
     pub iters: usize,
     pub deterministic: bool,
+    pub deck_info: DeckInfo,
     rng: Rng,
     pub weights: EvalWeights,
+    prior: Option<OppPrior>,
 }
 
 impl MatrixPolicy {
@@ -27,8 +31,21 @@ impl MatrixPolicy {
             cands: 12,
             iters: 2000,
             deterministic: false,
+            deck_info: DeckInfo::Closed,
             rng: Rng::new(seed),
             weights: EvalWeights::default(),
+            prior: None,
+        }
+    }
+
+    pub fn with_prior(mut self, prior: OppPrior) -> Self {
+        self.prior = Some(prior);
+        self
+    }
+
+    fn ensure_prior(&mut self, db: &CardDb) {
+        if self.prior.is_none() {
+            self.prior = Some(OppPrior::from_db(db));
         }
     }
 }
@@ -39,15 +56,26 @@ impl Policy for MatrixPolicy {
     }
 
     fn mulligan(&mut self, st: &State, db: &CardDb, me: usize) -> u8 {
+        self.ensure_prior(db);
         mulligan_cost_over(st, db, me, 4)
     }
 
     fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Plan {
+        self.ensure_prior(db);
         let worlds_n = self.worlds.max(1);
         let cands_n = self.cands.max(1);
         let mut worlds = Vec::with_capacity(worlds_n);
+        let prior = self.prior.as_ref();
         for _ in 0..worlds_n {
-            worlds.push(determinize(st, db, me, loc_pool, &mut self.rng));
+            worlds.push(determinize(
+                st,
+                db,
+                me,
+                loc_pool,
+                &mut self.rng,
+                self.deck_info,
+                prior,
+            ));
         }
         let mine = candidates(&worlds[0], db, me, cands_n, &mut self.rng, &self.weights);
         let mut theirs: Vec<Vec<Plan>> = Vec::with_capacity(worlds_n);
@@ -71,13 +99,12 @@ impl Policy for MatrixPolicy {
                 for (w, world) in worlds.iter().enumerate() {
                     let their = &theirs[w];
                     let tj = their.len().saturating_sub(1).min(j);
-                    let mut fork = world.clone();
-                    if me == 0 {
-                        game::resolve_round(db, &mut fork, [&mine[i], &their[tj]]);
+                    let payoff = if me == 0 {
+                        try_resolve_eval(world, db, me, [&mine[i], &their[tj]], &self.weights)
                     } else {
-                        game::resolve_round(db, &mut fork, [&their[tj], &mine[i]]);
-                    }
-                    sum += evaluate_weighted(&fork, db, me, &self.weights);
+                        try_resolve_eval(world, db, me, [&their[tj], &mine[i]], &self.weights)
+                    };
+                    sum += payoff;
                 }
                 a[i][j] = sum / nw;
             }

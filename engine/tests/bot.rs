@@ -1,8 +1,8 @@
 //! Bot tests. Each pins a piece of `engine/src/bot/`.
 
 use kestrel_engine::bot::{
-    determinize, evaluate, play_game, regret_matching, GreedyPolicy, MatrixPolicy, Policy,
-    RandomPolicy,
+    determinize, evaluate, play_game, regret_matching, sample_opponent_cards, seen_cards, DeckInfo,
+    GreedyPolicy, MatrixPolicy, OppPrior, Policy, RandomPolicy,
 };
 use kestrel_engine::db::{CardDb, CardId, LocId};
 use kestrel_engine::game::{self, Setup};
@@ -84,7 +84,7 @@ fn determinize_preserves_visible_fields() {
     let me = 0;
     let opp = 1;
     let mut rng = Rng::new(99);
-    let det = determinize(&st, &db, me, &pool, &mut rng);
+    let det = determinize(&st, &db, me, &pool, &mut rng, DeckInfo::Closed, None);
 
     assert_eq!(det.round, st.round);
     assert_eq!(det.priority, st.priority);
@@ -122,6 +122,80 @@ fn determinize_preserves_visible_fields() {
     }
 }
 
+/// Two states that differ only in the opponent's hidden remaining cards (same
+/// public zones, Legendaries, and hand/deck sizes) must yield the same Closed
+/// matrix plan. Today the bot pools the true remaining decklist, so this fails.
+#[test]
+fn matrix_does_not_know_opponent_decklist() {
+    let (db, decks, pool) = load();
+    let me = 0;
+    let opp = 1;
+    for seed in 1u64..21 {
+        let st = opening(&db, decks.clone(), pool.clone(), seed);
+        let mut alt = st.clone();
+        replace_opp_remaining_with_other_collectibles(&mut alt, &db, opp);
+        assert_ne!(
+            remaining_unknown(&st, opp),
+            remaining_unknown(&alt, opp),
+            "seed {seed}: replacement should change the hidden remaining multiset"
+        );
+        assert_eq!(st.players[me], alt.players[me]);
+        assert_eq!(st.players[opp].hand.len(), alt.players[opp].hand.len());
+        assert_eq!(st.players[opp].deck.len(), alt.players[opp].deck.len());
+        assert_eq!(st.players[opp].legendary, alt.players[opp].legendary);
+        assert_eq!(st.board, alt.board);
+        assert_eq!(st.players[opp].graveyard, alt.players[opp].graveyard);
+
+        let prior = OppPrior::from_db(&db);
+        let mut a = test_matrix(1000 + seed).with_prior(prior.clone());
+        let mut b = test_matrix(1000 + seed).with_prior(prior);
+        let pa = a.plan(&st, &db, me, &pool);
+        let pb = b.plan(&alt, &db, me, &pool);
+        assert_eq!(
+            pa, pb,
+            "seed {seed}: Closed plan must ignore the true opponent decklist; {pa:?} vs {pb:?}"
+        );
+    }
+}
+
+fn remaining_unknown(st: &State, opp: usize) -> Vec<CardId> {
+    let mut v: Vec<CardId> = st.players[opp]
+        .hand
+        .iter()
+        .filter(|h| !h.temporary && h.cost_delta == 0)
+        .map(|h| h.card)
+        .collect();
+    v.extend_from_slice(&st.players[opp].deck);
+    v.sort_unstable();
+    v
+}
+
+fn replace_opp_remaining_with_other_collectibles(st: &mut State, db: &CardDb, opp: usize) {
+    let used: std::collections::HashSet<CardId> = remaining_unknown(st, opp).into_iter().collect();
+    let others: Vec<CardId> = (0..db.cards.len() as CardId)
+        .filter(|&id| {
+            let c = db.card(id);
+            !c.token && !c.legendary && !used.contains(&id)
+        })
+        .collect();
+    assert!(
+        !others.is_empty(),
+        "need collectible cards outside the opponent remaining set"
+    );
+    let mut k = 0usize;
+    for h in st.players[opp].hand.iter_mut() {
+        if !h.temporary && h.cost_delta == 0 {
+            h.card = others[k % others.len()];
+            k += 1;
+        }
+    }
+    for c in st.players[opp].deck.iter_mut() {
+        *c = others[k % others.len()];
+        k += 1;
+    }
+    st.deck_delta[opp].clear();
+}
+
 /// Hidden opponent info, unrevealed locations and `st.rng` must not change the
 /// committed plan when `MatrixPolicy` is deterministic.
 #[test]
@@ -140,10 +214,27 @@ fn matrix_does_not_peek() {
         assert_ne!(hidden.rng, st.rng);
 
         let mut a = test_matrix(1000 + seed);
+        a.deck_info = DeckInfo::Open;
         let mut b = test_matrix(1000 + seed);
+        b.deck_info = DeckInfo::Open;
         let pa = a.plan(&st, &db, me, &pool);
         let pb = b.plan(&hidden, &db, me, &pool);
         assert_eq!(pa, pb, "seed {seed}: peeked? {pa:?} vs {pb:?}");
+    }
+}
+
+#[test]
+fn open_determinize_keeps_true_remaining_multiset() {
+    let (db, decks, pool) = load();
+    for seed in 1u64..21 {
+        let st = opening(&db, decks.clone(), pool.clone(), seed);
+        let mut rng = Rng::new(seed.wrapping_mul(13) + 7);
+        let det = determinize(&st, &db, 0, &pool, &mut rng, DeckInfo::Open, None);
+        assert_eq!(
+            remaining_unknown(&det, 1),
+            remaining_unknown(&st, 1),
+            "seed {seed}: Open remaining multiset must equal the true one"
+        );
     }
 }
 
@@ -300,7 +391,9 @@ fn eval_counts_vacant_armory_static_power() {
     let armory = db.loc_id("loc-vacant-armory").unwrap();
     let leg = db.id("king-arthur").unwrap();
     let musk = db.id("musketeer").unwrap();
-    let deck: Vec<CardId> = std::iter::once(leg).chain(std::iter::repeat(musk).take(24)).collect();
+    let deck: Vec<CardId> = std::iter::once(leg)
+        .chain(std::iter::repeat(musk).take(24))
+        .collect();
 
     let mut st = game::new_game(
         &db,
@@ -340,5 +433,161 @@ fn eval_counts_vacant_armory_static_power() {
     assert!(
         revealed > hidden,
         "armory +1 power should raise eval: hidden={hidden} revealed={revealed}"
+    );
+}
+
+#[test]
+fn sample_opponent_cards_keeps_sizes_and_obeys_deck_rules() {
+    let (db, decks, pool) = load();
+    let me = 0;
+    let opp = 1;
+    let mut st = opening(&db, decks, pool, 5);
+    let keep_card = st.players[opp].hand[0].card;
+    let uid_temp = st.alloc_uid();
+    let uid_cost = st.alloc_uid();
+    st.players[opp].hand.insert(
+        0,
+        HandCard {
+            uid: uid_temp,
+            card: keep_card,
+            cost_delta: 0,
+            temporary: true,
+            discard_before_combat: None,
+        },
+    );
+    st.players[opp].hand.insert(
+        1,
+        HandCard {
+            uid: uid_cost,
+            card: keep_card,
+            cost_delta: -2,
+            temporary: false,
+            discard_before_combat: None,
+        },
+    );
+    let me_before = st.players[me].clone();
+    let hand_len = st.players[opp].hand.len();
+    let total = st.players[opp].hand.len() + st.players[opp].deck.len();
+    let temp = st.players[opp].hand[0].clone();
+    let costed = st.players[opp].hand[1].clone();
+    let prior = OppPrior::from_db(&db);
+    let mut rng = Rng::new(77);
+    let out = sample_opponent_cards(&st, &db, me, &prior, &mut rng);
+
+    assert_eq!(out.players[opp].hand.len(), hand_len);
+    assert_eq!(
+        out.players[opp].hand.len() + out.players[opp].deck.len(),
+        total
+    );
+    assert_eq!(out.players[opp].hand[0], temp);
+    assert_eq!(out.players[opp].hand[1], costed);
+    assert_eq!(out.players[me], me_before);
+    assert_eq!(out.board, st.board);
+    assert_eq!(out.locations, st.locations);
+    assert_eq!(out.rng, st.rng);
+    assert!(out.deck_delta[opp].is_empty());
+
+    let seen = seen_cards(&st, &db, opp);
+    let mut all = seen;
+    all.extend(remaining_unknown(&out, opp));
+    assert_legal_sampled_multiset(&db, st.players[opp].legendary, &all);
+}
+
+#[test]
+fn sample_opponent_cards_known_deck_is_submultiset() {
+    let (db, decks, pool) = load();
+    let me = 0;
+    let opp = 1;
+    let mut st = opening(&db, decks.clone(), pool, 9);
+    st.board[opp] = Default::default();
+    st.players[opp].graveyard.clear();
+    let arthur = &decks[1];
+    let musk = db.id("musketeer").unwrap();
+    let c = db.card(musk);
+    let uid_musk = st.alloc_uid();
+    st.board[opp][0][0] = Some(Unit {
+        uid: uid_musk,
+        card: musk,
+        owner: opp as u8,
+        power: c.power,
+        health: c.health,
+        damage: 0,
+        traits: c.traits,
+        moved_this_round: false,
+        doomed: false,
+        muted: false,
+        eor_power: 0,
+        eor_health: 0,
+        eor_grant: Default::default(),
+    });
+    // Remaining = arthur minus one musketeer (now public); sizes match so no pad/drop.
+    let mut rest: Vec<CardId> = arthur.clone();
+    if let Some(i) = rest.iter().position(|&id| id == musk) {
+        rest.remove(i);
+    }
+    st.players[opp].hand = rest
+        .iter()
+        .take(4)
+        .enumerate()
+        .map(|(i, &card)| HandCard {
+            uid: 1000 + i as u32,
+            card,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+        })
+        .collect();
+    st.players[opp].deck = rest[4..].to_vec();
+    st.deck_delta[opp].clear();
+    st.players[opp].legendary = arthur[0];
+
+    let mut prior = OppPrior::from_db(&db);
+    prior.known_decks = vec![arthur.clone()];
+    prior.known_deck_weight = 1.0;
+    let mut rng = Rng::new(3);
+    let out = sample_opponent_cards(&st, &db, me, &prior, &mut rng);
+    let seen = seen_cards(&st, &db, opp);
+    let mut have: std::collections::HashMap<CardId, usize> = std::collections::HashMap::new();
+    for &id in arthur {
+        *have.entry(id).or_insert(0) += 1;
+    }
+    for &id in &seen {
+        if let Some(n) = have.get_mut(&id) {
+            *n = n.saturating_sub(1);
+        }
+    }
+    let sampled = remaining_unknown(&out, opp);
+    let mut used: std::collections::HashMap<CardId, usize> = std::collections::HashMap::new();
+    for &id in &sampled {
+        *used.entry(id).or_insert(0) += 1;
+    }
+    for (id, n) in used {
+        let allow = have.get(&id).copied().unwrap_or(0);
+        assert!(
+            n <= allow,
+            "sampled {n} of {id} but known deck remainder allows {allow}"
+        );
+    }
+}
+
+fn assert_legal_sampled_multiset(db: &CardDb, legendary: CardId, cards: &[CardId]) {
+    let mut counts: std::collections::HashMap<CardId, usize> = std::collections::HashMap::new();
+    for &id in cards {
+        let c = db.card(id);
+        assert!(!c.token, "token {id} in sampled remainder");
+        *counts.entry(id).or_insert(0) += 1;
+    }
+    let mut distinct = 0usize;
+    for (&id, &n) in &counts {
+        if id == legendary {
+            assert!(n <= 1, "legendary appears {n} times");
+            continue;
+        }
+        assert!(n <= 2, "card {id} has {n} copies");
+        distinct += 1;
+    }
+    assert!(
+        distinct <= 12,
+        "more than 12 distinct non-Legendary ids: {distinct}"
     );
 }

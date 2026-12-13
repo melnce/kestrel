@@ -9,8 +9,8 @@ use kestrel_engine::snapshot;
 use kestrel_engine::state::State;
 
 /// FNV-1a of `snapshot::save` for each seed `0..300`.
-/// Regenerated after merging origin/main (Defender strike-back + effective-stats)
-/// into face-down occupancy/count; dump from `statics_exactness.expected`.
+/// Face-down occupancy hashes from origin/main, then seed 149 after Attack-trigger
+/// skip of removed/doomed attackers. Dump: `tests/statics_exactness.expected`.
 const EXPECTED: [u64; 300] = [
     0x775704f0e5679ae6, 0x10398dadf0a6fceb, 0x35c004f2e4a9c3b2, 0x088415ee67ef9638,
     0x73ebc114de66d761, 0xe675f272f3b8ef43, 0x32932b3d37705853, 0x9da332f562d44c06,
@@ -49,7 +49,7 @@ const EXPECTED: [u64; 300] = [
     0x3ab141f5bb7d40ef, 0x474421b013e7b5e2, 0xe3a5932360655191, 0x11d4c120955cb8f4,
     0x0e6243a1a00c0c8f, 0xef060dc104519403, 0x81cf701d6234f5f8, 0x7d0c2cc727437b39,
     0xd359c6937fec4298, 0x552d7376332a450b, 0xcfb38a0251a330dd, 0xe862e979c3ea56e5,
-    0xa56c17b2f38b401d, 0xfda7d228dd93b3fb, 0x3c0fa9ab22f10e33, 0x92b125145e56dd2a,
+    0xa56c17b2f38b401d, 0x6abb8a889166c15d, 0x3c0fa9ab22f10e33, 0x92b125145e56dd2a,
     0xc7db7370cb064785, 0xb0243734ab61d721, 0x046038c456e32d19, 0xc64c6d8363dc6a06,
     0x6d784ee83a986e5a, 0xce49da570b0bad7a, 0x9f4a7a4b8522a1be, 0xb1e11993558028ca,
     0x1745437a5afbc1a3, 0x406cec180a824de2, 0xbe93ccd70dba3157, 0x1cc99f38e7ccfdc0,

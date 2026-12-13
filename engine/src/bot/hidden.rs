@@ -1,0 +1,304 @@
+//! Opponent hidden cards: open decklists vs a Closed prior over the card pool.
+//!
+//! Cards that left the game unseen (hand-limit overflow, bounced to hand) are
+//! not tracked yet; Closed sampling reconstructs a legal 25-card remainder from
+//! the Legendary, public board/graveyard, and `OppPrior`.
+
+use std::collections::HashMap;
+
+use crate::db::{CardDb, CardId};
+use crate::rng::Rng;
+use crate::state::{State, LOCATIONS, SPACES};
+
+/// Whether the bot may treat the opponent's remaining decklist as known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeckInfo {
+    /// Previous behaviour: the opponent's remaining multiset (unknown hand +
+    /// deck) is known; only the split is resampled. The pool is sorted so the
+    /// true split cannot leak through Fisher–Yates.
+    Open,
+    /// Only the opponent Legendary and seen public cards are known; the rest
+    /// is sampled from `OppPrior` (uniform over the collectible pool, or a
+    /// known deck that matches).
+    Closed,
+}
+
+/// Non-token, non-Legendary card ids of player `p` that are public: units on
+/// the board and cards in the graveyard. Each id is capped at 2 copies (a copy
+/// effect can put a third on the board).
+///
+/// Cards that left the game unseen (hand-limit overflow, bounced to hand) are
+/// not tracked yet.
+pub fn seen_cards(st: &State, db: &CardDb, p: usize) -> Vec<CardId> {
+    let mut counts: HashMap<CardId, usize> = HashMap::new();
+    let mut bump = |id: CardId| {
+        let c = db.card(id);
+        if c.token || c.legendary {
+            return;
+        }
+        let e = counts.entry(id).or_insert(0);
+        if *e < 2 {
+            *e += 1;
+        }
+    };
+    for l in 0..LOCATIONS {
+        for s in 0..SPACES {
+            if let Some(u) = &st.board[p][l][s] {
+                bump(u.card);
+            }
+        }
+    }
+    for &id in &st.players[p].graveyard {
+        bump(id);
+    }
+    let mut ids: Vec<CardId> = counts.keys().copied().collect();
+    ids.sort_unstable();
+    let mut out = Vec::new();
+    for id in ids {
+        for _ in 0..counts[&id] {
+            out.push(id);
+        }
+    }
+    out
+}
+
+/// Closed-mode guess at the opponent's remaining cards.
+#[derive(Debug, Clone)]
+pub struct OppPrior {
+    /// Collectible (`!token && !legendary`) card ids.
+    pub pool: Vec<CardId>,
+    /// Full decklists as `db.deck(..)` returns them (Legendary first).
+    pub known_decks: Vec<Vec<CardId>>,
+    /// Probability of drawing a matching known deck instead of the uniform pool.
+    pub known_deck_weight: f32,
+}
+
+impl OppPrior {
+    /// Pool of every collectible card; no known decks; weight 0.5.
+    pub fn from_db(db: &CardDb) -> Self {
+        let pool: Vec<CardId> = (0..db.cards.len() as CardId)
+            .filter(|&id| {
+                let c = db.card(id);
+                !c.token && !c.legendary && c.unsupported().is_none()
+            })
+            .collect();
+        OppPrior {
+            pool,
+            known_decks: Vec::new(),
+            known_deck_weight: 0.5,
+        }
+    }
+}
+
+/// Copy of `st` in which the opponent's unknown hand entries
+/// (`!temporary && cost_delta == 0`) and their whole `deck` are replaced by
+/// cards from a sampled decklist. `me`'s side, the board, barriers, mana,
+/// locations and `st.rng` are left unchanged. Opponent `deck_delta` is cleared.
+pub fn sample_opponent_cards(
+    st: &State,
+    db: &CardDb,
+    me: usize,
+    prior: &OppPrior,
+    rng: &mut Rng,
+) -> State {
+    let mut out = st.clone();
+    let opp = 1 - me;
+    let unknown_idx: Vec<usize> = out.players[opp]
+        .hand
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| !h.temporary && h.cost_delta == 0)
+        .map(|(i, _)| i)
+        .collect();
+    let n_unknown = unknown_idx.len();
+    let n_need = n_unknown + out.players[opp].deck.len();
+
+    let seen = seen_cards(&out, db, opp);
+    let legendary = out.players[opp].legendary;
+    let decklist = sample_decklist(db, legendary, &seen, prior, rng);
+    let mut remaining = remaining_from_decklist(&decklist, &seen, legendary, &out, opp);
+
+    // Size mismatches vs n_unknown+deck.len() are expected when unseen
+    // discards, tokens, or copy effects drift from 25 cards. Drop or pad;
+    // never panic. (drop = remaining too large; pad = remaining too small.)
+    if remaining.len() > n_need {
+        while remaining.len() > n_need {
+            let i = rng.below(remaining.len());
+            remaining.swap_remove(i);
+        }
+    } else if remaining.len() < n_need {
+        while remaining.len() < n_need {
+            if prior.pool.is_empty() {
+                break;
+            }
+            remaining.push(prior.pool[rng.below(prior.pool.len())]);
+        }
+    }
+
+    shuffle(&mut remaining, rng);
+    for (k, &idx) in unknown_idx.iter().enumerate() {
+        if k < remaining.len() {
+            out.players[opp].hand[idx].card = remaining[k];
+        }
+    }
+    out.players[opp].deck = if remaining.len() > n_unknown {
+        remaining[n_unknown..].to_vec()
+    } else {
+        Vec::new()
+    };
+    out.deck_delta[opp].clear();
+    out
+}
+
+/// Open-mode resample: true remaining multiset, sorted, then a new split.
+pub fn resample_open_split(st: &State, me: usize, rng: &mut Rng) -> State {
+    let mut out = st.clone();
+    let opp = 1 - me;
+    let unknown_idx: Vec<usize> = out.players[opp]
+        .hand
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| !h.temporary && h.cost_delta == 0)
+        .map(|(i, _)| i)
+        .collect();
+    let mut pool: Vec<CardId> = unknown_idx
+        .iter()
+        .map(|&i| out.players[opp].hand[i].card)
+        .collect();
+    pool.extend_from_slice(&out.players[opp].deck);
+    // Canonical order so the true hand/deck split cannot leak through Fisher–Yates.
+    pool.sort_unstable();
+    for i in 0..unknown_idx.len() {
+        if pool.is_empty() {
+            break;
+        }
+        let j = i + rng.below(pool.len() - i);
+        pool.swap(i, j);
+        out.players[opp].hand[unknown_idx[i]].card = pool[i];
+    }
+    out.players[opp].deck = pool[unknown_idx.len()..].to_vec();
+    out
+}
+
+fn sample_decklist(
+    db: &CardDb,
+    legendary: CardId,
+    seen: &[CardId],
+    prior: &OppPrior,
+    rng: &mut Rng,
+) -> Vec<CardId> {
+    let matching: Vec<&Vec<CardId>> = prior
+        .known_decks
+        .iter()
+        .filter(|d| deck_matches(d, legendary, seen))
+        .collect();
+    if !matching.is_empty() && unit_f32(rng) < prior.known_deck_weight {
+        return matching[rng.below(matching.len())].clone();
+    }
+
+    let mut ids: Vec<CardId> = Vec::new();
+    for &id in seen {
+        let c = db.card(id);
+        if c.token || c.legendary {
+            continue;
+        }
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.len() > 12 {
+        ids.truncate(12);
+    }
+    let mut unused: Vec<CardId> = prior
+        .pool
+        .iter()
+        .copied()
+        .filter(|id| !ids.contains(id))
+        .collect();
+    while ids.len() < 12 && !unused.is_empty() {
+        let i = rng.below(unused.len());
+        ids.push(unused.swap_remove(i));
+    }
+    let mut deck = vec![legendary];
+    for id in ids {
+        deck.push(id);
+        deck.push(id);
+    }
+    deck
+}
+
+fn deck_matches(deck: &[CardId], legendary: CardId, seen: &[CardId]) -> bool {
+    if deck.first().copied() != Some(legendary) {
+        return false;
+    }
+    let mut have: HashMap<CardId, usize> = HashMap::new();
+    for &id in deck {
+        *have.entry(id).or_insert(0) += 1;
+    }
+    let mut need: HashMap<CardId, usize> = HashMap::new();
+    for &id in seen {
+        *need.entry(id).or_insert(0) += 1;
+    }
+    need.into_iter()
+        .all(|(id, n)| have.get(&id).copied().unwrap_or(0) >= n)
+}
+
+fn remaining_from_decklist(
+    decklist: &[CardId],
+    seen: &[CardId],
+    legendary: CardId,
+    st: &State,
+    opp: usize,
+) -> Vec<CardId> {
+    let mut counts: HashMap<CardId, usize> = HashMap::new();
+    for &id in decklist {
+        *counts.entry(id).or_insert(0) += 1;
+    }
+    for &id in seen {
+        if let Some(c) = counts.get_mut(&id) {
+            *c = c.saturating_sub(1);
+        }
+    }
+    if legendary_public(st, opp, legendary) {
+        if let Some(c) = counts.get_mut(&legendary) {
+            *c = c.saturating_sub(1);
+        }
+    }
+    let mut ids: Vec<CardId> = counts.keys().copied().collect();
+    ids.sort_unstable();
+    let mut remaining = Vec::new();
+    for id in ids {
+        for _ in 0..counts[&id] {
+            remaining.push(id);
+        }
+    }
+    remaining
+}
+
+fn legendary_public(st: &State, p: usize, legendary: CardId) -> bool {
+    for l in 0..LOCATIONS {
+        for s in 0..SPACES {
+            if st.board[p][l][s]
+                .as_ref()
+                .is_some_and(|u| u.card == legendary)
+            {
+                return true;
+            }
+        }
+    }
+    st.players[p].graveyard.contains(&legendary)
+}
+
+fn shuffle(v: &mut [CardId], rng: &mut Rng) {
+    if v.len() < 2 {
+        return;
+    }
+    for i in 0..v.len() {
+        let j = i + rng.below(v.len() - i);
+        v.swap(i, j);
+    }
+}
+
+fn unit_f32(rng: &mut Rng) -> f32 {
+    (rng.next_u64() as f64 / (u64::MAX as f64 + 1.0)) as f32
+}
