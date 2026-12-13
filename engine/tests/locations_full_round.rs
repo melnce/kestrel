@@ -128,9 +128,14 @@ fn first_only(loc: &str, f: fn(&kestrel_engine::card::Traits)->bool) {
     put_named(&db,&mut st,1,0,0,"paul-bunyan"); put_named(&db,&mut st,1,0,1,"paul-bunyan");
     for s in 0..2 { st.board[1][0][s].as_mut().unwrap().traits.stun = true; }
     let a = h(&db, &mut st, 0, "christopher-robin"); let a2 = h(&db, &mut st, 0, "huck-finn"); let b = h(&db,&mut st,1,"thumbelina");
-    go(&db, &mut st, vec![pu(a,0,0), pu(a2,0,1)], vec![pu(b,0,2)]);
-    assert!(f(&traits(&db,&st,0,0,0)), "{loc} first"); assert!(!f(&traits(&db,&st,0,0,1)), "{loc} second");
-    assert!(f(&traits(&db,&st,1,0,2)), "{loc} opp first");
+    let (pa, pb) = (vec![pu(a,0,0), pu(a2,0,1)], vec![pu(b,0,2)]);
+    let (acc, steps) = game::resolve_round_steps(&db, &mut st, [&pa, &pb]);
+    assert_eq!(acc, [2, 1], "plays rejected by validate");
+    // Board right after all three plays resolved, before combat can kill anyone.
+    let x = &steps[2].state;
+    assert!(f(&traits(&db,x,0,0,0)), "{loc} first"); assert!(!f(&traits(&db,x,0,0,1)), "{loc} second");
+    assert!(f(&traits(&db,x,1,0,2)), "{loc} opp first");
+    assert!(f(&traits(&db,&st,0,0,0)), "{loc} first keeps it next round");
 }
 #[test] fn l17_breadcrumb() { first_only("loc-breadcrumb-trail", |t| t.double_attack) }
 #[test] fn l36_lake() { first_only("loc-lake-sanctuary", |t| t.shield) }
