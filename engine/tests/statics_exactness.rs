@@ -9,7 +9,7 @@ use kestrel_engine::snapshot;
 use kestrel_engine::state::State;
 
 /// FNV-1a of `snapshot::save` for each seed `0..300`.
-/// Regenerated after Defender strike-back: 125/300 seeds differed from origin/main.
+/// Regenerated after Old Woman's Shoe noAbilities fix: 4/300 seeds differ from origin/main.
 /// Dump: `PRINT_HASHES=1 cargo test --release --test statics_exactness -- --nocapture`.
 const EXPECTED: [u64; 300] = [
     0xcd13ab869e09eccc, 0xc903dfd8694fa7ef, 0xaa4cd134f6546a98, 0x8c1bba02041c53ae,
@@ -37,9 +37,9 @@ const EXPECTED: [u64; 300] = [
     0x90af7568b40cc03e, 0xddeae7feb58e95f4, 0xe46fd456de20fab6, 0x014432601eeaa46b,
     0xb1ed0489c53fb6f0, 0x4510ec7d37e5bd36, 0x54ba287e4f35b4e3, 0xc8eb0ee070a7b5df,
     0x88884563f0469b53, 0x989e09359a0f07ae, 0xe87e0be3821f31b8, 0x4fee9644227d7097,
-    0x5ca41e919dbf44b7, 0x9c43d13ffe222eea, 0x2d22e224812d485f, 0xa2c9b11b114f47e1,
+    0xef3601addd70b0ba, 0x9c43d13ffe222eea, 0x2d22e224812d485f, 0xa2c9b11b114f47e1,
     0xb772a49356833813, 0x0276be9511e09334, 0x0581d307b30cb6b6, 0x68be0fee1d281d19,
-    0xf3d825605907879e, 0x6abfb024035684e3, 0x7e989f93f70a4961, 0x1c88a4ccc8a6ba11,
+    0xf3d825605907879e, 0x8fa0a6b84a620aac, 0x7e989f93f70a4961, 0x1c88a4ccc8a6ba11,
     0x69741ab5ddf9e41a, 0x7ce8597d050b320a, 0xfe3f0ca37361de19, 0x723bd8651b6c5e71,
     0x1b2600d3ef292cb4, 0xb945129c2bc59559, 0xedf6f5b04ea9a7d5, 0x2b2247100616b63e,
     0x6652f238c5ddfba8, 0x8896ea943490a9df, 0x1ea8b7084037d1e8, 0xb89691869193413e,
@@ -62,7 +62,7 @@ const EXPECTED: [u64; 300] = [
     0x48d75279655541ef, 0x306cdc37f5d198c8, 0x9538715545b899e9, 0xafbe718cde0a88ec,
     0xf96c6614790c9199, 0xdfc987933c7f107a, 0xff8cfe6f13fe1a09, 0xeac27f628e2b3841,
     0x778f09e3b8ce98ce, 0x9b628481b3013ef3, 0x36855334b81c2604, 0xdb29ddd1f92c5e0c,
-    0xbf2b76c2d05fed6d, 0x4343d6e66b43ffbf, 0x404aae34cdc2c52b, 0x5e080872ff0dfcee,
+    0x96a16f2e48fcb598, 0x4343d6e66b43ffbf, 0x404aae34cdc2c52b, 0x5e080872ff0dfcee,
     0x7c0e141eb573d0e6, 0xac51fd31e43c3a8e, 0xf08f16bc52f64e53, 0x9863c9eb1dfee6f5,
     0xcaafa4acd0fdc37d, 0x6d433fca6e75cec6, 0xd9abd789c8368e63, 0x39b3244d5e55c2d3,
     0xcee95ac67842516d, 0xc5e04e9c1b006407, 0x5129fc58a777773d, 0xc861f76c1d5426f2,
@@ -72,7 +72,7 @@ const EXPECTED: [u64; 300] = [
     0xda55931f730090a8, 0x535df0bc1ab993fe, 0x74a4cbcaa3ad68e2, 0xa0bff06f778455a9,
     0xe794df29c771a07b, 0x6c4b2b0e1d1ea813, 0x81043762990288ff, 0x58a516cb9d15b3df,
     0xf69638540f6c8eec, 0xb0d7ac12bacb32b9, 0xb13b0239e6981748, 0xfc556817d19a1951,
-    0x33f6c02875475db0, 0xbf88b92313d4ad66, 0x66f3e3e543f0d067, 0x1e7bb8a6b9da8765,
+    0x33f6c02875475db0, 0x53f9b32b0c0bd651, 0x66f3e3e543f0d067, 0x1e7bb8a6b9da8765,
     0x6255557b8aa33cb6, 0x3673cb6b5e38f14e, 0xbdc94234268f3146, 0x68d91a663c752dfa,
     0x3d7498c8c1c5c606, 0x6c0be3d7065a0b85, 0x9a77d54b51aaefa1, 0x427785f0b0631bc8,
     0xc0fce0378766c0cf, 0x1fb2f9d7dba66d44, 0xa6b19d0071a7d33b, 0xf5537eccfe824993,
