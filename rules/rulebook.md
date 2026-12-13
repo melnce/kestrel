@@ -65,6 +65,8 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 6.7 **Transform**: the character becomes the new card on the same space, with the new card's printed stats, traits and abilities, no buffs and no damage; it does not trigger On Reveal or `entersPlay`. In hand, the card is replaced by the new card. ASSUMED. [A26] [W]
 6.7a **Copy** (`copyOf`): the copy is the source card with the source's current power, max health and traits (buffs included) but undamaged; it does not trigger the source's On Reveal unless the effect says so. ASSUMED. [A27]
 6.8 Stat buffs persist through graveyard, hand and deck; Shield and Double Attack grants do not. [M: roadmap AMA] ASSUMED applies to 0.9. [A11]
+6.9 Stat layering: printed stats, then permanent buffs, then continuous static `stats` modifiers, then end-of-round buffs; `powerEqualsHealth` applies last. Cost modifiers cannot reduce a cost below 0. Static modifiers are recomputed from the current board and switch off when their source dies, is suppressed/silenced, or its location is ruined or unrevealed. ASSUMED. [A32]
+6.10 `removeAbilities` and `suppress` remove triggered and static abilities and keyword traits printed on the card, but not buffs or traits granted by other effects. ASSUMED. [A33]
 
 ## 7. Combat
 
@@ -102,6 +104,10 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.9 `cast` resolves a spell without paying mana and without it being "played" (no `spellPlayed` triggers) unless the schema says otherwise. ASSUMED. [A29]
 10.10 **Ruin a location**: the location loses all its abilities for the rest of the game. ASSUMED. [A30]
 10.11 `delayed.at: beforeCombat` discards (or otherwise runs) in the same round, after both reveals and before combat. `beforeCombatNextRound` is the following round. ASSUMED. [A31]
+10.12 `thisRound` on a location cost modifier applies only during the round that location is revealed (L0 round 1, L1 round 2, L2 round 3). ASSUMED. [A34]
+10.13 Unit- and emblem-sourced `repeatAbilities` repeat the controller's allied abilities; location-sourced ones repeat every matching ability in scope. Repeats skip `firstOnly`/`oncePerRound` gates. ASSUMED. [A35]
+10.14 `healBecomesDamage` replaces a heal on a matching side (relative to the source) with that much damage. ASSUMED. [A36]
+10.15 `setTo` on a cost modifier replaces the cost after other deltas have been applied. ASSUMED. [A37]
 
 ## Open questions
 
@@ -140,3 +146,9 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A29 | `cast` | no mana, not "played" (no `spellPlayed`) |
 | A30 | Ruin a location | it loses all abilities for the rest of the game |
 | A31 | `delayed.at: beforeCombat` | same round, after reveals, before combat |
+| A32 | Stat / cost layering | printed → permanent buffs → static stats → end-of-round; `powerEqualsHealth` last; cost ≥ 0 |
+| A33 | `removeAbilities` / `suppress` | strip printed triggered/static abilities and printed keyword traits; grants stay |
+| A34 | Location `thisRound` cost | only the round that location is revealed |
+| A35 | `repeatAbilities` who | unit/emblem: controller's allies; location: both; repeats skip gates |
+| A36 | `healBecomesDamage` | replace the heal amount with damage to that target |
+| A37 | Cost `setTo` vs delta | deltas first, then `setTo` replaces |

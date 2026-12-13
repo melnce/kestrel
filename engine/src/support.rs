@@ -373,8 +373,17 @@ fn walk_mod(v: &Value, on_location: bool) -> Option<String> {
     let ok = match m {
         "keepMana" if on_location => ["mod"].as_slice(),
         "barrierRespawn" if on_location => ["mod", "health"].as_slice(),
-        "damageMultiplier" if on_location => ["mod", "factor", "from", "scope"].as_slice(),
+        "damageMultiplier" => ["mod", "factor", "from", "scope"].as_slice(),
         "redirectBarrierDamage" if !on_location => ["mod", "from"].as_slice(),
+        "cost" => ["mod", "cards", "delta", "setTo", "player", "round", "thisRound"].as_slice(),
+        "traits" => ["mod", "target", "traits"].as_slice(),
+        "stats" => ["mod", "target", "power", "health", "powerAmount", "healthAmount", "powerEqualsHealth"].as_slice(),
+        "suppress" => ["mod", "abilities", "scope"].as_slice(),
+        "repeatAbilities" => ["mod", "abilities", "scope"].as_slice(),
+        "healBecomesDamage" => ["mod", "side"].as_slice(),
+        "removeAbilities" => ["mod", "scope"].as_slice(),
+        "acrossHasTraits" => ["mod", "traits"].as_slice(),
+        "repeatFirstSpellEachRound" => ["mod"].as_slice(),
         other => return Some(format!("mod:{other}")),
     };
     for k in obj.keys() {
@@ -386,6 +395,97 @@ fn walk_mod(v: &Value, on_location: bool) -> Option<String> {
         match obj.get("from").and_then(|f| f.as_str()) {
             Some("spellOrAbility") | None => {}
             Some(f) => return Some(format!("mod.from:{f}")),
+        }
+    }
+    if m == "damageMultiplier" {
+        if obj.get("factor").and_then(|f| f.as_i64()).is_none() {
+            return Some("mod:damageMultiplier".into());
+        }
+        if let Some(f) = obj.get("from").and_then(|f| f.as_str()) {
+            if !["ally", "enemy", "any"].contains(&f) {
+                return Some(format!("mod.from:{f}"));
+            }
+        }
+        if let Some(s) = obj.get("scope").and_then(|s| s.as_str()) {
+            if !["here", "otherLocations", "everywhere"].contains(&s) {
+                return Some(format!("mod.scope:{s}"));
+            }
+        }
+    }
+    if m == "cost" {
+        if let Some(r) = obj.get("cards").and_then(walk_filter) {
+            return Some(r);
+        }
+        if let Some(p) = obj.get("player").and_then(|p| p.as_str()) {
+            if !["self", "opponent", "both"].contains(&p) {
+                return Some(format!("player:{p}"));
+            }
+        }
+    }
+    if m == "traits" || m == "stats" {
+        if let Some(t) = obj.get("target") {
+            if let Some(r) = walk_sel(t) {
+                return Some(r);
+            }
+        } else {
+            return Some(format!("mod:{m}"));
+        }
+    }
+    if m == "stats" {
+        for k in ["powerAmount", "healthAmount"] {
+            if let Some(a) = obj.get(k) {
+                if let Some(r) = walk_amount(a) {
+                    return Some(r);
+                }
+            }
+        }
+    }
+    if let Some(t) = obj.get("traits") {
+        if m == "traits" || m == "acrossHasTraits" {
+            if let Some(r) = walk_traits(t) {
+                return Some(r);
+            }
+        }
+    } else if m == "traits" || m == "acrossHasTraits" {
+        return Some(format!("mod:{m}"));
+    }
+    if m == "suppress" {
+        let Some(arr) = obj.get("abilities").and_then(|a| a.as_array()) else {
+            return Some("mod:suppress".into());
+        };
+        for a in arr {
+            match a.as_str() {
+                Some("reveal" | "death" | "rebirth" | "discard") => {}
+                Some(a) => return Some(format!("mod.abilities:{a}")),
+                None => return Some("mod:suppress".into()),
+            }
+        }
+        if obj.get("scope").and_then(|s| s.as_str()).is_none() {
+            return Some("mod:suppress".into());
+        }
+    }
+    if m == "repeatAbilities" {
+        match obj.get("abilities").and_then(|a| a.as_str()) {
+            Some("reveal" | "death") => {}
+            Some(a) => return Some(format!("mod.abilities:{a}")),
+            None => return Some("mod:repeatAbilities".into()),
+        }
+        if obj.get("scope").and_then(|s| s.as_str()).is_none() {
+            return Some("mod:repeatAbilities".into());
+        }
+    }
+    if m == "healBecomesDamage" {
+        match obj.get("side").and_then(|s| s.as_str()) {
+            Some("ally" | "enemy" | "any") => {}
+            Some(s) => return Some(format!("mod.side:{s}")),
+            None => return Some("mod:healBecomesDamage".into()),
+        }
+    }
+    if m == "removeAbilities" {
+        match obj.get("scope").and_then(|s| s.as_str()) {
+            Some("here" | "otherLocations" | "everywhere") => {}
+            Some(s) => return Some(format!("mod.scope:{s}")),
+            None => return Some("mod:removeAbilities".into()),
         }
     }
     None
