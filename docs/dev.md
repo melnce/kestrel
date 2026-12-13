@@ -13,6 +13,8 @@ Card data is not committed. Set `CARD_DATA` to a directory that contains `cards.
 
 ## Sandbox
 
+Deployed by Vercel from `main` via `vercel.json` + `scripts/vercel-build.sh`.
+
 ```
 rustup target add wasm32-unknown-unknown
 wasm-pack build wasm --target web --release --out-dir ../ui/pkg
