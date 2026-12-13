@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg: #12151c;
   --panel: #1c2230;
   --ink: #e8edf4;
@@ -24,7 +25,19 @@ html, body {
 }
 button, select, input {
   font: inherit;
-  color: inherit;
+}
+select,
+input[type="text"],
+input[type="number"] {
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid #4a5870;
+  border-radius: 6px;
+  padding: 0.4rem 0.75rem;
+}
+select option {
+  background-color: var(--panel);
+  color: var(--ink);
 }
 button {
   background: #2a3346;

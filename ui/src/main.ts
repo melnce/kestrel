@@ -295,8 +295,9 @@ function freezeRevealOrderHeader(steps: { label: string; view?: GameView }[], fa
 }
 
 function playOwner(label: string): 0 | 1 | null {
-  const m = /^P([01]) /.exec(label);
-  return m ? (Number(m[1]) as 0 | 1) : null;
+  const m = /^([AB]) /.exec(label);
+  if (!m) return null;
+  return m[1] === "A" ? 0 : 1;
 }
 
 function isCombatStep(label: string): boolean {
