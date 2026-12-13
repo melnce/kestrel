@@ -4052,28 +4052,137 @@ fn attack_target_from(v: &BoardView, db: &CardDb, st: &State, p: usize, l: usize
     (0..SPACES).find(|&x| guards(x)).map(|d| (l, d))
 }
 
-/// One attack: Snipe hit, then the Power hit (blocked, trampling, or into the barrier).
-fn strike(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, target: Option<(usize, usize)>) {
-    let Some(uid) = st.board[p][l][s].as_ref().map(|u| u.uid) else { return };
-    let (power, snipe, trample, dt) = with_view(db, st, |v| {
+struct StrikeSnap {
+    power: i32,
+    snipe: Option<u32>,
+    trample: bool,
+    deathtouch: bool,
+}
+
+fn read_strike_snap(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> Option<StrikeSnap> {
+    if st.board[p][l][s].is_none() {
+        return None;
+    }
+    Some(with_view(db, st, |v| {
         let t = traits_from(v, db, st, p, l, s);
-        (power_from(v, st, p, l, s), t.snipe, t.trample, t.deathtouch)
-    });
-    let src = DamageSrc { player: Some(p), uid: Some(uid), kind: DamageKind::Combat, deathtouch: dt };
-    if let Some(n) = snipe {
-        damage_barrier(db, st, 1 - p, l, n as i32, src);
+        StrikeSnap {
+            power: power_from(v, st, p, l, s),
+            snipe: t.snipe,
+            trample: t.trample,
+            deathtouch: t.deathtouch,
+        }
+    }))
+}
+
+/// `attack`: Snipe, Trample, and unblocked barrier hits. A Defender counter-strike
+/// is not an attack: power (and Deathtouch) only, no Snipe/Trample to the barrier.
+fn strike_with(
+    db: &CardDb,
+    st: &mut State,
+    p: usize,
+    l: usize,
+    s: usize,
+    target: Option<(usize, usize)>,
+    snap: StrikeSnap,
+    attack: bool,
+) {
+    let Some(uid) = st.board[p][l][s].as_ref().map(|u| u.uid) else { return };
+    let src = DamageSrc { player: Some(p), uid: Some(uid), kind: DamageKind::Combat, deathtouch: snap.deathtouch };
+    if attack {
+        if let Some(n) = snap.snipe {
+            damage_barrier(db, st, 1 - p, l, n as i32, src);
+        }
     }
     match target {
         Some((tl, ts)) if st.board[1 - p][tl][ts].is_some() => {
-            let (_, excess, _) = damage_unit(db, st, 1 - p, tl, ts, power, src, 0);
-            if trample && excess > 0 {
+            let (_, excess, _) = damage_unit(db, st, 1 - p, tl, ts, snap.power, src, 0);
+            if attack && snap.trample && excess > 0 {
                 damage_barrier(db, st, 1 - p, l, excess, src);
             }
         }
-        _ => damage_barrier(db, st, 1 - p, l, power, src),
+        _ if attack => damage_barrier(db, st, 1 - p, l, snap.power, src),
+        _ => {}
     }
     // The outcome is checked when the wave settles, so strikes in one wave
     // that destroy both players' second barriers make a draw (A3, A12).
+}
+
+/// One attack: Snipe hit, then the Power hit (blocked, trampling, or into the barrier).
+fn strike(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, target: Option<(usize, usize)>) {
+    let Some(snap) = read_strike_snap(db, st, p, l, s) else { return };
+    strike_with(db, st, p, l, s, target, snap, true);
+}
+
+fn counter_strike(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, atk_s: usize) {
+    let Some(snap) = read_strike_snap(db, st, p, l, s) else { return };
+    strike_with(db, st, p, l, s, Some((l, atk_s)), snap, false);
+}
+
+/// A12 pair when an attack is redirected to a Defender on another space.
+/// The Defender's hit is not an attack (no Snipe/Trample, no attack triggers, no
+/// Double Attack). Simultaneous strikes snapshot power before either hit, so
+/// survivedDamage (Berserker's Ring) does not raise the counter. Sequential
+/// First Strike reads power when that strike resolves.
+fn defender_exchange(db: &CardDb, st: &mut State, atk_p: usize, l: usize, atk_s: usize, def_s: usize) -> bool {
+    let def_p = 1 - atk_p;
+    let (atk_fs, def_alive, def_fs) = with_view(db, st, |v| {
+        let atk_fs = traits_from(v, db, st, atk_p, l, atk_s).first_strike;
+        let def_alive = alive_from(v, st, def_p, l, def_s);
+        let def_fs = def_alive && traits_from(v, db, st, def_p, l, def_s).first_strike;
+        (atk_fs, def_alive, def_fs)
+    });
+    if def_alive && atk_fs != def_fs {
+        if atk_fs {
+            strike(db, st, atk_p, l, atk_s, Some((l, def_s)));
+            settle(db, st);
+            if st.is_over() {
+                return true;
+            }
+            if with_view(db, st, |v| alive_from(v, st, def_p, l, def_s)) {
+                counter_strike(db, st, def_p, l, def_s, atk_s);
+                settle(db, st);
+            }
+        } else {
+            counter_strike(db, st, def_p, l, def_s, atk_s);
+            settle(db, st);
+            if st.is_over() {
+                return true;
+            }
+            if with_view(db, st, |v| alive_from(v, st, atk_p, l, atk_s)) {
+                strike(db, st, atk_p, l, atk_s, Some((l, def_s)));
+                settle(db, st);
+            }
+        }
+        return st.is_over();
+    }
+    let atk_snap = read_strike_snap(db, st, atk_p, l, atk_s);
+    let def_snap = def_alive.then(|| read_strike_snap(db, st, def_p, l, def_s)).flatten();
+    if let Some(snap) = atk_snap {
+        strike_with(db, st, atk_p, l, atk_s, Some((l, def_s)), snap, true);
+    }
+    if let Some(snap) = def_snap {
+        strike_with(db, st, def_p, l, def_s, Some((l, atk_s)), snap, false);
+    }
+    settle(db, st);
+    st.is_over()
+}
+
+/// One attack from `(p, l, s)`, including a Defender counter if the hit was redirected.
+fn attack_from_space(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize) -> bool {
+    let (alive, target) = with_view(db, st, |v| {
+        (alive_from(v, st, p, l, s), attack_target_from(v, db, st, p, l, s))
+    });
+    if !alive {
+        return st.is_over();
+    }
+    match target {
+        Some((_, ts)) if ts != s => defender_exchange(db, st, p, l, s, ts),
+        t => {
+            strike(db, st, p, l, s, t);
+            settle(db, st);
+            st.is_over()
+        }
+    }
 }
 
 fn owner_letter(p: usize) -> char {
@@ -4196,7 +4305,18 @@ fn combat(db: &CardDb, st: &mut State, steps: &mut Option<&mut Vec<Step>>) {
                         waves.push(attackers.clone());
                     }
                 }
+                // One attacker: may redirect to a Defender on another space, who
+                // then strikes back (A12). Handled below, not as a lone wave.
+                [_] => {}
                 _ => waves.push(attackers.clone()),
+            }
+            if let [a] = attackers.as_slice() {
+                if attack_from_space(db, st, *a, l, s) {
+                    if let Some((before, atts)) = snapshot.as_ref() {
+                        push_step(steps, combat_pair_label(db, l, s, atts, before, st), st);
+                    }
+                    return;
+                }
             }
             for wave in waves {
                 // A12: attackers in one wave pick targets, then all hit, then deaths settle.
@@ -4214,24 +4334,17 @@ fn combat(db: &CardDb, st: &mut State, steps: &mut Option<&mut Vec<Step>>) {
                     return;
                 }
             }
-            // Double Attack: a second attack right after (A13).
+            // Double Attack: a second attack right after (A13). A redirected
+            // Double Attack is a new pair, so the Defender strikes back again.
             for p in attackers {
                 let go = with_view(db, st, |v| {
-                    if alive_from(v, st, p, l, s) && traits_from(v, db, st, p, l, s).double_attack {
-                        Some(attack_target_from(v, db, st, p, l, s))
-                    } else {
-                        None
-                    }
+                    alive_from(v, st, p, l, s) && traits_from(v, db, st, p, l, s).double_attack
                 });
-                if let Some(t) = go {
-                    strike(db, st, p, l, s, t);
-                    settle(db, st);
-                    if st.is_over() {
-                        if let Some((before, atts)) = snapshot.as_ref() {
-                            push_step(steps, combat_pair_label(db, l, s, atts, before, st), st);
-                        }
-                        return;
+                if go && attack_from_space(db, st, p, l, s) {
+                    if let Some((before, atts)) = snapshot.as_ref() {
+                        push_step(steps, combat_pair_label(db, l, s, atts, before, st), st);
                     }
+                    return;
                 }
             }
             if let Some((before, atts)) = snapshot.as_ref() {

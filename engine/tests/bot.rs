@@ -1,7 +1,8 @@
 //! Bot tests. Each pins a piece of `engine/src/bot/`.
 
 use kestrel_engine::bot::{
-    determinize, play_game, regret_matching, GreedyPolicy, MatrixPolicy, Policy, RandomPolicy,
+    determinize, evaluate, play_game, regret_matching, GreedyPolicy, MatrixPolicy, Policy,
+    RandomPolicy,
 };
 use kestrel_engine::db::{CardDb, CardId, LocId};
 use kestrel_engine::game::{self, Setup};
@@ -290,4 +291,54 @@ fn same_seed_same_state_same_plan() {
             "random seed {seed}"
         );
     }
+}
+
+#[test]
+fn eval_counts_vacant_armory_static_power() {
+    let db = load().0;
+    let blank = db.loc_id("loc-the-well").unwrap();
+    let armory = db.loc_id("loc-vacant-armory").unwrap();
+    let leg = db.id("king-arthur").unwrap();
+    let musk = db.id("musketeer").unwrap();
+    let deck: Vec<CardId> = std::iter::once(leg).chain(std::iter::repeat(musk).take(24)).collect();
+
+    let mut st = game::new_game(
+        &db,
+        &Setup {
+            decks: [deck.clone(), deck],
+            location_pool: vec![blank; 3],
+            seed: 99,
+        },
+    );
+    game::mulligan(&db, &mut st, 0, 0);
+    game::mulligan(&db, &mut st, 1, 0);
+    for p in 0..2 {
+        st.players[p].hand.clear();
+    }
+    st.phase = Phase::Plan;
+    st.locations[0].id = armory;
+    st.locations[0].revealed = false;
+    let c = db.card(musk);
+    st.board[0][0][0] = Some(Unit {
+        uid: st.alloc_uid(),
+        card: musk,
+        owner: 0,
+        power: c.power,
+        health: c.health,
+        damage: 0,
+        traits: c.traits,
+        moved_this_round: false,
+        doomed: false,
+        muted: false,
+        eor_power: 0,
+        eor_health: 0,
+        eor_grant: Default::default(),
+    });
+    let hidden = evaluate(&st, &db, 0);
+    st.locations[0].revealed = true;
+    let revealed = evaluate(&st, &db, 0);
+    assert!(
+        revealed > hidden,
+        "armory +1 power should raise eval: hidden={hidden} revealed={revealed}"
+    );
 }
