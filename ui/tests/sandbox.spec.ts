@@ -274,3 +274,44 @@ test("sidebar mana drops by the played card's cost and returns on undo", async (
   await expect(page.locator("#planMana")).toHaveText(before);
   await expect(page.locator("#manaLeft")).toHaveText(before);
 });
+
+test("hot-seat playback has combat L steps and prev restores barrier HP", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("2");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible();
+  await playFirstLegalUnit(page);
+  await page.locator("#readyBtn").click();
+  await readyEmpty(page);
+  await expect(page.locator("#revealBar")).toBeVisible({ timeout: 10_000 });
+  const labels = await page.locator("#stepList button").allTextContents();
+  expect(labels.some((t) => t.includes("combat L"))).toBeTruthy();
+  await page.locator("#revealNext").click();
+  const earlierLabel = (await page.locator("#stepLabel").textContent()) ?? "";
+  const earlierHp = await page.locator("#board .barrier .hp-readout").allTextContents();
+  await page.locator("#revealNext").click();
+  await page.locator("#revealPrev").click();
+  await expect(page.locator("#stepLabel")).toHaveText(earlierLabel);
+  expect(await page.locator("#board .barrier .hp-readout").allTextContents()).toEqual(earlierHp);
+});
+
+test("clicking the last step list item jumps there", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("1");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await readyEmpty(page);
+  await readyEmpty(page);
+  await expect(page.locator("#revealBar")).toBeVisible({ timeout: 10_000 });
+  const items = page.locator("#stepList button");
+  const n = await items.count();
+  expect(n).toBeGreaterThan(0);
+  await items.last().click();
+  await expect(page.locator("#stepCounter")).toHaveText(`${n} / ${n}`);
+});

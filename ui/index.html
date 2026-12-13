@@ -71,6 +71,18 @@
           <strong id="scrubRound">0</strong>
         </label>
         <div id="replayPlans"></div>
+        <div class="start-actions">
+          <button type="button" id="replayPlayRoundBtn" hidden>Play back this round</button>
+        </div>
+        <div id="replayRevealBar" hidden>
+          <div class="reveal-controls">
+            <span id="replayStepLabel"></span>
+            <span id="replayStepCounter" class="step-counter"></span>
+            <button type="button" id="replayRevealPrev">Prev</button>
+            <button type="button" id="replayRevealNext">Next</button>
+          </div>
+          <ol id="replayStepList" class="step-list"></ol>
+        </div>
         <div id="replayBoard"></div>
         <div class="start-actions">
           <label for="branchModeSelect">Play from here as</label>
@@ -96,11 +108,16 @@
       <div id="playLayout">
         <div id="table" hidden>
           <div id="revealBar" hidden>
-            <span id="stepLabel"></span>
-            <span id="droppedNote" class="dropped" hidden></span>
-            <button type="button" id="revealNext">Next</button>
-            <button type="button" id="revealAuto">Auto</button>
-            <button type="button" id="revealSkip">Skip to end</button>
+            <div class="reveal-controls">
+              <span id="stepLabel"></span>
+              <span id="stepCounter" class="step-counter"></span>
+              <span id="droppedNote" class="dropped" hidden></span>
+              <button type="button" id="revealPrev">Prev</button>
+              <button type="button" id="revealNext">Next</button>
+              <button type="button" id="revealAuto">Auto</button>
+              <button type="button" id="revealSkip">Skip to end</button>
+            </div>
+            <ol id="stepList" class="step-list"></ol>
           </div>
           <div class="hand-strip">
             <span id="botThinking" hidden>Bot is thinking…</span>

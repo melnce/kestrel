@@ -1,7 +1,7 @@
 import init, { Game, catalog as catalogFn, version as versionFn, botPolicies as botPoliciesFn } from "../pkg/kestrel_wasm.js";
 import { workerBot, type Bot } from "./bot.ts";
 import { emptyPick, ghostSpaces, highlights, nextPick, type PickState } from "./plan.ts";
-import { headerView, renderBoard, renderHand, renderPlanList } from "./render.ts";
+import { esc, headerView, renderBoard, renderHand, renderPlanList, viewDiff } from "./render.ts";
 import { downloadJson, loadRecent, saveRecent } from "./storage.ts";
 import type { BotPolicyInfo, Catalog, CatalogDeck, GameView, Mode, Plan, Play, Policy, RecordJson, ResolveResult } from "./types.ts";
 import { handCards, isRecordJson, isSnapshotJson, playHandUid } from "./types.ts";
@@ -35,6 +35,7 @@ let acting: 0 | 1 = 0;
 let pass: { player: 0 | 1; kind: "mulligan" | "plan" } | null = null;
 let mulliganBits = 0;
 let reveal: { result: ResolveResult; i: number; auto: boolean; timer: number | null } | null = null;
+let replayPlayback: { result: ResolveResult; i: number } | null = null;
 let undoSnap: string | null = null;
 let watchPlaying = false;
 let watchGen = 0;
@@ -435,14 +436,37 @@ async function doResolve(): Promise<void> {
   showRevealStep();
 }
 
+function fillStepList(el: HTMLElement, steps: { label: string }[], current: number): void {
+  el.innerHTML = steps
+    .map((s, i) => {
+      const cur = i === current ? ` class="current" aria-current="step"` : "";
+      return `<li><button type="button" data-step="${i}"${cur}>${i + 1}. ${esc(s.label)}</button></li>`;
+    })
+    .join("");
+}
+
+function stopRevealAuto(): void {
+  if (!reveal) return;
+  reveal.auto = false;
+  if (reveal.timer != null) {
+    window.clearTimeout(reveal.timer);
+    reveal.timer = null;
+  }
+}
+
 function showRevealStep(): void {
   if (!reveal) return;
-  const step = reveal.result.steps[reveal.i];
+  const steps = reveal.result.steps;
+  const step = steps[reveal.i];
   $("stepLabel").textContent = step ? step.label : "End of round";
+  $("stepCounter").textContent = steps.length ? `${reveal.i + 1} / ${steps.length}` : "0 / 0";
+  ($("revealPrev") as HTMLButtonElement).disabled = reveal.i <= 0;
   const view = step?.view ?? god();
+  const prev = reveal.i > 0 ? steps[reveal.i - 1]?.view : undefined;
   headerView(view, mode, version, null);
-  renderBoard($("board"), view, { bottom, highlights: [], ghosts: [] });
+  renderBoard($("board"), view, { bottom, highlights: [], ghosts: [], changed: viewDiff(prev, view) });
   paintHands(view, { selectedUid: null, used: [] });
+  fillStepList($("stepList"), steps, reveal.i);
 }
 
 function finishReveal(): void {
@@ -464,6 +488,22 @@ function revealNext(): void {
     return;
   }
   reveal.i += 1;
+  showRevealStep();
+}
+
+function revealPrev(): void {
+  if (!reveal) return;
+  stopRevealAuto();
+  if (reveal.i <= 0) return;
+  reveal.i -= 1;
+  showRevealStep();
+}
+
+function revealJump(i: number): void {
+  if (!reveal) return;
+  stopRevealAuto();
+  if (i < 0 || i >= reveal.result.steps.length) return;
+  reveal.i = i;
   showRevealStep();
 }
 
@@ -693,6 +733,8 @@ function openRecord(rec: RecordJson): void {
 
 function paintReplay(): void {
   if (!loadedRecord) return;
+  replayPlayback = null;
+  $("replayRevealBar").hidden = true;
   const rec = loadedRecord;
   $("scrubRound").textContent = String(scrub);
   const upto = Math.max(0, scrub - 1);
@@ -708,13 +750,71 @@ function paintReplay(): void {
   renderBoard(board, view, { bottom: 0, highlights: [], ghosts: [] });
   const plansEl = $("replayPlans");
   const idx = scrub - 1;
+  const playBtn = $("replayPlayRoundBtn") as HTMLButtonElement;
   if (idx >= 0 && rec.rounds[idx]) {
     const [a, b] = rec.rounds[idx];
     plansEl.textContent = `A planned ${a.length} play(s); B planned ${b.length} play(s).`;
+    playBtn.hidden = false;
   } else {
     plansEl.textContent = "No committed plans at this step.";
+    playBtn.hidden = true;
   }
   g.free();
+}
+
+function showReplayPlayback(): void {
+  if (!replayPlayback) return;
+  const steps = replayPlayback.result.steps;
+  const step = steps[replayPlayback.i];
+  $("replayRevealBar").hidden = false;
+  $("replayStepLabel").textContent = step ? step.label : "End of round";
+  $("replayStepCounter").textContent = steps.length ? `${replayPlayback.i + 1} / ${steps.length}` : "0 / 0";
+  ($("replayRevealPrev") as HTMLButtonElement).disabled = replayPlayback.i <= 0;
+  ($("replayRevealNext") as HTMLButtonElement).disabled = replayPlayback.i + 1 >= steps.length;
+  const view = step?.view;
+  if (view) {
+    const prev = replayPlayback.i > 0 ? steps[replayPlayback.i - 1]?.view : undefined;
+    headerView(view, "replay", version, null);
+    const board = $("replayBoard");
+    board.className = "lanes";
+    renderBoard(board, view, { bottom: 0, highlights: [], ghosts: [], changed: viewDiff(prev, view) });
+  }
+  fillStepList($("replayStepList"), steps, replayPlayback.i);
+}
+
+function playBackReplayRound(): void {
+  if (!loadedRecord) return;
+  const idx = scrub - 1;
+  const round = loadedRecord.rounds[idx];
+  if (idx < 0 || !round) return;
+  const [a, b] = round;
+  const g = Game.fromRecord(JSON.stringify(loadedRecord), idx);
+  const clone = g.clone();
+  g.free();
+  const result = JSON.parse(clone.resolve(JSON.stringify(a), JSON.stringify(b))) as ResolveResult;
+  clone.free();
+  replayPlayback = { result, i: 0 };
+  showReplayPlayback();
+}
+
+function replayRevealPrev(): void {
+  if (!replayPlayback || replayPlayback.i <= 0) return;
+  replayPlayback.i -= 1;
+  showReplayPlayback();
+}
+
+function replayRevealNext(): void {
+  if (!replayPlayback) return;
+  if (replayPlayback.i + 1 >= replayPlayback.result.steps.length) return;
+  replayPlayback.i += 1;
+  showReplayPlayback();
+}
+
+function replayRevealJump(i: number): void {
+  if (!replayPlayback) return;
+  if (i < 0 || i >= replayPlayback.result.steps.length) return;
+  replayPlayback.i = i;
+  showReplayPlayback();
 }
 
 function playFromHere(): void {
@@ -762,8 +862,14 @@ function bind(): void {
     refreshLegal();
     paint();
   });
+  $("revealPrev").addEventListener("click", revealPrev);
   $("revealNext").addEventListener("click", revealNext);
   $("revealSkip").addEventListener("click", finishReveal);
+  $("stepList").addEventListener("click", (ev) => {
+    const t = (ev.target as HTMLElement).closest("[data-step]") as HTMLElement | null;
+    if (!t) return;
+    revealJump(Number(t.dataset.step));
+  });
   $("revealAuto").addEventListener("click", () => {
     if (!reveal) return;
     reveal.auto = true;
@@ -777,6 +883,31 @@ function bind(): void {
       reveal.timer = window.setTimeout(tick, 400);
     };
     tick();
+  });
+  $("replayPlayRoundBtn").addEventListener("click", playBackReplayRound);
+  $("replayRevealPrev").addEventListener("click", replayRevealPrev);
+  $("replayRevealNext").addEventListener("click", replayRevealNext);
+  $("replayStepList").addEventListener("click", (ev) => {
+    const t = (ev.target as HTMLElement).closest("[data-step]") as HTMLElement | null;
+    if (!t) return;
+    replayRevealJump(Number(t.dataset.step));
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+    const target = ev.target as HTMLElement | null;
+    if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+    const live = reveal && !$("revealBar").hidden;
+    const rec = replayPlayback && !$("replayRevealBar").hidden;
+    if (!live && !rec) return;
+    ev.preventDefault();
+    if (ev.key === "ArrowLeft") {
+      if (live) revealPrev();
+      else replayRevealPrev();
+    } else if (live) {
+      revealNext();
+    } else {
+      replayRevealNext();
+    }
   });
   $("watchStepBtn").addEventListener("click", () => {
     watchPlaying = false;

@@ -355,8 +355,55 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
   background: #1a1720;
   padding: 0.4rem 0.7rem;
   margin: 0;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
 }
-#stepLabel { font-weight: 750; color: var(--gold); font-size: 1.05rem; }
+.reveal-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+#stepLabel, #replayStepLabel { font-weight: 750; color: var(--gold); font-size: 1.05rem; }
+.step-counter { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 650; }
+.step-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 10.5rem;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  width: 100%;
+}
+.step-list button {
+  width: 100%;
+  text-align: left;
+  padding: 0.2rem 0.45rem;
+  font-size: 0.82rem;
+  background: #161b26;
+}
+.step-list button.current {
+  outline: 2px solid var(--gold);
+  background: #2a3346;
+}
+.space.changed, .barrier.changed {
+  outline: 3px solid #7ec8e3;
+  box-shadow: 0 0 0 2px #000 inset;
+}
+#replayRevealBar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.35rem;
+  border: 1px solid var(--gold);
+  border-radius: 8px;
+  background: #1a1720;
+  padding: 0.4rem 0.7rem;
+  margin: 0.6rem 0;
+}
 
 #mulliganBar, #watchBar, #sandboxBar {
   border-top: 1px solid var(--line);
