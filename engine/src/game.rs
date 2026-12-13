@@ -106,21 +106,29 @@ pub fn card_cost(state: &State, db: &CardDb, p: usize, h: &HandCard) -> i32 {
 
 /// One board snapshot of continuous statics, taken through the exact-key cache.
 /// Planning holds `&State`, so one snap covers a `legal_plays` call.
+/// `None` is the empty overlay (no 1 KB `BoardView` copy).
 #[derive(Clone, Copy)]
 pub struct StaticsSnap {
-    view: BoardView,
+    view: Option<BoardView>,
 }
 
 pub fn statics_snap(db: &CardDb, st: &State) -> StaticsSnap {
-    with_view(db, st, |v| StaticsSnap { view: *v })
+    if view_is_empty(db, st) {
+        return StaticsSnap { view: None };
+    }
+    with_view_cached(db, st, |v| StaticsSnap { view: Some(*v) })
+}
+
+fn snap_view(snap: &StaticsSnap) -> &BoardView {
+    snap.view.as_ref().unwrap_or(&EMPTY_VIEW)
 }
 
 pub fn card_cost_snap(state: &State, db: &CardDb, p: usize, h: &HandCard, snap: &StaticsSnap) -> i32 {
-    cost_from(&snap.view, state, db, p, h.card, h.cost_delta)
+    cost_from(snap_view(snap), state, db, p, h.card, h.cost_delta)
 }
 
 pub fn unit_traits_snap(db: &CardDb, st: &State, p: usize, l: usize, s: usize, snap: &StaticsSnap) -> Traits {
-    traits_from(&snap.view, db, st, p, l, s)
+    traits_from(snap_view(snap), db, st, p, l, s)
 }
 
 fn kind_ok(db: &CardDb, card: CardId, kind: Option<&str>) -> bool {
@@ -198,6 +206,10 @@ fn trait_named(t: &Traits, name: &str) -> bool {
 }
 
 pub fn matches_filter(db: &CardDb, u: &Unit, f: Option<&Filter>, self_uid: Option<Uid>) -> bool {
+    matches_filter_inner(db, u, f, self_uid, true)
+}
+
+fn matches_filter_inner(db: &CardDb, u: &Unit, f: Option<&Filter>, self_uid: Option<Uid>, hp: bool) -> bool {
     let Some(f) = f else { return true };
     if !card_filter(db, u.card, f) {
         return false;
@@ -205,11 +217,13 @@ pub fn matches_filter(db: &CardDb, u: &Unit, f: Option<&Filter>, self_uid: Optio
     if f.other == Some(true) && self_uid == Some(u.uid) {
         return false;
     }
-    if f.damaged == Some(true) && u.damage == 0 {
-        return false;
-    }
-    if f.undamaged == Some(true) && u.damage > 0 {
-        return false;
+    if hp {
+        if f.damaged == Some(true) && u.damage == 0 {
+            return false;
+        }
+        if f.undamaged == Some(true) && u.damage > 0 {
+            return false;
+        }
     }
     if let Some(m) = f.power_min {
         if u.power < m as i32 {
@@ -231,14 +245,7 @@ pub fn matches_filter(db: &CardDb, u: &Unit, f: Option<&Filter>, self_uid: Optio
 /// does not invalidate the exact-key cache. `powerEqualsHealth` and remaining
 /// HP are applied in `unit_power` / `unit_health` / `unit_remaining`.
 fn overlay_filter(db: &CardDb, u: &Unit, f: Option<&Filter>, self_uid: Option<Uid>) -> bool {
-    let Some(f) = f else { return true };
-    if f.damaged == Some(true) || f.undamaged == Some(true) {
-        let mut skip = f.clone();
-        skip.damaged = None;
-        skip.undamaged = None;
-        return matches_filter(db, u, Some(&skip), self_uid);
-    }
-    matches_filter(db, u, Some(f), self_uid)
+    matches_filter_inner(db, u, f, self_uid, false)
 }
 
 // ---------------------------------------------------------------- setup
@@ -356,6 +363,7 @@ pub fn mulligan(db: &CardDb, st: &mut State, p: usize, mask: u8) {
 
 // ---------------------------------------------------------------- round loop
 
+#[inline]
 fn loc_live(st: &State, l: usize) -> bool {
     st.locations[l].revealed && !st.locations[l].ruined
 }
@@ -414,71 +422,156 @@ struct BoardView {
     has_cost: bool,
 }
 
+const EMPTY_TRAITS: Traits = Traits {
+    first_strike: false,
+    double_attack: false,
+    trample: false,
+    deathtouch: false,
+    defender: false,
+    shield: false,
+    rebirth: false,
+    movable: false,
+    stun: false,
+    snipe: None,
+    temporary: false,
+};
+
+const EMPTY_OVERLAY: Overlay = Overlay {
+    dp: 0,
+    dh: 0,
+    peq: false,
+    extra: EMPTY_TRAITS,
+    strip_printed: false,
+    suppress_rebirth: false,
+};
+
+const EMPTY_VIEW: BoardView = BoardView {
+    sil: Silence { unit: [[[false; SPACES]; LOCATIONS]; 2] },
+    ov: [[[EMPTY_OVERLAY; SPACES]; LOCATIONS]; 2],
+    suppress_reveal: [false; LOCATIONS],
+    suppress_death: [false; LOCATIONS],
+    suppress_discard: [false; LOCATIONS],
+    repeat_reveal: [[0; LOCATIONS]; 2],
+    repeat_death: [[0; LOCATIONS]; 2],
+    heal_enemy: [false; 2],
+    heal_ally: [false; 2],
+    repeat_first_spell: [false; 2],
+    has_cost: false,
+};
+
 /// Inputs `board_view` reads after the overlay/read split. Damage, remaining
 /// health, doomed, and eor stamps are applied in `unit_power` / `unit_health`
 /// at read time, so a damage tick does not change this key.
-#[derive(Clone, Copy, PartialEq, Eq)]
+///
+/// Packed for cheap `==`: occupancy bitmask first, then integer fields only
+/// on occupied slots. Same contents as the previous `UnitSnap`/`LocSnap` key.
+#[derive(Clone, Copy)]
 struct StaticsKey {
     moves_this_game: [u32; 2],
     times_discarded_this_game: [u32; 2],
-    locations: [LocSnap; LOCATIONS],
-    board: [[[Option<UnitSnap>; SPACES]; LOCATIONS]; 2],
+    loc_id: [LocId; LOCATIONS],
+    loc_flags: u8,
+    occ: u32,
+    units: [PackedUnit; 18],
     emblem_n: [u8; 2],
     emblems: [[CardId; 8]; 2],
     /// More than 8 emblems: never hit the cache (recompute). Exact, just slow.
     emblems_overflow: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct LocSnap {
-    id: LocId,
-    revealed: bool,
-    ruined: bool,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct UnitSnap {
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct PackedUnit {
     card: CardId,
-    owner: u8,
+    flags: u8,
     uid: Uid,
-    muted: bool,
     power: i32,
-    traits: Traits,
-    moved_this_round: bool,
+    trait_bits: u16,
+    snipe: u32,
 }
 
-impl UnitSnap {
-    fn of(u: &Unit) -> Self {
-        UnitSnap {
-            card: u.card,
-            owner: u.owner,
-            uid: u.uid,
-            muted: u.muted,
-            power: u.power,
-            traits: u.traits,
-            moved_this_round: u.moved_this_round,
+#[inline]
+fn pack_traits(t: &Traits) -> (u16, u32) {
+    let mut b = 0u16;
+    b |= t.first_strike as u16;
+    b |= (t.double_attack as u16) << 1;
+    b |= (t.trample as u16) << 2;
+    b |= (t.deathtouch as u16) << 3;
+    b |= (t.defender as u16) << 4;
+    b |= (t.shield as u16) << 5;
+    b |= (t.rebirth as u16) << 6;
+    b |= (t.movable as u16) << 7;
+    b |= (t.stun as u16) << 8;
+    b |= (t.temporary as u16) << 9;
+    b |= (t.snipe.is_some() as u16) << 10;
+    (b, t.snipe.unwrap_or(0))
+}
+
+#[inline]
+fn pack_unit(u: &Unit) -> PackedUnit {
+    let (trait_bits, snipe) = pack_traits(&u.traits);
+    let flags = (u.owner != 0) as u8 | ((u.muted as u8) << 1) | ((u.moved_this_round as u8) << 2);
+    PackedUnit { card: u.card, flags, uid: u.uid, power: u.power, trait_bits, snipe }
+}
+
+#[inline]
+fn slot_index(p: usize, l: usize, s: usize) -> usize {
+    p * 9 + l * 3 + s
+}
+
+#[inline]
+fn occupancy(st: &State) -> u32 {
+    let mut occ = 0u32;
+    let mut bit = 1u32;
+    for p in 0..2 {
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                if st.board[p][l][s].is_some() {
+                    occ |= bit;
+                }
+                bit <<= 1;
+            }
         }
     }
+    occ
+}
+
+#[inline]
+fn loc_flags(st: &State) -> u8 {
+    let mut flags = 0u8;
+    for l in 0..LOCATIONS {
+        if st.locations[l].revealed {
+            flags |= 1 << l;
+        }
+        if st.locations[l].ruined {
+            flags |= 1 << (l + LOCATIONS);
+        }
+    }
+    flags
 }
 
 fn emblems_overflow(st: &State) -> bool {
     st.players[0].emblems.len() > 8 || st.players[1].emblems.len() > 8
 }
 
-fn loc_snap(loc: &Location) -> LocSnap {
-    LocSnap { id: loc.id, revealed: loc.revealed, ruined: loc.ruined }
-}
-
 /// Exact `==` of every input `board_view` reads. No hash, no pointer.
+/// Occupancy first: a summon/death misses without packing units.
+#[inline]
 fn key_matches(st: &State, k: &StaticsKey) -> bool {
     if k.emblems_overflow {
+        return false;
+    }
+    let occ = occupancy(st);
+    if occ != k.occ {
         return false;
     }
     if k.moves_this_game != st.moves_this_game || k.times_discarded_this_game != st.times_discarded_this_game {
         return false;
     }
+    if k.loc_flags != loc_flags(st) {
+        return false;
+    }
     for l in 0..LOCATIONS {
-        if k.locations[l] != loc_snap(&st.locations[l]) {
+        if k.loc_id[l] != st.locations[l].id {
             return false;
         }
     }
@@ -492,13 +585,27 @@ fn key_matches(st: &State, k: &StaticsKey) -> bool {
                 return false;
             }
         }
+    }
+    let mut bit = 1u32;
+    for p in 0..2 {
         for l in 0..LOCATIONS {
             for s in 0..SPACES {
-                match (k.board[p][l][s].as_ref(), st.board[p][l][s].as_ref()) {
-                    (None, None) => {}
-                    (Some(snap), Some(u)) if *snap == UnitSnap::of(u) => {}
-                    _ => return false,
+                if occ & bit != 0 {
+                    let u = st.board[p][l][s].as_ref().unwrap();
+                    let pu = &k.units[slot_index(p, l, s)];
+                    if u.card != pu.card || u.uid != pu.uid || u.power != pu.power {
+                        return false;
+                    }
+                    let flags = (u.owner != 0) as u8 | ((u.muted as u8) << 1) | ((u.moved_this_round as u8) << 2);
+                    if flags != pu.flags {
+                        return false;
+                    }
+                    let (tb, sn) = pack_traits(&u.traits);
+                    if tb != pu.trait_bits || sn != pu.snipe {
+                        return false;
+                    }
                 }
+                bit <<= 1;
             }
         }
     }
@@ -506,17 +613,22 @@ fn key_matches(st: &State, k: &StaticsKey) -> bool {
 }
 
 fn statics_key(st: &State) -> StaticsKey {
-    let mut board = [[[None; SPACES]; LOCATIONS]; 2];
+    let occ = occupancy(st);
+    let mut units = [PackedUnit::default(); 18];
+    let mut bit = 1u32;
     for p in 0..2 {
         for l in 0..LOCATIONS {
             for s in 0..SPACES {
-                board[p][l][s] = st.board[p][l][s].as_ref().map(UnitSnap::of);
+                if occ & bit != 0 {
+                    units[slot_index(p, l, s)] = pack_unit(st.board[p][l][s].as_ref().unwrap());
+                }
+                bit <<= 1;
             }
         }
     }
-    let mut locations = [LocSnap { id: 0, revealed: false, ruined: false }; LOCATIONS];
+    let mut loc_id = [0; LOCATIONS];
     for l in 0..LOCATIONS {
-        locations[l] = loc_snap(&st.locations[l]);
+        loc_id[l] = st.locations[l].id;
     }
     let mut emblem_n = [0u8; 2];
     let mut emblems = [[0; 8]; 2];
@@ -530,12 +642,75 @@ fn statics_key(st: &State) -> StaticsKey {
     StaticsKey {
         moves_this_game: st.moves_this_game,
         times_discarded_this_game: st.times_discarded_this_game,
-        locations,
-        board,
+        loc_id,
+        loc_flags: loc_flags(st),
+        occ,
+        units,
         emblem_n,
         emblems,
         emblems_overflow: emblems_overflow(st),
     }
+}
+
+/// True when `board_view` would be empty: no overlay/silence static on a live
+/// location or unsilenced unit, and no emblem whose ability is itself static.
+/// KeepMana / damageMultiplier / barrierRespawn / redirect are walked at use
+/// and do not populate the view, so they do not disable this path.
+#[inline]
+fn view_is_empty(db: &CardDb, st: &State) -> bool {
+    for l in 0..LOCATIONS {
+        if loc_live(st, l) && db.location(st.locations[l].id).has_view_statics {
+            return false;
+        }
+    }
+    for p in 0..2 {
+        if st.players[p].emblems.is_empty() {
+            continue;
+        }
+        for e in &st.players[p].emblems {
+            if matches!(emblem_ability(db, e.card), Some(Ability::Static { .. })) {
+                return false;
+            }
+        }
+    }
+    if !db.any_unit_view_statics {
+        return true;
+    }
+    for p in 0..2 {
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                if let Some(u) = st.board[p][l][s].as_ref() {
+                    if db.card(u.card).has_view_statics {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+fn silence_live(db: &CardDb, st: &State) -> bool {
+    for l in 0..LOCATIONS {
+        if loc_live(st, l) && db.location(st.locations[l].id).has_silence {
+            return true;
+        }
+    }
+    if !db.any_unit_silence {
+        return false;
+    }
+    for p in 0..2 {
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                if let Some(u) = st.board[p][l][s].as_ref() {
+                    if !u.muted && db.card(u.card).has_silence {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
 }
 
 thread_local! {
@@ -602,17 +777,20 @@ fn silence(db: &CardDb, st: &State) -> Silence {
 }
 
 fn board_view(db: &CardDb, st: &State) -> BoardView {
-    let sil = silence(db, st);
-    let mut v = BoardView { sil, ..BoardView::default() };
-    for p in 0..2 {
-        for l in 0..LOCATIONS {
-            for s in 0..SPACES {
-                if st.board[p][l][s].is_some() {
-                    v.ov[p][l][s].strip_printed = sil.unit[p][l][s];
+    let mut v = EMPTY_VIEW;
+    if silence_live(db, st) {
+        v.sil = silence(db, st);
+        for p in 0..2 {
+            for l in 0..LOCATIONS {
+                for s in 0..SPACES {
+                    if st.board[p][l][s].is_some() {
+                        v.ov[p][l][s].strip_printed = v.sil.unit[p][l][s];
+                    }
                 }
             }
         }
     }
+    let sil = v.sil;
     each_live_static_sil(db, st, &sil, |src, m| {
         let sp = src.player();
         let sl = src.loc();
@@ -720,7 +898,15 @@ fn board_view(db: &CardDb, st: &State) -> BoardView {
     v
 }
 
+#[inline]
 fn with_view<R>(db: &CardDb, st: &State, f: impl FnOnce(&BoardView) -> R) -> R {
+    if view_is_empty(db, st) {
+        return f(&EMPTY_VIEW);
+    }
+    with_view_cached(db, st, f)
+}
+
+fn with_view_cached<R>(db: &CardDb, st: &State, f: impl FnOnce(&BoardView) -> R) -> R {
     if emblems_overflow(st) {
         let v = board_view(db, st);
         return f(&v);
@@ -749,6 +935,12 @@ fn with_view<R>(db: &CardDb, st: &State, f: impl FnOnce(&BoardView) -> R) -> R {
 
 /// Triggered and printed static abilities of this unit do not run (A33).
 fn unit_silenced(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> bool {
+    if st.board[p][l][s].as_ref().is_some_and(|u| u.muted) {
+        return true;
+    }
+    if !silence_live(db, st) {
+        return false;
+    }
     with_view(db, st, |v| v.sil.unit[p][l][s])
 }
 
@@ -847,10 +1039,10 @@ fn each_live_static_sil(db: &CardDb, st: &State, sil: &Silence, mut f: impl FnMu
     for p in 0..2 {
         for l in 0..LOCATIONS {
             for s in 0..SPACES {
-                if sil.unit[p][l][s] {
+                let Some(u) = st.board[p][l][s].as_ref() else { continue };
+                if u.muted || sil.unit[p][l][s] {
                     continue;
                 }
-                let Some(u) = st.board[p][l][s].as_ref() else { continue };
                 for a in &db.card(u.card).abilities {
                     if let Ability::Static { modifier, .. } = a {
                         f(StaticFrom::Unit(p, l, s), modifier);
@@ -900,31 +1092,40 @@ fn repeat_extras(db: &CardDb, st: &State, kind: &str, actor: usize, event_l: usi
     })
 }
 
-fn overlay(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> Overlay {
-    with_view(db, st, |v| v.ov[p][l][s])
+#[inline]
+fn power_from(v: &BoardView, st: &State, p: usize, l: usize, s: usize) -> i32 {
+    let Some(u) = st.board[p][l][s].as_ref() else { return 0 };
+    let o = &v.ov[p][l][s];
+    if o.peq {
+        u.health + o.dh
+    } else {
+        u.power + o.dp
+    }
+}
+
+#[inline]
+fn health_from(v: &BoardView, st: &State, p: usize, l: usize, s: usize) -> i32 {
+    let Some(u) = st.board[p][l][s].as_ref() else { return 0 };
+    u.health + v.ov[p][l][s].dh
+}
+
+#[inline]
+fn remaining_from(v: &BoardView, st: &State, p: usize, l: usize, s: usize) -> i32 {
+    let Some(u) = st.board[p][l][s].as_ref() else { return 0 };
+    u.health + v.ov[p][l][s].dh - u.damage
 }
 
 /// Printed + permanent + static + end-of-round; `powerEqualsHealth` last (A32).
 pub fn unit_power(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> i32 {
-    let Some(u) = st.board[p][l][s].as_ref() else { return 0 };
-    let o = overlay(db, st, p, l, s);
-    let mut power = u.power + o.dp;
-    let health = u.health + o.dh;
-    if o.peq {
-        power = health;
-    }
-    power
+    with_view(db, st, |v| power_from(v, st, p, l, s))
 }
 
 pub fn unit_health(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> i32 {
-    let Some(u) = st.board[p][l][s].as_ref() else { return 0 };
-    let o = overlay(db, st, p, l, s);
-    u.health + o.dh
+    with_view(db, st, |v| health_from(v, st, p, l, s))
 }
 
 pub fn unit_remaining(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> i32 {
-    let Some(u) = st.board[p][l][s].as_ref() else { return 0 };
-    unit_health(db, st, p, l, s) - u.damage
+    with_view(db, st, |v| remaining_from(v, st, p, l, s))
 }
 
 pub fn unit_traits(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> Traits {
@@ -934,11 +1135,12 @@ pub fn unit_traits(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> Tra
 fn traits_from(v: &BoardView, db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> Traits {
     let Some(u) = st.board[p][l][s].as_ref() else { return Traits::default() };
     let printed = db.card(u.card).traits;
-    let o = v.ov[p][l][s];
+    let o = &v.ov[p][l][s];
     let mut t = u.traits;
-    if o.strip_printed || o.suppress_rebirth {
+    let strip_printed = o.strip_printed || u.muted;
+    if strip_printed || o.suppress_rebirth {
         // A33: strip keyword traits printed on the card, keep grants and stun.
-        if o.strip_printed {
+        if strip_printed {
             if printed.first_strike {
                 t.first_strike = false;
             }
@@ -967,7 +1169,7 @@ fn traits_from(v: &BoardView, db: &CardDb, st: &State, p: usize, l: usize, s: us
                 t.temporary = false;
             }
         }
-        if printed.rebirth && (o.strip_printed || o.suppress_rebirth) {
+        if printed.rebirth && (strip_printed || o.suppress_rebirth) {
             t.rebirth = false;
         }
     }
@@ -1833,9 +2035,12 @@ fn trigger_matches_unit(
     true
 }
 
-fn fire_one_unit(
+fn fire_one_unit_at(
     db: &CardDb,
     st: &mut State,
+    p: usize,
+    l: usize,
+    s: usize,
     uid: Uid,
     want: &impl Fn(&Trigger) -> bool,
     actor: usize,
@@ -1845,12 +2050,15 @@ fn fire_one_unit(
     subject_card: Option<CardId>,
     depth: u32,
 ) {
-    let Some((p, l, s)) = st.find_uid(uid) else { return };
-    if unit_silenced(db, st, p, l, s) {
+    let Some(u) = st.board[p][l][s].as_ref() else { return };
+    if u.uid != uid {
         return;
     }
-    let card = st.board[p][l][s].as_ref().unwrap().card;
-    if db.card(card).abilities.is_empty() {
+    let card = u.card;
+    if !db.card(card).has_triggered {
+        return;
+    }
+    if unit_silenced(db, st, p, l, s) {
         return;
     }
     for (i, ab) in db.card(card).abilities.iter().enumerate() {
@@ -1891,16 +2099,22 @@ fn fire_field_listeners(
     let subject_card = subject_card.or_else(|| subject.as_ref().map(|u| u.card));
     // A17: event card first, then the acting player's others L→R, then the opponent's.
     if let Some(uid) = subject_uid {
-        fire_one_unit(db, st, uid, &want, actor, event_loc, subject_uid, subject.as_ref(), subject_card, depth);
+        if let Some((p, l, s)) = st.find_uid(uid) {
+            fire_one_unit_at(db, st, p, l, s, uid, &want, actor, event_loc, subject_uid, subject.as_ref(), subject_card, depth);
+        }
     }
     for p in [actor, 1 - actor] {
         for l in 0..LOCATIONS {
             for s in 0..SPACES {
-                let Some(uid) = st.board[p][l][s].as_ref().map(|u| u.uid) else { continue };
+                let Some(u) = st.board[p][l][s].as_ref() else { continue };
+                let uid = u.uid;
                 if Some(uid) == subject_uid {
                     continue;
                 }
-                fire_one_unit(db, st, uid, &want, actor, event_loc, subject_uid, subject.as_ref(), subject_card, depth);
+                if !db.card(u.card).has_triggered {
+                    continue;
+                }
+                fire_one_unit_at(db, st, p, l, s, uid, &want, actor, event_loc, subject_uid, subject.as_ref(), subject_card, depth);
             }
         }
     }
@@ -2337,16 +2551,20 @@ fn select(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) -> Vec<Ref
             match sel.pick {
                 Pick::All => v,
                 Pick::AllExceptHighest => {
-                    let key = |r: &Ref| match r {
-                        Ref::Unit(q, l, s) => match sel.by.as_deref() {
-                            Some("health") => unit_remaining(db, st, *q, *l, *s),
-                            Some("cost") => st.board[*q][*l][*s].as_ref().map_or(0, |u| db.card(u.card).cost),
-                            _ => unit_power(db, st, *q, *l, *s),
-                        },
-                        _ => 0,
-                    };
-                    let Some(best) = v.iter().map(key).max() else { return Vec::new() };
-                    v.into_iter().filter(|r| key(r) != best).collect()
+                    let keys = with_view(db, st, |view| {
+                        v.iter()
+                            .map(|r| match r {
+                                Ref::Unit(q, l, s) => match sel.by.as_deref() {
+                                    Some("health") => remaining_from(view, st, *q, *l, *s),
+                                    Some("cost") => st.board[*q][*l][*s].as_ref().map_or(0, |u| db.card(u.card).cost),
+                                    _ => power_from(view, st, *q, *l, *s),
+                                },
+                                _ => 0,
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                    let Some(&best) = keys.iter().max() else { return Vec::new() };
+                    v.into_iter().zip(keys).filter(|(_, k)| *k != best).map(|(r, _)| r).collect()
                 }
                 Pick::Random => {
                     let n = sel.count.unwrap_or(1) as usize;
@@ -2358,17 +2576,21 @@ fn select(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) -> Vec<Ref
                     out
                 }
                 _ => {
-                    let key = |r: &Ref| match r {
-                        Ref::Unit(q, l, s) => match sel.by.as_deref() {
-                            Some("health") => unit_remaining(db, st, *q, *l, *s),
-                            Some("cost") => st.board[*q][*l][*s].as_ref().map_or(0, |u| db.card(u.card).cost),
-                            _ => unit_power(db, st, *q, *l, *s),
-                        },
-                        _ => 0,
-                    };
-                    let best = if sel.pick == Pick::Lowest { v.iter().map(key).min() } else { v.iter().map(key).max() };
+                    let keys = with_view(db, st, |view| {
+                        v.iter()
+                            .map(|r| match r {
+                                Ref::Unit(q, l, s) => match sel.by.as_deref() {
+                                    Some("health") => remaining_from(view, st, *q, *l, *s),
+                                    Some("cost") => st.board[*q][*l][*s].as_ref().map_or(0, |u| db.card(u.card).cost),
+                                    _ => power_from(view, st, *q, *l, *s),
+                                },
+                                _ => 0,
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                    let best = if sel.pick == Pick::Lowest { keys.iter().min().copied() } else { keys.iter().max().copied() };
                     let Some(best) = best else { return Vec::new() };
-                    let ties: Vec<Ref> = v.iter().copied().filter(|r| key(r) == best).collect();
+                    let ties: Vec<Ref> = v.iter().copied().zip(keys.iter()).filter(|(_, k)| **k == best).map(|(r, _)| r).collect();
                     let i = st.rng.below(ties.len());
                     vec![ties[i]]
                 }
@@ -2498,10 +2720,12 @@ fn cond_ok(db: &CardDb, st: &mut State, cond: &Condition, ctx: &mut Ctx) -> bool
         Condition::Exists { what } => !select(db, st, what, ctx).is_empty(),
         Condition::WinningHere => {
             let Some(l) = ctx.loc else { return false };
-            let power = |pl: usize| {
-                (0..SPACES).filter(|&s| st.board[pl][l][s].is_some()).map(|s| unit_power(db, st, pl, l, s)).sum::<i32>()
-            };
-            power(ctx.player) > power(1 - ctx.player)
+            with_view(db, st, |v| {
+                let power = |pl: usize| {
+                    (0..SPACES).filter(|&s| st.board[pl][l][s].is_some()).map(|s| power_from(v, st, pl, l, s)).sum::<i32>()
+                };
+                power(ctx.player) > power(1 - ctx.player)
+            })
         }
         Condition::EnemyPlayedHereThisRound => {
             let Some(l) = ctx.loc else { return false };
@@ -3077,7 +3301,12 @@ fn copy_spec(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, base: b
             if base {
                 Some(spec_from_card(db, u.card))
             } else {
-                Some(SummonSpec { card: u.card, power: unit_power(db, st, q, l, s), health: unit_health(db, st, q, l, s), traits: unit_traits(db, st, q, l, s) })
+                Some(with_view(db, st, |v| SummonSpec {
+                    card: u.card,
+                    power: power_from(v, st, q, l, s),
+                    health: health_from(v, st, q, l, s),
+                    traits: traits_from(v, db, st, q, l, s),
+                }))
             }
         }
         Some(Ref::Graveyard(q, i)) => {
@@ -3309,7 +3538,40 @@ fn add_deck_delta(st: &mut State, p: usize, i: usize, dp: i32, dh: i32) {
 
 // ---------------------------------------------------------------- damage
 
+fn damage_mult_live(db: &CardDb, st: &State) -> bool {
+    for l in 0..LOCATIONS {
+        if loc_live(st, l) && db.location(st.locations[l].id).has_damage_mult {
+            return true;
+        }
+    }
+    for p in 0..2 {
+        for e in &st.players[p].emblems {
+            if let Some(Ability::Static { modifier: Modifier::DamageMultiplier { .. }, .. }) = emblem_ability(db, e.card) {
+                return true;
+            }
+        }
+    }
+    if !db.any_unit_damage_mult {
+        return false;
+    }
+    for p in 0..2 {
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                if let Some(u) = st.board[p][l][s].as_ref() {
+                    if !u.muted && db.card(u.card).has_damage_mult {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 fn multiplier(db: &CardDb, st: &State, dest_l: usize, src_player: Option<usize>) -> i32 {
+    if !damage_mult_live(db, st) {
+        return 1;
+    }
     let mut m = 1;
     each_live_static(db, st, |src, modif| {
         if let Modifier::DamageMultiplier { factor, from, scope } = modif {
@@ -3375,13 +3637,21 @@ fn damage_unit(db: &CardDb, st: &mut State, q: usize, l: usize, s: usize, amount
 }
 
 fn redirects(db: &CardDb, st: &State, p: usize) -> bool {
-    units_of(st, p).iter().any(|&(_, l, s)| {
-        if unit_silenced(db, st, p, l, s) {
-            return false;
+    if !db.any_unit_redirect {
+        return false;
+    }
+    for l in 0..LOCATIONS {
+        for s in 0..SPACES {
+            let Some(u) = st.board[p][l][s].as_ref() else { continue };
+            if !db.card(u.card).has_redirect {
+                continue;
+            }
+            if !unit_silenced(db, st, p, l, s) {
+                return true;
+            }
         }
-        let u = st.board[p][l][s].as_ref().unwrap();
-        db.card(u.card).abilities.iter().any(|a| matches!(a, Ability::Static { modifier: Modifier::RedirectBarrierDamage, .. }))
-    })
+    }
+    false
 }
 
 /// 3.2–3.4: damage a barrier; a destroyed barrier respawns at once and excess is lost.
@@ -3447,25 +3717,29 @@ fn settle(db: &CardDb, st: &mut State) {
     check_outcome(st);
     for _ in 0..MAX_DEPTH {
         let order = [st.priority as usize, 1 - st.priority as usize];
-        let mut dead = Vec::new();
-        for p in order {
-            for l in 0..LOCATIONS {
-                for s in 0..SPACES {
-                    if let Some(u) = &st.board[p][l][s] {
-                        if unit_remaining(db, st, p, l, s) <= 0 || u.doomed {
-                            dead.push((p, l, s));
+        let dead = with_view(db, st, |v| {
+            let mut dead = Vec::new();
+            for p in order {
+                for l in 0..LOCATIONS {
+                    for s in 0..SPACES {
+                        if let Some(u) = &st.board[p][l][s] {
+                            if remaining_from(v, st, p, l, s) <= 0 || u.doomed {
+                                dead.push((p, l, s));
+                            }
                         }
                     }
                 }
             }
-        }
+            dead
+        });
         if dead.is_empty() {
             break;
         }
         for (p, l, s) in dead {
-            let silenced = unit_silenced(db, st, p, l, s);
-            let death_off = trigger_suppressed(db, st, p, l, &Trigger::Death);
-            let rebirth = unit_traits(db, st, p, l, s).rebirth;
+            let (silenced, death_off, rebirth) = with_view(db, st, |v| {
+                let muted = st.board[p][l][s].as_ref().is_some_and(|u| u.muted);
+                (muted || v.sil.unit[p][l][s], v.suppress_death[l], traits_from(v, db, st, p, l, s).rebirth)
+            });
             let Some(u) = st.board[p][l][s].take() else { continue };
             let c = db.card(u.card);
             let pd = u.power - c.power;
@@ -3518,31 +3792,32 @@ fn settle(db: &CardDb, st: &mut State) {
 
 // ---------------------------------------------------------------- combat
 
-fn alive(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> bool {
-    st.board[p][l][s].as_ref().is_some_and(|u| unit_remaining(db, st, p, l, s) > 0 && !u.doomed)
+fn alive_from(v: &BoardView, st: &State, p: usize, l: usize, s: usize) -> bool {
+    st.board[p][l][s].as_ref().is_some_and(|u| remaining_from(v, st, p, l, s) > 0 && !u.doomed)
 }
 
-/// Whom the unit at (p, l, s) hits: a Defender, the character across, or the barrier.
-fn attack_target(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> Option<(usize, usize)> {
+fn attack_target_from(v: &BoardView, db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> Option<(usize, usize)> {
     let e = 1 - p;
-    let guards = |st: &State, x: usize| {
+    let guards = |x: usize| {
         st.board[e][l][x].as_ref().is_some_and(|u| {
-            let t = unit_traits(db, st, e, l, x);
-            t.defender && !t.stun && unit_remaining(db, st, e, l, x) > 0 && !u.doomed
+            let t = traits_from(v, db, st, e, l, x);
+            t.defender && !t.stun && remaining_from(v, st, e, l, x) > 0 && !u.doomed
         })
     };
     // A14: the leftmost non-stunned Defender at this location absorbs the attack.
-    if let Some(d) = (0..SPACES).find(|&x| guards(st, x)) {
+    if let Some(d) = (0..SPACES).find(|&x| guards(x)) {
         return Some((l, d));
     }
-    alive(db, st, e, l, s).then_some((l, s))
+    alive_from(v, st, e, l, s).then_some((l, s))
 }
 
 /// One attack: Snipe hit, then the Power hit (blocked, trampling, or into the barrier).
 fn strike(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, target: Option<(usize, usize)>) {
-    let Some(u) = st.board[p][l][s].as_ref() else { return };
-    let t = unit_traits(db, st, p, l, s);
-    let (uid, power, snipe, trample, dt) = (u.uid, unit_power(db, st, p, l, s), t.snipe, t.trample, t.deathtouch);
+    let Some(uid) = st.board[p][l][s].as_ref().map(|u| u.uid) else { return };
+    let (power, snipe, trample, dt) = with_view(db, st, |v| {
+        let t = traits_from(v, db, st, p, l, s);
+        (power_from(v, st, p, l, s), t.snipe, t.trample, t.deathtouch)
+    });
     let src = DamageSrc { player: Some(p), uid: Some(uid), kind: DamageKind::Combat, deathtouch: dt };
     if let Some(n) = snipe {
         damage_barrier(db, st, 1 - p, l, n as i32, src);
@@ -3560,10 +3835,6 @@ fn strike(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, target: Opt
     // that destroy both players' second barriers make a draw (A3, A12).
 }
 
-fn can_attack(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> bool {
-    alive(db, st, p, l, s)
-}
-
 /// 7: location by location, space by space; at each space both sides attack.
 fn combat(db: &CardDb, st: &mut State) {
     for l in 0..LOCATIONS {
@@ -3572,33 +3843,43 @@ fn combat(db: &CardDb, st: &mut State) {
                 return;
             }
             // A stunned character neither attacks nor defends this combat.
-            let mut attackers = Vec::new();
-            for p in [st.priority as usize, 1 - st.priority as usize] {
-                if let Some(u) = st.board[p][l][s].as_ref() {
-                    let t = unit_traits(db, st, p, l, s);
-                    if !t.stun && unit_remaining(db, st, p, l, s) > 0 && !u.doomed {
-                        attackers.push(p);
+            let attackers = with_view(db, st, |v| {
+                let mut attackers = Vec::new();
+                for p in [st.priority as usize, 1 - st.priority as usize] {
+                    if let Some(u) = st.board[p][l][s].as_ref() {
+                        let t = traits_from(v, db, st, p, l, s);
+                        if !t.stun && remaining_from(v, st, p, l, s) > 0 && !u.doomed {
+                            attackers.push(p);
+                        }
                     }
                 }
-            }
+                attackers
+            });
             for &p in &attackers {
                 let uid = st.board[p][l][s].as_ref().unwrap().uid;
                 fire_own(db, st, uid, |t| matches!(t, Trigger::Attack), 0);
             }
-            let fs = |st: &State, p: usize| unit_traits(db, st, p, l, s).first_strike;
             let mut waves: Vec<Vec<usize>> = Vec::new();
             match attackers.as_slice() {
-                [a, b] if fs(st, *a) != fs(st, *b) => {
-                    let (first, second) = if fs(st, *a) { (*a, *b) } else { (*b, *a) };
-                    waves.push(vec![first]);
-                    waves.push(vec![second]);
+                [a, b] => {
+                    let (fa, fb) = with_view(db, st, |v| {
+                        (traits_from(v, db, st, *a, l, s).first_strike, traits_from(v, db, st, *b, l, s).first_strike)
+                    });
+                    if fa != fb {
+                        let (first, second) = if fa { (*a, *b) } else { (*b, *a) };
+                        waves.push(vec![first]);
+                        waves.push(vec![second]);
+                    } else {
+                        waves.push(attackers.clone());
+                    }
                 }
                 _ => waves.push(attackers.clone()),
             }
             for wave in waves {
                 // A12: attackers in one wave pick targets, then all hit, then deaths settle.
-                let plan: Vec<(usize, Option<(usize, usize)>)> =
-                    wave.iter().filter(|&&p| can_attack(db, st, p, l, s)).map(|&p| (p, attack_target(db, st, p, l, s))).collect();
+                let plan: Vec<(usize, Option<(usize, usize)>)> = with_view(db, st, |v| {
+                    wave.iter().copied().filter(|&p| alive_from(v, st, p, l, s)).map(|p| (p, attack_target_from(v, db, st, p, l, s))).collect()
+                });
                 for (p, t) in &plan {
                     strike(db, st, *p, l, s, *t);
                 }
@@ -3609,8 +3890,14 @@ fn combat(db: &CardDb, st: &mut State) {
             }
             // Double Attack: a second attack right after (A13).
             for p in attackers {
-                if can_attack(db, st, p, l, s) && unit_traits(db, st, p, l, s).double_attack {
-                    let t = attack_target(db, st, p, l, s);
+                let go = with_view(db, st, |v| {
+                    if alive_from(v, st, p, l, s) && traits_from(v, db, st, p, l, s).double_attack {
+                        Some(attack_target_from(v, db, st, p, l, s))
+                    } else {
+                        None
+                    }
+                });
+                if let Some(t) = go {
                     strike(db, st, p, l, s, t);
                     settle(db, st);
                     if st.is_over() {
