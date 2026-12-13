@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 export type StatFixture = {
   uid: number;
@@ -117,9 +117,14 @@ export async function loadSnapshot(page: Page, snapshot: string): Promise<void> 
   await fs.writeFile(file, snapshot);
   await page.locator("#loadBtn").click();
   await page.locator("#loadInput").setInputFiles(file);
-  await fs.unlink(file).catch(() => {});
+  await expect(page.locator("#startScreen")).toBeHidden({ timeout: 30_000 });
   const cover = page.locator("#passCover");
+  const table = page.locator("#table");
+  const ready = page.locator("#passCover:visible").or(page.locator("#table:visible"));
+  await expect(ready).toBeVisible({ timeout: 15_000 });
   if (await cover.isVisible()) {
     await cover.click();
   }
+  await expect(table).toBeVisible({ timeout: 15_000 });
+  await fs.unlink(file).catch(() => {});
 }
