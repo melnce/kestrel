@@ -494,3 +494,30 @@ test("start screen selects and seed input meet WCAG text contrast in light and d
   await expectStartFormContrast(page, "light");
   await expectStartFormContrast(page, "dark");
 });
+
+async function hoverCardTip(page: import("@playwright/test").Page, cardId: string): Promise<void> {
+  const card = page.locator(`[data-card-id="${cardId}"]`).first();
+  await expect(card).toBeVisible({ timeout: 10_000 });
+  await card.hover();
+  const tip = page.locator("#cardTip");
+  await expect(tip).toBeVisible();
+  await expect(tip.locator(".tip-header")).toBeVisible();
+}
+
+test("card tooltips show alignment (Good / Evil)", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#deckASelect").selectOption("1");
+  await page.locator("#deckBSelect").selectOption("1");
+  await page.locator("#seedInput").fill("7");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible({ timeout: 10_000 });
+  await hoverCardTip(page, "rumple");
+  await expect(page.locator("#cardTip")).toContainText("Evil");
+  await expect(page.locator("#cardTip .tip-header")).toContainText("Unit");
+  await hoverCardTip(page, "bagheera");
+  await expect(page.locator("#cardTip")).toContainText("Good");
+});

@@ -275,6 +275,55 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
   padding: 0.02rem 0.25rem;
   border-radius: 999px;
 }
+.align-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.12rem;
+  font-size: 0.56rem;
+  font-weight: 750;
+  line-height: 1.1;
+  padding: 0.04rem 0.28rem;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  background: #0e1118;
+  white-space: nowrap;
+}
+.align-chip .align-glyph {
+  font-size: 0.62rem;
+  line-height: 1;
+}
+.align-good { color: #8ec5e8; }
+.align-evil { color: #e09a9a; }
+.align-neutral { color: var(--muted); }
+.align-face {
+  position: absolute;
+  top: 0.12rem;
+  right: 0.12rem;
+  z-index: 1;
+  max-width: calc(100% - 1.35rem);
+  pointer-events: none;
+}
+.align-face .align-chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.space.unit .align-face {
+  right: auto;
+  left: 0.12rem;
+  top: 0.12rem;
+  max-width: calc(100% - 1.5rem);
+}
+.card-tip .tip-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.35rem;
+  align-items: center;
+  font-weight: 700;
+  margin-bottom: 0.35rem;
+}
+.card-tip .tip-kind { color: var(--muted); font-weight: 650; }
+.card-tip .tip-sep { color: var(--muted); }
 .cost-badge {
   position: absolute;
   top: 0.18rem;
