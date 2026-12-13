@@ -1,0 +1,803 @@
+import init, { Game, catalog as catalogFn, version as versionFn } from "../pkg/kestrel_wasm.js";
+import { wasmBot, type Bot } from "./bot.ts";
+import { emptyPick, ghostSpaces, highlights, nextPick, type PickState } from "./plan.ts";
+import { headerView, renderBoard, renderHand, renderPlanList } from "./render.ts";
+import { downloadJson, loadRecent, saveRecent } from "./storage.ts";
+import type { Catalog, CatalogDeck, GameView, Mode, Plan, Play, Policy, RecordJson, ResolveResult } from "./types.ts";
+import { handCards, isRecordJson, isSnapshotJson, playHandUid } from "./types.ts";
+
+type KestrelWindow = Window & {
+  __kestrel?: { view: (v: number) => GameView; catalog: Catalog; game: Game | null };
+};
+
+const $ = <T extends HTMLElement>(id: string): T => {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`#${id} missing`);
+  return el as T;
+};
+
+let cat: Catalog;
+let version = "dev";
+let game: Game | null = null;
+let mode: Mode = "hotseat";
+let seed = 1;
+let deckJson: [string, string] = ["", ""];
+let human: 0 | 1 | null = null;
+let bots: [Bot | null, Bot | null] = [null, null];
+let policies: [Policy, Policy] = ["eager", "random"];
+let showBotHand = false;
+let plans: [Plan, Plan] = [[], []];
+let pick: PickState = emptyPick();
+let legal: Play[] = [];
+let acting: 0 | 1 = 0;
+let pass: { player: 0 | 1; kind: "mulligan" | "plan" } | null = null;
+let mulliganBits = 0;
+let reveal: { result: ResolveResult; i: number; auto: boolean; timer: number | null } | null = null;
+let undoSnap: string | null = null;
+let watchPlaying = false;
+let watchGen = 0;
+let loadedRecord: RecordJson | null = null;
+let scrub = 0;
+let bottom: 0 | 1 = 0;
+
+function other(p: 0 | 1): 0 | 1 {
+  return p === 0 ? 1 : 0;
+}
+
+function parseView(viewer: number): GameView {
+  if (!game) throw new Error("no game");
+  return JSON.parse(game.view(viewer)) as GameView;
+}
+
+function god(): GameView {
+  return parseView(-1);
+}
+
+function expose(): void {
+  (window as KestrelWindow).__kestrel = {
+    view: (v) => (game ? (JSON.parse(game.view(v)) as GameView) : ({} as GameView)),
+    catalog: cat,
+    game,
+  };
+}
+
+function err(msg: string): void {
+  const b = $("errBanner");
+  b.hidden = !msg;
+  b.textContent = msg;
+}
+
+function deckPayload(d: CatalogDeck): string {
+  return JSON.stringify({ name: d.name, legendary: d.legendary, cards: d.cards });
+}
+
+function fillDecks(): void {
+  for (const id of ["deckASelect", "deckBSelect"] as const) {
+    const sel = $(id) as HTMLSelectElement;
+    sel.innerHTML = "";
+    cat.decks.forEach((d, i) => {
+      const o = document.createElement("option");
+      o.value = String(i);
+      o.textContent = `${d.name} (${d.legendary})`;
+      sel.appendChild(o);
+    });
+  }
+  if (cat.decks.length > 1) ($("deckBSelect") as HTMLSelectElement).value = "1";
+}
+
+function fillRecent(): void {
+  const ul = $("recentList");
+  ul.innerHTML = "";
+  for (const g of loadRecent()) {
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = `${g.title} — ${new Date(g.at).toLocaleString()}`;
+    btn.addEventListener("click", () => openRecord(g.record));
+    li.appendChild(btn);
+    ul.appendChild(li);
+  }
+}
+
+function isHuman(p: number): boolean {
+  if (mode === "hotseat") return true;
+  if (mode === "watch") return false;
+  return human === p;
+}
+
+function hideAll(): void {
+  $("startScreen").hidden = true;
+  $("replayScreen").hidden = true;
+  $("outcomeScreen").hidden = true;
+  $("table").hidden = true;
+  $("mulliganBar").hidden = true;
+  $("planPanel").hidden = true;
+  $("revealBar").hidden = true;
+  $("watchBar").hidden = true;
+  $("sandboxBar").hidden = true;
+  $("passCover").hidden = true;
+}
+
+function nameOf(uid: number, view: GameView): string {
+  for (const p of view.players) {
+    for (const c of handCards(p.hand)) {
+      if (c.uid === uid) return c.name;
+    }
+  }
+  for (const side of view.board) {
+    for (const lane of side) {
+      for (const u of lane) {
+        if (u && u.uid === uid) return u.name;
+      }
+    }
+  }
+  const c = cat.cards.find((x) => x.id === String(uid));
+  return c?.name ?? `#${uid}`;
+}
+
+function viewerForPaint(): number {
+  if (mode === "watch") return -1;
+  if (mode === "vs-bot" && showBotHand) return -1;
+  if (mode === "hotseat") return acting;
+  if (human != null) return human;
+  return 0;
+}
+
+function paint(): void {
+  expose();
+  const ver = version;
+  if (!game) {
+    headerView(null, mode, ver, null);
+    return;
+  }
+  const view = parseView(viewerForPaint());
+  const godView = god();
+  headerView(view, mode, ver, mode === "hotseat" ? acting : human);
+  if (view.phase === "Over") {
+    showOutcome(godView);
+    return;
+  }
+  const used = plans[acting].map(playHandUid).filter((u): u is number => u != null);
+  const next = nextPick(legal, pick, acting);
+  const hls = highlights(next, acting);
+  const ghosts = ghostSpaces(plans[acting]).map((g) => ({
+    l: g.l,
+    s: g.s,
+    name: nameOf(g.hand, godView),
+  }));
+  renderBoard($("board"), view, { bottom, highlights: hls, ghosts });
+  paintHands(view, {
+    selectedUid: pick.hand,
+    used: acting === bottom ? used : [],
+  });
+  renderPlanList($("planList"), isHuman(acting) && !pass ? plans[acting] : [], (uid) => nameOf(uid, godView));
+  const choiceRow = $("choiceRow");
+  if (next.t === "choice") {
+    choiceRow.innerHTML = next.options
+      .map(
+        (c) =>
+          `<button type="button" data-act="choice" data-i="${c}" aria-label="Choice ${c + 1}">Choice ${c + 1}</button>`,
+      )
+      .join("");
+  } else {
+    choiceRow.innerHTML = "";
+  }
+}
+
+function shouldHideHand(p: number): boolean {
+  if (mode === "watch") return false;
+  if (mode === "hotseat") {
+    // Shared screen: hide both hands on the pass cover and during reveal.
+    if (pass || reveal) return true;
+    return p !== acting;
+  }
+  if (mode === "vs-bot") {
+    if (isHuman(p)) return false;
+    return !showBotHand;
+  }
+  return false;
+}
+
+function paintHands(view: GameView, extra: { selectedUid: number | null; used: number[] }): void {
+  renderHand($("topHand"), view, other(bottom), {
+    hidden: shouldHideHand(other(bottom)),
+    selectedUid: null,
+    used: [],
+    ownerLabel: (other(bottom) === 0 ? "Player A" : "Player B") + " hand",
+  });
+  renderHand($("bottomHand"), view, bottom, {
+    hidden: shouldHideHand(bottom),
+    selectedUid: extra.selectedUid,
+    used: extra.used,
+    ownerLabel: (bottom === 0 ? "Player A" : "Player B") + " hand",
+  });
+}
+
+function showOutcome(view: GameView): void {
+  // Winner/draw text only — no hands. God-view review of the finished game.
+  hideAll();
+  $("outcomeScreen").hidden = false;
+  $("sandboxBar").hidden = false;
+  const o = view.outcome;
+  const text =
+    o == null ? "Round cap — no winner." : o === "draw" ? "Draw." : `Player ${o.win === 0 ? "A" : "B"} wins.`;
+  $("outcomeText").textContent = text;
+  headerView(view, mode, version, null);
+  if (game) saveRecent(JSON.parse(game.record()) as RecordJson, `${mode} round ${view.round}`);
+}
+
+function refreshLegal(): void {
+  if (!game || god().phase !== "Plan") {
+    legal = [];
+    return;
+  }
+  legal = JSON.parse(game.legalPlays(acting, JSON.stringify(plans[acting]))) as Play[];
+}
+
+function startPass(player: 0 | 1, kind: "mulligan" | "plan"): void {
+  pass = { player, kind };
+  const cover = $("passCover") as HTMLButtonElement;
+  cover.hidden = false;
+  cover.textContent = `Pass to Player ${player === 0 ? "A" : "B"} — click when ready`;
+  $("table").hidden = true;
+  $("mulliganBar").hidden = true;
+  $("planPanel").hidden = true;
+  if (game) headerView(god(), mode, version, player);
+}
+
+function afterPass(): void {
+  if (!pass || !game) return;
+  const { player, kind } = pass;
+  pass = null;
+  $("passCover").hidden = true;
+  acting = player;
+  bottom = player;
+  $("table").hidden = false;
+  $("sandboxBar").hidden = false;
+  if (kind === "mulligan") {
+    mulliganBits = 0;
+    $("mulliganBar").hidden = false;
+    paint();
+  } else {
+    plans[player] = [];
+    pick = emptyPick();
+    refreshLegal();
+    $("planPanel").hidden = false;
+    paint();
+  }
+}
+
+function nextMulliganOrPlan(): void {
+  if (!game) return;
+  const v = god();
+  if (v.phase === "Over") {
+    paint();
+    return;
+  }
+  if (v.phase === "Mulligan") {
+    for (const p of [0, 1] as const) {
+      if (!v.players[p].mulliganed) {
+        if (isHuman(p) && mode === "hotseat") {
+          startPass(p, "mulligan");
+          return;
+        }
+        if (isHuman(p)) {
+          acting = p;
+          bottom = mode === "vs-bot" && human != null ? human : p;
+          $("table").hidden = false;
+          $("mulliganBar").hidden = false;
+          $("sandboxBar").hidden = false;
+          paint();
+          return;
+        }
+        void botMulligan(p);
+        return;
+      }
+    }
+  }
+  beginPlanning();
+}
+
+async function botMulligan(p: 0 | 1): Promise<void> {
+  const bot = bots[p];
+  if (!game || !bot) return;
+  const mask = await bot.mulligan(god());
+  game.mulligan(p, mask);
+  nextMulliganOrPlan();
+}
+
+function beginPlanning(): void {
+  if (!game) return;
+  const v = god();
+  if (v.phase !== "Plan") {
+    paint();
+    return;
+  }
+  plans = [[], []];
+  if (mode === "watch") {
+    acting = 0;
+    bottom = 0;
+    $("table").hidden = false;
+    $("watchBar").hidden = false;
+    $("sandboxBar").hidden = false;
+    paint();
+    if (watchPlaying) void watchTick();
+    return;
+  }
+  if (mode === "vs-bot") {
+    acting = human ?? 0;
+    bottom = human ?? 0;
+    pick = emptyPick();
+    refreshLegal();
+    $("table").hidden = false;
+    $("planPanel").hidden = false;
+    $("sandboxBar").hidden = false;
+    $("showBotHandBtn").hidden = false;
+    $("showBotHandBtn").textContent = showBotHand ? "Hide bot hand" : "Show bot hand";
+    paint();
+    return;
+  }
+  startPass(0, "plan");
+}
+
+async function commitReady(p: 0 | 1): Promise<void> {
+  if (mode === "hotseat") {
+    if (p === 0) {
+      startPass(1, "plan");
+      return;
+    }
+    await doResolve();
+    return;
+  }
+  if (mode === "vs-bot") {
+    const botP = (1 - (human ?? 0)) as 0 | 1;
+    const bot = bots[botP];
+    if (bot) plans[botP] = await bot.plan(god());
+    await doResolve();
+  }
+}
+
+async function doResolve(): Promise<void> {
+  if (!game) return;
+  undoSnap = game.snapshot();
+  const result = JSON.parse(game.resolve(JSON.stringify(plans[0]), JSON.stringify(plans[1]))) as ResolveResult;
+  const dropped = [0, 1].filter((p) => result.accepted[p]! < plans[p].length);
+  reveal = { result, i: 0, auto: false, timer: null };
+  hideAll();
+  $("table").hidden = false;
+  $("revealBar").hidden = false;
+  $("sandboxBar").hidden = false;
+  const note = $("droppedNote");
+  if (dropped.length) {
+    note.hidden = false;
+    note.textContent = dropped.map((p) => `Player ${p === 0 ? "A" : "B"}: ${result.accepted[p]} of ${plans[p].length} plays accepted`).join(" · ");
+  } else {
+    note.hidden = true;
+  }
+  showRevealStep();
+}
+
+function showRevealStep(): void {
+  if (!reveal) return;
+  const step = reveal.result.steps[reveal.i];
+  $("stepLabel").textContent = step ? step.label : "End of round";
+  const view = step?.view ?? god();
+  headerView(view, mode, version, null);
+  renderBoard($("board"), view, { bottom, highlights: [], ghosts: [] });
+  paintHands(view, { selectedUid: null, used: [] });
+}
+
+function finishReveal(): void {
+  if (reveal?.timer != null) window.clearTimeout(reveal.timer);
+  reveal = null;
+  $("revealBar").hidden = true;
+  const v = god();
+  if (v.phase === "Over") {
+    showOutcome(v);
+    return;
+  }
+  beginPlanning();
+}
+
+function revealNext(): void {
+  if (!reveal) return;
+  if (reveal.i + 1 >= reveal.result.steps.length) {
+    finishReveal();
+    return;
+  }
+  reveal.i += 1;
+  showRevealStep();
+}
+
+function speedMs(): number {
+  const v = Number(($("watchSpeed") as HTMLInputElement).value);
+  return Math.max(0, (10 - v) * 80);
+}
+
+let watchBusy = false;
+
+async function watchOneRound(): Promise<void> {
+  if (!game) return;
+  const v = god();
+  if (v.phase === "Over") {
+    showOutcome(v);
+    return;
+  }
+  if (v.phase === "Mulligan") {
+    nextMulliganOrPlan();
+    return;
+  }
+  const b0 = bots[0];
+  const b1 = bots[1];
+  if (!b0 || !b1) return;
+  plans[0] = await b0.plan(god());
+  plans[1] = await b1.plan(god());
+  undoSnap = game.snapshot();
+  const result = JSON.parse(game.resolve(JSON.stringify(plans[0]), JSON.stringify(plans[1]))) as ResolveResult;
+  reveal = { result, i: result.steps.length - 1, auto: false, timer: null };
+  showRevealStep();
+  finishReveal();
+}
+
+async function watchTick(): Promise<void> {
+  if (watchBusy) return;
+  watchBusy = true;
+  const gen = watchGen;
+  try {
+    while (watchPlaying && game && gen === watchGen) {
+      await watchOneRound();
+      if (!game || god().phase === "Over") return;
+      const wait = speedMs();
+      if (wait) await new Promise((r) => window.setTimeout(r, wait));
+    }
+  } finally {
+    watchBusy = false;
+  }
+}
+
+function applyPickCommit(play: Play): void {
+  plans[acting] = [...plans[acting], play];
+  pick = emptyPick();
+  refreshLegal();
+  paint();
+}
+
+function onTableClick(ev: Event): void {
+  const t = (ev.target as HTMLElement).closest("[data-act]") as HTMLElement | null;
+  if (!t || !game) return;
+  const act = t.dataset.act;
+  if (act === "hand") {
+    if ($("mulliganBar").hidden === false) {
+      const uid = Number(t.dataset.uid);
+      const cards = handCards(parseView(acting).players[acting].hand);
+      const i = cards.findIndex((c) => c.uid === uid);
+      if (i >= 0) {
+        mulliganBits ^= 1 << i;
+        t.classList.toggle("highlight");
+      }
+      return;
+    }
+    if ($("planPanel").hidden) return;
+    const uid = Number(t.dataset.uid);
+    pick = { ...emptyPick(), hand: uid };
+    const n = nextPick(legal, pick, acting);
+    if (n.t === "commit") applyPickCommit(n.play);
+    else paint();
+    return;
+  }
+  if (act === "space") {
+    const p = Number(t.dataset.p);
+    const l = Number(t.dataset.l);
+    const s = Number(t.dataset.s);
+    const uid = t.dataset.uid ? Number(t.dataset.uid) : null;
+    if ($("planPanel").hidden) return;
+    const n = nextPick(legal, pick, acting);
+    if (n.t === "spaces") {
+      pick = { ...pick, space: { l, s } };
+      const n2 = nextPick(legal, pick, acting);
+      if (n2.t === "commit") applyPickCommit(n2.play);
+      else paint();
+      return;
+    }
+    if (n.t === "target") {
+      const match = n.options.find((o) => {
+        if (o.t === "char") return o.p === p && o.l === l && o.s === s;
+        if (o.t === "space") return o.l === l && o.s === s;
+        return false;
+      });
+      if (match) {
+        pick = { ...pick, targets: [...pick.targets, match] };
+        const n2 = nextPick(legal, pick, acting);
+        if (n2.t === "commit") applyPickCommit(n2.play);
+        else paint();
+      }
+      return;
+    }
+    if (uid != null && pick.hand == null) {
+      const moves = legal.filter((x) => x.play === "move" && x.unit === uid);
+      if (moves.length) {
+        pick = { ...emptyPick(), move: uid };
+        paint();
+      }
+    }
+    return;
+  }
+  if (act === "barrier") {
+    const p = Number(t.dataset.p);
+    const l = Number(t.dataset.l);
+    const n = nextPick(legal, pick, acting);
+    if (n.t === "target") {
+      const match = n.options.find((o) => o.t === "barrier" && o.p === p && o.l === l);
+      if (match) {
+        pick = { ...pick, targets: [...pick.targets, match] };
+        const n2 = nextPick(legal, pick, acting);
+        if (n2.t === "commit") applyPickCommit(n2.play);
+        else paint();
+      }
+    }
+    return;
+  }
+  if (act === "choice") {
+    const i = Number(t.dataset.i);
+    pick = { ...pick, choices: [...pick.choices, i] };
+    const n2 = nextPick(legal, pick, acting);
+    if (n2.t === "commit") applyPickCommit(n2.play);
+    else paint();
+    return;
+  }
+  if (act === "undo-item") {
+    const i = Number(t.dataset.i);
+    plans[acting] = plans[acting].filter((_, j) => j !== i);
+    pick = emptyPick();
+    refreshLegal();
+    paint();
+  }
+}
+
+function confirmMulligan(mask: number): void {
+  if (!game) return;
+  game.mulligan(acting, mask);
+  $("mulliganBar").hidden = true;
+  nextMulliganOrPlan();
+}
+
+function startFromForm(): void {
+  err("");
+  mode = ($("modeSelect") as HTMLSelectElement).value as Mode;
+  const da = cat.decks[Number(($("deckASelect") as HTMLSelectElement).value)];
+  const db = cat.decks[Number(($("deckBSelect") as HTMLSelectElement).value)];
+  if (!da || !db) {
+    err("Pick two decks.");
+    return;
+  }
+  deckJson = [deckPayload(da), deckPayload(db)];
+  const seedRaw = ($("seedInput") as HTMLInputElement).value.trim();
+  seed = seedRaw ? Number(seedRaw) : Math.floor(Math.random() * 1e9);
+  if (!Number.isFinite(seed) || seed < 0) seed = 1;
+  policies = [
+    ($("policyASelect") as HTMLSelectElement).value as Policy,
+    ($("policyBSelect") as HTMLSelectElement).value as Policy,
+  ];
+  showBotHand = ($("showBotHandToggle") as HTMLInputElement).checked;
+  let side = ($("humanSideSelect") as HTMLSelectElement).value;
+  if (side === "coin") side = seed % 2 === 0 ? "a" : "b";
+  human = mode === "vs-bot" ? (side === "b" ? 1 : 0) : null;
+  bootGame(new Game(seed, deckJson[0], deckJson[1]));
+}
+
+function bootGame(g: Game): void {
+  game?.free();
+  game = g;
+  plans = [[], []];
+  pick = emptyPick();
+  undoSnap = null;
+  watchPlaying = mode === "watch";
+  watchGen += 1;
+  bots = [null, null];
+  if (mode === "watch") {
+    bots = [wasmBot(g, policies[0], 0, seed + 11), wasmBot(g, policies[1], 1, seed + 29)];
+    human = null;
+    bottom = 0;
+  } else if (mode === "vs-bot") {
+    const bp = (1 - (human ?? 0)) as 0 | 1;
+    const pol = ($("vsBotPolicy") as HTMLSelectElement).value as Policy;
+    bots[bp] = wasmBot(g, pol, bp, seed + 17);
+    bottom = (human ?? 0) as 0 | 1;
+  } else {
+    bottom = 0;
+  }
+  hideAll();
+  $("watchBar").hidden = mode !== "watch";
+  $("showBotHandBtn").hidden = mode !== "vs-bot";
+  nextMulliganOrPlan();
+}
+
+function openRecord(rec: RecordJson): void {
+  loadedRecord = rec;
+  scrub = 0;
+  hideAll();
+  $("replayScreen").hidden = false;
+  const max = rec.rounds.length + 1;
+  const range = $("roundScrubber") as HTMLInputElement;
+  range.min = "0";
+  range.max = String(max);
+  range.value = "0";
+  paintReplay();
+}
+
+function paintReplay(): void {
+  if (!loadedRecord) return;
+  const rec = loadedRecord;
+  $("scrubRound").textContent = String(scrub);
+  const upto = Math.max(0, scrub - 1);
+  const g = scrub === 0 ? Game.fromSnapshot(rec.start) : Game.fromRecord(JSON.stringify(rec), upto);
+  // God view is intentional: replay is post-game review. Hands are not
+  // rendered here — only the board and committed-plan counts.
+  const view = JSON.parse(g.view(-1)) as GameView;
+  headerView(view, "replay", version, null);
+  $("replayStatus").textContent =
+    scrub === 0 ? "Mulligan (round 0)" : `Start of round ${view.round || scrub}.`;
+  const board = $("replayBoard");
+  board.className = "lanes";
+  renderBoard(board, view, { bottom: 0, highlights: [], ghosts: [] });
+  const plansEl = $("replayPlans");
+  const idx = scrub - 1;
+  if (idx >= 0 && rec.rounds[idx]) {
+    const [a, b] = rec.rounds[idx];
+    plansEl.textContent = `A planned ${a.length} play(s); B planned ${b.length} play(s).`;
+  } else {
+    plansEl.textContent = "No committed plans at this step.";
+  }
+  g.free();
+}
+
+function playFromHere(): void {
+  if (!loadedRecord) return;
+  mode = ($("branchModeSelect") as HTMLSelectElement).value as Mode;
+  const rec = loadedRecord;
+  const truncated: RecordJson = {
+    ...rec,
+    rounds: rec.rounds.slice(0, Math.max(0, scrub - 1)),
+  };
+  const g =
+    scrub === 0 ? Game.fromSnapshot(rec.start) : Game.fromRecord(JSON.stringify(rec), Math.max(0, scrub - 1));
+  loadedRecord = truncated;
+  if (mode === "vs-bot") human = 0;
+  bootGame(g);
+}
+
+function bind(): void {
+  $("modeSelect").addEventListener("change", () => {
+    const m = ($("modeSelect") as HTMLSelectElement).value;
+    $("watchFields").hidden = m !== "watch";
+    $("vsBotFields").hidden = m !== "vs-bot";
+  });
+  $("startBtn").addEventListener("click", startFromForm);
+  $("loadBtn").addEventListener("click", () => $("loadInput").click());
+  $("loadInput").addEventListener("change", async (ev) => {
+    const f = (ev.target as HTMLInputElement).files?.[0];
+    if (!f) return;
+    const text = await f.text();
+    const json: unknown = JSON.parse(text);
+    if (isRecordJson(json)) openRecord(json);
+    else if (isSnapshotJson(json)) {
+      mode = "hotseat";
+      bootGame(Game.fromSnapshot(text));
+    } else err("Not a kestrel record or snapshot.");
+    (ev.target as HTMLInputElement).value = "";
+  });
+  $("passCover").addEventListener("click", afterPass);
+  $("keepAllBtn").addEventListener("click", () => confirmMulligan(0));
+  $("mulliganConfirmBtn").addEventListener("click", () => confirmMulligan(mulliganBits));
+  $("readyBtn").addEventListener("click", () => void commitReady(acting));
+  $("clearPlanBtn").addEventListener("click", () => {
+    plans[acting] = [];
+    pick = emptyPick();
+    refreshLegal();
+    paint();
+  });
+  $("revealNext").addEventListener("click", revealNext);
+  $("revealSkip").addEventListener("click", finishReveal);
+  $("revealAuto").addEventListener("click", () => {
+    if (!reveal) return;
+    reveal.auto = true;
+    const tick = (): void => {
+      if (!reveal?.auto) return;
+      if (reveal.i + 1 >= reveal.result.steps.length) {
+        finishReveal();
+        return;
+      }
+      revealNext();
+      reveal.timer = window.setTimeout(tick, 400);
+    };
+    tick();
+  });
+  $("watchStepBtn").addEventListener("click", () => {
+    watchPlaying = false;
+    watchGen += 1;
+    void watchOneRound();
+  });
+  $("showBotHandBtn").addEventListener("click", () => {
+    showBotHand = !showBotHand;
+    $("showBotHandBtn").textContent = showBotHand ? "Hide bot hand" : "Show bot hand";
+    if (reveal) showRevealStep();
+    else paint();
+  });
+  $("watchPlayBtn").addEventListener("click", () => {
+    watchPlaying = true;
+    watchGen += 1;
+    void watchTick();
+  });
+  $("watchPauseBtn").addEventListener("click", () => {
+    watchPlaying = false;
+    watchGen += 1;
+  });
+  $("savePositionBtn").addEventListener("click", () => {
+    if (!game) return;
+    downloadJson(`kestrel-position-r${god().round}.json`, game.snapshot());
+  });
+  $("saveGameBtn").addEventListener("click", () => {
+    if (!game) return;
+    const rec = game.record();
+    saveRecent(JSON.parse(rec) as RecordJson, `${mode} seed ${seed}`);
+    downloadJson(`kestrel-game-${seed}.json`, rec);
+  });
+  $("saveGameOutcomeBtn").addEventListener("click", () => $("saveGameBtn").click());
+  $("undoRoundBtn").addEventListener("click", () => {
+    if (!undoSnap) return;
+    bootGame(Game.fromSnapshot(undoSnap));
+  });
+  $("menuBtn").addEventListener("click", () => {
+    watchPlaying = false;
+    hideAll();
+    $("startScreen").hidden = false;
+    fillRecent();
+    headerView(null, "start", version, null);
+  });
+  $("outcomeMenuBtn").addEventListener("click", () => $("menuBtn").click());
+  $("playFromHereBtn").addEventListener("click", playFromHere);
+  $("replayBackBtn").addEventListener("click", () => $("menuBtn").click());
+  $("roundScrubber").addEventListener("input", () => {
+    scrub = Number(($("roundScrubber") as HTMLInputElement).value);
+    paintReplay();
+  });
+  $("table").addEventListener("click", onTableClick);
+  $("planPanel").addEventListener("click", onTableClick);
+  $("showBotHandToggle").addEventListener("change", () => {
+    showBotHand = ($("showBotHandToggle") as HTMLInputElement).checked;
+    if (game) paint();
+  });
+  document.addEventListener("mouseover", (ev) => {
+    const t = (ev.target as HTMLElement).closest("[data-text]") as HTMLElement | null;
+    const tip = $("cardTip");
+    if (!t || !t.dataset.text) {
+      tip.hidden = true;
+      return;
+    }
+    tip.hidden = false;
+    tip.textContent = t.dataset.text;
+    const r = t.getBoundingClientRect();
+    tip.style.left = `${Math.min(r.left, window.innerWidth - 280)}px`;
+    tip.style.top = `${r.bottom + 6}px`;
+  });
+}
+
+function syncModeFields(): void {
+  const m = ($("modeSelect") as HTMLSelectElement).value;
+  $("watchFields").hidden = m !== "watch";
+  $("vsBotFields").hidden = m !== "vs-bot";
+}
+
+async function main(): Promise<void> {
+  await init();
+  cat = JSON.parse(catalogFn()) as Catalog;
+  version = versionFn();
+  fillDecks();
+  fillRecent();
+  bind();
+  syncModeFields();
+  headerView(null, "start", version, null);
+  expose();
+}
+
+void main();

@@ -23,6 +23,45 @@ pub fn random_plan(st: &State, db: &CardDb, p: usize, rng: &mut Rng) -> Plan {
     }
 }
 
+/// Like [`random_plan`], but never stops while a legal play exists.
+pub fn eager_plan(st: &State, db: &CardDb, p: usize, rng: &mut Rng) -> Plan {
+    let mut ps = PlanState::new(st, p);
+    let mut plan = Vec::new();
+    loop {
+        let legal = legal_plays(st, db, p, &ps);
+        if legal.is_empty() {
+            return plan;
+        }
+        let i = rng.below(legal.len());
+        ps.apply(st, db, p, &legal[i]);
+        plan.push(legal[i].clone());
+    }
+}
+
+/// `"random"` or `"eager"`. Unknown names are an error.
+pub fn bot_plan(
+    policy: &str,
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    rng: &mut Rng,
+) -> Result<Plan, String> {
+    match policy {
+        "random" => Ok(random_plan(st, db, p, rng)),
+        "eager" => Ok(eager_plan(st, db, p, rng)),
+        other => Err(format!("unknown policy {other}")),
+    }
+}
+
+/// `"random"`: uniform mask over 4 opening cards (`0..16`). `"eager"`: keep all (`0`).
+pub fn bot_mulligan(policy: &str, rng: &mut Rng) -> Result<u8, String> {
+    match policy {
+        "random" => Ok(rng.below(16) as u8),
+        "eager" => Ok(0),
+        other => Err(format!("unknown policy {other}")),
+    }
+}
+
 #[derive(Serialize)]
 pub struct TraceLine<'a> {
     pub round: u32,
@@ -40,8 +79,22 @@ pub struct GameResult {
 }
 
 /// Play one game between two random-legal players. `trace` gets one JSON line per round.
-pub fn random_game(db: &CardDb, decks: [Vec<CardId>; 2], pool: Vec<LocId>, seed: u64, max_rounds: u32, mut trace: Option<&mut dyn std::io::Write>) -> (State, GameResult) {
-    let mut st = game::new_game(db, &Setup { decks, location_pool: pool, seed });
+pub fn random_game(
+    db: &CardDb,
+    decks: [Vec<CardId>; 2],
+    pool: Vec<LocId>,
+    seed: u64,
+    max_rounds: u32,
+    mut trace: Option<&mut dyn std::io::Write>,
+) -> (State, GameResult) {
+    let mut st = game::new_game(
+        db,
+        &Setup {
+            decks,
+            location_pool: pool,
+            seed,
+        },
+    );
     let mut rng = Rng::new(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 1);
     for p in 0..2 {
         let mask = rng.below(16) as u8;
@@ -66,6 +119,9 @@ pub fn random_game(db: &CardDb, decks: [Vec<CardId>; 2], pool: Vec<LocId>, seed:
             writeln!(w).ok();
         }
     }
-    let r = GameResult { outcome: st.outcome, rounds: st.round };
+    let r = GameResult {
+        outcome: st.outcome,
+        rounds: st.round,
+    };
     (st, r)
 }

@@ -1,3 +1,8 @@
 target/
 __pycache__/
 *.pyc
+ui/pkg/
+ui/node_modules/
+ui/dist/
+ui/test-results/
+ui/playwright-report/

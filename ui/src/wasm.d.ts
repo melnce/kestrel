@@ -1,0 +1,21 @@
+declare module "../pkg/kestrel_wasm.js" {
+  export default function init(module?: unknown): Promise<unknown>;
+  export class Game {
+    constructor(seed: number | bigint | string, deckA: string, deckB: string);
+    static fromSnapshot(json: string): Game;
+    static fromRecord(json: string, uptoRounds: number): Game;
+    snapshot(): string;
+    record(): string;
+    clone(): Game;
+    free(): void;
+    view(viewer: number): string;
+    mulligan(p: number, mask: number): void;
+    legalPlays(p: number, planSoFarJson: string): string;
+    validate(p: number, planJson: string): number;
+    resolve(planAJson: string, planBJson: string): string;
+    botPlan(policy: string, p: number, seed: number | bigint | string): string;
+    botMulligan(policy: string, p: number, seed: number | bigint | string): number;
+  }
+  export function catalog(): string;
+  export function version(): string;
+}

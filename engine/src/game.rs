@@ -3,6 +3,8 @@
 
 use std::collections::HashMap;
 
+use serde::Serialize;
+
 use crate::card::{Ability, Amount, Condition, Effect, Filter, HealAmount, Kind, Modifier, Of, Pick, Scope, Selector, Side, Traits, Trigger, Where, Zone};
 use crate::db::{CardDb, CardId, LocId};
 use crate::plan::{Plan, Play, Target};
@@ -423,9 +425,58 @@ fn unit_ctx(st: &State, p: usize, l: usize, s: usize, uid: Uid) -> Ctx {
     c
 }
 
+/// One resolved moment inside a round, with the state after it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Step {
+    pub label: String,
+    pub state: State,
+}
+
 /// 5.3–5.6: resolve both plans, fight, end the round, start the next.
 /// Plans are validated; an illegal play and everything after it are dropped.
 pub fn resolve_round(db: &CardDb, st: &mut State, plans: [&Plan; 2]) -> [usize; 2] {
+    resolve_round_inner(db, st, plans, None)
+}
+
+/// Same as [`resolve_round`], plus a step after each resolved play, after
+/// combat (including after-combat abilities), and after the next round begins.
+pub fn resolve_round_steps(db: &CardDb, st: &mut State, plans: [&Plan; 2]) -> ([usize; 2], Vec<Step>) {
+    let mut steps = Vec::new();
+    let accepted = resolve_round_inner(db, st, plans, Some(&mut steps));
+    (accepted, steps)
+}
+
+fn push_step(steps: &mut Option<&mut Vec<Step>>, label: String, st: &State) {
+    if let Some(out) = steps {
+        out.push(Step { label, state: st.clone() });
+    }
+}
+
+fn hand_name(db: &CardDb, st: &State, p: usize, uid: Uid) -> String {
+    st.players[p]
+        .hand
+        .iter()
+        .find(|h| h.uid == uid)
+        .map(|h| db.card(h.card).name.clone())
+        .unwrap_or_else(|| "?".into())
+}
+
+fn play_label(db: &CardDb, st: &State, p: usize, play: &Play) -> String {
+    match play {
+        Play::Unit { hand, l, s, .. } => format!("P{p} plays {} at L{l} S{s}", hand_name(db, st, p, *hand)),
+        Play::Spell { hand, .. } => format!("P{p} casts {}", hand_name(db, st, p, *hand)),
+        Play::Move { unit, l, s } => {
+            let name = st
+                .find_uid(*unit)
+                .and_then(|(q, a, b)| st.board[q][a][b].as_ref())
+                .map(|u| db.card(u.card).name.clone())
+                .unwrap_or_else(|| "?".into());
+            format!("P{p} moves {name} to L{l} S{s}")
+        }
+    }
+}
+
+fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps: Option<&mut Vec<Step>>) -> [usize; 2] {
     assert_eq!(st.phase, Phase::Plan);
     let mut accepted = [0usize; 2];
     let mut checked: [Plan; 2] = [Vec::new(), Vec::new()];
@@ -445,11 +496,16 @@ pub fn resolve_round(db: &CardDb, st: &mut State, plans: [&Plan; 2]) -> [usize; 
             if st.is_over() {
                 break;
             }
+            let label = steps.is_some().then(|| play_label(db, st, p, play));
             resolve_play(db, st, p, play);
             settle(db, st);
+            if let Some(label) = label {
+                push_step(&mut steps, label, st);
+            }
         }
     }
-    if !st.is_over() {
+    let fight = !st.is_over();
+    if fight {
         // "Discard it before combat" cards.
         for p in order {
             let round = st.round;
@@ -468,7 +524,16 @@ pub fn resolve_round(db: &CardDb, st: &mut State, plans: [&Plan; 2]) -> [usize; 
     if !st.is_over() {
         after_combat(db, st);
     }
+    if fight {
+        push_step(&mut steps, "combat".into(), st);
+    }
     end_round(db, st);
+    let end_label = if st.phase == Phase::Over {
+        "game over".into()
+    } else {
+        format!("round {} begins", st.round)
+    };
+    push_step(&mut steps, end_label, st);
     accepted
 }
 

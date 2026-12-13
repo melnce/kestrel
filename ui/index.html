@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>kestrel sandbox</title>
+    <link rel="stylesheet" href="./src/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header id="gameHeader">
+        <span>Round <strong id="roundNumber">—</strong></span>
+        <span>Priority <strong id="priorityPlayer">—</strong></span>
+        <span>Mana <strong id="manaLeft">—</strong></span>
+        <span>Phase <strong id="phaseLabel">—</strong></span>
+        <span>Mode <strong id="modeLabel">start</strong></span>
+        <span>Version <strong id="engineVersion">…</strong></span>
+      </header>
+
+      <section id="startScreen">
+        <h1>kestrel sandbox</h1>
+        <p>Hot-seat, watch bots, or play versus a bot. The client has no game logic — every click is a legal engine play.</p>
+        <div class="start-grid">
+          <label for="modeSelect">Mode</label>
+          <select id="modeSelect">
+            <option value="hotseat">Hot-seat</option>
+            <option value="watch">Watch bots</option>
+            <option value="vs-bot">Play vs bot</option>
+          </select>
+          <label for="deckASelect">Deck A</label>
+          <select id="deckASelect"></select>
+          <label for="deckBSelect">Deck B</label>
+          <select id="deckBSelect"></select>
+          <label for="seedInput">Seed</label>
+          <input id="seedInput" type="text" inputmode="numeric" placeholder="random" autocomplete="off" />
+        </div>
+        <div id="watchFields" hidden>
+          <label for="policyASelect">Bot A policy</label>
+          <select id="policyASelect">
+            <option value="eager">eager</option>
+            <option value="random">random</option>
+          </select>
+          <label for="policyBSelect">Bot B policy</label>
+          <select id="policyBSelect">
+            <option value="random">random</option>
+            <option value="eager">eager</option>
+          </select>
+        </div>
+        <div id="vsBotFields" hidden>
+          <label for="humanSideSelect">Human side</label>
+          <select id="humanSideSelect">
+            <option value="a">A</option>
+            <option value="b">B</option>
+            <option value="coin">coin flip</option>
+          </select>
+          <label for="vsBotPolicy">Bot policy</label>
+          <select id="vsBotPolicy">
+            <option value="eager">eager</option>
+            <option value="random">random</option>
+          </select>
+          <label for="showBotHandToggle">
+            <input id="showBotHandToggle" type="checkbox" />
+            Show bot hand
+          </label>
+        </div>
+        <div class="start-actions">
+          <button type="button" class="primary" id="startBtn">Start game</button>
+          <button type="button" id="loadBtn">Load file</button>
+          <input id="loadInput" type="file" accept="application/json,.json" hidden />
+        </div>
+        <h2>Recent games</h2>
+        <ul id="recentList" class="recent-list"></ul>
+      </section>
+
+      <section id="replayScreen" hidden>
+        <h1>Replay</h1>
+        <p id="replayStatus"></p>
+        <label for="roundScrubber">Round
+          <input id="roundScrubber" type="range" min="0" max="0" value="0" />
+          <strong id="scrubRound">0</strong>
+        </label>
+        <div id="replayPlans"></div>
+        <div id="replayBoard"></div>
+        <div class="start-actions">
+          <label for="branchModeSelect">Play from here as</label>
+          <select id="branchModeSelect">
+            <option value="hotseat">Hot-seat</option>
+            <option value="watch">Watch bots</option>
+            <option value="vs-bot">Play vs bot</option>
+          </select>
+          <button type="button" class="primary" id="playFromHereBtn">Play from here</button>
+          <button type="button" id="replayBackBtn">Back</button>
+        </div>
+      </section>
+
+      <section id="outcomeScreen" hidden>
+        <h1>Game over</h1>
+        <p class="winner" id="outcomeText"></p>
+        <div class="start-actions">
+          <button type="button" id="saveGameOutcomeBtn">Save game</button>
+          <button type="button" id="outcomeMenuBtn">Start screen</button>
+        </div>
+      </section>
+
+      <div id="table" hidden>
+        <div id="topHand" class="hand-row them" aria-label="Top hand"></div>
+        <div id="board" class="lanes"></div>
+        <div id="bottomHand" class="hand-row you" aria-label="Bottom hand"></div>
+      </div>
+
+      <div id="mulliganBar" hidden>
+        <span id="mulliganHint">Select cards to replace, then confirm.</span>
+        <button type="button" id="keepAllBtn">Keep all</button>
+        <button type="button" class="primary" id="mulliganConfirmBtn">Confirm mulligan</button>
+      </div>
+      <div id="planPanel" hidden>
+        <span id="planHint">Click a card, then a highlighted space or target.</span>
+        <div id="choiceRow"></div>
+        <div id="planList"></div>
+        <button type="button" id="clearPlanBtn">Clear</button>
+        <button type="button" class="primary" id="readyBtn">Ready</button>
+      </div>
+      <div id="revealBar" hidden>
+        <span id="stepLabel"></span>
+        <span id="droppedNote" class="dropped" hidden></span>
+        <button type="button" id="revealNext">Next</button>
+        <button type="button" id="revealAuto">Auto</button>
+        <button type="button" id="revealSkip">Skip to end</button>
+      </div>
+      <div id="watchBar" hidden>
+        <button type="button" id="watchStepBtn">Step round</button>
+        <button type="button" id="watchPlayBtn">Play</button>
+        <button type="button" id="watchPauseBtn">Pause</button>
+        <label for="watchSpeed">Speed
+          <input id="watchSpeed" type="range" min="1" max="10" value="5" />
+        </label>
+      </div>
+      <div id="sandboxBar" hidden>
+        <button type="button" id="savePositionBtn">Save position</button>
+        <button type="button" id="saveGameBtn">Save game</button>
+        <button type="button" id="undoRoundBtn">Undo round</button>
+        <button type="button" id="showBotHandBtn" hidden>Show bot hand</button>
+        <button type="button" id="menuBtn">Start screen</button>
+      </div>
+    </div>
+    <button type="button" id="passCover" hidden>Pass to Player A — click when ready</button>
+    <div id="cardTip" class="card-tip" hidden></div>
+    <p id="errBanner" class="err" hidden></p>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
