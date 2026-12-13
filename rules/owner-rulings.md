@@ -1,0 +1,17 @@
+# Owner rulings
+
+Chris's answers, verbatim where short. Newest last. A ruling supersedes printed text and fan sources (see rulebook adjudication order).
+
+## 2026-12-13 (comments on the research doc)
+
+- **Barrier respawn.** "if you destroy a barrier it respawns at 40hp unless there is a location effect stating otherwise (return at 10hp e.g.). you either destroy 2 ordinary 20hp barriers in different lanes or 1 20hp and then the 40hp barrier that spawns after in the same lane"
+- **Overflow and respawn timing.** "no excess damage does not carry over. but it resets mid combat. so if the barrier has 3 hp and robin hood snipes it for 3 it will die and respawn as 40hp barrier and robin hood will hit it for 4 attack. but lets say a 10/10 will hit it it will go down to 0 and respawn as 40"
+- **Snipe unblocked.** "yes snipe plus power"
+- **Blocking.** "you can block a 10/10 with a 1/1 unless it has trample ... or if it has snipe like robin hood. he will deal 3 snipe damage to the barrier even when blocked"
+- **Mana Battery.** Applies wherever it is on the board: unspent mana carries over. Only once it is revealed: "unrevealed locations have no effect".
+- **Fatigue.** "1 to all barriers then 2, 3, 4, 5 etc."
+- **Reveal order within a player.** "play order"
+- **Round-1 priority.** Random; no compensation for the other player; no known card or location changes priority.
+- **Randomness.** Uniform among legal options; a random spawn with one space left is forced. Locations spawn by rarity.
+- **Rounds and timer.** No round cap. A timer exists; it should not limit the bot for now.
+- **Draw and hand.** 1 card per round. Hand limit 10. A card drawn into a full hand "gets evaporated", not discarded: on-discard effects do not fire.
