@@ -1,3 +1,4 @@
+import { alignmentFaceChip, alignmentForId, alignmentTitle } from "./alignment.ts";
 import { artImgHtml } from "./art.ts";
 import type { CardView, GameView, Plan, UnitView } from "./types.ts";
 import { handCards, handCount, playHandUid, traitBadges } from "./types.ts";
@@ -63,12 +64,15 @@ function unitHtml(u: UnitView, bottom: number, extraClass: string, extraAttr: st
     .map((b) => `<span class="badge">${esc(b)}</span>`)
     .join("");
   const hpClass = u.damage ? "hp dmg" : "hp";
+  const align = alignmentForId(u.id);
   const art = artImgHtml(u.id);
   const hasArt = art ? "has-art" : "";
   return `<button type="button" class="space unit ${ownerClass} ${hasArt} ${extraClass}" ${extraAttr}
       data-card-name="${esc(u.name)}" data-unit-name="${esc(u.name)}" data-uid="${u.uid}" data-card-id="${esc(u.id)}"
-      data-text="${esc(u.text)}" aria-label="${who} (${side}) ${esc(u.name)} ${u.power} power, ${u.remaining} of ${u.health} health">
+      data-kind="unit" data-alignment="${esc(align)}"
+      data-text="${esc(u.text)}" aria-label="${who} (${side}) ${esc(u.name)}, ${esc(alignmentTitle(align))}, ${u.power} power, ${u.remaining} of ${u.health} health">
       ${art}
+      <span class="align-face">${alignmentFaceChip(align)}</span>
       <span class="owner-tag" aria-hidden="true">${side}</span>
       <span class="who">${who} · ${side}</span>
       <span class="card-name">${esc(u.name)}</span>
@@ -181,13 +185,16 @@ function cardFace(c: CardView, extra: string, owner: 0 | 1 | null, selected: boo
     c.kind === "unit"
       ? `<span class="pow">⚔ ${c.power}</span> <span class="hp">❤ ${c.health}</span>`
       : `<span class="spell-kind">Spell</span>`;
+  const align = alignmentForId(c.id, c.alignment);
   const art = artImgHtml(c.id);
   const hasArt = art ? "has-art" : "";
   return `<button type="button" class="card ${ownerClass} ${hasArt} ${selected ? "highlight" : ""}" ${extra}
-      data-card-name="${esc(c.name)}" data-card-id="${esc(c.id)}" data-kind="${esc(c.kind)}" data-text="${esc(c.text)}"
-      aria-label="${esc(c.name)}, cost ${c.cost}, ${c.kind === "unit" ? `${c.power} power ${c.health} health` : "spell"}">
+      data-card-name="${esc(c.name)}" data-card-id="${esc(c.id)}" data-kind="${esc(c.kind)}" data-alignment="${esc(align)}"
+      data-text="${esc(c.text)}"
+      aria-label="${esc(c.name)}, ${esc(alignmentTitle(align))}, cost ${c.cost}, ${c.kind === "unit" ? `${c.power} power ${c.health} health` : "spell"}">
       ${art}
       <span class="cost-badge">${c.cost}</span>
+      <span class="align-face">${alignmentFaceChip(align)}</span>
       <span class="card-name">${esc(c.name)}</span>
       <span class="stats">${stats}</span>
       <span class="badges">${badges}</span>
