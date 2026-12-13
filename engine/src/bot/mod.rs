@@ -136,9 +136,7 @@ pub fn play_game(
     (st, r)
 }
 
-/// Resolve `plans` on a clone of `st` and evaluate. Closed sampling can put any
-/// collectible in a look-ahead world; some Attack triggers clear the attacker
-/// before `game::resolve_round` unwraps it. Treat that as 0.5 rather than abort.
+/// Resolve `plans` on a clone of `st` and evaluate.
 pub(crate) fn try_resolve_eval(
     st: &State,
     db: &CardDb,
@@ -146,12 +144,9 @@ pub(crate) fn try_resolve_eval(
     plans: [&Plan; 2],
     weights: &EvalWeights,
 ) -> f32 {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut fork = st.clone();
-        game::resolve_round(db, &mut fork, plans);
-        eval::evaluate_weighted(&fork, db, me, weights)
-    }))
-    .unwrap_or(0.5)
+    let mut fork = st.clone();
+    game::resolve_round(db, &mut fork, plans);
+    eval::evaluate_weighted(&fork, db, me, weights)
 }
 
 /// Uniform index in `0..n` from a `u64` draw, then a unit random in `[0, 1)`.

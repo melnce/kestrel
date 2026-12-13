@@ -9,7 +9,7 @@ use kestrel_engine::snapshot;
 use kestrel_engine::state::State;
 
 /// FNV-1a of `snapshot::save` for each seed `0..300`.
-/// Regenerated after Old Woman's Shoe noAbilities fix: 4/300 seeds differ from origin/main.
+/// Regenerated after Attack-trigger skip of removed/doomed attackers: 1/300 seeds differ.
 /// Dump: `PRINT_HASHES=1 cargo test --release --test statics_exactness -- --nocapture`.
 const EXPECTED: [u64; 300] = [
     0xcd13ab869e09eccc, 0xc903dfd8694fa7ef, 0xaa4cd134f6546a98, 0x8c1bba02041c53ae,
@@ -49,7 +49,7 @@ const EXPECTED: [u64; 300] = [
     0x8b7eea6e4387e5f9, 0x93e92ab543888d68, 0x72cd55427aa836b3, 0x8d4d7cb65714267a,
     0x63b8e5fca0a5c9e4, 0x2c8092ae2ebb0ab8, 0x6d0a217ff64afcee, 0x20ebc57125b1ce77,
     0x0b46c6ec5bc5bd4e, 0x156748412b2e7415, 0xbac2a4347b7a2cef, 0x7fbe85e4ad5ec537,
-    0x91b894fa04e6f359, 0x075d527a04674665, 0x6ed0ca81324076d3, 0x04a4c6ac10ead910,
+    0x91b894fa04e6f359, 0x091a99d17980396f, 0x6ed0ca81324076d3, 0x04a4c6ac10ead910,
     0x111ed9ca28d53e74, 0x6353f0228c41d8e3, 0x01cc0dc34aedf73b, 0x09337815c1cabb2c,
     0xf46ab9bf46add7a0, 0xd57f2e27ae410e80, 0xc29ed80b58d69d64, 0x95c90b9e9bb933f0,
     0xf9b6a7104783b775, 0xbf06f5b9781e6568, 0x2c99f74b14946b01, 0x3843d5f8569025f6,

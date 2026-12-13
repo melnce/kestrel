@@ -4180,7 +4180,7 @@ fn combat(db: &CardDb, st: &mut State, steps: &mut Option<&mut Vec<Step>>) {
                 return;
             }
             // A stunned character neither attacks nor defends this combat.
-            let attackers = with_view(db, st, |v| {
+            let mut attackers = with_view(db, st, |v| {
                 let mut attackers = Vec::new();
                 for p in [st.priority as usize, 1 - st.priority as usize] {
                     if let Some(u) = st.board[p][l][s].as_ref() {
@@ -4193,11 +4193,20 @@ fn combat(db: &CardDb, st: &mut State, steps: &mut Option<&mut Vec<Step>>) {
                 attackers
             });
             let snapshot = (steps.is_some() && !attackers.is_empty()).then(|| (st.clone(), attackers.clone()));
+            // Attack triggers can empty or doom the other attacker before it fires.
+            // 7.1: only a character still at the space attacks.
             for &p in &attackers {
-                let uid = st.board[p][l][s].as_ref().unwrap().uid;
+                let uid = match st.board[p][l][s].as_ref() {
+                    Some(u) if !u.doomed => u.uid,
+                    _ => continue,
+                };
+                if unit_remaining(db, st, p, l, s) <= 0 {
+                    continue;
+                }
                 fire_own(db, st, uid, |t| matches!(t, Trigger::Attack), 0);
                 fire_location_event(db, st, l, |t| matches!(t, Trigger::Attack), Some(uid), None, p, 0);
             }
+            attackers.retain(|&p| with_view(db, st, |v| alive_from(v, st, p, l, s)));
             let mut waves: Vec<Vec<usize>> = Vec::new();
             match attackers.as_slice() {
                 [a, b] => {
