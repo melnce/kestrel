@@ -524,6 +524,82 @@ test("card tooltips show alignment (Good / Evil)", async ({ page }) => {
   await expect(page.locator("#cardTip")).toContainText("Good");
 });
 
+test("vs-bot history: round selector, cross-round prev, back restores plan", async ({ page }) => {
+  test.setTimeout(90_000);
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("vs-bot");
+  await page.locator("#humanSideSelect").selectOption("a");
+  await page.locator("#vsBotPolicy").selectOption("eager");
+  await page.locator("#seedInput").fill("5");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  for (let i = 0; i < 3; i++) {
+    await expect(page.locator("#readyBtn")).toBeVisible({ timeout: 15_000 });
+    await page.locator("#readyBtn").click();
+    await skipReveal(page);
+  }
+  await expect(page.locator("#roundNumber")).toHaveText("4");
+  const hpRound3 = await page.locator("#board .barrier .hp-readout").allTextContents();
+  await expect(page.locator("#readyBtn")).toBeVisible({ timeout: 15_000 });
+  await page.locator("#readyBtn").click();
+  await skipReveal(page);
+  await expect(page.locator("#roundNumber")).toHaveText("5");
+  await expect(page.locator("#readyBtn")).toBeVisible({ timeout: 15_000 });
+  await playFirstLegalUnit(page);
+  const pending = (await page.locator("#planList").textContent()) ?? "";
+  expect(pending).not.toMatch(/Plan is empty/);
+  await page.locator("#historyBtn").click();
+  await expect(page.locator("#historyRoundRow")).toBeVisible();
+  await expect(page.locator("#historyRoundSelect option")).toHaveText(["Round 1", "Round 2", "Round 3", "Round 4"]);
+  await expect(page.locator("#historyRoundSelect")).toHaveValue("3");
+  await page.locator("#stepList button").first().click();
+  await page.locator("#revealPrev").click();
+  await expect(page.locator("#historyRoundSelect")).toHaveValue("2");
+  await expect(page.locator("#stepList .step-divider").first()).toContainText("Round 3");
+  expect(await page.locator("#board .barrier .hp-readout").allTextContents()).toEqual(hpRound3);
+  await page.locator("#historyBackBtn").click();
+  await expect(page.locator("#roundNumber")).toHaveText("5");
+  await expect(page.locator("#readyBtn")).toBeVisible();
+  await expect(page.locator("#planList")).toHaveText(pending);
+});
+
+test("hot-seat history views keep both hands face-down", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("1");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await emptyRoundHotseat(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible();
+  await page.locator("#historyBtn").click();
+  await expect(page.locator("#historyRoundRow")).toBeVisible();
+  await expect(page.locator("#topHand [data-card-name]")).toHaveCount(0);
+  await expect(page.locator("#bottomHand [data-card-name]")).toHaveCount(0);
+});
+
+test("undo round removes the last round from History", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("1");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await emptyRoundHotseat(page);
+  await emptyRoundHotseat(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#roundNumber")).toHaveText("3");
+  await page.locator("#historyBtn").click();
+  await expect(page.locator("#historyRoundSelect option")).toHaveText(["Round 1", "Round 2"]);
+  await page.locator("#historyBackBtn").click();
+  await page.locator("#undoRoundBtn").click();
+  await passIfNeeded(page);
+  await expect(page.locator("#roundNumber")).toHaveText("2");
+  await page.locator("#historyBtn").click();
+  await expect(page.locator("#historyRoundSelect option")).toHaveText(["Round 1"]);
+});
+
 test("second copy of a hand card is playable on its own", async ({ page }) => {
   await boot(page);
   await page.locator("#modeSelect").selectOption("hotseat");

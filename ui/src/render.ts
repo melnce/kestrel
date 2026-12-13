@@ -5,13 +5,22 @@ import { handCards, handCount, playHandUid, traitBadges } from "./types.ts";
 import { describePlay, type Highlight as HL } from "./plan.ts";
 
 export type CellChange =
-  | { kind: "space"; p: number; l: number; s: number }
+  | { kind: "space"; p: number; l: number; s: number; movedFrom?: { l: number; s: number } }
   | { kind: "barrier"; p: number; l: number };
 
 /** Diff two god-views: spaces and barriers whose JSON state differs. No rules. */
 export function viewDiff(prev: GameView | undefined, cur: GameView): CellChange[] {
   if (!prev) return [];
   const out: CellChange[] = [];
+  const prevPos = new Map<number, { p: number; l: number; s: number }>();
+  for (let p = 0; p < 2; p++) {
+    for (let l = 0; l < 3; l++) {
+      for (let s = 0; s < 3; s++) {
+        const u = prev.board[p]![l]![s];
+        if (u) prevPos.set(u.uid, { p, l, s });
+      }
+    }
+  }
   for (let p = 0; p < 2; p++) {
     for (let l = 0; l < 3; l++) {
       const pb = prev.players[p]!.barriers[l]!;
@@ -23,12 +32,29 @@ export function viewDiff(prev: GameView | undefined, cur: GameView): CellChange[
         const pu = prev.board[p]![l]![s];
         const cu = cur.board[p]![l]![s];
         if (JSON.stringify(pu) !== JSON.stringify(cu)) {
-          out.push({ kind: "space", p, l, s });
+          let movedFrom: { l: number; s: number } | undefined;
+          if (cu) {
+            const from = prevPos.get(cu.uid);
+            if (from && (from.p !== p || from.l !== l || from.s !== s)) {
+              movedFrom = { l: from.l, s: from.s };
+            }
+          }
+          out.push({ kind: "space", p, l, s, movedFrom });
         }
       }
     }
   }
   return out;
+}
+
+function movedFromOf(
+  changed: CellChange[],
+  p: number,
+  l: number,
+  s: number,
+): { l: number; s: number } | undefined {
+  const c = changed.find((x) => x.kind === "space" && x.p === p && x.l === l && x.s === s);
+  return c && c.kind === "space" ? c.movedFrom : undefined;
 }
 
 function isChanged(changed: CellChange[], kind: CellChange["kind"], p: number, l: number, s?: number): boolean {
@@ -130,17 +156,22 @@ export function renderBoard(
         const u = view.board[p][l]![s];
         const hl = isHl(opts.highlights, "space", p, l, s);
         const ch = isChanged(changed, "space", p, l, s);
+        const moved = movedFromOf(changed, p, l, s);
+        const movedNote = moved ? `moved from L${moved.l} S${moved.s}` : "";
         const ghost = p === opts.bottom ? opts.ghosts.find((g) => g.l === l && g.s === s) : undefined;
         const cls = [hl ? "highlight" : "", ch ? "changed" : "", ghost && !u ? "ghost" : ""].join(" ");
         const reason = hl?.reason ?? (ghost ? "Planned unit" : "Empty space");
         const label = `${p === opts.bottom ? "Your" : "Opponent"} L${l} S${s}`;
+        const movedAttr = movedNote
+          ? ` data-moved-from="L${moved!.l} S${moved!.s}" title="${esc(movedNote)}"`
+          : "";
         if (u) {
           bits.push(
             unitHtml(
               u,
               opts.bottom,
               cls,
-              `data-act="space" data-p="${p}" data-l="${l}" data-s="${s}" data-uid="${u.uid}" aria-label="${label}: ${esc(u.name)}. ${reason}"`,
+              `data-act="space" data-p="${p}" data-l="${l}" data-s="${s}" data-uid="${u.uid}"${movedAttr} aria-label="${label}: ${esc(u.name)}. ${reason}${movedNote ? `. ${movedNote}` : ""}"`,
             ),
           );
         } else if (ghost) {
