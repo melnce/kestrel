@@ -34,6 +34,8 @@ The card data (stats and texts) isn't committed here. `CARD_DATA` points at a di
 
 ## Sandbox
 
+Deployed by Vercel from `main` via `vercel.json` + `scripts/vercel-build.sh`.
+
 Browser UI over the engine. The client contains no game logic: every human control maps to `plan::legal_plays`.
 
 ```
