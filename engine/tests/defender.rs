@@ -135,6 +135,50 @@ fn lion_at_berserkers_ring_counters_with_pre_trigger_power() {
     assert_eq!(power(&db, &st, 1, 0, 2), 4, "buff is permanent");
 }
 
+/// Owner playtest board. Without the counter, the Lion dies and both Little Pig
+/// and Bagheera live. With it:
+///
+/// - Space 0: Lion tanks Little Pig (1/1). Simultaneous: Pig deals 1, Lion deals 2.
+///   Pig dies. Lion survives (1 damage) and Berserker's Ring gives +2 (now 4 power).
+/// - Space 1: Lion tanks Bagheera (4/3). Simultaneous with the Lion's *current*
+///   power: Bagheera deals 4, Lion deals 4. Lion (4 remaining) dies; Bagheera
+///   (3 health) dies. B's barrier is still 20 — the Lion lived through spaces 0–1.
+/// - Space 2: Piglet (2/1) has nothing across (Lion already dead) and hits B's
+///   barrier for 2. A's barrier is untouched.
+#[test]
+fn owner_playtest_ring_lion_tanks_pig_then_bagheera() {
+    let db = load_sets();
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-berserkers-ring");
+    put_named(&db, &mut st, 0, 0, 0, "little-pig");
+    put_named(&db, &mut st, 0, 0, 1, "bagheera");
+    if let Some(u) = st.board[0][0][1].as_mut() {
+        u.power = 4;
+        u.health = 3;
+    }
+    put_named(&db, &mut st, 0, 0, 2, "piglet");
+    put_named(&db, &mut st, 1, 0, 2, "cowardly-lion");
+    fight(&db, &mut st);
+
+    assert!(
+        st.board[0][0][0].is_none(),
+        "space 0: Little Pig dies to the Lion's counter"
+    );
+    assert!(
+        st.board[0][0][1].is_none(),
+        "space 1: Bagheera dies to the Lion's current (post-Ring) 4, not printed 2"
+    );
+    assert!(
+        st.board[1][0][2].is_none(),
+        "space 1: Lion dies to Bagheera's 4 after the Pig's 1"
+    );
+    let piglet = unit(&st, 0, 0, 2);
+    assert_eq!(piglet.card, db.id("piglet").unwrap());
+    assert_eq!(piglet.damage, 0, "space 2: Lion was already dead, Piglet unblocked");
+    assert_eq!(hp(&st, 1, 0), 18, "Piglet's 2 hits B's barrier at space 2 only");
+    assert_eq!(hp(&st, 0, 0), 20, "A's barrier untouched");
+}
+
 #[test]
 fn double_attack_redirected_twice_is_struck_back_twice() {
     let db = load_sets();
