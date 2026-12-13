@@ -106,9 +106,18 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
 }
 .hand-strip {
   display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 0;
+  min-width: 0;
+}
+.hand-main {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
   flex-direction: column;
   gap: 0.15rem;
-  min-height: 0;
 }
 #botThinking {
   font-size: 0.8rem;
@@ -116,6 +125,27 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
   color: var(--gold);
   letter-spacing: 0.03em;
   padding: 0 0.2rem;
+}
+.reveal-order-badge {
+  flex: 0 0 7.2rem;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  color: var(--ink);
+  padding: 0.28rem 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #0e1118;
+  text-align: center;
+}
+.reveal-order-badge.first {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+#revealOrderHeader {
+  font-weight: 700;
+  color: var(--gold);
 }
 .hand-row {
   min-height: var(--card-h);
@@ -366,6 +396,28 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
   align-items: center;
 }
 #stepLabel, #replayStepLabel { font-weight: 750; color: var(--gold); font-size: 1.05rem; }
+.reveal-banner {
+  font-weight: 800;
+  font-size: 1rem;
+  letter-spacing: 0.03em;
+  color: var(--ink);
+  background: #2a2433;
+  border: 1px solid var(--gold);
+  border-radius: 6px;
+  padding: 0.25rem 0.55rem;
+  width: fit-content;
+}
+.reveal-banner:empty { display: none; }
+.step-divider {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--gold);
+  padding: 0.35rem 0.3rem 0.1rem;
+  border-top: 1px solid var(--line);
+  margin-top: 0.15rem;
+}
 .step-counter { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 650; }
 .step-list {
   list-style: none;

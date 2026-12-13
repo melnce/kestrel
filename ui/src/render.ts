@@ -239,17 +239,24 @@ export function headerView(
   const ver = document.getElementById("engineVersion")!;
   ver.textContent = version;
   modeEl.textContent = mode;
+  const orderEl = document.getElementById("revealOrderHeader");
   if (!view) {
     round.textContent = "—";
     pri.textContent = "—";
     mana.textContent = "—";
     phase.textContent = "—";
+    if (orderEl) orderEl.textContent = "—";
     const planMana = document.getElementById("planMana");
     if (planMana) planMana.textContent = "—";
     return;
   }
   round.textContent = String(view.round);
   pri.textContent = view.priority === 0 ? "A" : "B";
+  if (orderEl) {
+    const who = view.priority === 0 ? "A" : "B";
+    const n = view.round === 0 ? 1 : view.round;
+    orderEl.textContent = `Round ${n}: ${who} reveals first`;
+  }
   const who = acting != null ? view.players[acting] : view.players[0];
   let manaText = "—";
   if (view.phase === "Plan") {

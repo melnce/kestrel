@@ -11,6 +11,7 @@
       <header id="gameHeader">
         <span>Round <strong id="roundNumber">—</strong></span>
         <span>Priority <strong id="priorityPlayer">—</strong></span>
+        <span id="revealOrderHeader">—</span>
         <span>Mana <strong id="manaLeft">—</strong></span>
         <span>Phase <strong id="phaseLabel">—</strong></span>
         <span>Mode <strong id="modeLabel">start</strong></span>
@@ -75,6 +76,7 @@
           <button type="button" id="replayPlayRoundBtn" hidden>Play back this round</button>
         </div>
         <div id="replayRevealBar" hidden>
+          <div id="replayRevealBanner" class="reveal-banner"></div>
           <div class="reveal-controls">
             <span id="replayStepLabel"></span>
             <span id="replayStepCounter" class="step-counter"></span>
@@ -108,6 +110,7 @@
       <div id="playLayout">
         <div id="table" hidden>
           <div id="revealBar" hidden>
+            <div id="revealBanner" class="reveal-banner"></div>
             <div class="reveal-controls">
               <span id="stepLabel"></span>
               <span id="stepCounter" class="step-counter"></span>
@@ -120,11 +123,19 @@
             <ol id="stepList" class="step-list"></ol>
           </div>
           <div class="hand-strip">
-            <span id="botThinking" hidden>Bot is thinking…</span>
-            <div id="topHand" class="hand-row them" aria-label="Top hand"></div>
+            <span id="topRevealOrder" class="reveal-order-badge"></span>
+            <div class="hand-main">
+              <span id="botThinking" hidden>Bot is thinking…</span>
+              <div id="topHand" class="hand-row them" aria-label="Top hand"></div>
+            </div>
           </div>
           <div id="board" class="lanes"></div>
-          <div id="bottomHand" class="hand-row you" aria-label="Bottom hand"></div>
+          <div class="hand-strip">
+            <span id="bottomRevealOrder" class="reveal-order-badge"></span>
+            <div class="hand-main">
+              <div id="bottomHand" class="hand-row you" aria-label="Bottom hand"></div>
+            </div>
+          </div>
         </div>
         <aside id="planPanel" hidden>
           <span id="planHint">Click a card, then a highlighted space or target.</span>

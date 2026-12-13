@@ -315,3 +315,30 @@ test("clicking the last step list item jumps there", async ({ page }) => {
   await items.last().click();
   await expect(page.locator("#stepCounter")).toHaveText(`${n} / ${n}`);
 });
+
+test("hot-seat planning shows who reveals first, and the first play banner names them", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("2");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible();
+  const pri = ((await page.locator("#priorityPlayer").textContent()) ?? "").trim();
+  expect(pri === "A" || pri === "B").toBeTruthy();
+  await expect(page.locator("#revealOrderHeader")).toContainText(`Round 1: ${pri} reveals first`);
+  if (pri === "A") {
+    await expect(page.locator("#bottomRevealOrder")).toHaveText("Reveals first this round");
+    await expect(page.locator("#topRevealOrder")).toHaveText("Reveals second");
+  } else {
+    await expect(page.locator("#bottomRevealOrder")).toHaveText("Reveals second");
+    await expect(page.locator("#topRevealOrder")).toHaveText("Reveals first this round");
+  }
+  await playFirstLegalUnit(page);
+  await page.locator("#readyBtn").click();
+  await readyEmpty(page);
+  await expect(page.locator("#revealBar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("#stepList .step-divider").first()).toContainText(`${pri} reveals first`);
+  await expect(page.locator("#revealBanner")).toContainText(`${pri} reveals first`);
+});

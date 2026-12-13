@@ -233,6 +233,64 @@ function paintHands(view: GameView, extra: { selectedUid: number | null; used: n
     used: extra.used,
     ownerLabel: (bottom === 0 ? "Player A" : "Player B") + " hand",
   });
+  paintRevealOrder(view);
+}
+
+function playerLetter(p: number): "A" | "B" {
+  return p === 0 ? "A" : "B";
+}
+
+function revealOrderText(p: number, priority: number): string {
+  return p === priority ? "Reveals first this round" : "Reveals second";
+}
+
+function paintRevealOrder(view: GameView): void {
+  const topP = other(bottom);
+  const top = $("topRevealOrder");
+  const bot = $("bottomRevealOrder");
+  let pri = view.priority;
+  if (reveal) pri = roundPriority(reveal.result.steps);
+  const first = pri;
+  top.textContent = revealOrderText(topP, first);
+  bot.textContent = revealOrderText(bottom, first);
+  top.classList.toggle("first", topP === first);
+  bot.classList.toggle("first", bottom === first);
+}
+
+function freezeRevealOrderHeader(steps: { label: string; view?: GameView }[], fallback: GameView): void {
+  const s = steps.find((x) => playOwner(x.label) != null || isCombatStep(x.label));
+  const view = s?.view ?? fallback;
+  const n = !view.round ? 1 : view.round;
+  $("revealOrderHeader").textContent = `Round ${n}: ${playerLetter(view.priority ?? 0)} reveals first`;
+}
+
+function playOwner(label: string): 0 | 1 | null {
+  const m = /^P([01]) /.exec(label);
+  return m ? (Number(m[1]) as 0 | 1) : null;
+}
+
+function isCombatStep(label: string): boolean {
+  return label === "combat" || label.startsWith("combat ");
+}
+
+function roundPriority(steps: { label: string; view?: GameView }[]): number {
+  const s = steps.find((x) => playOwner(x.label) != null || isCombatStep(x.label));
+  return s?.view?.priority ?? steps[0]?.view?.priority ?? 0;
+}
+
+function revealBannerText(steps: { label: string; view?: GameView }[], i: number): string {
+  const step = steps[i];
+  if (!step) return "";
+  const owner = playOwner(step.label);
+  if (owner != null) {
+    const pri = roundPriority(steps);
+    const order = owner === pri ? "first" : "second";
+    const idxs = steps.map((s, j) => (playOwner(s.label) === owner ? j : -1)).filter((j) => j >= 0);
+    const k = idxs.indexOf(i) + 1;
+    return `${playerLetter(owner)} reveals ${order} (${k}/${idxs.length})`;
+  }
+  if (isCombatStep(step.label)) return "Combat";
+  return "";
 }
 
 function showOutcome(view: GameView): void {
@@ -436,13 +494,47 @@ async function doResolve(): Promise<void> {
   showRevealStep();
 }
 
-function fillStepList(el: HTMLElement, steps: { label: string }[], current: number): void {
-  el.innerHTML = steps
-    .map((s, i) => {
-      const cur = i === current ? ` class="current" aria-current="step"` : "";
-      return `<li><button type="button" data-step="${i}"${cur}>${i + 1}. ${esc(s.label)}</button></li>`;
-    })
-    .join("");
+function fillStepList(el: HTMLElement, steps: { label: string; view?: GameView }[], current: number): void {
+  const pri = roundPriority(steps);
+  const first = pri;
+  const second = 1 - pri;
+  const bits: string[] = [];
+  let shownFirst = false;
+  let shownSecond = false;
+  let shownCombat = false;
+  const divider = (text: string): string => `<li class="step-divider">${esc(text)}</li>`;
+  for (let i = 0; i < steps.length; i++) {
+    const label = steps[i]!.label;
+    const owner = playOwner(label);
+    const combat = isCombatStep(label);
+    if (owner === first && !shownFirst) {
+      bits.push(divider(`${playerLetter(first)} reveals first`));
+      shownFirst = true;
+    }
+    if (owner === second && !shownSecond) {
+      if (!shownFirst) {
+        bits.push(divider(`${playerLetter(first)} reveals first`));
+        shownFirst = true;
+      }
+      bits.push(divider(`${playerLetter(second)} reveals second`));
+      shownSecond = true;
+    }
+    if (combat && !shownCombat) {
+      if (!shownFirst) {
+        bits.push(divider(`${playerLetter(first)} reveals first`));
+        shownFirst = true;
+      }
+      if (!shownSecond) {
+        bits.push(divider(`${playerLetter(second)} reveals second`));
+        shownSecond = true;
+      }
+      bits.push(divider("Combat"));
+      shownCombat = true;
+    }
+    const cur = i === current ? ` class="current" aria-current="step"` : "";
+    bits.push(`<li><button type="button" data-step="${i}"${cur}>${i + 1}. ${esc(label)}</button></li>`);
+  }
+  el.innerHTML = bits.join("");
 }
 
 function stopRevealAuto(): void {
@@ -458,12 +550,14 @@ function showRevealStep(): void {
   if (!reveal) return;
   const steps = reveal.result.steps;
   const step = steps[reveal.i];
+  $("revealBanner").textContent = revealBannerText(steps, reveal.i);
   $("stepLabel").textContent = step ? step.label : "End of round";
   $("stepCounter").textContent = steps.length ? `${reveal.i + 1} / ${steps.length}` : "0 / 0";
   ($("revealPrev") as HTMLButtonElement).disabled = reveal.i <= 0;
   const view = step?.view ?? god();
   const prev = reveal.i > 0 ? steps[reveal.i - 1]?.view : undefined;
   headerView(view, mode, version, null);
+  freezeRevealOrderHeader(steps, view);
   renderBoard($("board"), view, { bottom, highlights: [], ghosts: [], changed: viewDiff(prev, view) });
   paintHands(view, { selectedUid: null, used: [] });
   fillStepList($("stepList"), steps, reveal.i);
@@ -767,6 +861,7 @@ function showReplayPlayback(): void {
   const steps = replayPlayback.result.steps;
   const step = steps[replayPlayback.i];
   $("replayRevealBar").hidden = false;
+  $("replayRevealBanner").textContent = revealBannerText(steps, replayPlayback.i);
   $("replayStepLabel").textContent = step ? step.label : "End of round";
   $("replayStepCounter").textContent = steps.length ? `${replayPlayback.i + 1} / ${steps.length}` : "0 / 0";
   ($("replayRevealPrev") as HTMLButtonElement).disabled = replayPlayback.i <= 0;
@@ -775,6 +870,7 @@ function showReplayPlayback(): void {
   if (view) {
     const prev = replayPlayback.i > 0 ? steps[replayPlayback.i - 1]?.view : undefined;
     headerView(view, "replay", version, null);
+    freezeRevealOrderHeader(steps, view);
     const board = $("replayBoard");
     board.className = "lanes";
     renderBoard(board, view, { bottom: 0, highlights: [], ghosts: [], changed: viewDiff(prev, view) });
