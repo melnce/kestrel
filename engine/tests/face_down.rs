@@ -176,11 +176,22 @@ fn filtered_count_ignores_face_down_cards() {
     );
 }
 
+fn snapshot_has_face_down_field(db: &kestrel_engine::db::CardDb, st: &State) {
+    let text = snapshot::save(db, st);
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(
+        v["state"]["face_down"].is_array(),
+        "snapshots always include face_down (UI card backs): {}",
+        v["state"].as_object().map(|o| o.keys().cloned().collect::<Vec<_>>().join(",")).unwrap_or_default()
+    );
+}
+
 #[test]
 fn face_down_marks_round_trip_in_a_mid_reveal_snapshot() {
     let db = load_sets();
     let (mut st, ellen, ali, lance) = chris_ellen_board(&db);
     st.priority = 0;
+    snapshot_has_face_down_field(&db, &st);
     let (_, steps) = game::resolve_round_steps(
         &db,
         &mut st,
@@ -190,7 +201,20 @@ fn face_down_marks_round_trip_in_a_mid_reveal_snapshot() {
     assert!(after.face_down[1][0][1]);
     assert!(after.face_down[1][0][2]);
     assert!(!after.face_down[0][0][0], "Ellen's own mark lifted when she entered");
+    assert!(after.board[1][0][1].is_none(), "face-down space has no Unit (no id leak)");
+    assert!(after.board[1][0][2].is_none());
+    snapshot_has_face_down_field(&db, after);
     let back = snapshot::load(&db, &snapshot::save(&db, after)).unwrap();
     assert_eq!(back.face_down, after.face_down);
     assert_eq!(back, *after);
+
+    let ellen_i = steps.iter().position(|s| s.label.contains("Ellen Trechend")).unwrap();
+    let ali_i = steps.iter().position(|s| s.label.contains("Ali Baba")).unwrap();
+    let lance_i = steps.iter().position(|s| s.label.contains("Lancelot")).unwrap();
+    assert!(steps[ellen_i].state.face_down[1][0][1] && steps[ellen_i].state.face_down[1][0][2]);
+    assert!(!steps[ali_i].state.face_down[1][0][1] && steps[ali_i].state.face_down[1][0][2]);
+    assert!(!steps[lance_i].state.face_down[1][0][1] && !steps[lance_i].state.face_down[1][0][2]);
+    let combat = steps.iter().find(|s| s.label == "combat").expect("combat");
+    assert_eq!(combat.state.face_down, [[[false; SPACES]; LOCATIONS]; 2]);
+    snapshot_has_face_down_field(&db, &combat.state);
 }

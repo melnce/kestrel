@@ -159,14 +159,11 @@ pub struct State {
     /// Spells played from hand this round (Merlin's first-spell repeat).
     #[serde(default)]
     pub spells_this_round: [u8; 2],
-    /// Planned characters sitting face-down during reveal: [player][location][space].
-    /// Empty (all false) is omitted so end-of-game snapshots stay stable. [A38]
-    #[serde(default, skip_serializing_if = "face_down_vacant")]
+    /// Face-down planned characters during reveal: [player][location][space].
+    /// `true` while that player's planned character waits face-down on the space;
+    /// all false outside reveal. Bools only — no card id (must not leak). [A38]
+    #[serde(default)]
     pub face_down: [[[bool; SPACES]; LOCATIONS]; 2],
-}
-
-fn face_down_vacant(fd: &[[[bool; SPACES]; LOCATIONS]; 2]) -> bool {
-    !fd.iter().flatten().flatten().any(|&b| b)
 }
 
 impl State {
