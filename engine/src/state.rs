@@ -156,6 +156,9 @@ pub struct State {
     /// Merlin's Prophecy: extra resolutions remaining for the next spell this round.
     #[serde(default)]
     pub repeat_next_spell: [u8; 2],
+    /// Spells played from hand this round (Merlin's first-spell repeat).
+    #[serde(default)]
+    pub spells_this_round: [u8; 2],
 }
 
 impl State {
