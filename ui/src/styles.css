@@ -10,6 +10,8 @@
   --line: #2c3548;
   --ok: #3d9a6a;
   --dmg: #e07a6a;
+  --stat-buff: #72d9a0;
+  --stat-reduce: #f28b7e;
   --card-w: clamp(4.5rem, 6.4vw, 6.875rem);
   --card-h: clamp(6rem, 15.5vh, 9.375rem);
   --space-h: clamp(3.4rem, 9.2vh, 5.2rem);
@@ -267,7 +269,20 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
 }
 .space .card-name { -webkit-line-clamp: 2; font-size: 0.72rem; }
 .stats { font-size: 0.78rem; margin-top: auto; display: flex; gap: 0.35rem; flex-wrap: wrap; }
-.stats .dmg { color: var(--dmg); font-weight: 700; }
+.stats .stat-damaged { color: var(--stat-reduce); font-weight: 700; }
+.stats .stat-buffed { color: var(--stat-buff); font-weight: 700; }
+.stats .stat-reduced { color: var(--stat-reduce); font-weight: 700; }
+.stat-marker { font-size: 0.58rem; margin-left: 0.05rem; vertical-align: super; opacity: 0.9; }
+.cost-badge.stat-buffed {
+  background: #1f5c3f;
+  color: var(--stat-buff);
+  border: 1px solid var(--stat-buff);
+}
+.cost-badge.stat-reduced {
+  background: #5c2a24;
+  color: var(--stat-reduce);
+  border: 1px solid var(--stat-reduce);
+}
 .badges { display: flex; flex-wrap: wrap; gap: 0.15rem; margin-top: 0.12rem; max-height: 1.05rem; overflow: hidden; }
 .badge {
   font-size: 0.58rem;
