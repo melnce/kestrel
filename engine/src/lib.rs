@@ -9,3 +9,4 @@ pub mod state;
 pub mod sim;
 pub mod snapshot;
 pub mod bot;
+pub mod support;
