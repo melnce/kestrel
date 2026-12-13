@@ -1,6 +1,42 @@
+import { artImgHtml } from "./art.ts";
 import type { CardView, GameView, Plan, UnitView } from "./types.ts";
 import { handCards, handCount, traitBadges } from "./types.ts";
 import { describePlay, type Highlight as HL } from "./plan.ts";
+
+export type CellChange =
+  | { kind: "space"; p: number; l: number; s: number }
+  | { kind: "barrier"; p: number; l: number };
+
+/** Diff two god-views: spaces and barriers whose JSON state differs. No rules. */
+export function viewDiff(prev: GameView | undefined, cur: GameView): CellChange[] {
+  if (!prev) return [];
+  const out: CellChange[] = [];
+  for (let p = 0; p < 2; p++) {
+    for (let l = 0; l < 3; l++) {
+      const pb = prev.players[p]!.barriers[l]!;
+      const cb = cur.players[p]!.barriers[l]!;
+      if (pb.hp !== cb.hp || pb.max !== cb.max || pb.respawned !== cb.respawned) {
+        out.push({ kind: "barrier", p, l });
+      }
+      for (let s = 0; s < 3; s++) {
+        const pu = prev.board[p]![l]![s];
+        const cu = cur.board[p]![l]![s];
+        if (JSON.stringify(pu) !== JSON.stringify(cu)) {
+          out.push({ kind: "space", p, l, s });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function isChanged(changed: CellChange[], kind: CellChange["kind"], p: number, l: number, s?: number): boolean {
+  return changed.some((c) => {
+    if (c.kind !== kind || c.p !== p || c.l !== l) return false;
+    if (c.kind === "space") return c.s === s;
+    return true;
+  });
+}
 
 export function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -27,9 +63,12 @@ function unitHtml(u: UnitView, bottom: number, extraClass: string, extraAttr: st
     .map((b) => `<span class="badge">${esc(b)}</span>`)
     .join("");
   const hpClass = u.damage ? "hp dmg" : "hp";
-  return `<button type="button" class="space unit ${ownerClass} ${extraClass}" ${extraAttr}
-      data-card-name="${esc(u.name)}" data-unit-name="${esc(u.name)}" data-uid="${u.uid}"
+  const art = artImgHtml(u.id);
+  const hasArt = art ? "has-art" : "";
+  return `<button type="button" class="space unit ${ownerClass} ${hasArt} ${extraClass}" ${extraAttr}
+      data-card-name="${esc(u.name)}" data-unit-name="${esc(u.name)}" data-uid="${u.uid}" data-card-id="${esc(u.id)}"
       data-text="${esc(u.text)}" aria-label="${who} (${side}) ${esc(u.name)} ${u.power} power, ${u.remaining} of ${u.health} health">
+      ${art}
       <span class="owner-tag" aria-hidden="true">${side}</span>
       <span class="who">${who} · ${side}</span>
       <span class="card-name">${esc(u.name)}</span>
@@ -44,15 +83,17 @@ function barrierHtml(
   l: number,
   bottom: number,
   highlights: HL[],
+  changed: CellChange[],
 ): string {
   const b = view.players[p].barriers[l]!;
   const hl = isHl(highlights, "barrier", p, l);
+  const ch = isChanged(changed, "barrier", p, l);
   const who = p === bottom ? "Your" : "Opponent";
   const side = ownerLetter(p);
   const resp = b.respawned ? "respawned" : "original";
   const pct = b.max > 0 ? Math.max(0, Math.min(100, (100 * b.hp) / b.max)) : 0;
   const hpLabel = b.respawned ? `${b.hp}/${b.max}` : `${b.hp}/${b.max}`;
-  return `<button type="button" class="barrier ${hl ? "highlight" : ""} ${b.respawned ? "respawned" : ""} ${p === 0 ? "owner-a" : "owner-b"}"
+  return `<button type="button" class="barrier ${hl ? "highlight" : ""} ${ch ? "changed" : ""} ${b.respawned ? "respawned" : ""} ${p === 0 ? "owner-a" : "owner-b"}"
         data-act="barrier" data-p="${p}" data-l="${l}"
         aria-label="${who} (${side}) barrier at L${l}: ${b.hp} of ${b.max} HP, ${resp}${hl ? ". Legal barrier target" : ""}">
         <span class="owner-tag" aria-hidden="true">${side}</span>
@@ -64,9 +105,15 @@ function barrierHtml(
 export function renderBoard(
   el: HTMLElement,
   view: GameView,
-  opts: { bottom: 0 | 1; highlights: HL[]; ghosts: { l: number; s: number; name: string }[] },
+  opts: {
+    bottom: 0 | 1;
+    highlights: HL[];
+    ghosts: { l: number; s: number; name: string; id?: string }[];
+    changed?: CellChange[];
+  },
 ): void {
   const top = (1 - opts.bottom) as 0 | 1;
+  const changed = opts.changed ?? [];
   const lanes: string[] = [];
   for (let l = 0; l < 3; l++) {
     const loc = view.locations[l]!;
@@ -78,8 +125,9 @@ export function renderBoard(
       for (let s = 0; s < 3; s++) {
         const u = view.board[p][l]![s];
         const hl = isHl(opts.highlights, "space", p, l, s);
+        const ch = isChanged(changed, "space", p, l, s);
         const ghost = p === opts.bottom ? opts.ghosts.find((g) => g.l === l && g.s === s) : undefined;
-        const cls = [hl ? "highlight" : "", ghost && !u ? "ghost" : ""].join(" ");
+        const cls = [hl ? "highlight" : "", ch ? "changed" : "", ghost && !u ? "ghost" : ""].join(" ");
         const reason = hl?.reason ?? (ghost ? "Planned unit" : "Empty space");
         const label = `${p === opts.bottom ? "Your" : "Opponent"} L${l} S${s}`;
         if (u) {
@@ -92,9 +140,13 @@ export function renderBoard(
             ),
           );
         } else if (ghost) {
+          const art = artImgHtml(ghost.id ?? "");
+          const hasArt = art ? "has-art" : "";
           bits.push(
-            `<button type="button" class="space ghost ${cls}" data-act="space" data-p="${p}" data-l="${l}" data-s="${s}"
+            `<button type="button" class="space ghost ${hasArt} ${cls}" data-act="space" data-p="${p}" data-l="${l}" data-s="${s}"
+              data-card-id="${esc(ghost.id ?? "")}"
               aria-label="${label}: planned ${esc(ghost.name)}. ${reason}">
+              ${art}
               <span class="who">Planned</span><span class="card-name">${esc(ghost.name)}</span>
             </button>`,
           );
@@ -111,8 +163,8 @@ export function renderBoard(
       ${spaces(top)}
       <div class="loc-card ${loc.revealed ? "" : "hidden"}">${locBody}</div>
       <div class="barrier-row">
-        ${barrierHtml(view, top, l, opts.bottom, opts.highlights)}
-        ${barrierHtml(view, opts.bottom, l, opts.bottom, opts.highlights)}
+        ${barrierHtml(view, top, l, opts.bottom, opts.highlights, changed)}
+        ${barrierHtml(view, opts.bottom, l, opts.bottom, opts.highlights, changed)}
       </div>
       ${spaces(opts.bottom)}
     </div>`);
@@ -129,9 +181,12 @@ function cardFace(c: CardView, extra: string, owner: 0 | 1 | null, selected: boo
     c.kind === "unit"
       ? `<span class="pow">⚔ ${c.power}</span> <span class="hp">❤ ${c.health}</span>`
       : `<span class="spell-kind">Spell</span>`;
-  return `<button type="button" class="card ${ownerClass} ${selected ? "highlight" : ""}" ${extra}
-      data-card-name="${esc(c.name)}" data-kind="${esc(c.kind)}" data-text="${esc(c.text)}"
+  const art = artImgHtml(c.id);
+  const hasArt = art ? "has-art" : "";
+  return `<button type="button" class="card ${ownerClass} ${hasArt} ${selected ? "highlight" : ""}" ${extra}
+      data-card-name="${esc(c.name)}" data-card-id="${esc(c.id)}" data-kind="${esc(c.kind)}" data-text="${esc(c.text)}"
       aria-label="${esc(c.name)}, cost ${c.cost}, ${c.kind === "unit" ? `${c.power} power ${c.health} health` : "spell"}">
+      ${art}
       <span class="cost-badge">${c.cost}</span>
       <span class="card-name">${esc(c.name)}</span>
       <span class="stats">${stats}</span>
@@ -195,17 +250,24 @@ export function headerView(
   const ver = document.getElementById("engineVersion")!;
   ver.textContent = version;
   modeEl.textContent = mode;
+  const orderEl = document.getElementById("revealOrderHeader");
   if (!view) {
     round.textContent = "—";
     pri.textContent = "—";
     mana.textContent = "—";
     phase.textContent = "—";
+    if (orderEl) orderEl.textContent = "—";
     const planMana = document.getElementById("planMana");
     if (planMana) planMana.textContent = "—";
     return;
   }
   round.textContent = String(view.round);
   pri.textContent = view.priority === 0 ? "A" : "B";
+  if (orderEl) {
+    const who = view.priority === 0 ? "A" : "B";
+    const n = view.round === 0 ? 1 : view.round;
+    orderEl.textContent = `Round ${n}: ${who} reveals first`;
+  }
   const who = acting != null ? view.players[acting] : view.players[0];
   let manaText = "—";
   if (view.phase === "Plan") {

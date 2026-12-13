@@ -11,6 +11,7 @@
       <header id="gameHeader">
         <span>Round <strong id="roundNumber">—</strong></span>
         <span>Priority <strong id="priorityPlayer">—</strong></span>
+        <span id="revealOrderHeader">—</span>
         <span>Mana <strong id="manaLeft">—</strong></span>
         <span>Phase <strong id="phaseLabel">—</strong></span>
         <span>Mode <strong id="modeLabel">start</strong></span>
@@ -58,6 +59,10 @@
           <button type="button" class="primary" id="startBtn">Start game</button>
           <button type="button" id="loadBtn">Load file</button>
           <input id="loadInput" type="file" accept="application/json,.json" hidden />
+          <label for="cardArtToggle">
+            <input id="cardArtToggle" type="checkbox" />
+            Card art
+          </label>
         </div>
         <h2>Recent games</h2>
         <ul id="recentList" class="recent-list"></ul>
@@ -71,6 +76,21 @@
           <strong id="scrubRound">0</strong>
         </label>
         <div id="replayPlans"></div>
+        <div class="start-actions">
+          <button type="button" id="replayPlayRoundBtn" hidden>Play back this round</button>
+        </div>
+        <div id="replayRevealBar" hidden>
+          <div class="reveal-copy">
+            <div id="replayRevealBanner" class="reveal-banner"></div>
+            <div id="replayStepLabel"></div>
+            <span id="replayStepCounter" class="step-counter"></span>
+          </div>
+          <div class="reveal-controls">
+            <button type="button" id="replayRevealPrev">Prev</button>
+            <button type="button" id="replayRevealNext">Next</button>
+          </div>
+          <ol id="replayStepList" class="step-list"></ol>
+        </div>
         <div id="replayBoard"></div>
         <div class="start-actions">
           <label for="branchModeSelect">Play from here as</label>
@@ -96,27 +116,51 @@
       <div id="playLayout">
         <div id="table" hidden>
           <div id="revealBar" hidden>
-            <span id="stepLabel"></span>
-            <span id="droppedNote" class="dropped" hidden></span>
-            <button type="button" id="revealNext">Next</button>
-            <button type="button" id="revealAuto">Auto</button>
-            <button type="button" id="revealSkip">Skip to end</button>
+            <div class="reveal-copy">
+              <div id="revealBanner" class="reveal-banner"></div>
+              <div id="stepLabel"></div>
+              <span id="stepCounter" class="step-counter"></span>
+              <span id="droppedNote" class="dropped" hidden></span>
+            </div>
+            <ol id="stepList" class="step-list"></ol>
           </div>
           <div class="hand-strip">
-            <span id="botThinking" hidden>Bot is thinking…</span>
-            <div id="topHand" class="hand-row them" aria-label="Top hand"></div>
+            <span id="topRevealOrder" class="reveal-order-badge"></span>
+            <div class="hand-main">
+              <span id="botThinking" hidden>Bot is thinking…</span>
+              <div id="topHand" class="hand-row them" aria-label="Top hand"></div>
+            </div>
           </div>
           <div id="board" class="lanes"></div>
-          <div id="bottomHand" class="hand-row you" aria-label="Bottom hand"></div>
+          <div class="hand-strip">
+            <span id="bottomRevealOrder" class="reveal-order-badge"></span>
+            <div class="hand-main">
+              <div id="bottomHand" class="hand-row you" aria-label="Bottom hand"></div>
+            </div>
+          </div>
         </div>
         <aside id="planPanel" hidden>
-          <span id="planHint">Click a card, then a highlighted space or target.</span>
-          <div id="planManaRow">Mana left <strong id="planMana">—</strong></div>
-          <div id="choiceRow"></div>
-          <div id="planList"></div>
+          <div id="planBody">
+            <span id="planHint">Click a card, then a highlighted space or target.</span>
+            <div id="planManaRow">Mana left <strong id="planMana">—</strong></div>
+            <div id="choiceRow"></div>
+            <div id="planList"></div>
+          </div>
           <div class="plan-actions">
-            <button type="button" id="clearPlanBtn">Clear</button>
-            <button type="button" class="primary" id="readyBtn">Ready</button>
+            <div class="action-slot">
+              <button type="button" id="clearPlanBtn">Clear</button>
+              <button type="button" id="revealPrev" hidden>Prev</button>
+            </div>
+            <div class="action-slot">
+              <button type="button" class="primary" id="readyBtn">Ready</button>
+              <button type="button" class="primary" id="revealNext" hidden>Next</button>
+            </div>
+            <div class="action-slot">
+              <button type="button" id="revealAuto" hidden>Auto</button>
+            </div>
+            <div class="action-slot">
+              <button type="button" id="revealSkip" hidden>Skip</button>
+            </div>
           </div>
         </aside>
       </div>

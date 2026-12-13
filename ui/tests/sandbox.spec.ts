@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { artUrl } from "../src/art.ts";
 import {
+  ART_OK_ID,
   boot,
   emptyRoundHotseat,
   godView,
@@ -273,4 +275,172 @@ test("sidebar mana drops by the played card's cost and returns on undo", async (
   await page.locator("[data-act='undo-item']").click();
   await expect(page.locator("#planMana")).toHaveText(before);
   await expect(page.locator("#manaLeft")).toHaveText(before);
+});
+
+test("hot-seat playback has combat L steps and prev restores barrier HP", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("2");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible();
+  await playFirstLegalUnit(page);
+  await page.locator("#readyBtn").click();
+  await readyEmpty(page);
+  await expect(page.locator("#revealBar")).toBeVisible({ timeout: 10_000 });
+  const labels = await page.locator("#stepList button").allTextContents();
+  expect(labels.some((t) => t.includes("combat L"))).toBeTruthy();
+  await page.locator("#revealNext").click();
+  const earlierLabel = (await page.locator("#stepLabel").textContent()) ?? "";
+  const earlierHp = await page.locator("#board .barrier .hp-readout").allTextContents();
+  await page.locator("#revealNext").click();
+  await page.locator("#revealPrev").click();
+  await expect(page.locator("#stepLabel")).toHaveText(earlierLabel);
+  expect(await page.locator("#board .barrier .hp-readout").allTextContents()).toEqual(earlierHp);
+});
+
+test("clicking the last step list item jumps there", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("1");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await readyEmpty(page);
+  await readyEmpty(page);
+  await expect(page.locator("#revealBar")).toBeVisible({ timeout: 10_000 });
+  const items = page.locator("#stepList button");
+  const n = await items.count();
+  expect(n).toBeGreaterThan(0);
+  await items.last().click();
+  await expect(page.locator("#stepCounter")).toHaveText(`${n} / ${n}`);
+});
+
+test("hot-seat planning shows who reveals first, and the first play banner names them", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("2");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible();
+  const pri = ((await page.locator("#priorityPlayer").textContent()) ?? "").trim();
+  expect(pri === "A" || pri === "B").toBeTruthy();
+  await expect(page.locator("#revealOrderHeader")).toContainText(`Round 1: ${pri} reveals first`);
+  if (pri === "A") {
+    await expect(page.locator("#bottomRevealOrder")).toHaveText("Reveals first this round");
+    await expect(page.locator("#topRevealOrder")).toHaveText("Reveals second");
+  } else {
+    await expect(page.locator("#bottomRevealOrder")).toHaveText("Reveals second");
+    await expect(page.locator("#topRevealOrder")).toHaveText("Reveals first this round");
+  }
+  await playFirstLegalUnit(page);
+  await page.locator("#readyBtn").click();
+  await readyEmpty(page);
+  await expect(page.locator("#revealBar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("#stepList .step-divider").first()).toContainText(`${pri} reveals first`);
+  await expect(page.locator("#revealBanner")).toContainText(`${pri} reveals first`);
+});
+
+function boxClose(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): void {
+  expect(Math.abs(a.x - b.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(a.y - b.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(a.width - b.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(a.height - b.height)).toBeLessThanOrEqual(1);
+}
+
+test("reveal Prev and Next stay put while stepping through a round", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("2");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible();
+  await playFirstLegalUnit(page);
+  await page.locator("#readyBtn").click();
+  await readyEmpty(page);
+  await expect(page.locator("#revealBar")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("#revealNext")).toBeVisible();
+  const n = await page.locator("#stepList button").count();
+  expect(n).toBeGreaterThan(1);
+  const next0 = await page.locator("#revealNext").boundingBox();
+  const prev0 = await page.locator("#revealPrev").boundingBox();
+  expect(next0).toBeTruthy();
+  expect(prev0).toBeTruthy();
+  for (let i = 1; i < n; i++) {
+    await page.locator("#revealNext").click();
+    await expect(page.locator("#revealBar")).toBeVisible();
+    const next = await page.locator("#revealNext").boundingBox();
+    const prev = await page.locator("#revealPrev").boundingBox();
+    expect(next).toBeTruthy();
+    expect(prev).toBeTruthy();
+    boxClose(next!, next0!);
+    boxClose(prev!, prev0!);
+  }
+});
+
+test("hand-card tooltip stays fully inside the 1366x768 viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("2");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible();
+  const last = page.locator("#bottomHand button.card[data-text]").last();
+  await expect(last).toBeVisible();
+  await last.hover();
+  const tip = page.locator("#cardTip");
+  await expect(tip).toBeVisible();
+  await expect(tip).not.toHaveText("");
+  const vp = await page.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }));
+  await expect
+    .poll(async () => {
+      const box = await tip.boundingBox();
+      if (!box) return false;
+      return (
+        box.x >= -1 &&
+        box.y >= -1 &&
+        box.x + box.width <= vp.w + 1 &&
+        box.y + box.height <= vp.h + 1 &&
+        ((await tip.textContent()) ?? "").trim().length > 0
+      );
+    })
+    .toBeTruthy();
+});
+
+test("card art loads for a known id and falls back to the plain design on 404", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("2");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible();
+  const expected = artUrl(ART_OK_ID);
+  const withArt = page.locator(`#bottomHand button.card[data-card-id="${ART_OK_ID}"]`);
+  await expect(withArt.first()).toBeVisible();
+  await expect(withArt.first().locator("img.card-art")).toHaveAttribute("src", expected);
+  await expect
+    .poll(async () => {
+      const srcs = await page.locator("#bottomHand img.card-art").evaluateAll((imgs) =>
+        imgs.map((i) => (i as HTMLImageElement).getAttribute("src") ?? ""),
+      );
+      return srcs.length > 0 && srcs.every((s) => s === expected);
+    })
+    .toBeTruthy();
+  const plain = page.locator("#bottomHand button.card").filter({ hasNot: page.locator("img.card-art") });
+  await expect(plain.first()).toBeVisible();
+  await expect(plain.first().locator("img")).toHaveCount(0);
 });

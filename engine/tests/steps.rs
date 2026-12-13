@@ -104,7 +104,7 @@ fn steps_match_resolve_round_on_random_games() {
 }
 
 #[test]
-fn hand_built_round_has_five_steps() {
+fn hand_built_round_has_eight_steps() {
     let db = mini_db();
     let mut st = mini_board(&db);
     let v = db.id("vanilla").unwrap();
@@ -169,17 +169,91 @@ fn hand_built_round_has_five_steps() {
     }];
     let (acc, steps) = game::resolve_round_steps(&db, &mut st, [&p0, &p1]);
     assert_eq!(acc, [2, 1]);
+    // 3 plays + 3 combat space-pairs (L0S0, L0S1, L1S0) + final combat + round begins = 8
     assert_eq!(
         steps.len(),
-        5,
+        8,
         "{:?}",
         steps.iter().map(|s| &s.label).collect::<Vec<_>>()
     );
     assert_eq!(steps[0].label, "P0 plays Vanilla at L0 S0");
     assert_eq!(steps[1].label, "P0 plays Vanilla at L0 S1");
     assert_eq!(steps[2].label, "P1 plays Vanilla at L1 S0");
-    assert_eq!(steps[3].label, "combat");
-    assert_eq!(steps[4].label, "round 2 begins");
+    assert_eq!(steps[3].label, "combat L0 S0: Vanilla (A) hits B's barrier for 1");
+    assert_eq!(steps[4].label, "combat L0 S1: Vanilla (A) hits B's barrier for 1");
+    assert_eq!(steps[5].label, "combat L1 S0: Vanilla (B) hits A's barrier for 1");
+    assert_eq!(steps[6].label, "combat");
+    assert_eq!(steps[7].label, "round 2 begins");
+}
+
+fn put_named(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, id: &str) {
+    let card = db.id(id).expect(id);
+    let c = db.card(card);
+    let uid = st.alloc_uid();
+    st.board[p][l][s] = Some(Unit {
+        uid,
+        card,
+        owner: p as u8,
+        power: c.power,
+        health: c.health,
+        damage: 0,
+        traits: c.traits.clone(),
+        moved_this_round: false,
+        doomed: false,
+        muted: false,
+        eor_power: 0,
+        eor_health: 0,
+        eor_grant: Default::default(),
+    });
+}
+
+fn live_blank_board(db: &CardDb) -> State {
+    let leg = db.id("king-arthur").unwrap();
+    let v = db.id("musketeer").unwrap();
+    let deck: Vec<u16> = std::iter::once(leg).chain(std::iter::repeat(v).take(24)).collect();
+    let blank = db.loc_id("loc-the-well").unwrap();
+    let mut st = game::new_game(
+        db,
+        &Setup {
+            decks: [deck.clone(), deck],
+            location_pool: vec![blank; 3],
+            seed: 7,
+        },
+    );
+    game::mulligan(db, &mut st, 0, 0);
+    game::mulligan(db, &mut st, 1, 0);
+    for p in 0..2 {
+        st.players[p].hand.clear();
+    }
+    st.priority = 0;
+    for loc in st.locations.iter_mut() {
+        loc.id = blank;
+        loc.revealed = true;
+    }
+    st
+}
+
+#[test]
+fn combat_substeps_two_v_one_labels() {
+    let db = live_db();
+    let mut st = live_blank_board(&db);
+    // 2v1 at location 0: Piglet across from Big Bad Wolf, Musketeer into an empty space.
+    put_named(&db, &mut st, 0, 0, 0, "piglet");
+    put_named(&db, &mut st, 0, 0, 1, "musketeer");
+    put_named(&db, &mut st, 1, 0, 0, "big-bad-wolf");
+    let empty: Vec<Play> = vec![];
+    let (_, steps) = game::resolve_round_steps(&db, &mut st, [&empty, &empty]);
+    let labels: Vec<&str> = steps.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "combat L0 S0: Piglet (A) hits Big Bad Wolf (B) for 2; Big Bad Wolf (B) destroys Piglet (A)",
+            "combat L0 S1: Musketeer (A) hits B's barrier for 2",
+            "combat",
+            "round 2 begins",
+        ],
+        "{labels:?}"
+    );
 }
 
 #[test]

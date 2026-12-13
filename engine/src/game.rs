@@ -1377,8 +1377,9 @@ pub fn resolve_round(db: &CardDb, st: &mut State, plans: [&Plan; 2]) -> [usize; 
     resolve_round_inner(db, st, plans, None)
 }
 
-/// Same as [`resolve_round`], plus a step after each resolved play, after
-/// combat (including after-combat abilities), and after the next round begins.
+/// Same as [`resolve_round`], plus a step after each resolved play, after each
+/// combat space pair that attacked, after combat (including after-combat
+/// abilities), and after the next round begins.
 pub fn resolve_round_steps(db: &CardDb, st: &mut State, plans: [&Plan; 2]) -> ([usize; 2], Vec<Step>) {
     let mut steps = Vec::new();
     let accepted = resolve_round_inner(db, st, plans, Some(&mut steps));
@@ -1457,22 +1458,24 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
         }
         // A23: after both reveals, before combat, priority order.
         fire_before_combat(db, st);
-        combat(db, st);
+        combat(db, st, &mut steps);
         clear_stun(st); // Stun lasts one combat
     }
     if !st.is_over() {
         after_combat(db, st);
     }
-    if fight {
+    if fight && steps.is_some() {
         push_step(&mut steps, "combat".into(), st);
     }
     end_round(db, st);
-    let end_label = if st.phase == Phase::Over {
-        "game over".into()
-    } else {
-        format!("round {} begins", st.round)
-    };
-    push_step(&mut steps, end_label, st);
+    if steps.is_some() {
+        let end_label = if st.phase == Phase::Over {
+            "game over".into()
+        } else {
+            format!("round {} begins", st.round)
+        };
+        push_step(&mut steps, end_label, st);
+    }
     accepted
 }
 
@@ -3835,8 +3838,88 @@ fn strike(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, target: Opt
     // that destroy both players' second barriers make a draw (A3, A12).
 }
 
+fn owner_letter(p: usize) -> char {
+    if p == 0 { 'A' } else { 'B' }
+}
+
+/// Describe one (location, space) combat from a before/after snapshot.
+/// Attribution: each attacker at this space caused the opponent's observed
+/// unit damage/removals and barrier HP loss. No targeting rules are re-run.
+fn combat_pair_label(db: &CardDb, l: usize, s: usize, attackers: &[usize], before: &State, after: &State) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for &p in attackers {
+        let Some(att) = before.board[p][l][s].as_ref() else { continue };
+        let aname = db.card(att.card).name.as_str();
+        let aside = owner_letter(p);
+        let e = 1 - p;
+        let eside = owner_letter(e);
+        for loc in 0..LOCATIONS {
+            for sp in 0..SPACES {
+                match (before.board[e][loc][sp].as_ref(), after.board[e][loc][sp].as_ref()) {
+                    (Some(bu), Some(au)) if bu.uid == au.uid => {
+                        let dealt = au.damage - bu.damage;
+                        if dealt > 0 {
+                            parts.push(format!(
+                                "{aname} ({aside}) hits {} ({eside}) for {dealt}",
+                                db.card(bu.card).name
+                            ));
+                        }
+                    }
+                    (Some(bu), after_u) => {
+                        let gone = after_u.map_or(true, |au| au.uid != bu.uid);
+                        if gone {
+                            parts.push(format!(
+                                "{aname} ({aside}) destroys {} ({eside})",
+                                db.card(bu.card).name
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for loc in 0..LOCATIONS {
+            let bb = before.players[e].barriers[loc];
+            let ab = after.players[e].barriers[loc];
+            let n = if ab.hp < bb.hp {
+                bb.hp - ab.hp
+            } else if after.players[e].destroyed > before.players[e].destroyed
+                && ab.hp >= bb.hp
+                && (ab.respawned && !bb.respawned || ab.hp > bb.hp || ab.max != bb.max)
+            {
+                bb.hp
+            } else {
+                continue;
+            };
+            if n <= 0 {
+                continue;
+            }
+            if loc == l {
+                parts.push(format!("{aname} ({aside}) hits {eside}'s barrier for {n}"));
+            } else {
+                parts.push(format!("{aname} ({aside}) hits {eside}'s L{loc} barrier for {n}"));
+            }
+        }
+    }
+    if parts.is_empty() {
+        let who: Vec<String> = attackers
+            .iter()
+            .filter_map(|&p| {
+                before.board[p][l][s].as_ref().map(|u| format!("{} ({})", db.card(u.card).name, owner_letter(p)))
+            })
+            .collect();
+        if who.is_empty() {
+            format!("combat L{l} S{s}")
+        } else {
+            format!("combat L{l} S{s}: {} attack", who.join(", "))
+        }
+    } else {
+        format!("combat L{l} S{s}: {}", parts.join("; "))
+    }
+}
+
 /// 7: location by location, space by space; at each space both sides attack.
-fn combat(db: &CardDb, st: &mut State) {
+fn combat(db: &CardDb, st: &mut State, steps: &mut Option<&mut Vec<Step>>) {
     for l in 0..LOCATIONS {
         for s in 0..SPACES {
             if st.is_over() {
@@ -3855,6 +3938,7 @@ fn combat(db: &CardDb, st: &mut State) {
                 }
                 attackers
             });
+            let snapshot = (steps.is_some() && !attackers.is_empty()).then(|| (st.clone(), attackers.clone()));
             for &p in &attackers {
                 let uid = st.board[p][l][s].as_ref().unwrap().uid;
                 fire_own(db, st, uid, |t| matches!(t, Trigger::Attack), 0);
@@ -3885,6 +3969,9 @@ fn combat(db: &CardDb, st: &mut State) {
                 }
                 settle(db, st);
                 if st.is_over() {
+                    if let Some((before, atts)) = snapshot.as_ref() {
+                        push_step(steps, combat_pair_label(db, l, s, atts, before, st), st);
+                    }
                     return;
                 }
             }
@@ -3901,9 +3988,15 @@ fn combat(db: &CardDb, st: &mut State) {
                     strike(db, st, p, l, s, t);
                     settle(db, st);
                     if st.is_over() {
+                        if let Some((before, atts)) = snapshot.as_ref() {
+                            push_step(steps, combat_pair_label(db, l, s, atts, before, st), st);
+                        }
                         return;
                     }
                 }
+            }
+            if let Some((before, atts)) = snapshot.as_ref() {
+                push_step(steps, combat_pair_label(db, l, s, atts, before, st), st);
             }
         }
     }
