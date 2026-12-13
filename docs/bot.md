@@ -4,37 +4,50 @@ Both players commit a whole round at once, so the best plan depends on the oppon
 
 ## Algorithm
 
-1. **Determinize** 8 worlds from `me`'s view: resample the opponent's unknown hand from the remaining-card pool (unknown hand + deck, sorted so the true split cannot leak), redraw unrevealed locations from `loc_pool` minus revealed ids (without repeats, as in `game::new_game`), reseed `st.rng`.
+1. **Determinize** 8 worlds from `me`'s view: resample the opponent's unknown hand according to `DeckInfo` (see below), redraw unrevealed locations from `loc_pool` minus revealed ids (without repeats, as in `game::new_game`), reseed `st.rng`.
 2. **Candidates** (up to 12): the empty plan, a greedy hill-climb (score each `legal_plays` extension by resolving against an empty opponent plan and `evaluate`), noisy-greedy at several softmax temperatures, and a few `sim::random_plan`s. Exact duplicates are dropped; at most 48 extensions are scored per step.
 3. Payoff `A[i][j]` = mean over worlds of `evaluate` after resolving my candidate *i* against that world's opponent candidate *j*.
 4. **Regret matching** (2000 iterations, zero-sum on `A` vs `1 − A`); sample from my average strategy (`deterministic: true` takes argmax).
 
-`GreedyPolicy` is the greedy candidate on one world. Mulligan (matrix and greedy): send back cards costing more than 4.
+`GreedyPolicy` is the greedy candidate on one world. It does not inspect hidden opponent cards itself; it calls `determinize` then `greedy_plan`. Mulligan (matrix and greedy): send back cards costing more than 4.
+
+## Deck information (`DeckInfo`)
+
+Both modes are supported; Origins tournament decklist rules are not yet known.
+
+- **`Closed` (default, ladder / sandbox vs-bot):** only both Legendaries and public seen cards (board units and graveyard, non-token, non-Legendary, capped at 2 copies each) are known. The rest of the opponent's unknown hand and deck is sampled from `OppPrior`: with probability `known_deck_weight` (0.5 from `from_db`) a matching known full decklist, otherwise a uniform 12-card set from the collectible pool. Remaining cards are 2× each of those 12 plus the Legendary once, minus seen copies. The true remaining multiset is not used — only its **size**.
+- **`Open`:** the previous behaviour: the opponent's remaining cards (unknown hand + deck) are treated as known. The split is resampled from the sorted pool so the true split cannot leak.
+
+`MatrixPolicy.deck_info` defaults to `Closed`. `OppPrior` is only consulted in Closed; `with_prior` sets known decks / weight. `matchup` flags: `--deck-info open|closed` (default `closed`), `--known-decks on|off` (default `on`, Closed only). WASM: `Game.setDeckInfo("open"|"closed")` / `deckInfo()`; vs-bot stays Closed unless the UI sets Open.
 
 ## Approximations
 
-- Opponent decklist known: remaining cards are the true hidden-hand + deck multiset (equivalent to decklist minus public zones). The split is not used.
 - One-round lookahead: `resolve_round` includes combat and the next start-of-round.
 - Hand-written logistic eval (`EvalWeights`); unblocked power is “no unit at the facing space (l, s)”. Defenders that intercept from another space are ignored.
 - The greedy candidate scores as if the opponent passes.
+- Closed sampling does not track cards that left unseen (hand-limit overflow, bounced to hand).
 
 ## Gates (release, `--seed 1`, starter decks)
 
 | check | result |
 |---|---|
-| `cargo test --release` | 23 passed (17 rules + 6 bot) |
-| `matchup --a matrix --b random --games 400` | A 400 / B 0 / draws 0 / capped 0; win rate **1.0000**, 95% Wilson [0.9905, 1.0000]; matrix median **17.64 ms** / plan |
-| `matchup --a greedy --b random --games 400` | A 394 / B 6; win rate **0.9850**, Wilson [0.9677, 0.9931] |
-| `matchup --a matrix --b greedy --games 400` | A 292 / B 108; win rate **0.7300**, Wilson [0.6845, 0.7712] |
-| matrix median ms / `plan` (one core) | 17.6 ms (limit 300) |
-| `selfplay --games 2000 --seed 1` | P0 821 P1 1179, ~5400 games/s (outcomes unchanged vs main) |
+| `cargo test --release --workspace` | all pass |
+| `matchup --a matrix --b greedy --games 400 --seed 1 --deck-info open` | A 288 / B 112; win rate **0.7200**, Wilson [0.6741, 0.7617]; matrix median **45.33 ms** |
+| `matchup --a matrix --b greedy --games 400 --seed 1 --deck-info closed --known-decks on` | A 284 / B 116; win rate **0.7100**, Wilson [0.6637, 0.7523]; matrix median **48.22 ms** |
+| `matchup --a matrix --b greedy --games 400 --seed 1 --deck-info closed --known-decks off` | A 287 / B 112 / draws 1; win rate **0.7175**, Wilson [0.6715, 0.7594]; matrix median **49.36 ms** |
+| `matchup --a matrix --b random --games 400 --seed 1` | A 399 / B 1; win rate **0.9975**, Wilson [0.9860, 0.9996]; matrix median **46.76 ms** |
+| matrix median ms / `plan` (one core) | 45–49 ms (limit 300) |
+| `cargo check -p kestrel-wasm --target wasm32-unknown-unknown` | ok |
+
+B1 with the true remaining decklist (Open, both bots) was matrix vs greedy **73%**. Closed vs greedy is ~71% here; greedy uses the same `DeckInfo`, so this is not “matrix cheated vs honest greedy”. A drop vs a greedy that still saw the true list would be a different comparison.
 
 ## Commands
 
 ```
-cargo test --release
+cargo test --release --workspace
+cargo run --release --bin matchup -- --a matrix --b greedy --games 400 --seed 1 --deck-info open
+cargo run --release --bin matchup -- --a matrix --b greedy --games 400 --seed 1 --deck-info closed --known-decks on
+cargo run --release --bin matchup -- --a matrix --b greedy --games 400 --seed 1 --deck-info closed --known-decks off
 cargo run --release --bin matchup -- --a matrix --b random --games 400 --seed 1
-cargo run --release --bin matchup -- --a greedy --b random --games 400 --seed 1
-cargo run --release --bin matchup -- --a matrix --b greedy --games 400 --seed 1
-cargo run --release --bin selfplay -- --games 2000 --seed 1
+cargo check -p kestrel-wasm --target wasm32-unknown-unknown
 ```

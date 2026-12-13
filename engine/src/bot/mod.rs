@@ -3,6 +3,7 @@
 pub mod candidates;
 pub mod determinize;
 pub mod eval;
+pub mod hidden;
 pub mod matrix;
 
 use crate::db::{CardDb, CardId, LocId};
@@ -15,6 +16,7 @@ use crate::state::{Phase, State};
 pub use candidates::{candidates, greedy_plan};
 pub use determinize::determinize;
 pub use eval::{evaluate, EvalWeights};
+pub use hidden::{sample_opponent_cards, seen_cards, DeckInfo, OppPrior};
 pub use matrix::{regret_matching, MatrixPolicy};
 
 /// A player: mulligan mask, then a plan each round, from `me`'s information.
@@ -54,9 +56,11 @@ impl Policy for RandomPolicy {
 }
 
 /// Hill-climb on one determinized world: the greedy candidate, no softmax.
+/// Does not inspect hidden opponent cards itself; `determinize` applies `deck_info`.
 pub struct GreedyPolicy {
     rng: Rng,
     weights: EvalWeights,
+    pub deck_info: DeckInfo,
 }
 
 impl GreedyPolicy {
@@ -64,6 +68,7 @@ impl GreedyPolicy {
         GreedyPolicy {
             rng: Rng::new(seed),
             weights: EvalWeights::default(),
+            deck_info: DeckInfo::Closed,
         }
     }
 }
@@ -78,7 +83,7 @@ impl Policy for GreedyPolicy {
     }
 
     fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Plan {
-        let world = determinize(st, db, me, loc_pool, &mut self.rng);
+        let world = determinize(st, db, me, loc_pool, &mut self.rng, self.deck_info, None);
         greedy_plan(&world, db, me, &mut self.rng, &self.weights)
     }
 }
@@ -129,6 +134,24 @@ pub fn play_game(
         rounds: st.round,
     };
     (st, r)
+}
+
+/// Resolve `plans` on a clone of `st` and evaluate. Closed sampling can put any
+/// collectible in a look-ahead world; some Attack triggers clear the attacker
+/// before `game::resolve_round` unwraps it. Treat that as 0.5 rather than abort.
+pub(crate) fn try_resolve_eval(
+    st: &State,
+    db: &CardDb,
+    me: usize,
+    plans: [&Plan; 2],
+    weights: &EvalWeights,
+) -> f32 {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut fork = st.clone();
+        game::resolve_round(db, &mut fork, plans);
+        eval::evaluate_weighted(&fork, db, me, weights)
+    }))
+    .unwrap_or(0.5)
 }
 
 /// Uniform index in `0..n` from a `u64` draw, then a unit random in `[0, 1)`.

@@ -1,6 +1,8 @@
 //! Thin WASM wrapper. JSON strings in and out — the client has no game logic.
 
-use kestrel_engine::bot::{GreedyPolicy, MatrixPolicy, Policy};
+use kestrel_engine::bot::{
+    sample_opponent_cards, DeckInfo, GreedyPolicy, MatrixPolicy, OppPrior, Policy,
+};
 use kestrel_engine::db::{CardDb, CardId, Deck, LocId};
 use kestrel_engine::game::{self, Setup};
 use kestrel_engine::plan::{self, Plan, PlanState};
@@ -62,6 +64,8 @@ struct Inner {
     state: State,
     rec: Record,
     loc_pool: Vec<LocId>,
+    /// Bot information: Closed (ladder default) or Open (known remaining list).
+    deck_info: DeckInfo,
 }
 
 impl Clone for Inner {
@@ -70,6 +74,7 @@ impl Clone for Inner {
             state: self.state.clone(),
             rec: self.rec.clone(),
             loc_pool: self.loc_pool.clone(),
+            deck_info: self.deck_info,
         }
     }
 }
@@ -107,6 +112,7 @@ impl Inner {
             state,
             rec,
             loc_pool: pool,
+            deck_info: DeckInfo::Closed,
         })
     }
 
@@ -124,6 +130,7 @@ impl Inner {
             state,
             rec,
             loc_pool: db.supported_locations(),
+            deck_info: DeckInfo::Closed,
         })
     }
 
@@ -137,6 +144,7 @@ impl Inner {
             state,
             rec,
             loc_pool: db.supported_locations(),
+            deck_info: DeckInfo::Closed,
         })
     }
 
@@ -250,14 +258,19 @@ impl Inner {
                 sim::bot_plan(policy, &self.state, db(), p, &mut rng)?
             }
             "matrix" | "greedy" => {
-                let st = policy_state(&self.state, p, seed);
+                let st = policy_state(&self.state, p, seed, self.deck_info);
                 match policy {
                     "matrix" => {
                         let mut pol = MatrixPolicy::new(seed);
+                        pol.deck_info = self.deck_info;
+                        if self.deck_info == DeckInfo::Closed {
+                            pol = pol.with_prior(sandbox_prior().clone());
+                        }
                         pol.plan(&st, db(), p, &self.loc_pool)
                     }
                     "greedy" => {
                         let mut pol = GreedyPolicy::new(seed);
+                        pol.deck_info = self.deck_info;
                         pol.plan(&st, db(), p, &self.loc_pool)
                     }
                     _ => unreachable!(),
@@ -278,68 +291,99 @@ impl Inner {
                 sim::bot_mulligan(policy, &mut rng)
             }
             "matrix" => {
-                let st = policy_state(&self.state, p, seed);
-                Ok(MatrixPolicy::new(seed).mulligan(&st, db(), p))
+                let st = policy_state(&self.state, p, seed, self.deck_info);
+                let mut pol = MatrixPolicy::new(seed);
+                pol.deck_info = self.deck_info;
+                if self.deck_info == DeckInfo::Closed {
+                    pol = pol.with_prior(sandbox_prior().clone());
+                }
+                Ok(pol.mulligan(&st, db(), p))
             }
             "greedy" => {
-                let st = policy_state(&self.state, p, seed);
-                Ok(GreedyPolicy::new(seed).mulligan(&st, db(), p))
+                let st = policy_state(&self.state, p, seed, self.deck_info);
+                let mut pol = GreedyPolicy::new(seed);
+                pol.deck_info = self.deck_info;
+                Ok(pol.mulligan(&st, db(), p))
             }
             other => Err(format!("unknown policy {other}")),
         }
     }
 }
 
-fn policy_state(st: &State, p: usize, seed: u64) -> State {
+fn policy_state(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> State {
     if APPLY_INFO_MASK {
-        mask_hidden(st, p, seed)
+        mask_hidden_with(st, p, seed, deck_info)
     } else {
         st.clone()
     }
 }
 
-/// Mask `st` to player `p`'s information, then resample hidden cards with `seed`.
-///
-/// Opponent non-temporary, cost-unmodified hand cards and the opponent's deck
-/// are pooled, sorted, and redealt. `p`'s own deck is sorted. Unrevealed
-/// locations get a fixed placeholder id. The state's RNG is `Rng::new(seed)`.
-/// Temporary or cost-modified opponent hand cards (created by effects) stay.
-fn mask_hidden(st: &State, p: usize, seed: u64) -> State {
-    let mut out = st.clone();
-    let opp = 1 - p;
-    let mut rng = Rng::new(seed);
+fn sandbox_prior() -> &'static OppPrior {
+    static P: std::sync::OnceLock<OppPrior> = std::sync::OnceLock::new();
+    P.get_or_init(|| {
+        let b = bundle();
+        let mut prior = OppPrior::from_db(&b.db);
+        prior.known_decks = b
+            .decks
+            .iter()
+            .filter_map(|d| b.db.deck(&d.deck).ok())
+            .collect();
+        prior
+    })
+}
 
-    let unknown_idx: Vec<usize> = out.players[opp]
-        .hand
-        .iter()
-        .enumerate()
-        .filter(|(_, h)| !h.temporary && h.cost_delta == 0)
-        .map(|(i, _)| i)
-        .collect();
-    let n_unknown = unknown_idx.len();
-    let mut pool: Vec<(CardId, (i32, i32))> = unknown_idx
-        .iter()
-        .map(|&i| (out.players[opp].hand[i].card, (0, 0)))
-        .collect();
-    pool.extend(out.players[opp].deck.iter().enumerate().map(|(i, &c)| {
-        let d = out.deck_delta[opp].get(i).copied().unwrap_or((0, 0));
-        (c, d)
-    }));
-    pool.sort_unstable();
-    if n_unknown > 0 && !pool.is_empty() {
-        for i in 0..n_unknown {
-            let j = i + rng.below(pool.len() - i);
-            pool.swap(i, j);
-            out.players[opp].hand[unknown_idx[i]].card = pool[i].0;
+/// Mask `st` to player `p`'s information, then resample hidden cards with `seed`.
+/// Closed (default): opponent unknown hand + deck are sampled from the bundle
+/// prior, not the true remaining list. Open: true remaining pooled, sorted, and
+/// redealt. `p`'s own deck is sorted. Unrevealed locations get a fixed
+/// placeholder id. The state's RNG is `Rng::new(seed)`. Temporary or
+/// cost-modified opponent hand cards (created by effects) stay.
+#[cfg(test)]
+fn mask_hidden(st: &State, p: usize, seed: u64) -> State {
+    mask_hidden_with(st, p, seed, DeckInfo::Closed)
+}
+
+fn mask_hidden_with(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> State {
+    let mut rng = Rng::new(seed);
+    let mut out = match deck_info {
+        DeckInfo::Closed => sample_opponent_cards(st, db(), p, sandbox_prior(), &mut rng),
+        DeckInfo::Open => {
+            let mut out = st.clone();
+            let opp = 1 - p;
+            let unknown_idx: Vec<usize> = out.players[opp]
+                .hand
+                .iter()
+                .enumerate()
+                .filter(|(_, h)| !h.temporary && h.cost_delta == 0)
+                .map(|(i, _)| i)
+                .collect();
+            let n_unknown = unknown_idx.len();
+            let mut pool: Vec<(CardId, (i32, i32))> = unknown_idx
+                .iter()
+                .map(|&i| (out.players[opp].hand[i].card, (0, 0)))
+                .collect();
+            pool.extend(out.players[opp].deck.iter().enumerate().map(|(i, &c)| {
+                let d = out.deck_delta[opp].get(i).copied().unwrap_or((0, 0));
+                (c, d)
+            }));
+            pool.sort_unstable();
+            if n_unknown > 0 && !pool.is_empty() {
+                for i in 0..n_unknown {
+                    let j = i + rng.below(pool.len() - i);
+                    pool.swap(i, j);
+                    out.players[opp].hand[unknown_idx[i]].card = pool[i].0;
+                }
+            }
+            out.players[opp].deck = pool[n_unknown..].iter().map(|(c, _)| *c).collect();
+            let rest_delta: Vec<(i32, i32)> = pool[n_unknown..].iter().map(|(_, d)| *d).collect();
+            if rest_delta.iter().all(|&d| d == (0, 0)) {
+                out.deck_delta[opp].clear();
+            } else {
+                out.deck_delta[opp] = rest_delta;
+            }
+            out
         }
-    }
-    out.players[opp].deck = pool[n_unknown..].iter().map(|(c, _)| *c).collect();
-    let rest_delta: Vec<(i32, i32)> = pool[n_unknown..].iter().map(|(_, d)| *d).collect();
-    if rest_delta.iter().all(|&d| d == (0, 0)) {
-        out.deck_delta[opp].clear();
-    } else {
-        out.deck_delta[opp] = rest_delta;
-    }
+    };
 
     let n_me = out.players[p].deck.len();
     let mut mine: Vec<(CardId, (i32, i32))> = (0..n_me)
@@ -365,6 +409,16 @@ fn mask_hidden(st: &State, p: usize, seed: u64) -> State {
     }
     out.rng = Rng::new(seed);
     out
+}
+
+fn parse_deck_info(s: &str) -> Result<DeckInfo, JsValue> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "open" => Ok(DeckInfo::Open),
+        "closed" | "" => Ok(DeckInfo::Closed),
+        other => Err(JsValue::from_str(&format!(
+            "deckInfo must be \"open\" or \"closed\", got {other}"
+        ))),
+    }
 }
 
 fn parse_deck(s: &str) -> Result<Deck, String> {
@@ -612,6 +666,21 @@ impl Game {
         self.inner
             .resolve(plan_a_json, plan_b_json)
             .map_err(JsValue::from)
+    }
+
+    /// Bot deck-info mode: `"closed"` (default, ladder) or `"open"` (known remaining list).
+    #[wasm_bindgen(js_name = setDeckInfo)]
+    pub fn set_deck_info(&mut self, mode: &str) -> Result<(), JsValue> {
+        self.inner.deck_info = parse_deck_info(mode)?;
+        Ok(())
+    }
+
+    #[wasm_bindgen(js_name = deckInfo)]
+    pub fn deck_info(&self) -> String {
+        match self.inner.deck_info {
+            DeckInfo::Open => "open".into(),
+            DeckInfo::Closed => "closed".into(),
+        }
     }
 
     #[wasm_bindgen(js_name = botPlan)]
@@ -937,6 +1006,79 @@ mod tests {
         for p in v.as_array().unwrap() {
             assert!(!p["description"].as_str().unwrap().is_empty(), "{p}");
         }
+    }
+
+    fn replace_opp_decklist(st: &mut State) {
+        let opp = 1;
+        let used: std::collections::HashSet<CardId> = st.players[opp]
+            .hand
+            .iter()
+            .filter(|h| !h.temporary && h.cost_delta == 0)
+            .map(|h| h.card)
+            .chain(st.players[opp].deck.iter().copied())
+            .collect();
+        let others: Vec<CardId> = (0..db().cards.len() as CardId)
+            .filter(|&id| {
+                let c = db().card(id);
+                !c.token && !c.legendary && !used.contains(&id)
+            })
+            .collect();
+        let mut k = 0usize;
+        for h in st.players[opp].hand.iter_mut() {
+            if !h.temporary && h.cost_delta == 0 {
+                h.card = others[k % others.len()];
+                k += 1;
+            }
+        }
+        for c in st.players[opp].deck.iter_mut() {
+            *c = others[k % others.len()];
+            k += 1;
+        }
+        st.deck_delta[opp].clear();
+    }
+
+    #[test]
+    fn mask_hidden_ignores_opponent_decklist() {
+        let mut rng_seed = 1u64;
+        let mut cases = 0u32;
+        while cases < 20 && rng_seed < 400 {
+            if let Some(g) = play_to_midgame(rng_seed, 3, 6) {
+                let n_hidden = g.state.players[1]
+                    .hand
+                    .iter()
+                    .filter(|h| !h.temporary && h.cost_delta == 0)
+                    .count()
+                    + g.state.players[1].deck.len();
+                if n_hidden == 0 {
+                    rng_seed += 1;
+                    continue;
+                }
+                let mut alt = g.state.clone();
+                replace_opp_decklist(&mut alt);
+                assert_ne!(
+                    (alt.players[1].hand.clone(), alt.players[1].deck.clone()),
+                    (
+                        g.state.players[1].hand.clone(),
+                        g.state.players[1].deck.clone()
+                    ),
+                    "seed {rng_seed}: decklist swap should change P1 remaining cards"
+                );
+                let plan_seed = 10_000 + rng_seed;
+                let masked_a = mask_hidden(&g.state, 0, plan_seed);
+                let masked_b = mask_hidden(&alt, 0, plan_seed);
+                assert_eq!(
+                    masked_a.players[1].hand, masked_b.players[1].hand,
+                    "mask: P1 hand seed {rng_seed}"
+                );
+                assert_eq!(
+                    masked_a.players[1].deck, masked_b.players[1].deck,
+                    "mask: P1 deck seed {rng_seed}"
+                );
+                cases += 1;
+            }
+            rng_seed += 1;
+        }
+        assert_eq!(cases, 20, "could not collect 20 mid-game states");
     }
 
     #[test]

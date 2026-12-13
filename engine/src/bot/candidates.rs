@@ -1,9 +1,8 @@
 //! A small set of distinct plans: pass, greedy, noisy greedy, random.
 
-use crate::bot::eval::{evaluate_weighted, EvalWeights};
-use crate::bot::{argmax, sample_discrete};
+use crate::bot::eval::EvalWeights;
+use crate::bot::{argmax, sample_discrete, try_resolve_eval};
 use crate::db::CardDb;
-use crate::game;
 use crate::plan::{legal_plays, Plan, PlanState, Play};
 use crate::rng::Rng;
 use crate::sim::random_plan;
@@ -87,14 +86,12 @@ fn climb(
 }
 
 fn score_vs_pass(st: &State, db: &CardDb, p: usize, plan: &Plan, eval: &EvalWeights) -> f32 {
-    let mut fork = st.clone();
     let empty: Plan = Vec::new();
     if p == 0 {
-        game::resolve_round(db, &mut fork, [plan, &empty]);
+        try_resolve_eval(st, db, p, [plan, &empty], eval)
     } else {
-        game::resolve_round(db, &mut fork, [&empty, plan]);
+        try_resolve_eval(st, db, p, [&empty, plan], eval)
     }
-    evaluate_weighted(&fork, db, p, eval)
 }
 
 fn cap_plays(mut plays: Vec<Play>, cap: usize, rng: &mut Rng) -> Vec<Play> {
