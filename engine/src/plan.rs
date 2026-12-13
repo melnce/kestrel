@@ -314,7 +314,6 @@ pub fn legal_plays(state: &State, db: &CardDb, p: usize, ps: &PlanState) -> Vec<
     let mut out = Vec::new();
     let snap = crate::game::statics_snap(db, state);
     let pl = &state.players[p];
-    let mut seen_cards = Vec::new();
     for h in &pl.hand {
         if ps.used_hand.contains(&h.uid) {
             continue;
@@ -326,12 +325,8 @@ pub fn legal_plays(state: &State, db: &CardDb, p: usize, ps: &PlanState) -> Vec<
         if cost > ps.mana_left {
             continue;
         }
-        // Identical cards in hand give identical plays: list the first copy only.
-        let key = (h.card, h.cost_delta, h.temporary);
-        if seen_cards.contains(&key) {
-            continue;
-        }
-        seen_cards.push(key);
+        // Every unused hand instance is listed. Copies are never interchangeable:
+        // hand order (Ashen Grove) and per-instance fields (discard_before_combat) differ.
         let c = db.card(h.card);
         let slots = play_slots(db, h.card);
         match c.kind {
@@ -377,7 +372,7 @@ pub fn validate(state: &State, db: &CardDb, p: usize, plan: &Plan) -> Result<(),
     let mut ps = PlanState::new(state, p);
     for (i, play) in plan.iter().enumerate() {
         let legal = legal_plays(state, db, p, &ps);
-        let ok = legal.iter().any(|q| same_play(state, p, q, play));
+        let ok = legal.iter().any(|q| same_play(q, play));
         if !ok {
             return Err(i);
         }
@@ -386,15 +381,15 @@ pub fn validate(state: &State, db: &CardDb, p: usize, plan: &Plan) -> Result<(),
     Ok(())
 }
 
-/// Equal, treating identical copies in hand as the same card.
-fn same_play(state: &State, p: usize, a: &Play, b: &Play) -> bool {
-    let card_of = |uid: Uid| state.players[p].hand.iter().find(|h| h.uid == uid).map(|h| (h.card, h.cost_delta, h.temporary));
+/// Equal, comparing hand instance uids exactly. Copies are never interchangeable:
+/// which copy you play can change hand order (Ashen Grove discards the rightmost).
+fn same_play(a: &Play, b: &Play) -> bool {
     match (a, b) {
         (Play::Unit { hand: h1, l: l1, s: s1, targets: t1, choices: c1 }, Play::Unit { hand: h2, l: l2, s: s2, targets: t2, choices: c2 }) => {
-            card_of(*h1) == card_of(*h2) && card_of(*h2).is_some() && l1 == l2 && s1 == s2 && t1 == t2 && c1 == c2
+            h1 == h2 && l1 == l2 && s1 == s2 && t1 == t2 && c1 == c2
         }
         (Play::Spell { hand: h1, targets: t1, choices: c1 }, Play::Spell { hand: h2, targets: t2, choices: c2 }) => {
-            card_of(*h1) == card_of(*h2) && card_of(*h2).is_some() && t1 == t2 && c1 == c2
+            h1 == h2 && t1 == t2 && c1 == c2
         }
         (a, b) => a == b,
     }

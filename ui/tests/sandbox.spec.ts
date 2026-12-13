@@ -3,6 +3,8 @@ import { artUrl } from "../src/art.ts";
 import {
   ART_OK_ID,
   boot,
+  DUP_UNIT_SEED,
+  duplicateUnitInHand,
   emptyRoundHotseat,
   godView,
   keepAll,
@@ -443,4 +445,28 @@ test("card art loads for a known id and falls back to the plain design on 404", 
   const plain = page.locator("#bottomHand button.card").filter({ hasNot: page.locator("img.card-art") });
   await expect(plain.first()).toBeVisible();
   await expect(plain.first().locator("img")).toHaveCount(0);
+});
+
+test("second copy of a hand card is playable on its own", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill(DUP_UNIT_SEED);
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible();
+  const { cardId, secondUid } = await duplicateUnitInHand(page);
+  const copies = page.locator(`#bottomHand button.card[data-card-id="${cardId}"]`);
+  await expect(copies).toHaveCount(2);
+  const second = page.locator(`#bottomHand button.card[data-uid="${secondUid}"]`);
+  await expect(second).toBeVisible();
+  await second.click();
+  await expect(second).toHaveClass(/highlight/);
+  await expect(page.locator("#board .space.highlight")).not.toHaveCount(0);
+  await page.locator("#board .space.highlight").first().click();
+  const choices = page.locator("#choiceRow button");
+  if (await choices.count()) await choices.first().click();
+  await expect(page.locator(`#planList [data-hand-uid="${secondUid}"]`)).toBeVisible();
+  await expect(second).toBeDisabled();
 });
