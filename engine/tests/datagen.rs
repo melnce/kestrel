@@ -3,10 +3,13 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use kestrel_engine::bot::datagen::{self, DatagenConfig, DeckMode, GAME_BATCH, SHARD_ROWS};
+use kestrel_engine::bot::datagen::{
+    self, record_game_indices, DatagenConfig, DeckMode, GAME_BATCH, SHARD_ROWS,
+};
 use kestrel_engine::bot::{parallel_map, play_game, DeckInfo, PolicySpec, RandomPolicy};
 use kestrel_engine::db::CardDb;
-use kestrel_engine::state::Outcome;
+use kestrel_engine::record;
+use kestrel_engine::state::{Outcome, Phase};
 
 fn cards_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../cards/sets")
@@ -86,6 +89,7 @@ fn datagen_npy_byte_identical_across_thread_counts() {
         shard_rows: SHARD_ROWS,
         batch_games: GAME_BATCH,
         only_game: None,
+        records: 0,
     };
     datagen::run(&mk(d1.clone(), 1)).unwrap();
     datagen::run(&mk(d4.clone(), 2)).unwrap();
@@ -128,6 +132,7 @@ fn datagen_npy_byte_identical_across_batch_sizes() {
         shard_rows: SHARD_ROWS,
         batch_games,
         only_game: None,
+        records: 0,
     };
     datagen::run(&mk(d_big.clone(), GAME_BATCH)).unwrap();
     datagen::run(&mk(d_one.clone(), 1)).unwrap();
@@ -146,4 +151,143 @@ fn datagen_npy_byte_identical_across_batch_sizes() {
         assert_eq!(a, b, "{name} differs across batch sizes");
     }
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+const NPY: [&str; 8] = [
+    "dense.npy",
+    "ids.npy",
+    "game_id.npy",
+    "round.npy",
+    "seat.npy",
+    "label.npy",
+    "hand_eval.npy",
+    "truncated.npy",
+];
+
+fn cfg(out: PathBuf, threads: usize, games: u64, records: u64) -> DatagenConfig {
+    DatagenConfig {
+        games,
+        threads,
+        seed: 1,
+        out,
+        a: PolicySpec::Random,
+        b: PolicySpec::Random,
+        worlds: 2,
+        cands: 2,
+        decks: DeckMode::Starter,
+        deck_info: DeckInfo::Closed,
+        max_rounds: 200,
+        cards: cards_dir(),
+        shard_rows: SHARD_ROWS,
+        batch_games: GAME_BATCH,
+        only_game: None,
+        records,
+    }
+}
+
+fn npy_bytes(dir: &std::path::Path) -> Vec<Vec<u8>> {
+    NPY.iter()
+        .map(|name| std::fs::read(dir.join("000000").join(name)).unwrap())
+        .collect()
+}
+
+#[test]
+fn datagen_npy_byte_identical_with_and_without_records() {
+    let tmp = std::env::temp_dir().join(format!("kestrel-datagen-rec-{}", std::process::id()));
+    let with = tmp.join("with");
+    let without = tmp.join("without");
+    let _ = std::fs::remove_dir_all(&tmp);
+    datagen::run(&cfg(with.clone(), 2, 3, 3)).unwrap();
+    datagen::run(&cfg(without.clone(), 2, 3, 0)).unwrap();
+    assert_eq!(npy_bytes(&with), npy_bytes(&without));
+    assert!(with.join("records").is_dir());
+    assert!(!without.join("records").exists());
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn datagen_report_identical_across_thread_counts() {
+    let tmp = std::env::temp_dir().join(format!("kestrel-datagen-rep-{}", std::process::id()));
+    let d1 = tmp.join("t1");
+    let d4 = tmp.join("t4");
+    let _ = std::fs::remove_dir_all(&tmp);
+    datagen::run(&cfg(d1.clone(), 1, 6, 0)).unwrap();
+    datagen::run(&cfg(d4.clone(), 4, 6, 0)).unwrap();
+    let md1 = std::fs::read_to_string(d1.join("report.md")).unwrap();
+    let md4 = std::fs::read_to_string(d4.join("report.md")).unwrap();
+    assert_eq!(md1, md4, "report.md differs across thread counts");
+    let j1 = std::fs::read_to_string(d1.join("report.json")).unwrap();
+    let j4 = std::fs::read_to_string(d4.join("report.json")).unwrap();
+    assert_eq!(j1, j4, "report.json differs across thread counts");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn datagen_saved_records_replay_to_recorded_outcome() {
+    let tmp = std::env::temp_dir().join(format!("kestrel-datagen-replay-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let games = 4u64;
+    let records = 4u64;
+    datagen::run(&cfg(tmp.clone(), 2, games, records)).unwrap();
+    let db = CardDb::load_dir(&cards_dir()).unwrap();
+    let want = record_game_indices(games, records);
+    assert_eq!(want.len(), 4);
+    for idx in want {
+        let path = tmp.join("records").join(format!("game_{idx}.json"));
+        let rec: record::Record =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let st = record::replay(&db, &rec, rec.rounds.len()).unwrap();
+        let again = record::replay(&db, &rec, rec.rounds.len()).unwrap();
+        assert_eq!(st, again, "game {idx} replay not deterministic");
+        let outcome = rec.meta["outcome"].as_str().unwrap();
+        match outcome {
+            "truncated" => {
+                assert!(st.outcome.is_none(), "game {idx} expected truncated");
+                assert_eq!(st.phase, Phase::Plan);
+            }
+            "win0" => assert_eq!(st.outcome, Some(Outcome::Win(0)), "game {idx}"),
+            "win1" => assert_eq!(st.outcome, Some(Outcome::Win(1)), "game {idx}"),
+            "draw" => assert_eq!(st.outcome, Some(Outcome::Draw), "game {idx}"),
+            other => panic!("game {idx} unknown outcome {other}"),
+        }
+        let rounds = rec.meta["rounds"].as_u64().unwrap() as usize;
+        assert_eq!(rec.rounds.len(), rounds, "game {idx} rounds meta");
+        let _ = st.round;
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Set `KESTREL_REPLAY_RECORDS` to a `records/` directory to replay every
+/// `game_*.json` in it (used by the 300-game gate). No-op when unset.
+#[test]
+fn replay_records_from_env_dir() {
+    let Ok(dir) = std::env::var("KESTREL_REPLAY_RECORDS") else {
+        return;
+    };
+    let db = CardDb::load_dir(&cards_dir()).unwrap();
+    let mut paths: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("game_") && n.ends_with(".json"))
+        })
+        .collect();
+    paths.sort();
+    assert!(!paths.is_empty(), "no game_*.json in {dir}");
+    for path in paths {
+        let rec: record::Record =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let st = record::replay(&db, &rec, rec.rounds.len()).unwrap();
+        let outcome = rec.meta["outcome"].as_str().unwrap();
+        match outcome {
+            "truncated" => assert!(st.outcome.is_none(), "{} truncated", path.display()),
+            "win0" => assert_eq!(st.outcome, Some(Outcome::Win(0)), "{}", path.display()),
+            "win1" => assert_eq!(st.outcome, Some(Outcome::Win(1)), "{}", path.display()),
+            "draw" => assert_eq!(st.outcome, Some(Outcome::Draw), "{}", path.display()),
+            other => panic!("{} unknown outcome {other}", path.display()),
+        }
+    }
 }

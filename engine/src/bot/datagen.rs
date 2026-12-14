@@ -1,5 +1,6 @@
 //! Self-play sample generation for the value net.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -10,11 +11,16 @@ use crate::bot::encode::{encode, layout_json, Obs, Vocab, DENSE_LEN, IDS_LEN};
 use crate::bot::eval::evaluate;
 use crate::bot::net::ValueNet;
 use crate::bot::par::parallel_map;
+use crate::bot::review::{self, DeckOrigin, GameReview, ReportMeta};
 use crate::bot::{build_policy, DeckInfo, OppPrior, PolicySpec};
 use crate::db::{CardDb, CardId};
 use crate::npy;
+use crate::record::{self, Record};
 use crate::rng::Rng;
+use crate::snapshot;
 use crate::state::{Outcome, Phase};
+
+pub use crate::bot::review::record_game_indices;
 
 pub const SHARD_ROWS: usize = 200_000;
 /// Games played before draining into the shard buffer. Bounds RAM on long runs;
@@ -39,6 +45,9 @@ pub struct DatagenConfig {
     pub batch_games: usize,
     /// If set, play only this game index (same seeds/decks as in a full run).
     pub only_game: Option<u64>,
+    /// Save this many whole-game records, spread evenly (`i * games / records`).
+    /// `0` writes none. CLI default is 50.
+    pub records: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +100,8 @@ struct GameOut {
     truncated: bool,
     decks: [Vec<String>; 2],
     game_id: u64,
+    review: GameReview,
+    record: Option<Record>,
 }
 
 struct GameMeta {
@@ -124,7 +135,7 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
     let net_b = load_net(&cfg.b)?;
     let prior = if cfg.deck_info == DeckInfo::Closed {
         let mut p = OppPrior::from_db(&db);
-        p.known_decks = starter.clone();
+        p.known_decks = starter.iter().map(|(_, d)| d.clone()).collect();
         Some(p)
     } else {
         None
@@ -148,8 +159,16 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
     let pool = Arc::new(pool);
     let starter = Arc::new(starter);
     let prior = Arc::new(prior);
+    let record_set: Arc<HashSet<u64>> = Arc::new(
+        record_game_indices(cfg.games, cfg.records)
+            .into_iter()
+            .collect(),
+    );
 
     std::fs::create_dir_all(&cfg.out)?;
+    if cfg.records > 0 {
+        std::fs::create_dir_all(cfg.out.join("records"))?;
+    }
     let mut buf = ShardBuf {
         samples: Vec::new(),
         games: Vec::new(),
@@ -159,6 +178,7 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
     let mut truncated = 0u64;
     let mut written = 0usize;
     let mut done = 0usize;
+    let mut reviews: Vec<GameReview> = Vec::with_capacity(n);
 
     while done < n {
         let take = (n - done).min(batch);
@@ -174,9 +194,13 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
             let net_b = net_b.clone();
             let cfg_c = cfg.clone();
             let batch_ids = indices[start..start + take].to_vec();
+            let record_set = record_set.clone();
             move |i| {
+                let g = batch_ids[i];
+                let want_record =
+                    cfg_c.records > 0 && (cfg_c.only_game.is_some() || record_set.contains(&g));
                 play_one(
-                    batch_ids[i],
+                    g,
                     &cfg_c,
                     &db,
                     &vocab,
@@ -185,12 +209,14 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
                     prior.as_ref().as_ref(),
                     net_a.as_ref(),
                     net_b.as_ref(),
+                    want_record,
                 )
                 .map_err(|e| e.to_string())
             }
         });
         for (k, r) in results.into_iter().enumerate() {
-            let g = r.map_err(|e| format!("game {}: {e}", indices[start + k]))?;
+            let idx = indices[start + k];
+            let g = r.map_err(|e| format!("game {idx}: {e}"))?;
             if g.truncated {
                 truncated += 1;
             }
@@ -207,6 +233,11 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
                 decks: g.decks,
             });
             buf.samples.extend(g.samples);
+            if let Some(rec) = g.record {
+                let path = cfg.out.join("records").join(format!("game_{idx}.json"));
+                std::fs::write(path, serde_json::to_string_pretty(&rec)?)?;
+            }
+            reviews.push(g.review);
         }
         done += take;
         let batch_secs = batch_t.elapsed().as_secs_f64().max(1e-9);
@@ -222,6 +253,20 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
         write_shard(&cfg.out, shard_idx, &buf.samples, &buf.games, &vocab, cfg)?;
         written += 1;
     }
+
+    review::write_reports(
+        &cfg.out,
+        &reviews,
+        &db,
+        &ReportMeta {
+            seed: cfg.seed,
+            games: cfg.games,
+            a: cfg.a.to_string(),
+            b: cfg.b.to_string(),
+            decks: cfg.decks.as_str().to_string(),
+            max_rounds: cfg.max_rounds,
+        },
+    )?;
 
     let gen_secs = t0.elapsed().as_secs_f64().max(1e-9);
     let stats = DatagenStats {
@@ -256,14 +301,17 @@ fn starter_decks_dir() -> PathBuf {
     PathBuf::from("decks")
 }
 
-fn load_starter_decks(db: &CardDb) -> Result<Vec<Vec<CardId>>, Box<dyn std::error::Error>> {
+fn load_starter_decks(
+    db: &CardDb,
+) -> Result<Vec<(String, Vec<CardId>)>, Box<dyn std::error::Error>> {
     let root = starter_decks_dir();
     let files = ["three-pigs.json", "king-arthur.json"];
     let mut out = Vec::new();
     for f in files {
         let p = root.join(f);
         let d: crate::db::Deck = serde_json::from_str(&std::fs::read_to_string(&p)?)?;
-        out.push(db.deck(&d)?);
+        let name = d.name.clone();
+        out.push((name, db.deck(&d)?));
     }
     Ok(out)
 }
@@ -274,15 +322,20 @@ fn play_one(
     db: &CardDb,
     vocab: &Vocab,
     pool: &[u16],
-    starter: &[Vec<CardId>],
+    starter: &[(String, Vec<CardId>)],
     prior: Option<&OppPrior>,
     net_a: Option<&Arc<ValueNet>>,
     net_b: Option<&Arc<ValueNet>>,
+    want_record: bool,
 ) -> Result<GameOut, Box<dyn std::error::Error>> {
     let gid = game_id(cfg.seed, g);
     let mut rng = Rng::new(gid);
-    let decks = pick_decks(cfg.decks, db, starter, &mut rng);
+    let (decks, origins) = pick_decks(cfg.decks, db, starter, &mut rng);
     let deck_names = [ids_to_names(db, &decks[0]), ids_to_names(db, &decks[1])];
+    let legendaries = [
+        db.card(decks[0][0]).id.clone(),
+        db.card(decks[1][0]).id.clone(),
+    ];
 
     let mut pa = build_policy(
         &cfg.a,
@@ -317,15 +370,26 @@ fn play_one(
             seed: cfg.seed.wrapping_add(g),
         },
     );
+    let start_json = if want_record {
+        Some(snapshot::save(db, &st))
+    } else {
+        None
+    };
+    let r1_priority = st.priority;
+    let mut mulligans = [0u8; 2];
     for p in 0..2 {
         let mask = if p == 0 {
             pa.mulligan(&st, db, p)
         } else {
             pb.mulligan(&st, db, p)
         };
+        mulligans[p] = mask;
         crate::game::mulligan(db, &mut st, p, mask);
     }
     let mut samples_raw: Vec<(Obs, u16, u8, f32)> = Vec::new();
+    let mut rec_rounds: Vec<[crate::plan::Plan; 2]> = Vec::new();
+    let mut plays = Vec::new();
+    let mut unspent_mana = Vec::new();
     while st.phase == Phase::Plan && st.round <= cfg.max_rounds {
         for me in 0..2 {
             let mut obs = Obs::default();
@@ -334,9 +398,27 @@ fn play_one(
         }
         let a = pa.plan(&st, db, 0, pool);
         let b = pb.plan(&st, db, 1, pool);
-        crate::game::resolve_round(db, &mut st, [&a, &b]);
+        rec_rounds.push([a.clone(), b.clone()]);
+        let pre_mana = [st.players[0].mana, st.players[1].mana];
+        let mut round_plays = [
+            a.iter()
+                .map(|play| review::inspect_play(db, &st, 0, play))
+                .collect::<Vec<_>>(),
+            b.iter()
+                .map(|play| review::inspect_play(db, &st, 1, play))
+                .collect::<Vec<_>>(),
+        ];
+        let (accepted, steps) = crate::game::resolve_round_steps(db, &mut st, [&a, &b]);
+        for seat in 0..2 {
+            for (i, row) in round_plays[seat].iter_mut().enumerate() {
+                row.accepted = i < accepted[seat];
+            }
+            plays.append(&mut round_plays[seat]);
+        }
+        unspent_mana.push(review::unspent_from_steps(&steps, pre_mana));
     }
     let truncated = st.outcome.is_none();
+    let rounds_played = rec_rounds.len() as u32;
     let samples = samples_raw
         .into_iter()
         .map(|(obs, round, seat, hand_eval)| {
@@ -353,11 +435,40 @@ fn play_one(
             }
         })
         .collect();
+    let record = start_json.map(|start| Record {
+        version: record::VERSION,
+        start,
+        mulligans,
+        rounds: rec_rounds,
+        meta: json!({
+            "seed": cfg.seed,
+            "game": g,
+            "decks": deck_names,
+            "policies": [cfg.a.to_string(), cfg.b.to_string()],
+            "outcome": review::outcome_label(st.outcome, truncated),
+            "rounds": rounds_played,
+        }),
+    });
+    let review = GameReview {
+        game_index: g,
+        rounds_played,
+        outcome: st.outcome,
+        truncated,
+        r1_priority,
+        decks: deck_names.clone(),
+        deck_origin: origins,
+        legendaries,
+        mulligans,
+        unspent_mana,
+        plays,
+    };
     Ok(GameOut {
         samples,
         truncated,
         decks: deck_names,
         game_id: gid,
+        review,
+        record,
     })
 }
 
@@ -375,20 +486,29 @@ fn label_for(outcome: Option<Outcome>, seat: u8, truncated: bool) -> f32 {
 fn pick_decks(
     mode: DeckMode,
     db: &CardDb,
-    starter: &[Vec<CardId>],
+    starter: &[(String, Vec<CardId>)],
     rng: &mut Rng,
-) -> [Vec<CardId>; 2] {
+) -> ([Vec<CardId>; 2], [DeckOrigin; 2]) {
     let use_random = match mode {
         DeckMode::Starter => false,
         DeckMode::Random => true,
         DeckMode::Mix => rng.below(2) == 0,
     };
     if use_random {
-        [random_legal_deck(db, rng), random_legal_deck(db, rng)]
+        (
+            [random_legal_deck(db, rng), random_legal_deck(db, rng)],
+            [DeckOrigin::Random, DeckOrigin::Random],
+        )
     } else {
         let i0 = rng.below(starter.len());
         let i1 = rng.below(starter.len());
-        [starter[i0].clone(), starter[i1].clone()]
+        (
+            [starter[i0].1.clone(), starter[i1].1.clone()],
+            [
+                DeckOrigin::Starter(starter[i0].0.clone()),
+                DeckOrigin::Starter(starter[i1].0.clone()),
+            ],
+        )
     }
 }
 
