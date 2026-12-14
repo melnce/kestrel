@@ -476,7 +476,7 @@ export function headerView(
   let manaText = "—";
   if (view.phase === "Plan") {
     manaText =
-      planManaLeft != null ? `${planManaLeft}/${who.mana}` : `${who.mana}/${who.maxMana}`;
+      planManaLeft != null ? `${planManaLeft}/${who.maxMana}` : `${who.mana}/${who.maxMana}`;
   }
   mana.textContent = manaText;
   const planMana = document.getElementById("planMana");
