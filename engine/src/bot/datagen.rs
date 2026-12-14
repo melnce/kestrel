@@ -37,6 +37,8 @@ pub struct DatagenConfig {
     pub cards: PathBuf,
     pub shard_rows: usize,
     pub batch_games: usize,
+    /// If set, play only this game index (same seeds/decks as in a full run).
+    pub only_game: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,8 +130,16 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
         None
     };
 
-    let n = cfg.games as usize;
-    let threads = cfg.threads.max(1);
+    let indices: Vec<u64> = match cfg.only_game {
+        Some(i) => vec![i],
+        None => (0..cfg.games).collect(),
+    };
+    let n = indices.len();
+    let threads = if cfg.only_game.is_some() {
+        1
+    } else {
+        cfg.threads.max(1)
+    };
     let batch = cfg.batch_games.max(1);
     let shard_rows = cfg.shard_rows.max(1);
     let t0 = Instant::now();
@@ -163,9 +173,10 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
             let net_a = net_a.clone();
             let net_b = net_b.clone();
             let cfg_c = cfg.clone();
+            let batch_ids = indices[start..start + take].to_vec();
             move |i| {
                 play_one(
-                    (start + i) as u64,
+                    batch_ids[i],
                     &cfg_c,
                     &db,
                     &vocab,
@@ -179,7 +190,7 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
             }
         });
         for (k, r) in results.into_iter().enumerate() {
-            let g = r.map_err(|e| format!("game {}: {e}", start + k))?;
+            let g = r.map_err(|e| format!("game {}: {e}", indices[start + k]))?;
             if g.truncated {
                 truncated += 1;
             }
@@ -214,10 +225,10 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
 
     let gen_secs = t0.elapsed().as_secs_f64().max(1e-9);
     let stats = DatagenStats {
-        games: cfg.games,
+        games: n as u64,
         samples: total_samples,
         truncated,
-        games_per_s: cfg.games as f64 / gen_secs,
+        games_per_s: n as f64 / gen_secs,
         samples_per_s: total_samples as f64 / gen_secs,
         shards: written,
     };
@@ -292,6 +303,12 @@ fn play_one(
         cfg.cands,
     )?;
 
+    if cfg.only_game.is_some() {
+        eprintln!(
+            "game {g} gid={gid} p0={:?} p1={:?}",
+            deck_names[0], deck_names[1]
+        );
+    }
     let mut st = crate::game::new_game(
         db,
         &crate::game::Setup {
