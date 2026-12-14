@@ -1,0 +1,4 @@
+{
+  "baseInstall": "[ ! -d '/agent/repos/kestrel' ] || cd '/agent/repos/kestrel' || exit $?; bash .cursor/base-install.sh",
+  "install": "[ ! -d '/agent/repos/kestrel' ] || cd '/agent/repos/kestrel' || exit $?; bash .cursor/install.sh"
+}
