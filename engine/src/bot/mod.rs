@@ -9,6 +9,7 @@ pub mod hidden;
 pub mod matrix;
 pub mod net;
 pub mod par;
+pub mod review;
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -3,7 +3,7 @@
 //! cargo run --release --bin datagen -- --games N --threads T --seed S --out DIR
 //!    [--a matrix|matrix-net:<path>|greedy] [--b same] [--worlds 8] [--cands 12]
 //!    [--decks starter|random|mix] [--deck-info closed|open] [--max-rounds R]
-//!    [--only-game I]
+//!    [--only-game I] [--records K]
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -27,6 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut max_rounds = 200u32;
     let mut cards = PathBuf::from("cards/sets");
     let mut only_game: Option<u64> = None;
+    let mut records = 50u64;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < args.len() {
@@ -51,6 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--max-rounds" => max_rounds = v.parse()?,
             "--cards" => cards = v.into(),
             "--only-game" => only_game = Some(v.parse()?),
+            "--records" => records = v.parse()?,
             flag => return Err(format!("unknown argument {flag}").into()),
         }
         i += 2;
@@ -71,15 +73,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shard_rows: SHARD_ROWS,
         batch_games: GAME_BATCH,
         only_game,
+        records,
     };
     match only_game {
         Some(i) => eprintln!(
-            "datagen only-game={i} (of --games {games}) threads=1 seed={seed} a={a} b={b} worlds={worlds} cands={cands} decks={} -> {}",
+            "datagen only-game={i} (of --games {games}) threads=1 seed={seed} a={a} b={b} worlds={worlds} cands={cands} decks={} records={records} -> {}",
             cfg.decks.as_str(),
             out.display()
         ),
         None => eprintln!(
-            "datagen games={games} threads={threads} seed={seed} a={a} b={b} worlds={worlds} cands={cands} decks={} -> {}",
+            "datagen games={games} threads={threads} seed={seed} a={a} b={b} worlds={worlds} cands={cands} decks={} records={records} -> {}",
             cfg.decks.as_str(),
             out.display()
         ),

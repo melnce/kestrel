@@ -79,6 +79,23 @@ def parse_matchup(text: str) -> dict:
     return out
 
 
+def print_anomalies(data_dir: Path, n: int = 20) -> None:
+    """Print the top of report.md's Anomalies section (report + records stay on disk)."""
+    path = data_dir / "report.md"
+    if not path.is_file():
+        print(f"(no {path} to print anomalies from)", flush=True)
+        return
+    lines = path.read_text(encoding="utf-8").splitlines()
+    start = next((i for i, line in enumerate(lines) if line.strip() == "## Anomalies"), None)
+    if start is None:
+        print("(no ## Anomalies section in report.md)", flush=True)
+        return
+    print("---- datagen anomalies ----", flush=True)
+    for line in lines[start : start + n]:
+        print(line, flush=True)
+    print("----", flush=True)
+
+
 def parse_datagen(text: str) -> dict:
     m = re.search(
         r"(\d+) games, (\d+) samples, (\d+) truncated, (\d+) shards .* \(([0-9.]+) games/s, ([0-9.]+) samples/s\)",
@@ -151,6 +168,7 @@ def main() -> None:
         ]
     )
     dg_stats = parse_datagen(dg)
+    print_anomalies(data_dir)
 
     train_dirs = []
     lo = max(0, gen - args.window + 1)

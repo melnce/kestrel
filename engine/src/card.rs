@@ -511,6 +511,9 @@ pub struct Body {
 pub struct CardDef {
     pub id: String,
     pub name: String,
+    /// Printed rules text from the card JSON (`text`). Empty in hand-built test cards.
+    #[serde(default)]
+    pub text: String,
     pub kind: Kind,
     #[serde(default)]
     pub token: bool,
