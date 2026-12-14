@@ -4,7 +4,7 @@ use crate::bot::eval::EvalWeights;
 use crate::bot::net::ValueNet;
 use crate::bot::{argmax, sample_discrete, try_resolve_eval};
 use crate::db::CardDb;
-use crate::plan::{legal_plays, Plan, PlanState, Play};
+use crate::plan::{legal_plays, validate, Plan, PlanState, Play};
 use crate::rng::Rng;
 use crate::sim::random_plan;
 use crate::state::State;
@@ -42,6 +42,59 @@ pub fn candidates(
     }
     out.truncate(n);
     out
+}
+
+/// Drop no-op / harmful plays from each plan (vs an empty opponent plan) and
+/// collapse duplicates. Applied to *our* matrix candidates, not the opponent's.
+pub fn prune_candidates(
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    plans: Vec<Plan>,
+    eval: &EvalWeights,
+    net: Option<&ValueNet>,
+) -> Vec<Plan> {
+    let mut pruned: Vec<Plan> = Vec::new();
+    for plan in plans {
+        let plan = prune_plan(st, db, p, plan, |pl| {
+            score_vs_pass(st, db, p, pl, eval, net)
+        });
+        push_unique(&mut pruned, plan);
+    }
+    pruned
+}
+
+/// Try dropping each play from last to first. Drop it if the rest of the plan
+/// stays legal and scores at least as well (`≥ score_with − 1e-4`).
+pub fn prune_plan<S>(st: &State, db: &CardDb, p: usize, mut plan: Plan, mut score: S) -> Plan
+where
+    S: FnMut(&Plan) -> f32,
+{
+    if plan.is_empty() {
+        return plan;
+    }
+    let mut best = score(&plan);
+    let mut i = plan.len();
+    while i > 0 {
+        i -= 1;
+        // Units and moves are the simultaneous-play hedges; dropping them
+        // because they don't beat an empty opponent plan collapses the matrix
+        // toward greedy-vs-pass. Spells are where no-op / self-hit junk lives.
+        if !matches!(plan[i], Play::Spell { .. }) {
+            continue;
+        }
+        let mut without = plan.clone();
+        without.remove(i);
+        if validate(st, db, p, &without).is_err() {
+            continue;
+        }
+        let without_s = score(&without);
+        if without_s >= best - 1e-4 {
+            plan = without;
+            best = without_s;
+        }
+    }
+    plan
 }
 
 /// Hill-climb: keep the best legal extension while it improves `evaluate`.

@@ -20,7 +20,7 @@ use crate::rng::Rng;
 use crate::sim::{random_plan, GameResult};
 use crate::state::{Outcome, Phase, State, BARRIERS_TO_LOSE};
 
-pub use candidates::{candidates, greedy_plan};
+pub use candidates::{candidates, greedy_plan, prune_candidates, prune_plan};
 pub use determinize::determinize;
 pub use encode::{encode, Obs, Vocab, DENSE_LEN, IDS_LEN, LAYOUT_VERSION};
 pub use eval::{evaluate, EvalWeights};
