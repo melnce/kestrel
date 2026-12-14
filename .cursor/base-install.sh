@@ -184,10 +184,22 @@ node_major_or_zero() {
   node -e 'process.stdout.write(String(parseInt(process.versions.node, 10) || 0))'
 }
 
-# --- Rust via rustup ---
+# rustup mutates RUSTUP_HOME/CARGO_HOME. Use sudo (keeping those vars) if
+# the image's /usr/local/rustup is not writable by this user.
+run_rustup() {
+  if [ -w "${RUSTUP_HOME}" ] && [ -w "${CARGO_HOME}" ]; then
+    rustup "$@"
+  else
+    as_root env CARGO_HOME="${CARGO_HOME}" RUSTUP_HOME="${RUSTUP_HOME}" \
+      PATH="${CARGO_HOME}/bin:${PATH}" \
+      rustup "$@"
+  fi
+}
+
+# --- Rust via rustup (current stable, matching CI's dtolnay/rust-toolchain@stable) ---
 install_rustup() {
-  if command -v rustup >/dev/null 2>&1 && command -v rustc >/dev/null 2>&1; then
-    skip "rustup already installed ($(rustup --version 2>/dev/null | head -1); $(rustc --version))"
+  if command -v rustup >/dev/null 2>&1; then
+    skip "rustup already present ($(rustup --version 2>/dev/null | head -1))"
   else
     local triple url tmp
     triple="$(host_triple_gnu)"
@@ -208,24 +220,14 @@ install_rustup() {
     export PATH="${CARGO_HOME}/bin:${PATH}"
   fi
 
-  if rustup component list --installed 2>/dev/null | grep -q '^clippy'; then
-    skip "clippy already installed"
-  else
-    do_log "rustup component add clippy"
-    rustup component add clippy
-  fi
-  if rustup component list --installed 2>/dev/null | grep -q '^rustfmt'; then
-    skip "rustfmt already installed"
-  else
-    do_log "rustup component add rustfmt"
-    rustup component add rustfmt
-  fi
-  if rustup target list --installed | grep -qx 'wasm32-unknown-unknown'; then
-    skip "wasm32-unknown-unknown already installed"
-  else
-    do_log "rustup target add wasm32-unknown-unknown"
-    rustup target add wasm32-unknown-unknown
-  fi
+  # Always install/update the stable toolchain on full builds so agents match
+  # CI (dtolnay/rust-toolchain@stable) instead of an image-pinned rustc.
+  do_log "rustup toolchain install stable --profile minimal + clippy, rustfmt, wasm32-unknown-unknown"
+  run_rustup toolchain install stable --profile minimal \
+    --component clippy --component rustfmt \
+    --target wasm32-unknown-unknown
+  do_log "rustup default stable"
+  run_rustup default stable
 
   local cargo_bin rustc_bin rustup_bin
   cargo_bin="${CARGO_HOME}/bin/cargo"

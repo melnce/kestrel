@@ -46,8 +46,10 @@ cargo build --release --workspace --all-targets
 
 # --- wasm-pack ---
 wasm_out="ui/pkg/kestrel_wasm_bg.wasm"
+wasm_stamp="ui/pkg/.kestrel-wasm-stamp"
+rustc_ver="$(rustc --version)"
 need_wasm=1
-if [ -f "$wasm_out" ]; then
+if [ -f "$wasm_out" ] && [ -f "$wasm_stamp" ] && [ "$(cat "$wasm_stamp")" = "$rustc_ver" ]; then
   if ! find engine wasm cards decks Cargo.toml Cargo.lock \
       -type f \( -name '*.rs' -o -name '*.toml' -o -name '*.json' -o -name 'Cargo.lock' -o -name 'Cargo.toml' \) \
       -newer "$wasm_out" -print -quit | grep -q .; then
@@ -55,7 +57,7 @@ if [ -f "$wasm_out" ]; then
   fi
 fi
 if [ "$need_wasm" -eq 0 ]; then
-  skip "wasm-pack ( ${wasm_out} is up to date )"
+  skip "wasm-pack ( ${wasm_out} is up to date for ${rustc_ver} )"
 else
   do_log "wasm-pack build wasm --target web --release --out-dir ../ui/pkg"
   set +e
@@ -66,6 +68,7 @@ else
     log "wasm-pack build failed (often wasm-opt/binaryen download); retrying with --no-opt"
     wasm-pack build wasm --target web --release --out-dir ../ui/pkg --no-opt
   fi
+  printf '%s\n' "$rustc_ver" > "$wasm_stamp"
 fi
 
 # --- UI / Playwright ---
