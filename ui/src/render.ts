@@ -483,3 +483,60 @@ export function headerView(
   if (planMana) planMana.textContent = manaText;
   phase.textContent = view.phase;
 }
+
+export type SideManaOpts = {
+  acting: number | null;
+  humanPlanning: boolean;
+  planManaLeft: number | null;
+};
+
+function playerManaNumerator(
+  p: 0 | 1,
+  view: GameView,
+  opts: SideManaOpts,
+): number {
+  const pl = view.players[p]!;
+  if (
+    view.phase === "Plan" &&
+    opts.humanPlanning &&
+    opts.acting === p &&
+    opts.planManaLeft != null
+  ) {
+    return opts.planManaLeft;
+  }
+  return pl.mana;
+}
+
+function fillSideManaBadge(el: HTMLElement, p: 0 | 1, view: GameView, opts: SideManaOpts): void {
+  const pl = view.players[p]!;
+  const num = playerManaNumerator(p, view, opts);
+  const letter = ownerLetter(p);
+  el.hidden = false;
+  el.className = `player-mana-badge owner-${letter.toLowerCase()}`;
+  el.replaceChildren();
+  const letterEl = document.createElement("span");
+  letterEl.className = "side-letter";
+  letterEl.setAttribute("aria-hidden", "true");
+  letterEl.textContent = letter;
+  const fig = document.createElement("span");
+  fig.className = "mana-fig";
+  fig.textContent = `${num}/${pl.maxMana}`;
+  el.append(letterEl, fig);
+  el.setAttribute("aria-label", `Player ${letter} mana ${num} of ${pl.maxMana}`);
+}
+
+export function paintSideMana(view: GameView | null, bottom: 0 | 1, opts: SideManaOpts): void {
+  const topEl = document.getElementById("topPlayerMana");
+  const bottomEl = document.getElementById("bottomPlayerMana");
+  if (!topEl || !bottomEl) return;
+  if (!view) {
+    topEl.hidden = true;
+    bottomEl.hidden = true;
+    topEl.replaceChildren();
+    bottomEl.replaceChildren();
+    return;
+  }
+  const topP = (bottom === 0 ? 1 : 0) as 0 | 1;
+  fillSideManaBadge(bottomEl, bottom, view, opts);
+  fillSideManaBadge(topEl, topP, view, opts);
+}

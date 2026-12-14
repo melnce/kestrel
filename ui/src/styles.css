@@ -199,6 +199,33 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
   border-color: var(--gold);
   color: var(--gold);
 }
+.player-mana-badge {
+  flex: 0 0 3.75rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  font-size: 0.76rem;
+  font-weight: 800;
+  line-height: 1.2;
+  color: var(--ink);
+  padding: 0.28rem 0.35rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #0e1118;
+}
+.player-mana-badge .side-letter {
+  font-weight: 900;
+}
+.player-mana-badge.owner-a .side-letter {
+  color: var(--a);
+}
+.player-mana-badge.owner-b .side-letter {
+  color: var(--b);
+}
+.player-mana-badge .mana-fig {
+  font-variant-numeric: tabular-nums;
+}
 #revealOrderHeader {
   font-weight: 700;
   color: var(--gold);
