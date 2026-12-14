@@ -44,8 +44,10 @@ pub fn candidates(
     out
 }
 
-/// Drop no-op / harmful plays from each plan (vs an empty opponent plan) and
-/// collapse duplicates. Applied to *our* matrix candidates, not the opponent's.
+/// Drop a play from each plan when the rest scores at least as well vs an empty
+/// opponent plan, then collapse duplicates. Applied to *our* matrix candidates,
+/// not the opponent's. Target side is never a filter: own-side bounce, buffs,
+/// shields, and even damaging self-targets stay when they improve the score.
 pub fn prune_candidates(
     st: &State,
     db: &CardDb,
@@ -65,7 +67,8 @@ pub fn prune_candidates(
 }
 
 /// Try dropping each play from last to first. Drop it if the rest of the plan
-/// stays legal and scores at least as well (`≥ score_with − 1e-4`).
+/// stays legal and scores at least as well (`≥ score_with − 1e-4`). Does not
+/// inspect target side.
 pub fn prune_plan<S>(st: &State, db: &CardDb, p: usize, mut plan: Plan, mut score: S) -> Plan
 where
     S: FnMut(&Plan) -> f32,
@@ -77,9 +80,9 @@ where
     let mut i = plan.len();
     while i > 0 {
         i -= 1;
-        // Units and moves are the simultaneous-play hedges; dropping them
-        // because they don't beat an empty opponent plan collapses the matrix
-        // toward greedy-vs-pass. Spells are where no-op / self-hit junk lives.
+        // Units and moves are simultaneous-play hedges; scoring them against
+        // an empty opponent plan would drop them even when they matter vs a
+        // real mix. Skip those kinds only — never by who the play targets.
         if !matches!(plan[i], Play::Spell { .. }) {
             continue;
         }
