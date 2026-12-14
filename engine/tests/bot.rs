@@ -4,13 +4,14 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use kestrel_engine::bot::{
-    determinize, evaluate, pad_from_decklist, play_game, regret_matching, sample_opponent_cards,
-    seen_cards, DeckInfo, GreedyPolicy, MatrixPolicy, OppPrior, Policy, RandomPolicy,
-    SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
+    determinize, evaluate, pad_from_decklist, play_game, prune_plan, regret_matching,
+    sample_opponent_cards, seen_cards, DeckInfo, GreedyPolicy, MatrixPolicy, OppPrior, Policy,
+    RandomPolicy, SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
 };
+use kestrel_engine::card::{Effect, Of, Pick, Side};
 use kestrel_engine::db::{CardDb, CardId, LocId};
 use kestrel_engine::game::{self, Setup};
-use kestrel_engine::plan;
+use kestrel_engine::plan::{self, Play, Target};
 use kestrel_engine::rng::Rng;
 use kestrel_engine::state::*;
 
@@ -604,9 +605,10 @@ fn deck_multiset(deck: &[CardId]) -> HashMap<CardId, usize> {
 fn legendary_public(st: &State, p: usize, legendary: CardId) -> bool {
     for l in 0..LOCATIONS {
         for s in 0..SPACES {
-            if st.board[p][l][s].as_ref().is_some_and(|u| {
-                u.card == legendary && u.owner == p as u8
-            }) {
+            if st.board[p][l][s]
+                .as_ref()
+                .is_some_and(|u| u.card == legendary && u.owner == p as u8)
+            {
                 return true;
             }
         }
@@ -681,9 +683,15 @@ fn assert_exact_closed_sampling(
 
     let leg_in_sampled = sampled.iter().filter(|&&id| id == legendary).count();
     if legendary_public(st, opp, legendary) {
-        assert_eq!(leg_in_sampled, 0, "legendary is public but appears in sampled");
+        assert_eq!(
+            leg_in_sampled, 0,
+            "legendary is public but appears in sampled"
+        );
     } else {
-        assert_eq!(leg_in_sampled, 1, "legendary missing from sampled hand/deck");
+        assert_eq!(
+            leg_in_sampled, 1,
+            "legendary missing from sampled hand/deck"
+        );
     }
 
     for (&id, &n) in &seen_counts {
@@ -771,57 +779,48 @@ fn closed_sampling_keeps_pair_of_seen_cards() {
     let lancelot = db.id("lancelot").unwrap();
 
     let scenarios: Vec<(&str, State)> = vec![
-        (
-            "one_seen",
-            arthur_state_one_seen(&db, arthur, bagheera),
-        ),
-        (
-            "seen_twice",
-            arthur_state_seen_twice(&db, arthur, bagheera),
-        ),
-        (
-            "mixed_seen",
-            {
-                let mut st = opening(
-                    &db,
-                    [arthur.to_vec(), arthur.to_vec()],
-                    db.supported_locations(),
-                    51,
-                );
-                st.board[opp] = Default::default();
-                st.players[opp].graveyard.clear();
-                place_unit(&mut st, &db, opp, 0, 0, bagheera, opp as u8);
-                place_unit(&mut st, &db, opp, 0, 1, lancelot, opp as u8);
-                st.players[opp].graveyard.push(lancelot);
-                let mut rest: Vec<CardId> = arthur.to_vec();
-                for _ in 0..1 {
-                    if let Some(i) = rest.iter().position(|&x| x == bagheera) {
-                        rest.remove(i);
-                    }
+        ("one_seen", arthur_state_one_seen(&db, arthur, bagheera)),
+        ("seen_twice", arthur_state_seen_twice(&db, arthur, bagheera)),
+        ("mixed_seen", {
+            let mut st = opening(
+                &db,
+                [arthur.to_vec(), arthur.to_vec()],
+                db.supported_locations(),
+                51,
+            );
+            st.board[opp] = Default::default();
+            st.players[opp].graveyard.clear();
+            place_unit(&mut st, &db, opp, 0, 0, bagheera, opp as u8);
+            place_unit(&mut st, &db, opp, 0, 1, lancelot, opp as u8);
+            st.players[opp].graveyard.push(lancelot);
+            let mut rest: Vec<CardId> = arthur.to_vec();
+            for _ in 0..1 {
+                if let Some(i) = rest.iter().position(|&x| x == bagheera) {
+                    rest.remove(i);
                 }
-                for _ in 0..2 {
-                    if let Some(i) = rest.iter().position(|&x| x == lancelot) {
-                        rest.remove(i);
-                    }
+            }
+            for _ in 0..2 {
+                if let Some(i) = rest.iter().position(|&x| x == lancelot) {
+                    rest.remove(i);
                 }
-                st.players[opp].hand = rest
-                    .iter()
-                    .take(4)
-                    .enumerate()
-                    .map(|(i, &card)| HandCard {
-                        uid: 4000 + i as u32,
-                        card,
-                        cost_delta: 0,
-                        temporary: false,
-                        discard_before_combat: None,
-                    })
-                    .collect();
-                st.players[opp].deck = rest[4..].to_vec();
-                st.deck_delta[opp].clear();
-                st.players[opp].legendary = arthur[0];
-                st
-            },
-        ),
+            }
+            st.players[opp].hand = rest
+                .iter()
+                .take(4)
+                .enumerate()
+                .map(|(i, &card)| HandCard {
+                    uid: 4000 + i as u32,
+                    card,
+                    cost_delta: 0,
+                    temporary: false,
+                    discard_before_combat: None,
+                })
+                .collect();
+            st.players[opp].deck = rest[4..].to_vec();
+            st.deck_delta[opp].clear();
+            st.players[opp].legendary = arthur[0];
+            st
+        }),
     ];
 
     let prior = OppPrior::from_db(&db);
@@ -977,7 +976,10 @@ fn assert_no_copy_violation(
     }
     for (&id, &n) in &counts {
         let max = if id == legendary { 1 } else { 2 };
-        assert!(n <= max, "id {id} has {n} copies across seen+sampled (+public leg); max {max}");
+        assert!(
+            n <= max,
+            "id {id} has {n} copies across seen+sampled (+public leg); max {max}"
+        );
     }
 }
 
@@ -1036,4 +1038,350 @@ fn assert_legal_sampled_multiset(db: &CardDb, legendary: CardId, cards: &[CardId
         distinct <= 12,
         "more than 12 distinct non-Legendary ids: {distinct}"
     );
+}
+
+/// Mid-game: a 3 HP barrier with `destroyed = 0` must outscore breaking it so it
+/// respawns at 40 HP with `destroyed = 1`. A destroyed barrier has to cost more
+/// than any HP / near-break / squared-damage swing can give back.
+#[test]
+fn eval_prefers_intact_low_barrier_over_self_break() {
+    let (db, decks, pool) = load();
+    let mut st = opening(&db, decks, pool, 42);
+    st.round = 6;
+    for p in 0..2 {
+        st.players[p].mana = 6;
+        st.players[p].max_mana = 6;
+    }
+    let musk = db.id("musketeer").unwrap();
+    place_unit(&mut st, &db, 0, 1, 0, musk, 0);
+    place_unit(&mut st, &db, 1, 1, 0, musk, 1);
+
+    let mut intact = st.clone();
+    intact.players[0].barriers[0].hp = 3;
+    intact.players[0].barriers[0].max = BARRIER_START;
+    intact.players[0].barriers[0].respawned = false;
+    intact.players[0].destroyed = 0;
+
+    let mut broken = intact.clone();
+    broken.players[0].barriers[0].hp = BARRIER_RESPAWN;
+    broken.players[0].barriers[0].max = BARRIER_RESPAWN;
+    broken.players[0].barriers[0].respawned = true;
+    broken.players[0].destroyed = 1;
+
+    let ea = evaluate(&intact, &db, 0);
+    let eb = evaluate(&broken, &db, 0);
+    eprintln!("eval intact-3hp={ea} broken-respawn-40hp-destroyed1={eb}");
+    assert!(
+        ea > eb,
+        "destroyed barrier must cost more than HP respawn: intact={ea} broken={eb}"
+    );
+}
+
+fn own_barrier_lightning(st: &mut State, db: &CardDb) -> plan::Plan {
+    st.players[0].hand.clear();
+    st.players[0].mana = 10;
+    let ls = db.id("lightning-strike").unwrap();
+    let uid = st.alloc_uid();
+    st.players[0].hand.push(HandCard {
+        uid,
+        card: ls,
+        cost_delta: 0,
+        temporary: false,
+        discard_before_combat: None,
+    });
+    vec![Play::Spell {
+        hand: uid,
+        targets: vec![Target::Barrier { p: 0, l: 0 }],
+        choices: vec![],
+    }]
+}
+
+/// Own-barrier lightning does not improve eval vs pass, so prune drops it —
+/// because of the score, not because the target is on our side.
+#[test]
+fn prune_plan_drops_lightning_on_own_barrier() {
+    let (db, decks, pool) = load();
+    let mut st = opening(&db, decks, pool, 7);
+    let plan = own_barrier_lightning(&mut st, &db);
+    assert_eq!(plan::validate(&st, &db, 0, &plan), Ok(()));
+    let with = score_plan_vs_pass(&st, &db, 0, &plan);
+    let empty: plan::Plan = Vec::new();
+    let without = score_plan_vs_pass(&st, &db, 0, &empty);
+    assert!(
+        without + 1e-4 >= with,
+        "fixture must not improve vs pass: with={with} without={without}"
+    );
+    let pruned = prune_plan(&st, &db, 0, plan, |pl| score_plan_vs_pass(&st, &db, 0, pl));
+    assert!(
+        pruned.is_empty(),
+        "own-barrier lightning that does not improve should prune: {pruned:?}"
+    );
+}
+
+/// Same own-barrier lightning is kept when the score *with* it is strictly better.
+/// Prune never filters by target side.
+#[test]
+fn prune_plan_keeps_self_target_when_score_improves() {
+    let (db, decks, pool) = load();
+    let mut st = opening(&db, decks, pool, 7);
+    let plan = own_barrier_lightning(&mut st, &db);
+    assert_eq!(plan::validate(&st, &db, 0, &plan), Ok(()));
+    let pruned = prune_plan(&st, &db, 0, plan.clone(), |pl| {
+        if pl.is_empty() {
+            0.0
+        } else {
+            1.0
+        }
+    });
+    assert_eq!(
+        pruned, plan,
+        "a self-target that scores strictly better must stay: {pruned:?}"
+    );
+}
+
+/// Defense Matrix on our 1 HP pig facing a 3-power wolf: shield saves the unit,
+/// so the own-side target stays.
+#[test]
+fn prune_plan_keeps_helpful_own_side_spell() {
+    let (db, decks, pool) = load();
+    let mut st = opening(&db, decks, pool, 7);
+    st.players[0].hand.clear();
+    st.players[0].mana = 10;
+    let pig = db.id("little-pig").unwrap();
+    let wolf = db.id("big-bad-wolf").unwrap();
+    place_unit(&mut st, &db, 0, 0, 0, pig, 0);
+    place_unit(&mut st, &db, 1, 0, 0, wolf, 1);
+    let dm = db.id("defense-matrix").unwrap();
+    let uid = st.alloc_uid();
+    st.players[0].hand.push(HandCard {
+        uid,
+        card: dm,
+        cost_delta: 0,
+        temporary: false,
+        discard_before_combat: None,
+    });
+    let plan = vec![Play::Spell {
+        hand: uid,
+        targets: vec![Target::Char { p: 0, l: 0, s: 0 }],
+        choices: vec![],
+    }];
+    assert_eq!(plan::validate(&st, &db, 0, &plan), Ok(()));
+    let with = score_plan_vs_pass(&st, &db, 0, &plan);
+    let empty: plan::Plan = Vec::new();
+    let without = score_plan_vs_pass(&st, &db, 0, &empty);
+    assert!(
+        with > without + 1e-4,
+        "own-side shield must improve vs pass: with={with} without={without}"
+    );
+    let pruned = prune_plan(&st, &db, 0, plan.clone(), |pl| {
+        score_plan_vs_pass(&st, &db, 0, pl)
+    });
+    assert_eq!(pruned, plan, "helpful own-side spell must stay: {pruned:?}");
+}
+
+/// 60 matrix-vs-greedy games. A damaging/destroying spell on the bot's own
+/// character, barrier, or empty space is logged. The test fails only when the
+/// plan is not strictly better with that play than without. Improving
+/// self-targets stay (logged as allowed).
+#[test]
+fn matrix_self_damage_only_when_it_improves() {
+    let (db, decks, pool) = load();
+    let games = 60u64;
+    let seed = 1u64;
+    let mut wasted = Vec::new();
+    let mut allowed = Vec::new();
+    for g in 0..games {
+        let mut matrix = MatrixPolicy::new(seed.wrapping_mul(0x9E37_79B9) ^ (g.wrapping_mul(2)));
+        let mut greedy =
+            GreedyPolicy::new(seed.wrapping_mul(0x7F4A_7C15) ^ (g.wrapping_mul(2).wrapping_add(1)));
+        let a_is_p0 = g % 2 == 0;
+        let mut wrap = SelfTargetProbe {
+            inner: &mut matrix,
+            wasted: &mut wasted,
+            allowed: &mut allowed,
+            game: g,
+        };
+        let game_seed = seed + g;
+        if a_is_p0 {
+            let _ = play_game(
+                &db,
+                decks.clone(),
+                &pool,
+                game_seed,
+                200,
+                [&mut wrap, &mut greedy],
+            );
+        } else {
+            let _ = play_game(
+                &db,
+                decks.clone(),
+                &pool,
+                game_seed,
+                200,
+                [&mut greedy, &mut wrap],
+            );
+        }
+    }
+    eprintln!(
+        "self-target probe: wasted={} allowed={} over {games} games",
+        wasted.len(),
+        allowed.len()
+    );
+    for line in allowed.iter().chain(wasted.iter()) {
+        eprintln!("{line}");
+    }
+    assert!(
+        wasted.is_empty(),
+        "matrix self-targeted a damage/destroy spell without a strictly better score ({}):\n{}",
+        wasted.len(),
+        wasted.join("\n")
+    );
+}
+
+struct SelfTargetProbe<'a> {
+    inner: &'a mut dyn Policy,
+    wasted: &'a mut Vec<String>,
+    allowed: &'a mut Vec<String>,
+    game: u64,
+}
+
+impl Policy for SelfTargetProbe<'_> {
+    fn name(&self) -> String {
+        self.inner.name()
+    }
+    fn mulligan(&mut self, st: &State, db: &CardDb, me: usize) -> u8 {
+        self.inner.mulligan(st, db, me)
+    }
+    fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> plan::Plan {
+        let p = self.inner.plan(st, db, me, loc_pool);
+        for (i, play) in p.iter().enumerate() {
+            let Some(desc) = self_hostile_target_desc(st, db, me, play) else {
+                continue;
+            };
+            let mut without = p.clone();
+            without.remove(i);
+            let with_s = score_plan_vs_pass(st, db, me, &p);
+            let without_s = score_plan_vs_pass(st, db, me, &without);
+            let line = format!(
+                "game {} round {} seat {me} {desc} with={with_s:.6} without={without_s:.6} plan={p:?}",
+                self.game,
+                st.round
+            );
+            if with_s > without_s + 1e-4 {
+                self.allowed.push(line);
+            } else {
+                self.wasted.push(line);
+            }
+        }
+        p
+    }
+}
+
+fn score_plan_vs_pass(st: &State, db: &CardDb, me: usize, plan: &plan::Plan) -> f32 {
+    let empty: plan::Plan = Vec::new();
+    let mut fork = st.clone();
+    if me == 0 {
+        game::resolve_round(db, &mut fork, [plan, &empty]);
+    } else {
+        game::resolve_round(db, &mut fork, [&empty, plan]);
+    }
+    evaluate(&fork, db, me)
+}
+
+fn self_hostile_target_desc(st: &State, db: &CardDb, me: usize, play: &Play) -> Option<String> {
+    let Play::Spell { hand, targets, .. } = play else {
+        return None;
+    };
+    let card = st.players[me]
+        .hand
+        .iter()
+        .find(|h| h.uid == *hand)
+        .map(|h| h.card)?;
+    let mut sels = Vec::new();
+    if let Some(b) = &db.card(card).spell {
+        collect_chosen_damage_destroy(db, &b.effects, &mut sels);
+    }
+    if sels.is_empty() {
+        return None;
+    }
+    let mut kinds = Vec::new();
+    for t in targets {
+        if !sels.iter().any(|sel| chosen_sel_can_hit_own(sel, me, t)) {
+            continue;
+        }
+        match t {
+            Target::Char { p, l, s } if *p as usize == me => {
+                if st.board[me][*l as usize][*s as usize].is_some() {
+                    kinds.push(format!("own-character L{l}s{s}"));
+                } else {
+                    kinds.push(format!("own-empty L{l}s{s}"));
+                }
+            }
+            Target::Barrier { p, l } if *p as usize == me => {
+                kinds.push(format!("own-barrier L{l}"));
+            }
+            _ => {}
+        }
+    }
+    if kinds.is_empty() {
+        return None;
+    }
+    Some(format!("{} → {}", db.card(card).id, kinds.join(",")))
+}
+
+fn chosen_sel_can_hit_own(sel: &kestrel_engine::card::Selector, me: usize, t: &Target) -> bool {
+    if sel.pick != Pick::Chosen {
+        return false;
+    }
+    let own_ok = matches!(sel.side.unwrap_or(Side::Any), Side::Ally | Side::Any);
+    if !own_ok {
+        return false;
+    }
+    let of = sel.of.unwrap_or(Of::Character);
+    match t {
+        Target::Char { p, .. } if *p as usize == me => {
+            matches!(of, Of::Character | Of::CharacterOrBarrier)
+        }
+        Target::Barrier { p, .. } if *p as usize == me => {
+            matches!(of, Of::Barrier | Of::CharacterOrBarrier)
+        }
+        _ => false,
+    }
+}
+
+fn collect_chosen_damage_destroy<'a>(
+    db: &'a CardDb,
+    effects: &'a [Effect],
+    out: &mut Vec<&'a kestrel_engine::card::Selector>,
+) {
+    for e in effects {
+        match e {
+            Effect::Damage { target, .. } if target.pick == Pick::Chosen => out.push(target),
+            Effect::Destroy { target, .. } if target.pick == Pick::Chosen => out.push(target),
+            Effect::Choose { options } => {
+                for o in options {
+                    collect_chosen_damage_destroy(db, o, out);
+                }
+            }
+            Effect::If {
+                then, otherwise, ..
+            } => {
+                collect_chosen_damage_destroy(db, then, out);
+                if let Some(o) = otherwise {
+                    collect_chosen_damage_destroy(db, o, out);
+                }
+            }
+            Effect::Chance { effects, .. } | Effect::Delayed { effects, .. } => {
+                collect_chosen_damage_destroy(db, effects, out);
+            }
+            Effect::Cast { card } => {
+                if let Ok(id) = db.id(card) {
+                    if let Some(b) = &db.card(id).spell {
+                        collect_chosen_damage_destroy(db, &b.effects, out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }

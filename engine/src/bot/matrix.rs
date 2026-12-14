@@ -2,14 +2,14 @@
 
 use std::sync::Arc;
 
-use crate::bot::candidates::candidates;
+use crate::bot::candidates::{candidates, prune_candidates, prune_plan};
 use crate::bot::determinize::determinize;
 use crate::bot::eval::EvalWeights;
 use crate::bot::hidden::{DeckInfo, OppPrior};
 use crate::bot::net::ValueNet;
 use crate::bot::{argmax, mulligan_cost_over, sample_discrete, try_resolve_eval, Policy};
 use crate::db::{CardDb, LocId};
-use crate::plan::Plan;
+use crate::plan::{hand_cost, Plan, Play};
 use crate::rng::Rng;
 use crate::state::State;
 
@@ -92,12 +92,19 @@ impl Policy for MatrixPolicy {
             None
         };
         let leaf_net = self.value.as_deref();
-        let mine = candidates(
+        let mine = prune_candidates(
             &worlds[0],
             db,
             me,
-            cands_n,
-            &mut self.rng,
+            candidates(
+                &worlds[0],
+                db,
+                me,
+                cands_n,
+                &mut self.rng,
+                &self.weights,
+                cand_net,
+            ),
             &self.weights,
             cand_net,
         );
@@ -116,36 +123,24 @@ impl Policy for MatrixPolicy {
         let rows = mine.len();
         let cols = theirs.iter().map(|c| c.len()).max().unwrap_or(1);
         let mut a = vec![vec![0.0f32; cols]; rows];
-        let nw = worlds.len() as f32;
         for i in 0..rows {
-            for j in 0..cols {
-                let mut sum = 0.0f32;
-                for (w, world) in worlds.iter().enumerate() {
-                    let their = &theirs[w];
-                    let tj = their.len().saturating_sub(1).min(j);
-                    let payoff = if me == 0 {
-                        try_resolve_eval(
-                            world,
-                            db,
-                            me,
-                            [&mine[i], &their[tj]],
-                            &self.weights,
-                            leaf_net,
-                        )
-                    } else {
-                        try_resolve_eval(
-                            world,
-                            db,
-                            me,
-                            [&their[tj], &mine[i]],
-                            &self.weights,
-                            leaf_net,
-                        )
-                    };
-                    sum += payoff;
-                }
-                a[i][j] = sum / nw;
-            }
+            a[i] = payoff_row(
+                &worlds,
+                db,
+                me,
+                &mine[i],
+                &theirs,
+                cols,
+                &self.weights,
+                leaf_net,
+            );
+        }
+        let mana: Vec<i32> = mine.iter().map(|p| mana_spent(st, db, me, p)).collect();
+        let kept = keep_shorter_tied_rows(&mine, &a, &mana);
+        let mine: Vec<Plan> = kept.iter().map(|&i| mine[i].clone()).collect();
+        let a: Vec<Vec<f32>> = kept.iter().map(|&i| a[i].clone()).collect();
+        if mine.is_empty() {
+            return Vec::new();
         }
         let (p_me, _) = regret_matching(&a, self.iters);
         let idx = if self.deterministic {
@@ -153,8 +148,109 @@ impl Policy for MatrixPolicy {
         } else {
             sample_discrete(&mut self.rng, &p_me)
         };
-        mine[idx.min(mine.len() - 1)].clone()
+        let chosen = mine[idx.min(mine.len() - 1)].clone();
+        prune_plan(st, db, me, chosen, |pl| {
+            mean_row(&payoff_row(
+                &worlds,
+                db,
+                me,
+                pl,
+                &theirs,
+                cols,
+                &self.weights,
+                leaf_net,
+            ))
+        })
     }
+}
+
+fn payoff_me(
+    world: &State,
+    db: &CardDb,
+    me: usize,
+    mine: &Plan,
+    their: &Plan,
+    weights: &EvalWeights,
+    leaf_net: Option<&ValueNet>,
+) -> f32 {
+    if me == 0 {
+        try_resolve_eval(world, db, me, [mine, their], weights, leaf_net)
+    } else {
+        try_resolve_eval(world, db, me, [their, mine], weights, leaf_net)
+    }
+}
+
+fn payoff_row(
+    worlds: &[State],
+    db: &CardDb,
+    me: usize,
+    mine: &Plan,
+    theirs: &[Vec<Plan>],
+    cols: usize,
+    weights: &EvalWeights,
+    leaf_net: Option<&ValueNet>,
+) -> Vec<f32> {
+    let nw = worlds.len().max(1) as f32;
+    let mut row = vec![0.0f32; cols];
+    for j in 0..cols {
+        let mut sum = 0.0f32;
+        for (w, world) in worlds.iter().enumerate() {
+            let their = &theirs[w];
+            let tj = their.len().saturating_sub(1).min(j);
+            sum += payoff_me(world, db, me, mine, &their[tj], weights, leaf_net);
+        }
+        row[j] = sum / nw;
+    }
+    row
+}
+
+fn mean_row(row: &[f32]) -> f32 {
+    if row.is_empty() {
+        return 0.0;
+    }
+    row.iter().sum::<f32>() / row.len() as f32
+}
+
+fn mana_spent(st: &State, db: &CardDb, p: usize, plan: &Plan) -> i32 {
+    plan.iter()
+        .map(|play| match play {
+            Play::Unit { hand, .. } | Play::Spell { hand, .. } => hand_cost(st, db, p, *hand),
+            Play::Move { .. } => 0,
+        })
+        .sum()
+}
+
+fn rows_close(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-4)
+}
+
+/// Among candidates whose payoff rows match within 1e-4 everywhere, keep the
+/// shorter plan (then lower mana, then original index).
+fn keep_shorter_tied_rows(mine: &[Plan], a: &[Vec<f32>], mana: &[i32]) -> Vec<usize> {
+    let n = mine.len();
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&i, &j| {
+        mine[i]
+            .len()
+            .cmp(&mine[j].len())
+            .then(mana[i].cmp(&mana[j]))
+            .then(i.cmp(&j))
+    });
+    let mut keep = vec![true; n];
+    for (k, &i) in order.iter().enumerate() {
+        if !keep[i] {
+            continue;
+        }
+        for &j in &order[k + 1..] {
+            if keep[j] && rows_close(&a[i], &a[j]) {
+                keep[j] = false;
+            }
+        }
+    }
+    keep.iter()
+        .enumerate()
+        .filter_map(|(i, k)| k.then_some(i))
+        .collect()
 }
 
 /// Average strategies of two-player regret matching on zero-sum payoffs `A`
@@ -225,4 +321,42 @@ fn normalize(mut v: Vec<f32>) -> Vec<f32> {
         *x /= s;
     }
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::Play;
+
+    fn spell() -> Play {
+        Play::Spell {
+            hand: 1,
+            targets: vec![],
+            choices: vec![],
+        }
+    }
+
+    #[test]
+    fn drop_longer_when_rows_tie() {
+        let mine = vec![vec![spell()], vec![], vec![spell(), spell()]];
+        let a = vec![vec![0.5, 0.4], vec![0.5, 0.4], vec![0.5, 0.4]];
+        let mana = vec![2, 0, 4];
+        assert_eq!(keep_shorter_tied_rows(&mine, &a, &mana), vec![1]);
+    }
+
+    #[test]
+    fn keep_distinct_rows() {
+        let mine = vec![vec![], vec![spell()]];
+        let a = vec![vec![0.1], vec![0.9]];
+        let mana = vec![0, 1];
+        assert_eq!(keep_shorter_tied_rows(&mine, &a, &mana), vec![0, 1]);
+    }
+
+    #[test]
+    fn equal_len_prefers_lower_mana() {
+        let mine = vec![vec![spell()], vec![spell()]];
+        let a = vec![vec![0.5], vec![0.5]];
+        let mana = vec![3, 1];
+        assert_eq!(keep_shorter_tied_rows(&mine, &a, &mana), vec![1]);
+    }
 }

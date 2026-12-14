@@ -2,7 +2,7 @@
 
 use crate::db::CardDb;
 use crate::game::{self};
-use crate::state::{Outcome, State, BARRIERS_TO_LOSE, LOCATIONS, SPACES};
+use crate::state::{Barrier, Outcome, State, BARRIERS_TO_LOSE, BARRIER_START, LOCATIONS, SPACES};
 
 /// Named weights on the linear advantage. Tune later; `Default` is the v1 bot.
 #[derive(Debug, Clone)]
@@ -46,6 +46,18 @@ impl Default for EvalWeights {
     }
 }
 
+/// Respawned barriers start at 40 max; counting that raw HP made a break look
+/// better than a 3 HP original. Scale max>20 respawns back to `BARRIER_START`
+/// so the destroyed term is the only change. Unbroken 20-max lanes are unchanged.
+fn barrier_eval_hp(b: Barrier) -> (f32, f32) {
+    if b.respawned && b.max > BARRIER_START {
+        let scale = BARRIER_START as f32 / b.max as f32;
+        (b.hp as f32 * scale, BARRIER_START as f32)
+    } else {
+        (b.hp as f32, b.max.max(1) as f32)
+    }
+}
+
 fn logistic(x: f32) -> f32 {
     if x > 16.0 {
         1.0
@@ -81,12 +93,10 @@ pub fn evaluate_weighted(st: &State, db: &CardDb, me: usize, w: &EvalWeights) ->
     x += w.destroyed * (st.players[opp].destroyed as f32 - st.players[me].destroyed as f32);
 
     for l in 0..LOCATIONS {
-        let mh = st.players[me].barriers[l].hp as f32;
-        let oh = st.players[opp].barriers[l].hp as f32;
+        let (mh, mm) = barrier_eval_hp(st.players[me].barriers[l]);
+        let (oh, om) = barrier_eval_hp(st.players[opp].barriers[l]);
         x += w.barrier_hp * (mh - oh);
         x += w.near_break * (1.0 / (oh + 1.0) - 1.0 / (mh + 1.0));
-        let mm = st.players[me].barriers[l].max.max(1) as f32;
-        let om = st.players[opp].barriers[l].max.max(1) as f32;
         x += w.barrier_sq * (((om - oh) / om).powi(2) - ((mm - mh) / mm).powi(2));
     }
 
