@@ -299,9 +299,13 @@ function paint(): void {
     paintSideMana(null, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
     return;
   }
-  const view = parseView(viewerForPaint());
+  const base = parseView(viewerForPaint());
   const godView = god();
-  const humanPlanning = view.phase === "Plan" && isHuman(acting) && !pass && !reveal;
+  const humanPlanning = base.phase === "Plan" && isHuman(acting) && !pass && !reveal;
+  const view =
+    humanPlanning && game
+      ? (JSON.parse(game.planView(acting, JSON.stringify(plans[acting]), viewerForPaint())) as GameView)
+      : base;
   const remaining =
     humanPlanning && game ? game.planManaLeft(acting, JSON.stringify(plans[acting])) : null;
   const sideManaOpts = {

@@ -9,6 +9,7 @@ declare module "../pkg/kestrel_wasm.js" {
     clone(): Game;
     free(): void;
     view(viewer: number): string;
+    planView(p: number, planJson: string, viewer: number): string;
     mulligan(p: number, mask: number): void;
     legalPlays(p: number, planSoFarJson: string): string;
     planManaLeft(p: number, planJson: string): number;

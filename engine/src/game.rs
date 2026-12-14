@@ -1441,16 +1441,38 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
         checked[p] = plan[..n].to_vec();
         accepted[p] = n;
     }
-    // 5.4 Reveal: priority player's whole list, then the other's.
-    // Character targets start as the uids that stood on those spaces at this
-    // moment; A39 binds own planned units into the map as they enter.
-    let mut chosen_chars = snapshot_char_targets(st, &checked);
-    place_face_down_plans(st, &checked);
+    // 5.4 Reveal. Moves are instant (owner 2026-12-14): both players' planned
+    // Moves resolve first (priority player, then the other; each in plan
+    // order) before face-down marks and before any card. Character targets
+    // are the uids that stood on those spaces after the Moves; A39 then binds
+    // own planned units into the map as they enter.
     let order = [st.priority as usize, 1 - st.priority as usize];
+    let mut move_chars = HashMap::new();
     for p in order {
         for play in &checked[p] {
             if st.is_over() {
                 break;
+            }
+            if !matches!(play, Play::Move { .. }) {
+                continue;
+            }
+            let label = steps.is_some().then(|| play_label(db, st, p, play));
+            resolve_play(db, st, p, play, &mut move_chars);
+            settle(db, st);
+            if let Some(label) = label {
+                push_step(&mut steps, label, st);
+            }
+        }
+    }
+    let mut chosen_chars = snapshot_char_targets(st, &checked);
+    place_face_down_plans(st, &checked);
+    for p in order {
+        for play in &checked[p] {
+            if st.is_over() {
+                break;
+            }
+            if matches!(play, Play::Move { .. }) {
+                continue;
             }
             let label = steps.is_some().then(|| play_label(db, st, p, play));
             resolve_play(db, st, p, play, &mut chosen_chars);
@@ -1621,7 +1643,7 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
                 unit_traits(db, st, p, l0, s0).movable && !u.moved_this_round
             });
             if ok {
-                move_unit(db, st, p, (l0, s0), (*l as usize, *s as usize), 0);
+                let _ = move_unit(db, st, p, (l0, s0), (*l as usize, *s as usize), 0);
             }
         }
     }
@@ -1662,9 +1684,9 @@ fn fire_moved(db: &CardDb, st: &mut State, uid: Uid, from: (usize, usize), depth
     fire_location_event(db, st, l, |t| matches!(t, Trigger::Moved), Some(uid), None, p, depth);
 }
 
-fn move_unit(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (usize, usize), depth: u32) {
+fn move_unit(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (usize, usize), depth: u32) -> bool {
     if from == to || !st.space_free(p, to.0, to.1) {
-        return;
+        return false;
     }
     let mut u = st.board[p][from.0][from.1].take().expect("unit to move");
     u.moved_this_round = true;
@@ -1672,19 +1694,20 @@ fn move_unit(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (u
     st.board[p][to.0][to.1] = Some(u);
     st.moves_this_game[p] += 1;
     fire_moved(db, st, uid, from, depth);
+    true
 }
 
-fn swap_units(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (usize, usize), depth: u32) {
+fn swap_units(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (usize, usize), depth: u32) -> bool {
     if from == to {
-        return;
+        return false;
     }
     // A face-down card occupies its space and is not a character you can swap with. [A38]
     if st.board[p][to.0][to.1].is_none() && st.face_down[p][to.0][to.1] {
-        return;
+        return false;
     }
     let a = st.board[p][from.0][from.1].take();
     let b = st.board[p][to.0][to.1].take();
-    let Some(mut ua) = a else { return };
+    let Some(mut ua) = a else { return false };
     ua.moved_this_round = true;
     let uid_a = ua.uid;
     if let Some(mut ub) = b {
@@ -1700,6 +1723,7 @@ fn swap_units(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (
         st.moves_this_game[p] += 1;
         fire_moved(db, st, uid_a, from, depth);
     }
+    true
 }
 
 fn end_round(db: &CardDb, st: &mut State) {
@@ -3333,15 +3357,21 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     }
                     _ => None,
                 };
-                if let Some(t) = to_pos {
+                let moved = if let Some(t) = to_pos {
                     if to == "anySpaceSwap" {
-                        swap_units(db, st, q, (l, s), t, ctx.depth);
+                        swap_units(db, st, q, (l, s), t, ctx.depth)
                     } else {
-                        move_unit(db, st, q, (l, s), t, ctx.depth);
+                        move_unit(db, st, q, (l, s), t, ctx.depth)
                     }
-                }
-                if let Some(b) = bind {
-                    ctx.bindings.insert(b.clone(), Bound::Unit(uid));
+                } else {
+                    false
+                };
+                // Bind only if the unit actually moved, so later `{"pick":"bound"}`
+                // (En Passant damage from `a`) no-ops when the move failed. [C 2026-12-14]
+                if moved {
+                    if let Some(b) = bind {
+                        ctx.bindings.insert(b.clone(), Bound::Unit(uid));
+                    }
                 }
             }
         }

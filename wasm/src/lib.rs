@@ -175,6 +175,23 @@ impl Inner {
         Ok(())
     }
 
+    fn parse_plan(plan_json: &str) -> Result<Plan, String> {
+        if plan_json.trim().is_empty() {
+            Ok(Vec::new())
+        } else {
+            serde_json::from_str(plan_json).map_err(|e| format!("plan json: {e}"))
+        }
+    }
+
+    fn plan_state(&self, p: usize, plan_json: &str) -> Result<PlanState, String> {
+        let plan = Self::parse_plan(plan_json)?;
+        let mut ps = PlanState::new(&self.state, p);
+        for play in &plan {
+            ps.apply(&self.state, db(), p, play);
+        }
+        Ok(ps)
+    }
+
     fn legal_plays(&self, p: usize, plan_so_far: &str) -> Result<String, String> {
         if p > 1 {
             return Err("player must be 0 or 1".into());
@@ -182,33 +199,27 @@ impl Inner {
         if self.state.phase != Phase::Plan {
             return Ok("[]".into());
         }
-        let plan: Plan = if plan_so_far.trim().is_empty() {
-            Vec::new()
-        } else {
-            serde_json::from_str(plan_so_far).map_err(|e| format!("plan json: {e}"))?
-        };
-        let mut ps = PlanState::new(&self.state, p);
-        for play in &plan {
-            ps.apply(&self.state, db(), p, play);
-        }
+        let ps = self.plan_state(p, plan_so_far)?;
         let legal = plan::legal_plays(&self.state, db(), p, &ps);
         serde_json::to_string(&legal).map_err(|e| e.to_string())
+    }
+
+    /// View with this player's planned Moves already applied (plain relocation).
+    /// Opponent plans are not applied; `view_json` still hides the other hand.
+    fn plan_view(&self, p: usize, plan_json: &str, viewer: i32) -> Result<String, String> {
+        if p > 1 {
+            return Err("player must be 0 or 1".into());
+        }
+        let ps = self.plan_state(p, plan_json)?;
+        let view_st = plan::planning_view(&self.state, p, &ps);
+        view_json(db(), &view_st, viewer)
     }
 
     fn plan_mana_left(&self, p: usize, plan_json: &str) -> Result<i32, String> {
         if p > 1 {
             return Err("player must be 0 or 1".into());
         }
-        let plan: Plan = if plan_json.trim().is_empty() {
-            Vec::new()
-        } else {
-            serde_json::from_str(plan_json).map_err(|e| format!("plan json: {e}"))?
-        };
-        let mut ps = PlanState::new(&self.state, p);
-        for play in &plan {
-            ps.apply(&self.state, db(), p, play);
-        }
-        Ok(ps.mana_left)
+        Ok(self.plan_state(p, plan_json)?.mana_left)
     }
 
     fn validate(&self, p: usize, plan_json: &str) -> Result<i32, String> {
@@ -627,6 +638,17 @@ impl Game {
         self.inner.view(viewer).map_err(JsValue::from)
     }
 
+    /// Board view with player `p`'s planned Moves already applied.
+    #[wasm_bindgen(js_name = planView)]
+    pub fn plan_view(&self, p: i32, plan_json: &str, viewer: i32) -> Result<String, JsValue> {
+        if p < 0 {
+            return Err(JsValue::from_str("player must be 0 or 1"));
+        }
+        self.inner
+            .plan_view(p as usize, plan_json, viewer)
+            .map_err(JsValue::from)
+    }
+
     pub fn mulligan(&mut self, p: i32, mask: u8) -> Result<(), JsValue> {
         if p < 0 {
             return Err(JsValue::from_str("player must be 0 or 1"));
@@ -880,6 +902,22 @@ mod tests {
                 assert!(!hidden.contains(&needle), "view(0) leaked P1 hand id {id}");
             }
         }
+    }
+
+    #[test]
+    fn plan_view_empty_plan_matches_view_and_hides_opponent_hand() {
+        let a = deck_json("three-pigs.json");
+        let b = deck_json("king-arthur.json");
+        let mut g = Inner::new(42, &a, &b).unwrap();
+        g.mulligan(0, 0).unwrap();
+        g.mulligan(1, 0).unwrap();
+        let god = g.view(-1).unwrap();
+        assert_eq!(g.plan_view(0, "[]", -1).unwrap(), god);
+        let hidden = g.view(0).unwrap();
+        let plan_hidden = g.plan_view(0, "[]", 0).unwrap();
+        assert_eq!(plan_hidden, hidden);
+        let hidden_v: Value = serde_json::from_str(&plan_hidden).unwrap();
+        assert!(hidden_v["players"][1]["hand"].as_array().is_none());
     }
 
     fn first_unit_play(legal: &[Value]) -> Option<Value> {
