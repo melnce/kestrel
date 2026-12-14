@@ -1,0 +1,401 @@
+#!/usr/bin/env python3
+"""Train a value net on datagen shards and export net.json for the Rust bot."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import numpy as np
+import torch
+from torch.utils.data import DataLoader, Dataset
+
+from value_arch import (
+    DENSE_LEN,
+    IDS_LEN,
+    LAYOUT_VERSION,
+    ValueNet,
+    accuracy,
+    brier,
+    export_json,
+    load_init,
+    log_loss,
+    roc_auc,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def find_shards(dirs: list[Path]) -> list[Path]:
+    out: list[Path] = []
+    for d in dirs:
+        if not d.is_dir():
+            raise SystemExit(f"data dir missing: {d}")
+        shards = sorted(p for p in d.iterdir() if p.is_dir() and (p / "dense.npy").is_file())
+        if not shards:
+            raise SystemExit(f"no shards in {d}")
+        out.extend(shards)
+    return out
+
+
+def load_shards(paths: list[Path]):
+    dense, ids, gid, rnd, seat, label, hand, trunc = [], [], [], [], [], [], [], []
+    vocab = None
+    for p in paths:
+        meta = json.loads((p / "shard.json").read_text(encoding="utf-8"))
+        enc = meta["encoding"]
+        if enc.get("layout_version") != LAYOUT_VERSION:
+            raise SystemExit(f"{p}: layout_version {enc.get('layout_version')} != {LAYOUT_VERSION}")
+        if enc.get("dense_len") != DENSE_LEN or enc.get("ids_len") != IDS_LEN:
+            raise SystemExit(f"{p}: encoding lengths do not match the compiled layout")
+        v = meta["vocab"]
+        if vocab is None:
+            vocab = v
+        elif v != vocab:
+            raise SystemExit(f"{p}: vocab does not match the first shard")
+        dense.append(np.load(p / "dense.npy", mmap_mode="r"))
+        ids.append(np.load(p / "ids.npy", mmap_mode="r"))
+        gid.append(np.load(p / "game_id.npy", mmap_mode="r"))
+        rnd.append(np.load(p / "round.npy", mmap_mode="r"))
+        seat.append(np.load(p / "seat.npy", mmap_mode="r"))
+        label.append(np.load(p / "label.npy", mmap_mode="r"))
+        hand.append(np.load(p / "hand_eval.npy", mmap_mode="r"))
+        trunc.append(np.load(p / "truncated.npy", mmap_mode="r"))
+    return {
+        "dense": dense,
+        "ids": ids,
+        "game_id": gid,
+        "round": rnd,
+        "seat": seat,
+        "label": label,
+        "hand_eval": hand,
+        "truncated": trunc,
+        "vocab": vocab,
+        "n_shards": len(paths),
+        "n": int(sum(a.shape[0] for a in dense)),
+    }
+
+
+class RowSet(Dataset):
+    def __init__(self, data: dict, pairs: np.ndarray):
+        self.data = data
+        self.pairs = pairs  # (shard, row)
+
+    def __len__(self) -> int:
+        return int(self.pairs.shape[0])
+
+    def __getitem__(self, i: int):
+        s, r = int(self.pairs[i, 0]), int(self.pairs[i, 1])
+        dense = np.array(self.data["dense"][s][r], dtype=np.float32, copy=True)
+        ids = np.array(self.data["ids"][s][r], dtype=np.int64, copy=True)
+        y = float(self.data["label"][s][r])
+        return torch.from_numpy(dense), torch.from_numpy(ids), torch.tensor(y, dtype=torch.float32)
+
+
+def split_by_game(data: dict, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    pairs = []
+    gids = []
+    for s, arr in enumerate(data["game_id"]):
+        n = arr.shape[0]
+        for r in range(n):
+            pairs.append((s, r))
+            gids.append(int(arr[r]))
+    pairs = np.asarray(pairs, dtype=np.int64)
+    gids = np.asarray(gids, dtype=np.uint64)
+    unique = np.unique(gids)
+    rng = np.random.RandomState(seed)
+    rng.shuffle(unique)
+    n_val = max(1, int(round(0.1 * len(unique)))) if len(unique) > 1 else 1
+    if n_val >= len(unique) and len(unique) > 1:
+        n_val = len(unique) - 1
+    val_set = set(unique[:n_val].tolist())
+    train_m = np.array([g not in val_set for g in gids], dtype=bool)
+    if not train_m.any():
+        train_m[:] = True
+    val_m = ~train_m
+    if not val_m.any():
+        val_m[0] = True
+        train_m[0] = False
+    return pairs[train_m], pairs[val_m]
+
+
+def collect(data: dict, pairs: np.ndarray, key: str) -> np.ndarray:
+    out = []
+    for s, r in pairs:
+        out.append(data[key][int(s)][int(r)])
+    return np.asarray(out)
+
+
+def metrics(y: np.ndarray, p: np.ndarray) -> dict:
+    return {
+        "logloss": log_loss(y, p),
+        "auc": roc_auc(y, p),
+        "accuracy": accuracy(y, p),
+        "brier": brier(y, p),
+    }
+
+
+def calibration(y: np.ndarray, p: np.ndarray, buckets: int = 10) -> list[dict]:
+    edges = np.linspace(0.0, 1.0, buckets + 1)
+    rows = []
+    for i in range(buckets):
+        lo, hi = edges[i], edges[i + 1]
+        if i + 1 == buckets:
+            m = (p >= lo) & (p <= hi)
+        else:
+            m = (p >= lo) & (p < hi)
+        n = int(m.sum())
+        rows.append(
+            {
+                "lo": float(lo),
+                "hi": float(hi),
+                "n": n,
+                "mean_pred": float(p[m].mean()) if n else None,
+                "mean_label": float(y[m].mean()) if n else None,
+            }
+        )
+    return rows
+
+
+def by_round(y: np.ndarray, p: np.ndarray, rounds: np.ndarray, hand: np.ndarray) -> dict:
+    bands = {"1-3": (1, 3), "4-6": (4, 6), "7-9": (7, 9), "10+": (10, 10_000)}
+    out = {}
+    for name, (lo, hi) in bands.items():
+        m = (rounds >= lo) & (rounds <= hi)
+        if not m.any():
+            out[name] = {"n": 0}
+            continue
+        out[name] = {
+            "n": int(m.sum()),
+            "net": metrics(y[m], p[m]),
+            "hand_eval": metrics(y[m], hand[m]),
+        }
+    return out
+
+
+def predict_all(model: ValueNet, loader: DataLoader, device: torch.device) -> np.ndarray:
+    model.eval()
+    ps = []
+    with torch.no_grad():
+        for dense, ids, _ in loader:
+            dense = dense.to(device)
+            ids = ids.to(device)
+            ps.append(model.predict_proba(dense, ids).cpu().numpy())
+    return np.concatenate(ps, axis=0) if ps else np.zeros((0,), dtype=np.float32)
+
+
+def first_rows(data_dir: Path, n: int):
+    shards = find_shards([data_dir])
+    dense = []
+    ids = []
+    got = 0
+    for sh in shards:
+        d = np.load(sh / "dense.npy", mmap_mode="r")
+        i = np.load(sh / "ids.npy", mmap_mode="r")
+        take = min(n - got, d.shape[0])
+        dense.append(np.asarray(d[:take]))
+        ids.append(np.asarray(i[:take]))
+        got += take
+        if got >= n:
+            break
+    return np.concatenate(dense, axis=0), np.concatenate(ids, axis=0)
+
+
+def parity_check(net_path: Path, data_dir: Path, model: ValueNet, device: torch.device, rows: int = 2000) -> None:
+    cargo = shutil.which("cargo")
+    if cargo is None:
+        print("cargo not on PATH; skipping Rust/Python parity check")
+        return
+    dense, ids = first_rows(data_dir, rows)
+    model.eval()
+    with torch.no_grad():
+        py = model.predict_proba(
+            torch.from_numpy(dense).to(device),
+            torch.from_numpy(ids.astype(np.int64)).to(device),
+        ).cpu().numpy()
+    cmd = [
+        cargo,
+        "run",
+        "--quiet",
+        "--release",
+        "--bin",
+        "netcheck",
+        "--",
+        "--net",
+        str(net_path),
+        "--data",
+        str(data_dir),
+        "--rows",
+        str(len(py)),
+    ]
+    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    if proc.returncode != 0:
+        print(proc.stdout)
+        print(proc.stderr)
+        raise SystemExit(f"netcheck failed with code {proc.returncode}")
+    rs = np.array([float(x) for x in proc.stdout.split() if x.strip()], dtype=np.float64)
+    n = min(len(rs), len(py))
+    diff = float(np.max(np.abs(py[:n] - rs[:n]))) if n else 0.0
+    if diff > 1e-4:
+        raise SystemExit(f"parity FAIL max abs diff {diff:.6g} (limit 1e-4)")
+    print(f"parity ok  max abs diff {diff:.3e}  rows {n}")
+
+    # Honesty: perturb one Python weight; the gap vs Rust must exceed the limit.
+    with torch.no_grad():
+        w = model.layers[-1].weight
+        w[0, 0] += 0.5
+        py2 = model.predict_proba(
+            torch.from_numpy(dense).to(device),
+            torch.from_numpy(ids.astype(np.int64)).to(device),
+        ).cpu().numpy()
+        w[0, 0] -= 0.5
+    diff2 = float(np.max(np.abs(py2[:n] - rs[:n]))) if n else 0.0
+    if diff2 <= 1e-4:
+        raise SystemExit("parity check is broken: perturbing a weight did not fail")
+    print(f"parity perturb-check ok  (diff rose to {diff2:.3e})")
+
+
+def fmt_row(name: str, m: dict) -> str:
+    auc = m["auc"]
+    auc_s = f"{auc:.4f}" if auc == auc else "  n/a "
+    return (
+        f"{name:<12}  logloss {m['logloss']:.4f}  auc {auc_s}  "
+        f"acc {m['accuracy']:.4f}  brier {m['brier']:.4f}"
+    )
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data", nargs="+", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--init", default=None)
+    ap.add_argument("--epochs", type=int, default=20)
+    ap.add_argument("--batch", type=int, default=4096)
+    ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--emb", type=int, default=16)
+    ap.add_argument("--hidden", default="256,128")
+    ap.add_argument("--device", default="cuda")
+    ap.add_argument("--weight-decay", type=float, default=1e-4)
+    ap.add_argument("--patience", type=int, default=3)
+    ap.add_argument("--seed", type=int, default=0)
+    args = ap.parse_args()
+
+    hidden = [int(x) for x in args.hidden.split(",") if x.strip()]
+    device = torch.device(args.device if torch.cuda.is_available() or args.device == "cpu" else "cpu")
+    if args.device.startswith("cuda") and device.type != "cuda":
+        print("cuda not available; using cpu")
+        device = torch.device("cpu")
+
+    data_dirs = [Path(d) for d in args.data]
+    shards = find_shards(data_dirs)
+    data = load_shards(shards)
+    vocab = data["vocab"]
+    train_pairs, val_pairs = split_by_game(data, seed=args.seed)
+    print(
+        f"rows {data['n']}  shards {data['n_shards']}  vocab {len(vocab)}  "
+        f"train {len(train_pairs)}  val {len(val_pairs)}  device {device}"
+    )
+
+    if args.init:
+        model = load_init(Path(args.init), len(vocab), args.emb, hidden, device)
+    else:
+        model = ValueNet(len(vocab), args.emb, hidden).to(device)
+
+    train_loader = DataLoader(
+        RowSet(data, train_pairs),
+        batch_size=args.batch,
+        shuffle=True,
+        num_workers=0,
+        drop_last=False,
+    )
+    val_loader = DataLoader(
+        RowSet(data, val_pairs),
+        batch_size=args.batch,
+        shuffle=False,
+        num_workers=0,
+    )
+    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+
+    best_state = None
+    best_loss = float("inf")
+    bad = 0
+    for epoch in range(1, args.epochs + 1):
+        model.train()
+        total = 0.0
+        n = 0
+        for dense, ids, y in train_loader:
+            dense = dense.to(device)
+            ids = ids.to(device)
+            y = y.to(device)
+            opt.zero_grad(set_to_none=True)
+            logit = model(dense, ids)
+            loss = torch.nn.functional.binary_cross_entropy_with_logits(logit, y)
+            loss.backward()
+            opt.step()
+            total += float(loss.item()) * y.numel()
+            n += y.numel()
+        val_p = predict_all(model, val_loader, device)
+        y_val = collect(data, val_pairs, "label")
+        vl = log_loss(y_val, val_p)
+        print(f"epoch {epoch:02d}  train_bce {total / max(n, 1):.4f}  val_logloss {vl:.4f}")
+        if vl < best_loss - 1e-6:
+            best_loss = vl
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            bad = 0
+        else:
+            bad += 1
+            if bad >= args.patience:
+                print(f"early stop at epoch {epoch}")
+                break
+
+    if best_state is not None:
+        model.load_state_dict(best_state)
+        model.to(device)
+
+    val_p = predict_all(model, val_loader, device)
+    y_val = collect(data, val_pairs, "label")
+    hand = collect(data, val_pairs, "hand_eval")
+    rounds = collect(data, val_pairs, "round")
+    net_m = metrics(y_val, val_p)
+    hand_m = metrics(y_val, hand)
+    print("val net       " + fmt_row("", net_m).strip())
+    print("val hand_eval " + fmt_row("", hand_m).strip())
+    print(fmt_row("net", net_m))
+    print(fmt_row("hand_eval", hand_m))
+    cal = calibration(y_val, val_p)
+    rnd = by_round(y_val, val_p, rounds, hand)
+    for name, row in rnd.items():
+        if row.get("n"):
+            print(
+                f"round {name:<4} n={row['n']:<5}  net {row['net']['logloss']:.4f}/{row['net']['auc'] if row['net']['auc'] == row['net']['auc'] else float('nan'):.4f}  "
+                f"hand {row['hand_eval']['logloss']:.4f}/{row['hand_eval']['auc'] if row['hand_eval']['auc'] == row['hand_eval']['auc'] else float('nan'):.4f}"
+            )
+
+    meta = {
+        "data": [str(d) for d in data_dirs],
+        "rows": data["n"],
+        "train_rows": int(len(train_pairs)),
+        "val_rows": int(len(val_pairs)),
+        "epochs": args.epochs,
+        "batch": args.batch,
+        "lr": args.lr,
+        "emb": args.emb,
+        "hidden": hidden,
+        "val": {"net": net_m, "hand_eval": hand_m},
+        "calibration": cal,
+        "by_round": rnd,
+    }
+    out = Path(args.out)
+    export_json(model, vocab, meta, out)
+    print(f"wrote {out}")
+    parity_check(out, data_dirs[0], model, device)
+
+
+if __name__ == "__main__":
+    main()

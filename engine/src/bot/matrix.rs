@@ -1,9 +1,12 @@
 //! Simultaneous-play bot: determinized worlds, candidate plans, regret matching.
 
+use std::sync::Arc;
+
 use crate::bot::candidates::candidates;
 use crate::bot::determinize::determinize;
 use crate::bot::eval::EvalWeights;
 use crate::bot::hidden::{DeckInfo, OppPrior};
+use crate::bot::net::ValueNet;
 use crate::bot::{argmax, mulligan_cost_over, sample_discrete, try_resolve_eval, Policy};
 use crate::db::{CardDb, LocId};
 use crate::plan::Plan;
@@ -22,6 +25,10 @@ pub struct MatrixPolicy {
     rng: Rng,
     pub weights: EvalWeights,
     prior: Option<OppPrior>,
+    /// When set, non-terminal payoff-matrix leaves use the net instead of `evaluate_weighted`.
+    pub value: Option<Arc<ValueNet>>,
+    /// When true, greedy/noisy candidate generation also uses `value`. Default off.
+    pub value_for_candidates: bool,
 }
 
 impl MatrixPolicy {
@@ -35,6 +42,8 @@ impl MatrixPolicy {
             rng: Rng::new(seed),
             weights: EvalWeights::default(),
             prior: None,
+            value: None,
+            value_for_candidates: false,
         }
     }
 
@@ -77,7 +86,21 @@ impl Policy for MatrixPolicy {
                 prior,
             ));
         }
-        let mine = candidates(&worlds[0], db, me, cands_n, &mut self.rng, &self.weights);
+        let cand_net = if self.value_for_candidates {
+            self.value.as_deref()
+        } else {
+            None
+        };
+        let leaf_net = self.value.as_deref();
+        let mine = candidates(
+            &worlds[0],
+            db,
+            me,
+            cands_n,
+            &mut self.rng,
+            &self.weights,
+            cand_net,
+        );
         let mut theirs: Vec<Vec<Plan>> = Vec::with_capacity(worlds_n);
         for w in &worlds {
             theirs.push(candidates(
@@ -87,6 +110,7 @@ impl Policy for MatrixPolicy {
                 cands_n,
                 &mut self.rng,
                 &self.weights,
+                cand_net,
             ));
         }
         let rows = mine.len();
@@ -100,9 +124,23 @@ impl Policy for MatrixPolicy {
                     let their = &theirs[w];
                     let tj = their.len().saturating_sub(1).min(j);
                     let payoff = if me == 0 {
-                        try_resolve_eval(world, db, me, [&mine[i], &their[tj]], &self.weights)
+                        try_resolve_eval(
+                            world,
+                            db,
+                            me,
+                            [&mine[i], &their[tj]],
+                            &self.weights,
+                            leaf_net,
+                        )
                     } else {
-                        try_resolve_eval(world, db, me, [&their[tj], &mine[i]], &self.weights)
+                        try_resolve_eval(
+                            world,
+                            db,
+                            me,
+                            [&their[tj], &mine[i]],
+                            &self.weights,
+                            leaf_net,
+                        )
                     };
                     sum += payoff;
                 }

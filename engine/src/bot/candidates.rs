@@ -1,6 +1,7 @@
 //! A small set of distinct plans: pass, greedy, noisy greedy, random.
 
 use crate::bot::eval::EvalWeights;
+use crate::bot::net::ValueNet;
 use crate::bot::{argmax, sample_discrete, try_resolve_eval};
 use crate::db::CardDb;
 use crate::plan::{legal_plays, Plan, PlanState, Play};
@@ -21,17 +22,18 @@ pub fn candidates(
     n: usize,
     rng: &mut Rng,
     eval: &EvalWeights,
+    net: Option<&ValueNet>,
 ) -> Vec<Plan> {
     let n = n.max(1);
     let mut out: Vec<Plan> = Vec::new();
     push_unique(&mut out, Vec::new());
 
-    push_unique(&mut out, greedy_plan(st, db, p, rng, eval));
+    push_unique(&mut out, climb(st, db, p, rng, eval, None, net));
     for &temp in TEMPS {
         if out.len() >= n {
             break;
         }
-        push_unique(&mut out, climb(st, db, p, rng, eval, Some(temp)));
+        push_unique(&mut out, climb(st, db, p, rng, eval, Some(temp), net));
     }
     let mut attempts = 0;
     while out.len() < n && attempts < n.saturating_mul(6) {
@@ -44,7 +46,7 @@ pub fn candidates(
 
 /// Hill-climb: keep the best legal extension while it improves `evaluate`.
 pub fn greedy_plan(st: &State, db: &CardDb, p: usize, rng: &mut Rng, eval: &EvalWeights) -> Plan {
-    climb(st, db, p, rng, eval, None)
+    climb(st, db, p, rng, eval, None, None)
 }
 
 fn climb(
@@ -54,10 +56,11 @@ fn climb(
     rng: &mut Rng,
     eval: &EvalWeights,
     temp: Option<f32>,
+    net: Option<&ValueNet>,
 ) -> Plan {
     let mut ps = PlanState::new(st, p);
     let mut plan: Plan = Vec::new();
-    let mut best = score_vs_pass(st, db, p, &plan, eval);
+    let mut best = score_vs_pass(st, db, p, &plan, eval, net);
     loop {
         let legal = legal_plays(st, db, p, &ps);
         if legal.is_empty() {
@@ -68,7 +71,7 @@ fn climb(
         for play in &legal {
             let mut ext = plan.clone();
             ext.push(play.clone());
-            scores.push(score_vs_pass(st, db, p, &ext, eval));
+            scores.push(score_vs_pass(st, db, p, &ext, eval, net));
         }
         let i = match temp {
             None => argmax(&scores),
@@ -85,12 +88,19 @@ fn climb(
     plan
 }
 
-fn score_vs_pass(st: &State, db: &CardDb, p: usize, plan: &Plan, eval: &EvalWeights) -> f32 {
+fn score_vs_pass(
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    plan: &Plan,
+    eval: &EvalWeights,
+    net: Option<&ValueNet>,
+) -> f32 {
     let empty: Plan = Vec::new();
     if p == 0 {
-        try_resolve_eval(st, db, p, [plan, &empty], eval)
+        try_resolve_eval(st, db, p, [plan, &empty], eval, net)
     } else {
-        try_resolve_eval(st, db, p, [&empty, plan], eval)
+        try_resolve_eval(st, db, p, [&empty, plan], eval, net)
     }
 }
 
