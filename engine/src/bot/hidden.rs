@@ -5,7 +5,9 @@
 //! the Legendary, public board/graveyard, and `OppPrior`.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::card::{Ability, Effect};
 use crate::db::{CardDb, CardId};
 use crate::rng::Rng;
 use crate::state::{State, LOCATIONS, SPACES};
@@ -23,17 +25,23 @@ pub enum DeckInfo {
     Closed,
 }
 
+/// `sample_opponent_cards` invocations (for integration tests).
+pub static SAMPLE_OPPONENT_CALLS: AtomicU64 = AtomicU64::new(0);
+/// Invocations where the sampled remainder was shorter than unknown hand + deck.
+pub static SAMPLE_OPPONENT_PAD_EVENTS: AtomicU64 = AtomicU64::new(0);
+
 /// Non-token, non-Legendary card ids of player `p` that are public: units on
 /// the board and cards in the graveyard. Each id is capped at 2 copies (a copy
 /// effect can put a third on the board).
 ///
 /// Cards that left the game unseen (hand-limit overflow, bounced to hand) are
-/// not tracked yet.
-pub fn seen_cards(st: &State, db: &CardDb, p: usize) -> Vec<CardId> {
+/// not tracked yet. Collectible ids that effects can create (`OppPrior::generated`)
+/// are skipped — they may be on the board without coming from the decklist.
+pub fn seen_cards(st: &State, db: &CardDb, p: usize, prior: &OppPrior) -> Vec<CardId> {
     let mut counts: HashMap<CardId, usize> = HashMap::new();
     let mut bump = |id: CardId| {
         let c = db.card(id);
-        if c.token || c.legendary {
+        if c.token || c.legendary || prior.is_generated(id) {
             return;
         }
         let e = counts.entry(id).or_insert(0);
@@ -44,7 +52,9 @@ pub fn seen_cards(st: &State, db: &CardDb, p: usize) -> Vec<CardId> {
     for l in 0..LOCATIONS {
         for s in 0..SPACES {
             if let Some(u) = &st.board[p][l][s] {
-                bump(u.card);
+                if u.owner == p as u8 {
+                    bump(u.card);
+                }
             }
         }
     }
@@ -71,6 +81,8 @@ pub struct OppPrior {
     pub known_decks: Vec<Vec<CardId>>,
     /// Probability of drawing a matching known deck instead of the uniform pool.
     pub known_deck_weight: f32,
+    /// Collectible ids any card/location effect can create (sorted).
+    pub generated: Vec<CardId>,
 }
 
 impl OppPrior {
@@ -86,7 +98,12 @@ impl OppPrior {
             pool,
             known_decks: Vec::new(),
             known_deck_weight: 0.5,
+            generated: collect_generated_collectibles(db),
         }
+    }
+
+    pub fn is_generated(&self, id: CardId) -> bool {
+        self.generated.binary_search(&id).is_ok()
     }
 }
 
@@ -101,6 +118,20 @@ pub fn sample_opponent_cards(
     prior: &OppPrior,
     rng: &mut Rng,
 ) -> State {
+    sample_opponent_cards_inner(st, db, me, prior, rng, true)
+}
+
+fn sample_opponent_cards_inner(
+    st: &State,
+    db: &CardDb,
+    me: usize,
+    prior: &OppPrior,
+    rng: &mut Rng,
+    count_stats: bool,
+) -> State {
+    if count_stats {
+        SAMPLE_OPPONENT_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
     let mut out = st.clone();
     let opp = 1 - me;
     let unknown_idx: Vec<usize> = out.players[opp]
@@ -113,7 +144,7 @@ pub fn sample_opponent_cards(
     let n_unknown = unknown_idx.len();
     let n_need = n_unknown + out.players[opp].deck.len();
 
-    let seen = seen_cards(&out, db, opp);
+    let seen = seen_cards(&out, db, opp, prior);
     let legendary = out.players[opp].legendary;
     let decklist = sample_decklist(db, legendary, &seen, prior, rng);
     let mut remaining = remaining_from_decklist(&decklist, &seen, legendary, &out, opp);
@@ -127,7 +158,21 @@ pub fn sample_opponent_cards(
             remaining.swap_remove(i);
         }
     } else if remaining.len() < n_need {
+        if count_stats {
+            SAMPLE_OPPONENT_PAD_EVENTS.fetch_add(1, Ordering::Relaxed);
+        }
         while remaining.len() < n_need {
+            if let Some(id) = pad_from_decklist(
+                &decklist,
+                &remaining,
+                &seen,
+                legendary,
+                &out,
+                opp,
+            ) {
+                remaining.push(id);
+                continue;
+            }
             if prior.pool.is_empty() {
                 break;
             }
@@ -148,6 +193,114 @@ pub fn sample_opponent_cards(
     };
     out.deck_delta[opp].clear();
     out
+}
+
+/// Pick one decklist card that may be added without exceeding deck copy limits.
+pub fn pad_from_decklist(
+    decklist: &[CardId],
+    remaining: &[CardId],
+    seen: &[CardId],
+    legendary: CardId,
+    st: &State,
+    opp: usize,
+) -> Option<CardId> {
+    for &id in decklist {
+        let n = id_count(seen, id) + id_count(remaining, id);
+        if id == legendary {
+            let public = usize::from(legendary_public(st, opp, legendary));
+            if n + public < 1 {
+                return Some(id);
+            }
+        } else if n < 2 {
+            return Some(id);
+        }
+    }
+    None
+}
+
+fn id_count(v: &[CardId], id: CardId) -> usize {
+    v.iter().filter(|&&x| x == id).count()
+}
+
+fn walk_generated_effects(effects: &[Effect], names: &mut std::collections::HashSet<String>) {
+    for e in effects {
+        match e {
+            Effect::Summon {
+                card: Some(name), ..
+            } => {
+                names.insert(name.clone());
+            }
+            Effect::AddToHand {
+                card: Some(name), ..
+            } => {
+                names.insert(name.clone());
+            }
+            Effect::Transform {
+                into: Some(name), ..
+            } => {
+                names.insert(name.clone());
+            }
+            Effect::ShuffleIntoDeck { card, .. } => {
+                names.insert(card.clone());
+            }
+            Effect::Cast { card, .. } => {
+                names.insert(card.clone());
+            }
+            Effect::Choose { options } => {
+                for branch in options {
+                    walk_generated_effects(branch, names);
+                }
+            }
+            Effect::If { then, otherwise, .. } => {
+                walk_generated_effects(then, names);
+                if let Some(el) = otherwise {
+                    walk_generated_effects(el, names);
+                }
+            }
+            Effect::Delayed { effects, .. } | Effect::Chance { effects, .. } => {
+                walk_generated_effects(effects, names);
+            }
+            Effect::Emblem { ability, .. } => walk_generated_ability(ability, names),
+            _ => {}
+        }
+    }
+}
+
+fn walk_generated_ability(ab: &Ability, names: &mut std::collections::HashSet<String>) {
+    if let Ability::Triggered { effects, .. } = ab {
+        walk_generated_effects(effects, names);
+    }
+}
+
+/// Collectible ids named by `Summon`, `AddToHand`, `Transform` (`into`),
+/// `ShuffleIntoDeck`, and `Cast` in card/location effect trees.
+fn collect_generated_collectibles(db: &CardDb) -> Vec<CardId> {
+    use std::collections::HashSet;
+    let mut names = HashSet::new();
+    for c in &db.cards {
+        for ab in &c.abilities {
+            walk_generated_ability(ab, &mut names);
+        }
+        for b in c.spell.iter().chain(c.game_start.iter()) {
+            walk_generated_effects(&b.effects, &mut names);
+        }
+    }
+    for loc in &db.locations {
+        for ab in &loc.abilities {
+            walk_generated_ability(ab, &mut names);
+        }
+    }
+    let mut ids: Vec<CardId> = names
+        .iter()
+        .filter_map(|name| db.id(name).ok())
+        .filter(|&id| {
+            let c = db.card(id);
+            !c.token && !c.legendary
+        })
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 /// Open-mode resample: true remaining multiset, sorted, then a new split.
@@ -280,7 +433,7 @@ fn legendary_public(st: &State, p: usize, legendary: CardId) -> bool {
         for s in 0..SPACES {
             if st.board[p][l][s]
                 .as_ref()
-                .is_some_and(|u| u.card == legendary)
+                .is_some_and(|u| u.card == legendary && u.owner == p as u8)
             {
                 return true;
             }
