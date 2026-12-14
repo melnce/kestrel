@@ -59,8 +59,17 @@ export function attackStatDetail(u: UnitView, basePower: number): string {
   return `Attack ${u.power}`;
 }
 
-export function unitTipStats(u: UnitView, basePower: number, baseHealth: number): string {
-  return `${attackStatDetail(u, basePower)}\n${healthStatDetail(u, baseHealth)}`;
+export function unitTipStats(
+  u: UnitView,
+  basePower: number,
+  baseHealth: number,
+  printedCost?: number,
+): string {
+  const lines: string[] = [];
+  if (printedCost !== undefined) lines.push(`Cost ${printedCost}`);
+  lines.push(attackStatDetail(u, basePower));
+  lines.push(healthStatDetail(u, baseHealth));
+  return lines.join("\n");
 }
 
 function powerMarker(u: UnitView, basePower: number): string {
@@ -188,7 +197,8 @@ function unitHtml(
   const hpClass = statHealthClass(u, catalogHealth);
   const powLabel = powerStatLabel(u, catalogPower);
   const hpLabel = healthStatLabel(u, catalogHealth);
-  const tipStats = unitTipStats(u, catalogPower, catalogHealth);
+  const printedCost = cat?.cards.find((c) => c.id === u.id)?.cost;
+  const tipStats = unitTipStats(u, catalogPower, catalogHealth, printedCost);
   const align = alignmentForId(u.id);
   const art = artImgHtml(u.id);
   const hasArt = art ? "has-art" : "";
