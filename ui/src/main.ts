@@ -21,6 +21,12 @@ import {
   type HistoryRound,
 } from "./history.ts";
 import { emptyPick, ghostSpaces, highlights, nextPick, type PickState } from "./plan.ts";
+import {
+  animationsPref,
+  cancelBoardAnimations,
+  playBoardAnimations,
+  setAnimationsEnabled,
+} from "./anim.ts";
 import { esc, headerView, renderBoard, renderHand, renderLegendary, renderPlanList, viewDiff } from "./render.ts";
 import { downloadJson, loadRecent, saveRecent } from "./storage.ts";
 import type { BotPolicyInfo, Catalog, CatalogDeck, GameView, Mode, Plan, Play, Policy, RecordJson, ResolveResult } from "./types.ts";
@@ -84,6 +90,52 @@ function parseView(viewer: number): GameView {
 
 function god(): GameView {
   return parseView(-1);
+}
+
+function fxFor(board: HTMLElement): HTMLElement {
+  if (board.id === "replayBoard") return $("replayFxLayer");
+  return $("fxLayer");
+}
+
+function paintBoard(
+  board: HTMLElement,
+  view: GameView,
+  opts: {
+    bottom: 0 | 1;
+    highlights: ReturnType<typeof highlights>;
+    ghosts: { l: number; s: number; name: string; id?: string }[];
+    catalog?: Catalog;
+    prev?: GameView;
+    label?: string;
+    animate: boolean;
+  },
+): void {
+  const fx = fxFor(board);
+  cancelBoardAnimations(board, fx);
+  const changed = viewDiff(opts.prev, view);
+  renderBoard(board, view, {
+    bottom: opts.bottom,
+    highlights: opts.highlights,
+    ghosts: opts.ghosts,
+    changed,
+    catalog: opts.catalog,
+  });
+  if (opts.animate) {
+    playBoardAnimations({
+      board,
+      fxLayer: fx,
+      prev: opts.prev,
+      cur: view,
+      label: opts.label,
+      bottom: opts.bottom,
+    });
+  }
+}
+
+function syncAnimToggles(): void {
+  const on = animationsPref();
+  ($("animToggle") as HTMLInputElement).checked = on;
+  ($("animToggleLive") as HTMLInputElement).checked = on;
 }
 
 function expose(): void {
@@ -256,7 +308,13 @@ function paint(): void {
     name: nameOf(g.hand, godView),
     id: idOf(g.hand, godView),
   }));
-  renderBoard($("board"), view, { bottom, highlights: hls, ghosts, catalog: cat });
+  paintBoard($("board"), view, {
+    bottom,
+    highlights: hls,
+    ghosts,
+    catalog: cat,
+    animate: false,
+  });
   paintHands(view, {
     selectedUid: pick.hand,
     used: acting === bottom ? used : [],
@@ -704,7 +762,15 @@ function showHistoryStep(): void {
   const prev = previousHistoryStep(gameHistory, historyCursor)?.view;
   headerView(view, mode, version, null);
   freezeRevealOrderHeader(steps, view);
-  renderBoard($("board"), view, { bottom, highlights: [], ghosts: [], changed: viewDiff(prev, view), catalog: cat });
+  paintBoard($("board"), view, {
+    bottom,
+    highlights: [],
+    ghosts: [],
+    catalog: cat,
+    prev,
+    label: step.label,
+    animate: true,
+  });
   paintHands(view, { selectedUid: null, used: [] });
   fillStepList($("stepList"), steps, historyCursor.stepIndex, round.round, botMaskOwner());
 }
@@ -810,7 +876,15 @@ function showRevealStep(): void {
   const prev = reveal.i > 0 ? steps[reveal.i - 1]?.view : undefined;
   headerView(view, mode, version, null);
   freezeRevealOrderHeader(steps, view);
-  renderBoard($("board"), view, { bottom, highlights: [], ghosts: [], changed: viewDiff(prev, view), catalog: cat });
+  paintBoard($("board"), view, {
+    bottom,
+    highlights: [],
+    ghosts: [],
+    catalog: cat,
+    prev,
+    label: step?.label,
+    animate: true,
+  });
   paintHands(view, { selectedUid: null, used: [] });
   fillStepList($("stepList"), steps, reveal.i, undefined, botMaskOwner());
 }
@@ -1104,7 +1178,13 @@ function paintReplay(): void {
     scrub === 0 ? "Mulligan (round 0)" : `Start of round ${view.round || scrub}.`;
   const board = $("replayBoard");
   board.className = "lanes";
-  renderBoard(board, view, { bottom: 0, highlights: [], ghosts: [], catalog: cat });
+  paintBoard(board, view, {
+    bottom: 0,
+    highlights: [],
+    ghosts: [],
+    catalog: cat,
+    animate: false,
+  });
   const plansEl = $("replayPlans");
   const idx = scrub - 1;
   const playBtn = $("replayPlayRoundBtn") as HTMLButtonElement;
@@ -1140,7 +1220,15 @@ function showReplayPlayback(): void {
     freezeRevealOrderHeader(steps, view);
     const board = $("replayBoard");
     board.className = "lanes";
-    renderBoard(board, view, { bottom: 0, highlights: [], ghosts: [], changed: viewDiff(prev, view), catalog: cat });
+    paintBoard(board, view, {
+      bottom: 0,
+      highlights: [],
+      ghosts: [],
+      catalog: cat,
+      prev,
+      label: step.label,
+      animate: true,
+    });
   }
   fillStepList($("replayStepList"), steps, replayPlayback.i, hist.round);
 }
@@ -1357,6 +1445,18 @@ function bind(): void {
     setArtEnabled(artToggle.checked);
     if (game) paint();
   });
+  const onAnimToggle = (ev: Event): void => {
+    const on = (ev.target as HTMLInputElement).checked;
+    setAnimationsEnabled(on);
+    syncAnimToggles();
+    if (!on) {
+      cancelBoardAnimations($("board"), $("fxLayer"));
+      cancelBoardAnimations($("replayBoard"), $("replayFxLayer"));
+    }
+  };
+  $("animToggle").addEventListener("change", onAnimToggle);
+  $("animToggleLive").addEventListener("change", onAnimToggle);
+  syncAnimToggles();
   document.body.appendChild($("cardTip"));
   document.addEventListener(
     "error",
@@ -1452,6 +1552,7 @@ async function main(): Promise<void> {
   fillPolicies();
   fillRecent();
   bind();
+  syncAnimToggles();
   syncModeFields();
   syncHistoryBtn();
   headerView(null, "start", version, null);

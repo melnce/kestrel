@@ -63,6 +63,10 @@
             <input id="cardArtToggle" type="checkbox" />
             Card art
           </label>
+          <label for="animToggle">
+            <input id="animToggle" type="checkbox" />
+            Animations
+          </label>
         </div>
         <h2>Recent games</h2>
         <ul id="recentList" class="recent-list"></ul>
@@ -95,7 +99,10 @@
           </div>
           <ol id="replayStepList" class="step-list"></ol>
         </div>
-        <div id="replayBoard"></div>
+          <div class="board-wrap replay-board-wrap">
+            <div id="replayBoard"></div>
+            <div id="replayFxLayer" class="fx-layer" aria-hidden="true"></div>
+          </div>
         <div class="start-actions">
           <label for="branchModeSelect">Play from here as</label>
           <select id="branchModeSelect">
@@ -141,7 +148,10 @@
               <div id="topHand" class="hand-row them" aria-label="Top hand"></div>
             </div>
           </div>
-          <div id="board" class="lanes"></div>
+          <div class="board-wrap">
+            <div id="board" class="lanes"></div>
+            <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
+          </div>
           <div class="hand-strip">
             <span id="bottomRevealOrder" class="reveal-order-badge"></span>
             <div id="bottomLegendary" class="legendary-slot" aria-label="Bottom legendary"></div>
@@ -196,6 +206,10 @@
         <button type="button" id="undoRoundBtn">Undo round</button>
         <button type="button" id="historyBtn">History</button>
         <button type="button" id="showBotHandBtn" hidden>Show bot hand</button>
+        <label for="animToggleLive" class="opt-toggle">
+          <input id="animToggleLive" type="checkbox" />
+          Animations
+        </label>
         <button type="button" id="menuBtn">Start screen</button>
       </div>
     </div>
