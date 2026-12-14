@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use kestrel_engine::bot::datagen::{self, DatagenConfig, DeckMode, SHARD_ROWS};
+use kestrel_engine::bot::datagen::{self, DatagenConfig, DeckMode, GAME_BATCH, SHARD_ROWS};
 use kestrel_engine::bot::{DeckInfo, PolicySpec};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -66,6 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         max_rounds,
         cards,
         shard_rows: SHARD_ROWS,
+        batch_games: GAME_BATCH,
     };
     eprintln!(
         "datagen games={games} threads={threads} seed={seed} a={a} b={b} worlds={worlds} cands={cands} decks={} -> {}",

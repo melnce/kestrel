@@ -17,6 +17,9 @@ use crate::rng::Rng;
 use crate::state::{Outcome, Phase};
 
 pub const SHARD_ROWS: usize = 200_000;
+/// Games played before draining into the shard buffer. Bounds RAM on long runs;
+/// output is independent of this value (games are still written in index order).
+pub const GAME_BATCH: usize = 2_000;
 
 #[derive(Clone, Debug)]
 pub struct DatagenConfig {
@@ -33,6 +36,7 @@ pub struct DatagenConfig {
     pub max_rounds: u32,
     pub cards: PathBuf,
     pub shard_rows: usize,
+    pub batch_games: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +91,16 @@ struct GameOut {
     game_id: u64,
 }
 
+struct GameMeta {
+    game_id: u64,
+    decks: [Vec<String>; 2],
+}
+
+struct ShardBuf {
+    samples: Vec<Sample>,
+    games: Vec<GameMeta>,
+}
+
 /// Deterministic id unique for `(seed, game_index)`.
 pub fn game_id(seed: u64, g: u64) -> u64 {
     // SplitMix64 of a unique pair; stored so train/val splits by game.
@@ -116,88 +130,89 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
 
     let n = cfg.games as usize;
     let threads = cfg.threads.max(1);
+    let batch = cfg.batch_games.max(1);
+    let shard_rows = cfg.shard_rows.max(1);
     let t0 = Instant::now();
-    let cfg_c = cfg.clone();
     let db = Arc::new(db);
     let vocab = Arc::new(vocab);
     let pool = Arc::new(pool);
     let starter = Arc::new(starter);
     let prior = Arc::new(prior);
-    let results: Vec<Result<GameOut, String>> = parallel_map(n, threads, {
-        let db = db.clone();
-        let vocab = vocab.clone();
-        let pool = pool.clone();
-        let starter = starter.clone();
-        let prior = prior.clone();
-        let net_a = net_a.clone();
-        let net_b = net_b.clone();
-        let cfg_c = cfg_c.clone();
-        move |i| {
-            play_one(
-                i as u64,
-                &cfg_c,
-                &db,
-                &vocab,
-                &pool,
-                &starter,
-                prior.as_ref().as_ref(),
-                net_a.as_ref(),
-                net_b.as_ref(),
-            )
-            .map_err(|e| e.to_string())
-        }
-    });
-    let gen_secs = t0.elapsed().as_secs_f64().max(1e-9);
-
-    let mut games_out = Vec::with_capacity(n);
-    for (i, r) in results.into_iter().enumerate() {
-        games_out.push(r.map_err(|e| format!("game {i}: {e}"))?);
-    }
 
     std::fs::create_dir_all(&cfg.out)?;
-    let shard_rows = cfg.shard_rows.max(1);
-    let mut shard_buf: Vec<&Sample> = Vec::new();
-    let mut shard_games: Vec<&GameOut> = Vec::new();
+    let mut buf = ShardBuf {
+        samples: Vec::new(),
+        games: Vec::new(),
+    };
     let mut shard_idx = 0usize;
     let mut total_samples = 0usize;
     let mut truncated = 0u64;
     let mut written = 0usize;
+    let mut done = 0usize;
 
-    let flush = |idx: usize,
-                 samples: &[&Sample],
-                 games: &[&GameOut],
-                 vocab: &Vocab,
-                 cfg: &DatagenConfig|
-     -> Result<(), Box<dyn std::error::Error>> {
-        if samples.is_empty() {
-            return Ok(());
+    while done < n {
+        let take = (n - done).min(batch);
+        let start = done;
+        let batch_t = Instant::now();
+        let results: Vec<Result<GameOut, String>> = parallel_map(take, threads, {
+            let db = db.clone();
+            let vocab = vocab.clone();
+            let pool = pool.clone();
+            let starter = starter.clone();
+            let prior = prior.clone();
+            let net_a = net_a.clone();
+            let net_b = net_b.clone();
+            let cfg_c = cfg.clone();
+            move |i| {
+                play_one(
+                    (start + i) as u64,
+                    &cfg_c,
+                    &db,
+                    &vocab,
+                    &pool,
+                    &starter,
+                    prior.as_ref().as_ref(),
+                    net_a.as_ref(),
+                    net_b.as_ref(),
+                )
+                .map_err(|e| e.to_string())
+            }
+        });
+        for (k, r) in results.into_iter().enumerate() {
+            let g = r.map_err(|e| format!("game {}: {e}", start + k))?;
+            if g.truncated {
+                truncated += 1;
+            }
+            if buf.samples.len() + g.samples.len() > shard_rows && !buf.samples.is_empty() {
+                write_shard(&cfg.out, shard_idx, &buf.samples, &buf.games, &vocab, cfg)?;
+                written += 1;
+                shard_idx += 1;
+                buf.samples.clear();
+                buf.games.clear();
+            }
+            total_samples += g.samples.len();
+            buf.games.push(GameMeta {
+                game_id: g.game_id,
+                decks: g.decks,
+            });
+            buf.samples.extend(g.samples);
         }
-        write_shard(&cfg.out, idx, samples, games, vocab, cfg)?;
-        Ok(())
-    };
-
-    for g in &games_out {
-        if g.truncated {
-            truncated += 1;
-        }
-        if shard_buf.len() + g.samples.len() > shard_rows && !shard_buf.is_empty() {
-            flush(shard_idx, &shard_buf, &shard_games, &vocab, cfg)?;
-            written += 1;
-            shard_idx += 1;
-            shard_buf.clear();
-            shard_games.clear();
-        }
-        shard_games.push(g);
-        for s in &g.samples {
-            shard_buf.push(s);
-        }
-        total_samples += g.samples.len();
+        done += take;
+        let batch_secs = batch_t.elapsed().as_secs_f64().max(1e-9);
+        let overall = t0.elapsed().as_secs_f64().max(1e-9);
+        let live_shards = written + usize::from(!buf.samples.is_empty());
+        eprintln!(
+            "datagen {done}/{n} games  batch {:.2} games/s  overall {:.2} games/s  samples {total_samples}  shards {live_shards}",
+            take as f64 / batch_secs,
+            done as f64 / overall
+        );
     }
-    if !shard_buf.is_empty() {
-        flush(shard_idx, &shard_buf, &shard_games, &vocab, cfg)?;
+    if !buf.samples.is_empty() {
+        write_shard(&cfg.out, shard_idx, &buf.samples, &buf.games, &vocab, cfg)?;
         written += 1;
     }
 
+    let gen_secs = t0.elapsed().as_secs_f64().max(1e-9);
     let stats = DatagenStats {
         games: cfg.games,
         samples: total_samples,
@@ -394,8 +409,8 @@ fn ids_to_names(db: &CardDb, ids: &[CardId]) -> Vec<String> {
 fn write_shard(
     dir: &Path,
     idx: usize,
-    samples: &[&Sample],
-    games: &[&GameOut],
+    samples: &[Sample],
+    games: &[GameMeta],
     vocab: &Vocab,
     cfg: &DatagenConfig,
 ) -> Result<(), Box<dyn std::error::Error>> {

@@ -190,6 +190,70 @@ def predict_all(model: ValueNet, loader: DataLoader, device: torch.device) -> np
     return np.concatenate(ps, axis=0) if ps else np.zeros((0,), dtype=np.float32)
 
 
+PARITY_LIMIT = 1e-4
+
+
+class ParityError(Exception):
+    pass
+
+
+def compare_preds(py, rs) -> float:
+    py = np.asarray(py, dtype=np.float64).reshape(-1)
+    rs = np.asarray(rs, dtype=np.float64).reshape(-1)
+    if len(rs) != len(py):
+        raise ParityError(f"parity length mismatch: python {len(py)} rust {len(rs)}")
+    if len(py) == 0:
+        raise ParityError("parity: no rows")
+    return float(np.max(np.abs(py - rs)))
+
+
+def check_parity_ok(py, rs) -> float:
+    diff = compare_preds(py, rs)
+    if diff > PARITY_LIMIT:
+        raise ParityError(f"parity FAIL max abs diff {diff:.6g} (limit {PARITY_LIMIT})")
+    return diff
+
+
+def check_parity_must_fail(py, rs) -> float:
+    diff = compare_preds(py, rs)
+    if diff <= PARITY_LIMIT:
+        raise ParityError("parity check is broken: perturbing a weight did not fail")
+    return diff
+
+
+def perturb_output_bias(model: ValueNet, delta: float = 0.5) -> None:
+    """Shift the final logit of every row; does not depend on a live hidden unit."""
+    with torch.no_grad():
+        model.layers[-1].bias[0] += delta
+
+
+def selftest() -> None:
+    """Prove unperturbed preds match and a bias perturb is detected, without cargo."""
+    model = ValueNet(8, 4, [8, 4])
+    rng = np.random.RandomState(0)
+    dense = rng.randn(16, DENSE_LEN).astype(np.float32)
+    ids = rng.randint(0, 8, size=(16, IDS_LEN), dtype=np.int64)
+    with torch.no_grad():
+        py = model.predict_proba(torch.from_numpy(dense), torch.from_numpy(ids)).cpu().numpy()
+    rs = py.copy()
+    d1 = check_parity_ok(py, rs)
+    try:
+        compare_preds(py, rs[: max(len(rs) - 1, 0)])
+        raise ParityError("selftest broken: length mismatch did not fail")
+    except ParityError as e:
+        if "length mismatch" not in str(e):
+            raise
+    perturb_output_bias(model, 0.5)
+    with torch.no_grad():
+        py2 = model.predict_proba(torch.from_numpy(dense), torch.from_numpy(ids)).cpu().numpy()
+    d2 = check_parity_must_fail(py2, rs)
+    perturb_output_bias(model, -0.5)
+    with torch.no_grad():
+        py3 = model.predict_proba(torch.from_numpy(dense), torch.from_numpy(ids)).cpu().numpy()
+    check_parity_ok(py3, rs)
+    print(f"selftest ok  unperturbed diff {d1:.3e}  perturbed-bias diff {d2:.3e}")
+
+
 def first_rows(data_dir: Path, n: int):
     shards = find_shards([data_dir])
     dense = []
@@ -240,24 +304,24 @@ def parity_check(net_path: Path, data_dir: Path, model: ValueNet, device: torch.
         print(proc.stderr)
         raise SystemExit(f"netcheck failed with code {proc.returncode}")
     rs = np.array([float(x) for x in proc.stdout.split() if x.strip()], dtype=np.float64)
-    n = min(len(rs), len(py))
-    diff = float(np.max(np.abs(py[:n] - rs[:n]))) if n else 0.0
-    if diff > 1e-4:
-        raise SystemExit(f"parity FAIL max abs diff {diff:.6g} (limit 1e-4)")
-    print(f"parity ok  max abs diff {diff:.3e}  rows {n}")
+    try:
+        diff = check_parity_ok(py, rs)
+    except ParityError as e:
+        raise SystemExit(str(e)) from e
+    print(f"parity ok  max abs diff {diff:.3e}  rows {len(py)}")
 
-    # Honesty: perturb one Python weight; the gap vs Rust must exceed the limit.
+    # Honesty: perturb the output bias so every row moves, even if hidden unit 0 is dead.
+    perturb_output_bias(model, 0.5)
     with torch.no_grad():
-        w = model.layers[-1].weight
-        w[0, 0] += 0.5
         py2 = model.predict_proba(
             torch.from_numpy(dense).to(device),
             torch.from_numpy(ids.astype(np.int64)).to(device),
         ).cpu().numpy()
-        w[0, 0] -= 0.5
-    diff2 = float(np.max(np.abs(py2[:n] - rs[:n]))) if n else 0.0
-    if diff2 <= 1e-4:
-        raise SystemExit("parity check is broken: perturbing a weight did not fail")
+    perturb_output_bias(model, -0.5)
+    try:
+        diff2 = check_parity_must_fail(py2, rs)
+    except ParityError as e:
+        raise SystemExit(str(e)) from e
     print(f"parity perturb-check ok  (diff rose to {diff2:.3e})")
 
 
@@ -272,8 +336,9 @@ def fmt_row(name: str, m: dict) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--data", nargs="+", required=True)
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--selftest", action="store_true", help="prove parity ok/fail branches without cargo")
+    ap.add_argument("--data", nargs="+")
+    ap.add_argument("--out")
     ap.add_argument("--init", default=None)
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--batch", type=int, default=4096)
@@ -285,6 +350,14 @@ def main() -> None:
     ap.add_argument("--patience", type=int, default=3)
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
+    if args.selftest:
+        try:
+            selftest()
+        except ParityError as e:
+            raise SystemExit(str(e)) from e
+        return
+    if not args.data or not args.out:
+        ap.error("--data and --out are required")
 
     hidden = [int(x) for x in args.hidden.split(",") if x.strip()]
     device = torch.device(args.device if torch.cuda.is_available() or args.device == "cpu" else "cpu")

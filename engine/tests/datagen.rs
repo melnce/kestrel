@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use kestrel_engine::bot::datagen::{self, DatagenConfig, DeckMode, SHARD_ROWS};
+use kestrel_engine::bot::datagen::{self, DatagenConfig, DeckMode, GAME_BATCH, SHARD_ROWS};
 use kestrel_engine::bot::{parallel_map, play_game, DeckInfo, PolicySpec, RandomPolicy};
 use kestrel_engine::db::CardDb;
 use kestrel_engine::state::Outcome;
@@ -84,6 +84,7 @@ fn datagen_npy_byte_identical_across_thread_counts() {
         max_rounds: 200,
         cards: cards_dir(),
         shard_rows: SHARD_ROWS,
+        batch_games: GAME_BATCH,
     };
     datagen::run(&mk(d1.clone(), 1)).unwrap();
     datagen::run(&mk(d4.clone(), 2)).unwrap();
@@ -100,6 +101,47 @@ fn datagen_npy_byte_identical_across_thread_counts() {
         let a = std::fs::read(d1.join("000000").join(name)).unwrap();
         let b = std::fs::read(d4.join("000000").join(name)).unwrap();
         assert_eq!(a, b, "{name} differs across thread counts");
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn datagen_npy_byte_identical_across_batch_sizes() {
+    let tmp = std::env::temp_dir().join(format!("kestrel-datagen-b-{}", std::process::id()));
+    let d_big = tmp.join("b2000");
+    let d_one = tmp.join("b1");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let mk = |out: PathBuf, batch_games: usize| DatagenConfig {
+        games: 3,
+        threads: 2,
+        seed: 1,
+        out,
+        a: PolicySpec::Random,
+        b: PolicySpec::Random,
+        worlds: 2,
+        cands: 2,
+        decks: DeckMode::Starter,
+        deck_info: DeckInfo::Closed,
+        max_rounds: 200,
+        cards: cards_dir(),
+        shard_rows: SHARD_ROWS,
+        batch_games,
+    };
+    datagen::run(&mk(d_big.clone(), GAME_BATCH)).unwrap();
+    datagen::run(&mk(d_one.clone(), 1)).unwrap();
+    for name in [
+        "dense.npy",
+        "ids.npy",
+        "game_id.npy",
+        "round.npy",
+        "seat.npy",
+        "label.npy",
+        "hand_eval.npy",
+        "truncated.npy",
+    ] {
+        let a = std::fs::read(d_big.join("000000").join(name)).unwrap();
+        let b = std::fs::read(d_one.join("000000").join(name)).unwrap();
+        assert_eq!(a, b, "{name} differs across batch sizes");
     }
     let _ = std::fs::remove_dir_all(&tmp);
 }

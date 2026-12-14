@@ -100,7 +100,9 @@ Windows PowerShell: see `py/README.md`.
 
 ## Honesty
 
-The smoke net is a plumbing check. It is **not** a strength claim. `train_value.py` runs a Rust/Python parity check (max abs diff `1e-4`) and a perturb-one-weight check that must fail.
+The smoke net is a plumbing check. It is **not** a strength claim. `train_value.py` runs a Rust/Python parity check (max abs diff `1e-4`; lengths must match) and perturbs the **output bias** so the fail-path does not depend on a live ReLU. `python py/train_value.py --selftest` proves both branches without cargo.
+
+Datagen plays games in batches of 2,000 (RAM-bounded), writes shards as they fill, and prints per-batch progress. `.npy` output is independent of `--threads` and batch size for a given seed.
 
 ## Measured in this PR (smoke only)
 
@@ -110,8 +112,9 @@ Commands and numbers are from this workspace (`--release`, one core unless noted
 |---|---|
 | `cargo test --release --workspace` | all pass; `statics_exactness` hashes unchanged |
 | `cargo check -p kestrel-wasm --target wasm32-unknown-unknown` | ok |
-| datagen 300 games, worlds 4 × cands 8, seed 1 | 5672 samples, 0 truncated; **4 threads 8.21 games/s, 155.2 samples/s**; **1 thread 2.77 games/s, 52.3 samples/s**; `.npy` files byte-identical |
-| `train_value.py --epochs 5 --device cpu` | val net logloss **0.6643** AUC **0.6331** vs hand_eval **0.4913 / 0.8254**; parity max abs diff **1.8e-7**; perturbing one weight raised the gap to **0.12** |
+| datagen 300 games, worlds 4 × cands 8, seed 1 | 5672 samples, 0 truncated; **1 thread 2.70 games/s, 51.1 samples/s**; **4 threads 10.32 games/s, 195.0 samples/s**; `.npy` byte-identical to each other and to the pre-batch output |
+| `train_value.py --epochs 5 --device cpu` | val net logloss **0.6465** AUC **0.6766** vs hand_eval **0.4913 / 0.8254**; parity max abs diff **1.8e-7**; output-bias perturb raised the gap to **0.12** |
+| `python py/train_value.py --selftest` | unperturbed diff 0; bias perturb ~0.12 |
 | `matchup --a matrix-net:nets/smoke.json --b matrix --games 50 --seed 1` | A **12** / B **38**; A win rate **0.2400** Wilson [0.1430, 0.3741]; median **74.11 ms** (net) vs **47.06 ms** (matrix) |
 | `--threads 1` vs `2` on 20 random vs random games | identical 12–8 |
 | `ValueNet::value` (encode + folded, one core) | **~25 µs/eval**; folded `forward` **~23 µs/eval** |
