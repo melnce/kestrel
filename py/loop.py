@@ -23,13 +23,33 @@ def run(cmd: list[str], cwd: Path | None = None) -> str:
 
 
 def run_out(cmd: list[str]) -> str:
+    """Run a command, streaming stdout and stderr live, and return combined text.
+
+    Datagen / matchup print progress on stderr and a summary line on stdout.
+    `capture_output=True` hid those progress lines until the process exited,
+    so a multi-hour Windows run looked hung. Merge both streams so batch
+    lines show as they happen; the summary parser still finds its line.
+    """
     print("+", " ".join(cmd), flush=True)
-    proc = subprocess.run(cmd, cwd=ROOT, check=False, text=True, capture_output=True)
-    sys.stdout.write(proc.stdout)
-    sys.stderr.write(proc.stderr)
-    if proc.returncode != 0:
-        raise SystemExit(proc.returncode)
-    return proc.stdout
+    proc = subprocess.Popen(
+        cmd,
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    chunks: list[str] = []
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+        chunks.append(line)
+    rc = proc.wait()
+    text = "".join(chunks)
+    if rc != 0:
+        raise SystemExit(rc)
+    return text
 
 
 def parse_matchup(text: str) -> dict:

@@ -85,6 +85,7 @@ fn datagen_npy_byte_identical_across_thread_counts() {
         cards: cards_dir(),
         shard_rows: SHARD_ROWS,
         batch_games: GAME_BATCH,
+        only_game: None,
     };
     datagen::run(&mk(d1.clone(), 1)).unwrap();
     datagen::run(&mk(d4.clone(), 2)).unwrap();
@@ -126,6 +127,7 @@ fn datagen_npy_byte_identical_across_batch_sizes() {
         cards: cards_dir(),
         shard_rows: SHARD_ROWS,
         batch_games,
+        only_game: None,
     };
     datagen::run(&mk(d_big.clone(), GAME_BATCH)).unwrap();
     datagen::run(&mk(d_one.clone(), 1)).unwrap();
