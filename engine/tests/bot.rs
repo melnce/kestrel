@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use kestrel_engine::bot::{
-    determinize, evaluate, play_game, regret_matching, sample_opponent_cards, seen_cards, DeckInfo,
-    GreedyPolicy, MatrixPolicy, OppPrior, Policy, RandomPolicy, SAMPLE_OPPONENT_CALLS,
-    SAMPLE_OPPONENT_PAD_EVENTS,
+    determinize, evaluate, pad_from_decklist, play_game, regret_matching, sample_opponent_cards,
+    seen_cards, DeckInfo, GreedyPolicy, MatrixPolicy, OppPrior, Policy, RandomPolicy,
+    SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
 };
 use kestrel_engine::db::{CardDb, CardId, LocId};
 use kestrel_engine::game::{self, Setup};
@@ -491,7 +491,7 @@ fn sample_opponent_cards_keeps_sizes_and_obeys_deck_rules() {
     assert_eq!(out.rng, st.rng);
     assert!(out.deck_delta[opp].is_empty());
 
-    let seen = seen_cards(&st, &db, opp);
+    let seen = seen_cards(&st, &db, opp, &prior);
     let mut all = seen;
     all.extend(remaining_unknown(&out, opp));
     assert_legal_sampled_multiset(&db, st.players[opp].legendary, &all);
@@ -550,7 +550,7 @@ fn sample_opponent_cards_known_deck_is_submultiset() {
     prior.known_deck_weight = 1.0;
     let mut rng = Rng::new(3);
     let out = sample_opponent_cards(&st, &db, me, &prior, &mut rng);
-    let seen = seen_cards(&st, &db, opp);
+    let seen = seen_cards(&st, &db, opp, &prior);
     let mut have: std::collections::HashMap<CardId, usize> = std::collections::HashMap::new();
     for &id in arthur {
         *have.entry(id).or_insert(0) += 1;
@@ -615,9 +615,15 @@ fn legendary_public(st: &State, p: usize, legendary: CardId) -> bool {
 }
 
 /// True deck matches public zones + hidden hand/deck (no tokens or copy drift).
-fn assert_consistent_hidden_zones(st: &State, db: &CardDb, opp: usize, deck: &[CardId]) {
+fn assert_consistent_hidden_zones(
+    st: &State,
+    db: &CardDb,
+    opp: usize,
+    deck: &[CardId],
+    prior: &OppPrior,
+) {
     let mut have = deck_multiset(deck);
-    for &id in &seen_cards(st, db, opp) {
+    for &id in &seen_cards(st, db, opp, prior) {
         let n = have.get_mut(&id).expect("seen card not in deck");
         *n -= 1;
         if *n == 0 {
@@ -761,17 +767,17 @@ fn closed_sampling_keeps_pair_of_seen_cards() {
     let me = 0;
     let opp = 1;
     let arthur = &decks[1];
-    let musk = db.id("musketeer").unwrap();
+    let bagheera = db.id("bagheera").unwrap();
     let lancelot = db.id("lancelot").unwrap();
 
     let scenarios: Vec<(&str, State)> = vec![
         (
             "one_seen",
-            arthur_state_one_seen(&db, arthur, musk),
+            arthur_state_one_seen(&db, arthur, bagheera),
         ),
         (
             "seen_twice",
-            arthur_state_seen_twice(&db, arthur, musk),
+            arthur_state_seen_twice(&db, arthur, bagheera),
         ),
         (
             "mixed_seen",
@@ -784,12 +790,12 @@ fn closed_sampling_keeps_pair_of_seen_cards() {
                 );
                 st.board[opp] = Default::default();
                 st.players[opp].graveyard.clear();
-                place_unit(&mut st, &db, opp, 0, 0, musk, opp as u8);
+                place_unit(&mut st, &db, opp, 0, 0, bagheera, opp as u8);
                 place_unit(&mut st, &db, opp, 0, 1, lancelot, opp as u8);
                 st.players[opp].graveyard.push(lancelot);
                 let mut rest: Vec<CardId> = arthur.to_vec();
                 for _ in 0..1 {
-                    if let Some(i) = rest.iter().position(|&x| x == musk) {
+                    if let Some(i) = rest.iter().position(|&x| x == bagheera) {
                         rest.remove(i);
                     }
                 }
@@ -818,22 +824,22 @@ fn closed_sampling_keeps_pair_of_seen_cards() {
         ),
     ];
 
+    let prior = OppPrior::from_db(&db);
     for (name, st) in &scenarios {
-        assert_consistent_hidden_zones(st, &db, opp, arthur);
-        let prior = OppPrior::from_db(&db);
+        assert_consistent_hidden_zones(st, &db, opp, arthur, &prior);
         for seed in 0..50u64 {
             let mut rng = Rng::new(seed.wrapping_mul(991));
             let out = sample_opponent_cards(st, &db, me, &prior, &mut rng);
-            let seen = seen_cards(st, &db, opp);
+            let seen = seen_cards(st, &db, opp, &prior);
             let sampled = remaining_unknown(&out, opp);
             assert_exact_closed_sampling(&db, st.players[opp].legendary, &seen, &sampled, st, opp);
         }
-        let mut prior = OppPrior::from_db(&db);
-        prior.known_decks = vec![arthur.clone()];
-        prior.known_deck_weight = 1.0;
+        let mut prior_known = prior.clone();
+        prior_known.known_decks = vec![arthur.clone()];
+        prior_known.known_deck_weight = 1.0;
         let mut rng = Rng::new(7);
-        let out = sample_opponent_cards(st, &db, me, &prior, &mut rng);
-        let seen = seen_cards(st, &db, opp);
+        let out = sample_opponent_cards(st, &db, me, &prior_known, &mut rng);
+        let seen = seen_cards(st, &db, opp, &prior);
         let sampled = remaining_unknown(&out, opp);
         assert_exact_closed_sampling(&db, st.players[opp].legendary, &seen, &sampled, st, opp);
         let _ = (name, pool.clone());
@@ -843,23 +849,136 @@ fn closed_sampling_keeps_pair_of_seen_cards() {
 #[test]
 fn seen_cards_ignores_units_not_owned_by_player() {
     let (db, decks, pool) = load();
+    let prior = OppPrior::from_db(&db);
     let opp = 1;
     let me = 0;
     let mut st = opening(&db, decks, pool, 88);
     st.board[opp] = Default::default();
     st.players[opp].graveyard.clear();
-    let musk = db.id("musketeer").unwrap();
-    place_unit(&mut st, &db, opp, 0, 0, musk, me as u8);
+    let bagheera = db.id("bagheera").unwrap();
+    place_unit(&mut st, &db, opp, 0, 0, bagheera, me as u8);
     assert!(
-        seen_cards(&st, &db, opp).is_empty(),
+        seen_cards(&st, &db, opp, &prior).is_empty(),
         "opponent seen_cards must ignore units they do not own"
     );
-    st.players[opp].graveyard.push(musk);
+    st.players[opp].graveyard.push(bagheera);
     assert_eq!(
-        seen_cards(&st, &db, opp),
-        vec![musk],
+        seen_cards(&st, &db, opp, &prior),
+        vec![bagheera],
         "graveyard counts toward owner's seen cards"
     );
+}
+
+#[test]
+fn opp_prior_generated_includes_effect_created_collectibles() {
+    let (db, _, _) = load();
+    let prior = OppPrior::from_db(&db);
+    let has = |name: &str| {
+        let id = db.id(name).unwrap();
+        prior.is_generated(id)
+    };
+    assert!(has("defense-matrix"), "king-arthur gameStart addToHand");
+    assert!(has("musketeer"), "three-musketeers summon");
+    assert!(has("merlins-prophecy"), "merlin transform/summon chain");
+    assert!(!db.card(db.id("little-pig").unwrap()).token || !has("little-pig"));
+    assert!(
+        !has("little-pig"),
+        "tokens are not collectible generated ids"
+    );
+}
+
+#[test]
+fn seen_cards_skips_generated_collectibles() {
+    let (db, decks, pool) = load();
+    let prior = OppPrior::from_db(&db);
+    let opp = 1;
+    let mut st = opening(&db, decks, pool, 91);
+    st.board[opp] = Default::default();
+    st.players[opp].graveyard.clear();
+    let matrix = db.id("defense-matrix").unwrap();
+    st.players[opp].graveyard.push(matrix);
+    assert!(
+        seen_cards(&st, &db, opp, &prior).is_empty(),
+        "generated collectible in graveyard must not count as deck evidence"
+    );
+}
+
+#[test]
+fn pad_from_decklist_respects_seen_remainder_and_legendary() {
+    let (db, decks, _) = load();
+    let arthur = &decks[1];
+    let prior = OppPrior::from_db(&db);
+    let me = 0;
+    let opp = 1;
+    let bagheera = db.id("bagheera").unwrap();
+    let mut st = arthur_state_one_seen(&db, arthur, bagheera);
+    let legendary = st.players[opp].legendary;
+    let decklist: Vec<CardId> = arthur.to_vec();
+    let seen = seen_cards(&st, &db, opp, &prior);
+    assert_eq!(seen.iter().filter(|&&id| id == bagheera).count(), 1);
+
+    let mut remaining: Vec<CardId> = Vec::new();
+    let first = pad_from_decklist(&decklist, &remaining, &seen, legendary, &st, opp).unwrap();
+    assert!(
+        first == bagheera || first == legendary,
+        "unexpected first pad id {first}"
+    );
+    remaining.push(first);
+    if first != bagheera {
+        assert_eq!(
+            pad_from_decklist(&decklist, &remaining, &seen, legendary, &st, opp),
+            Some(bagheera),
+            "second pad supplies the unseen bagheera copy"
+        );
+        remaining.push(bagheera);
+    }
+    assert_ne!(
+        pad_from_decklist(&decklist, &remaining, &seen, legendary, &st, opp),
+        Some(bagheera),
+        "must not pad a third bagheera while one is already seen and one is in remainder"
+    );
+}
+
+#[test]
+fn padding_under_overcounted_board_stays_legal() {
+    let (db, decks, _) = load();
+    let arthur = &decks[1];
+    let prior = OppPrior::from_db(&db);
+    let me = 0;
+    let opp = 1;
+    let bagheera = db.id("bagheera").unwrap();
+    let mut st = arthur_state_seen_twice(&db, arthur, bagheera);
+    place_unit(&mut st, &db, opp, 1, 0, bagheera, opp as u8);
+    for seed in 0..50u64 {
+        let mut rng = Rng::new(seed + 9900);
+        let out = sample_opponent_cards(&st, &db, me, &prior, &mut rng);
+        let seen = seen_cards(&st, &db, opp, &prior);
+        let sampled = remaining_unknown(&out, opp);
+        assert_no_copy_violation(&db, &seen, &sampled, st.players[opp].legendary, &st, opp);
+    }
+}
+
+fn assert_no_copy_violation(
+    db: &CardDb,
+    seen: &[CardId],
+    sampled: &[CardId],
+    legendary: CardId,
+    st: &State,
+    opp: usize,
+) {
+    let mut counts: HashMap<CardId, usize> = HashMap::new();
+    for &id in seen.iter().chain(sampled.iter()) {
+        let c = db.card(id);
+        assert!(!c.token, "token {id}");
+        *counts.entry(id).or_insert(0) += 1;
+    }
+    if legendary_public(st, opp, legendary) {
+        *counts.entry(legendary).or_insert(0) += 1;
+    }
+    for (&id, &n) in &counts {
+        let max = if id == legendary { 1 } else { 2 };
+        assert!(n <= max, "id {id} has {n} copies across seen+sampled (+public leg); max {max}");
+    }
 }
 
 #[test]

@@ -17,8 +17,8 @@ pub use candidates::{candidates, greedy_plan};
 pub use determinize::determinize;
 pub use eval::{evaluate, EvalWeights};
 pub use hidden::{
-    sample_opponent_cards, seen_cards, DeckInfo, OppPrior, SAMPLE_OPPONENT_CALLS,
-    SAMPLE_OPPONENT_PAD_EVENTS,
+    pad_from_decklist, sample_opponent_cards, seen_cards, DeckInfo, OppPrior,
+    SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
 };
 pub use matrix::{regret_matching, MatrixPolicy};
 
