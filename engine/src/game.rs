@@ -69,7 +69,8 @@ struct Ctx {
     prev_space: Option<usize>,
     /// Set when a resolving spell returns itself to hand (Eeyore's Tail).
     spell_to_hand: bool,
-    /// `Target::Char` positions at the start of reveal → the uid that stood there.
+    /// `Target::Char` positions → uid. Snapshot at start of reveal; own units
+    /// that enter from this plan are inserted at their planned space (A39).
     chosen_chars: HashMap<(u8, u8, u8), Uid>,
 }
 
@@ -1441,8 +1442,9 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
         accepted[p] = n;
     }
     // 5.4 Reveal: priority player's whole list, then the other's.
-    // Character targets are the uids that stood on those spaces at this moment.
-    let chosen_chars = snapshot_char_targets(st, &checked);
+    // Character targets start as the uids that stood on those spaces at this
+    // moment; A39 binds own planned units into the map as they enter.
+    let mut chosen_chars = snapshot_char_targets(st, &checked);
     place_face_down_plans(st, &checked);
     let order = [st.priority as usize, 1 - st.priority as usize];
     for p in order {
@@ -1451,7 +1453,7 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
                 break;
             }
             let label = steps.is_some().then(|| play_label(db, st, p, play));
-            resolve_play(db, st, p, play, &chosen_chars);
+            resolve_play(db, st, p, play, &mut chosen_chars);
             settle(db, st);
             if let Some(label) = label {
                 push_step(&mut steps, label, st);
@@ -1525,9 +1527,10 @@ fn snapshot_char_targets(st: &State, plans: &[Plan; 2]) -> HashMap<(u8, u8, u8),
     m
 }
 
-fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars: &HashMap<(u8, u8, u8), Uid>) {
+fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars: &mut HashMap<(u8, u8, u8), Uid>) {
     match play {
         Play::Unit { hand, l, s, targets, choices } => {
+            let planned_s = *s;
             let (l, mut s) = (*l as usize, *s as usize);
             // A38: this play's face-down mark lifts whether it enters or fizzles.
             st.face_down[p][l][s] = false;
@@ -1548,6 +1551,9 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
             st.players[p].mana -= cost;
             st.players[p].hand.remove(hi);
             let uid = place_unit(db, st, p, l, s, h.card);
+            // A39: later Chosen targets on this own planned space bind to this uid.
+            // Keep an existing snapshot entry (a character already stood there).
+            chosen_chars.entry((p as u8, l as u8, planned_s)).or_insert(uid);
             apply_hand_deltas(st, uid, h.uid);
             st.played_this_round[p][l] = true;
             // On Reveal (rulebook 5.4), then reactions to the entry.
