@@ -59,8 +59,17 @@ export function attackStatDetail(u: UnitView, basePower: number): string {
   return `Attack ${u.power}`;
 }
 
-export function unitTipStats(u: UnitView, basePower: number, baseHealth: number): string {
-  return `${attackStatDetail(u, basePower)}\n${healthStatDetail(u, baseHealth)}`;
+export function unitTipStats(
+  u: UnitView,
+  basePower: number,
+  baseHealth: number,
+  printedCost?: number,
+): string {
+  const lines: string[] = [];
+  if (printedCost !== undefined) lines.push(`Cost ${printedCost}`);
+  lines.push(attackStatDetail(u, basePower));
+  lines.push(healthStatDetail(u, baseHealth));
+  return lines.join("\n");
 }
 
 function powerMarker(u: UnitView, basePower: number): string {
@@ -188,7 +197,8 @@ function unitHtml(
   const hpClass = statHealthClass(u, catalogHealth);
   const powLabel = powerStatLabel(u, catalogPower);
   const hpLabel = healthStatLabel(u, catalogHealth);
-  const tipStats = unitTipStats(u, catalogPower, catalogHealth);
+  const printedCost = cat?.cards.find((c) => c.id === u.id)?.cost;
+  const tipStats = unitTipStats(u, catalogPower, catalogHealth, printedCost);
   const align = alignmentForId(u.id);
   const art = artImgHtml(u.id);
   const hasArt = art ? "has-art" : "";
@@ -466,10 +476,67 @@ export function headerView(
   let manaText = "—";
   if (view.phase === "Plan") {
     manaText =
-      planManaLeft != null ? `${planManaLeft}/${who.mana}` : `${who.mana}/${who.maxMana}`;
+      planManaLeft != null ? `${planManaLeft}/${who.maxMana}` : `${who.mana}/${who.maxMana}`;
   }
   mana.textContent = manaText;
   const planMana = document.getElementById("planMana");
   if (planMana) planMana.textContent = manaText;
   phase.textContent = view.phase;
+}
+
+export type SideManaOpts = {
+  acting: number | null;
+  humanPlanning: boolean;
+  planManaLeft: number | null;
+};
+
+function playerManaNumerator(
+  p: 0 | 1,
+  view: GameView,
+  opts: SideManaOpts,
+): number {
+  const pl = view.players[p]!;
+  if (
+    view.phase === "Plan" &&
+    opts.humanPlanning &&
+    opts.acting === p &&
+    opts.planManaLeft != null
+  ) {
+    return opts.planManaLeft;
+  }
+  return pl.mana;
+}
+
+function fillSideManaBadge(el: HTMLElement, p: 0 | 1, view: GameView, opts: SideManaOpts): void {
+  const pl = view.players[p]!;
+  const num = playerManaNumerator(p, view, opts);
+  const letter = ownerLetter(p);
+  el.hidden = false;
+  el.className = `player-mana-badge owner-${letter.toLowerCase()}`;
+  el.replaceChildren();
+  const letterEl = document.createElement("span");
+  letterEl.className = "side-letter";
+  letterEl.setAttribute("aria-hidden", "true");
+  letterEl.textContent = letter;
+  const fig = document.createElement("span");
+  fig.className = "mana-fig";
+  fig.textContent = `${num}/${pl.maxMana}`;
+  el.append(letterEl, fig);
+  el.setAttribute("aria-label", `Player ${letter} mana ${num} of ${pl.maxMana}`);
+}
+
+export function paintSideMana(view: GameView | null, bottom: 0 | 1, opts: SideManaOpts): void {
+  const topEl = document.getElementById("topPlayerMana");
+  const bottomEl = document.getElementById("bottomPlayerMana");
+  if (!topEl || !bottomEl) return;
+  if (!view) {
+    topEl.hidden = true;
+    bottomEl.hidden = true;
+    topEl.replaceChildren();
+    bottomEl.replaceChildren();
+    return;
+  }
+  const topP = (bottom === 0 ? 1 : 0) as 0 | 1;
+  fillSideManaBadge(bottomEl, bottom, view, opts);
+  fillSideManaBadge(topEl, topP, view, opts);
 }
