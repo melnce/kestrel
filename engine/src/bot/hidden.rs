@@ -5,6 +5,7 @@
 //! the Legendary, public board/graveyard, and `OppPrior`.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::db::{CardDb, CardId};
 use crate::rng::Rng;
@@ -22,6 +23,11 @@ pub enum DeckInfo {
     /// known deck that matches).
     Closed,
 }
+
+/// `sample_opponent_cards` invocations (for integration tests).
+pub static SAMPLE_OPPONENT_CALLS: AtomicU64 = AtomicU64::new(0);
+/// Invocations where the sampled remainder was shorter than unknown hand + deck.
+pub static SAMPLE_OPPONENT_PAD_EVENTS: AtomicU64 = AtomicU64::new(0);
 
 /// Non-token, non-Legendary card ids of player `p` that are public: units on
 /// the board and cards in the graveyard. Each id is capped at 2 copies (a copy
@@ -44,7 +50,9 @@ pub fn seen_cards(st: &State, db: &CardDb, p: usize) -> Vec<CardId> {
     for l in 0..LOCATIONS {
         for s in 0..SPACES {
             if let Some(u) = &st.board[p][l][s] {
-                bump(u.card);
+                if u.owner == p as u8 {
+                    bump(u.card);
+                }
             }
         }
     }
@@ -101,6 +109,20 @@ pub fn sample_opponent_cards(
     prior: &OppPrior,
     rng: &mut Rng,
 ) -> State {
+    sample_opponent_cards_inner(st, db, me, prior, rng, true)
+}
+
+fn sample_opponent_cards_inner(
+    st: &State,
+    db: &CardDb,
+    me: usize,
+    prior: &OppPrior,
+    rng: &mut Rng,
+    count_stats: bool,
+) -> State {
+    if count_stats {
+        SAMPLE_OPPONENT_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
     let mut out = st.clone();
     let opp = 1 - me;
     let unknown_idx: Vec<usize> = out.players[opp]
@@ -127,7 +149,14 @@ pub fn sample_opponent_cards(
             remaining.swap_remove(i);
         }
     } else if remaining.len() < n_need {
+        if count_stats {
+            SAMPLE_OPPONENT_PAD_EVENTS.fetch_add(1, Ordering::Relaxed);
+        }
         while remaining.len() < n_need {
+            if let Some(id) = pad_from_decklist(&decklist, &remaining) {
+                remaining.push(id);
+                continue;
+            }
             if prior.pool.is_empty() {
                 break;
             }
@@ -148,6 +177,19 @@ pub fn sample_opponent_cards(
     };
     out.deck_delta[opp].clear();
     out
+}
+
+fn pad_from_decklist(decklist: &[CardId], remaining: &[CardId]) -> Option<CardId> {
+    let mut counts: HashMap<CardId, usize> = HashMap::new();
+    for &id in remaining {
+        *counts.entry(id).or_insert(0) += 1;
+    }
+    for &id in decklist {
+        if counts.get(&id).copied().unwrap_or(0) < 2 {
+            return Some(id);
+        }
+    }
+    None
 }
 
 /// Open-mode resample: true remaining multiset, sorted, then a new split.
@@ -280,7 +322,7 @@ fn legendary_public(st: &State, p: usize, legendary: CardId) -> bool {
         for s in 0..SPACES {
             if st.board[p][l][s]
                 .as_ref()
-                .is_some_and(|u| u.card == legendary)
+                .is_some_and(|u| u.card == legendary && u.owner == p as u8)
             {
                 return true;
             }
