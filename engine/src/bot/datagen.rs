@@ -1,0 +1,484 @@
+//! Self-play sample generation for the value net.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+use serde_json::json;
+
+use crate::bot::encode::{encode, layout_json, Obs, Vocab, DENSE_LEN, IDS_LEN};
+use crate::bot::eval::evaluate;
+use crate::bot::net::ValueNet;
+use crate::bot::par::parallel_map;
+use crate::bot::{build_policy, DeckInfo, OppPrior, PolicySpec};
+use crate::db::{CardDb, CardId};
+use crate::npy;
+use crate::rng::Rng;
+use crate::state::{Outcome, Phase};
+
+pub const SHARD_ROWS: usize = 200_000;
+/// Games played before draining into the shard buffer. Bounds RAM on long runs;
+/// output is independent of this value (games are still written in index order).
+pub const GAME_BATCH: usize = 2_000;
+
+#[derive(Clone, Debug)]
+pub struct DatagenConfig {
+    pub games: u64,
+    pub threads: usize,
+    pub seed: u64,
+    pub out: PathBuf,
+    pub a: PolicySpec,
+    pub b: PolicySpec,
+    pub worlds: usize,
+    pub cands: usize,
+    pub decks: DeckMode,
+    pub deck_info: DeckInfo,
+    pub max_rounds: u32,
+    pub cards: PathBuf,
+    pub shard_rows: usize,
+    pub batch_games: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeckMode {
+    Starter,
+    Random,
+    Mix,
+}
+
+impl DeckMode {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s {
+            "starter" => Ok(Self::Starter),
+            "random" => Ok(Self::Random),
+            "mix" => Ok(Self::Mix),
+            other => Err(format!("--decks {other}: want starter|random|mix")),
+        }
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Starter => "starter",
+            Self::Random => "random",
+            Self::Mix => "mix",
+        }
+    }
+}
+
+pub struct DatagenStats {
+    pub games: u64,
+    pub samples: usize,
+    pub truncated: u64,
+    pub games_per_s: f64,
+    pub samples_per_s: f64,
+    pub shards: usize,
+}
+
+struct Sample {
+    dense: [f32; DENSE_LEN],
+    ids: [u16; IDS_LEN],
+    game_id: u64,
+    round: u16,
+    seat: u8,
+    hand_eval: f32,
+    label: f32,
+    truncated: u8,
+}
+
+struct GameOut {
+    samples: Vec<Sample>,
+    truncated: bool,
+    decks: [Vec<String>; 2],
+    game_id: u64,
+}
+
+struct GameMeta {
+    game_id: u64,
+    decks: [Vec<String>; 2],
+}
+
+struct ShardBuf {
+    samples: Vec<Sample>,
+    games: Vec<GameMeta>,
+}
+
+/// Deterministic id unique for `(seed, game_index)`.
+pub fn game_id(seed: u64, g: u64) -> u64 {
+    // SplitMix64 of a unique pair; stored so train/val splits by game.
+    let mut z = seed
+        .wrapping_add(1)
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .wrapping_add(g.wrapping_mul(0xD1B5_4A32_D192_ED03));
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Error>> {
+    let db = CardDb::load_dir(&cfg.cards)?;
+    let vocab = Vocab::from_db(&db);
+    let pool = db.supported_locations();
+    let starter = load_starter_decks(&db)?;
+    let net_a = load_net(&cfg.a)?;
+    let net_b = load_net(&cfg.b)?;
+    let prior = if cfg.deck_info == DeckInfo::Closed {
+        let mut p = OppPrior::from_db(&db);
+        p.known_decks = starter.clone();
+        Some(p)
+    } else {
+        None
+    };
+
+    let n = cfg.games as usize;
+    let threads = cfg.threads.max(1);
+    let batch = cfg.batch_games.max(1);
+    let shard_rows = cfg.shard_rows.max(1);
+    let t0 = Instant::now();
+    let db = Arc::new(db);
+    let vocab = Arc::new(vocab);
+    let pool = Arc::new(pool);
+    let starter = Arc::new(starter);
+    let prior = Arc::new(prior);
+
+    std::fs::create_dir_all(&cfg.out)?;
+    let mut buf = ShardBuf {
+        samples: Vec::new(),
+        games: Vec::new(),
+    };
+    let mut shard_idx = 0usize;
+    let mut total_samples = 0usize;
+    let mut truncated = 0u64;
+    let mut written = 0usize;
+    let mut done = 0usize;
+
+    while done < n {
+        let take = (n - done).min(batch);
+        let start = done;
+        let batch_t = Instant::now();
+        let results: Vec<Result<GameOut, String>> = parallel_map(take, threads, {
+            let db = db.clone();
+            let vocab = vocab.clone();
+            let pool = pool.clone();
+            let starter = starter.clone();
+            let prior = prior.clone();
+            let net_a = net_a.clone();
+            let net_b = net_b.clone();
+            let cfg_c = cfg.clone();
+            move |i| {
+                play_one(
+                    (start + i) as u64,
+                    &cfg_c,
+                    &db,
+                    &vocab,
+                    &pool,
+                    &starter,
+                    prior.as_ref().as_ref(),
+                    net_a.as_ref(),
+                    net_b.as_ref(),
+                )
+                .map_err(|e| e.to_string())
+            }
+        });
+        for (k, r) in results.into_iter().enumerate() {
+            let g = r.map_err(|e| format!("game {}: {e}", start + k))?;
+            if g.truncated {
+                truncated += 1;
+            }
+            if buf.samples.len() + g.samples.len() > shard_rows && !buf.samples.is_empty() {
+                write_shard(&cfg.out, shard_idx, &buf.samples, &buf.games, &vocab, cfg)?;
+                written += 1;
+                shard_idx += 1;
+                buf.samples.clear();
+                buf.games.clear();
+            }
+            total_samples += g.samples.len();
+            buf.games.push(GameMeta {
+                game_id: g.game_id,
+                decks: g.decks,
+            });
+            buf.samples.extend(g.samples);
+        }
+        done += take;
+        let batch_secs = batch_t.elapsed().as_secs_f64().max(1e-9);
+        let overall = t0.elapsed().as_secs_f64().max(1e-9);
+        let live_shards = written + usize::from(!buf.samples.is_empty());
+        eprintln!(
+            "datagen {done}/{n} games  batch {:.2} games/s  overall {:.2} games/s  samples {total_samples}  shards {live_shards}",
+            take as f64 / batch_secs,
+            done as f64 / overall
+        );
+    }
+    if !buf.samples.is_empty() {
+        write_shard(&cfg.out, shard_idx, &buf.samples, &buf.games, &vocab, cfg)?;
+        written += 1;
+    }
+
+    let gen_secs = t0.elapsed().as_secs_f64().max(1e-9);
+    let stats = DatagenStats {
+        games: cfg.games,
+        samples: total_samples,
+        truncated,
+        games_per_s: cfg.games as f64 / gen_secs,
+        samples_per_s: total_samples as f64 / gen_secs,
+        shards: written,
+    };
+    Ok(stats)
+}
+
+fn load_net(spec: &PolicySpec) -> Result<Option<Arc<ValueNet>>, Box<dyn std::error::Error>> {
+    match spec {
+        PolicySpec::MatrixNet(p) => Ok(Some(Arc::new(ValueNet::load(p)?))),
+        _ => Ok(None),
+    }
+}
+
+fn starter_decks_dir() -> PathBuf {
+    let candidates = [
+        PathBuf::from("decks"),
+        PathBuf::from("../decks"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../decks"),
+    ];
+    for p in candidates {
+        if p.join("three-pigs.json").is_file() {
+            return p;
+        }
+    }
+    PathBuf::from("decks")
+}
+
+fn load_starter_decks(db: &CardDb) -> Result<Vec<Vec<CardId>>, Box<dyn std::error::Error>> {
+    let root = starter_decks_dir();
+    let files = ["three-pigs.json", "king-arthur.json"];
+    let mut out = Vec::new();
+    for f in files {
+        let p = root.join(f);
+        let d: crate::db::Deck = serde_json::from_str(&std::fs::read_to_string(&p)?)?;
+        out.push(db.deck(&d)?);
+    }
+    Ok(out)
+}
+
+fn play_one(
+    g: u64,
+    cfg: &DatagenConfig,
+    db: &CardDb,
+    vocab: &Vocab,
+    pool: &[u16],
+    starter: &[Vec<CardId>],
+    prior: Option<&OppPrior>,
+    net_a: Option<&Arc<ValueNet>>,
+    net_b: Option<&Arc<ValueNet>>,
+) -> Result<GameOut, Box<dyn std::error::Error>> {
+    let gid = game_id(cfg.seed, g);
+    let mut rng = Rng::new(gid);
+    let decks = pick_decks(cfg.decks, db, starter, &mut rng);
+    let deck_names = [ids_to_names(db, &decks[0]), ids_to_names(db, &decks[1])];
+
+    let mut pa = build_policy(
+        &cfg.a,
+        cfg.seed.wrapping_mul(0x9E37_79B9) ^ (g.wrapping_mul(2)),
+        cfg.deck_info,
+        prior,
+        net_a.cloned(),
+        cfg.worlds,
+        cfg.cands,
+    )?;
+    let mut pb = build_policy(
+        &cfg.b,
+        cfg.seed.wrapping_mul(0x7F4A_7C15) ^ (g.wrapping_mul(2).wrapping_add(1)),
+        cfg.deck_info,
+        prior,
+        net_b.cloned(),
+        cfg.worlds,
+        cfg.cands,
+    )?;
+
+    let mut st = crate::game::new_game(
+        db,
+        &crate::game::Setup {
+            decks: [decks[0].clone(), decks[1].clone()],
+            location_pool: pool.to_vec(),
+            seed: cfg.seed.wrapping_add(g),
+        },
+    );
+    for p in 0..2 {
+        let mask = if p == 0 {
+            pa.mulligan(&st, db, p)
+        } else {
+            pb.mulligan(&st, db, p)
+        };
+        crate::game::mulligan(db, &mut st, p, mask);
+    }
+    let mut samples_raw: Vec<(Obs, u16, u8, f32)> = Vec::new();
+    while st.phase == Phase::Plan && st.round <= cfg.max_rounds {
+        for me in 0..2 {
+            let mut obs = Obs::default();
+            encode(&st, db, me, vocab, &mut obs);
+            samples_raw.push((obs, st.round as u16, me as u8, evaluate(&st, db, me)));
+        }
+        let a = pa.plan(&st, db, 0, pool);
+        let b = pb.plan(&st, db, 1, pool);
+        crate::game::resolve_round(db, &mut st, [&a, &b]);
+    }
+    let truncated = st.outcome.is_none();
+    let samples = samples_raw
+        .into_iter()
+        .map(|(obs, round, seat, hand_eval)| {
+            let label = label_for(st.outcome, seat, truncated);
+            Sample {
+                dense: obs.dense,
+                ids: obs.ids,
+                game_id: gid,
+                round,
+                seat,
+                hand_eval,
+                label,
+                truncated: u8::from(truncated),
+            }
+        })
+        .collect();
+    Ok(GameOut {
+        samples,
+        truncated,
+        decks: deck_names,
+        game_id: gid,
+    })
+}
+
+fn label_for(outcome: Option<Outcome>, seat: u8, truncated: bool) -> f32 {
+    if truncated {
+        return 0.5;
+    }
+    match outcome {
+        Some(Outcome::Win(p)) if p == seat => 1.0,
+        Some(Outcome::Win(_)) => 0.0,
+        Some(Outcome::Draw) | None => 0.5,
+    }
+}
+
+fn pick_decks(
+    mode: DeckMode,
+    db: &CardDb,
+    starter: &[Vec<CardId>],
+    rng: &mut Rng,
+) -> [Vec<CardId>; 2] {
+    let use_random = match mode {
+        DeckMode::Starter => false,
+        DeckMode::Random => true,
+        DeckMode::Mix => rng.below(2) == 0,
+    };
+    if use_random {
+        [random_legal_deck(db, rng), random_legal_deck(db, rng)]
+    } else {
+        let i0 = rng.below(starter.len());
+        let i1 = rng.below(starter.len());
+        [starter[i0].clone(), starter[i1].clone()]
+    }
+}
+
+pub fn random_legal_deck(db: &CardDb, rng: &mut Rng) -> Vec<CardId> {
+    let legs: Vec<CardId> = (0..db.cards.len() as CardId)
+        .filter(|&id| {
+            let c = db.card(id);
+            c.legendary && c.unsupported().is_none()
+        })
+        .collect();
+    let mut pool: Vec<CardId> = (0..db.cards.len() as CardId)
+        .filter(|&id| {
+            let c = db.card(id);
+            !c.token && !c.legendary && c.unsupported().is_none()
+        })
+        .collect();
+    let leg = legs[rng.below(legs.len())];
+    let mut picks = Vec::with_capacity(12);
+    while picks.len() < 12 && !pool.is_empty() {
+        let i = rng.below(pool.len());
+        picks.push(pool.swap_remove(i));
+    }
+    let mut deck = vec![leg];
+    for id in picks {
+        deck.push(id);
+        deck.push(id);
+    }
+    deck
+}
+
+fn ids_to_names(db: &CardDb, ids: &[CardId]) -> Vec<String> {
+    ids.iter().map(|&id| db.card(id).id.clone()).collect()
+}
+
+fn write_shard(
+    dir: &Path,
+    idx: usize,
+    samples: &[Sample],
+    games: &[GameMeta],
+    vocab: &Vocab,
+    cfg: &DatagenConfig,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let shard = dir.join(format!("{idx:06}"));
+    std::fs::create_dir_all(&shard)?;
+    let n = samples.len();
+    let mut dense = Vec::with_capacity(n * DENSE_LEN);
+    let mut ids = Vec::with_capacity(n * IDS_LEN);
+    let mut game_id = Vec::with_capacity(n);
+    let mut round = Vec::with_capacity(n);
+    let mut seat = Vec::with_capacity(n);
+    let mut label = Vec::with_capacity(n);
+    let mut hand_eval = Vec::with_capacity(n);
+    let mut truncated = Vec::with_capacity(n);
+    for s in samples {
+        dense.extend_from_slice(&s.dense);
+        ids.extend_from_slice(&s.ids);
+        game_id.push(s.game_id);
+        round.push(s.round);
+        seat.push(s.seat);
+        label.push(s.label);
+        hand_eval.push(s.hand_eval);
+        truncated.push(s.truncated);
+    }
+    npy::write_f32_2d(shard.join("dense.npy"), n, DENSE_LEN, &dense)?;
+    npy::write_u16_2d(shard.join("ids.npy"), n, IDS_LEN, &ids)?;
+    npy::write_u64_1d(shard.join("game_id.npy"), &game_id)?;
+    npy::write_u16_1d(shard.join("round.npy"), &round)?;
+    npy::write_u8_1d(shard.join("seat.npy"), &seat)?;
+    npy::write_f32_1d(shard.join("label.npy"), &label)?;
+    npy::write_f32_1d(shard.join("hand_eval.npy"), &hand_eval)?;
+    npy::write_u8_1d(shard.join("truncated.npy"), &truncated)?;
+
+    let decks: Vec<serde_json::Value> = games
+        .iter()
+        .map(|g| {
+            json!({
+                "game_id": g.game_id,
+                "p0": g.decks[0],
+                "p1": g.decks[1],
+            })
+        })
+        .collect();
+    let meta = json!({
+        "encoding": layout_json(),
+        "vocab": vocab.strings,
+        "args": {
+            "games": cfg.games,
+            "threads": cfg.threads,
+            "seed": cfg.seed,
+            "a": cfg.a.to_string(),
+            "b": cfg.b.to_string(),
+            "worlds": cfg.worlds,
+            "cands": cfg.cands,
+            "decks": cfg.decks.as_str(),
+            "deck_info": match cfg.deck_info {
+                DeckInfo::Open => "open",
+                DeckInfo::Closed => "closed",
+            },
+            "max_rounds": cfg.max_rounds,
+        },
+        "rows": n,
+        "games_in_shard": games.len(),
+        "decks": decks,
+    });
+    std::fs::write(
+        shard.join("shard.json"),
+        serde_json::to_string_pretty(&meta)?,
+    )?;
+    Ok(())
+}

@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""One generation of the self-play loop: datagen, train, gate, append ladder.csv."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run(cmd: list[str], cwd: Path | None = None) -> str:
+    print("+", " ".join(cmd), flush=True)
+    proc = subprocess.run(cmd, cwd=cwd or ROOT, check=False, text=True, capture_output=False)
+    if proc.returncode != 0:
+        raise SystemExit(proc.returncode)
+    return ""
+
+
+def run_out(cmd: list[str]) -> str:
+    print("+", " ".join(cmd), flush=True)
+    proc = subprocess.run(cmd, cwd=ROOT, check=False, text=True, capture_output=True)
+    sys.stdout.write(proc.stdout)
+    sys.stderr.write(proc.stderr)
+    if proc.returncode != 0:
+        raise SystemExit(proc.returncode)
+    return proc.stdout
+
+
+def parse_matchup(text: str) -> dict:
+    games = re.search(
+        r"(\d+) games; A \((.+?)\) (\d+)\s+B \((.+?)\) (\d+)\s+draws (\d+)\s+capped (\d+)",
+        text,
+    )
+    wr = re.search(r"A win rate ([0-9.]+)\s+95% Wilson \[([0-9.]+), ([0-9.]+)\]", text)
+    times = re.findall(r"plan ms\s+(.+?)\s+mean ([0-9.]+)\s+median ([0-9.]+)\s+p95 ([0-9.]+)", text)
+    if not games or not wr:
+        raise SystemExit("failed to parse matchup output:\n" + text)
+    out = {
+        "games": int(games.group(1)),
+        "a": games.group(2),
+        "a_wins": int(games.group(3)),
+        "b": games.group(4),
+        "b_wins": int(games.group(5)),
+        "draws": int(games.group(6)),
+        "capped": int(games.group(7)),
+        "winrate": float(wr.group(1)),
+        "wilson_lo": float(wr.group(2)),
+        "wilson_hi": float(wr.group(3)),
+        "ms": {},
+    }
+    for name, mean, med, p95 in times:
+        out["ms"][name.strip()] = {"mean": float(mean), "median": float(med), "p95": float(p95)}
+    return out
+
+
+def parse_datagen(text: str) -> dict:
+    m = re.search(
+        r"(\d+) games, (\d+) samples, (\d+) truncated, (\d+) shards .* \(([0-9.]+) games/s, ([0-9.]+) samples/s\)",
+        text,
+    )
+    if not m:
+        raise SystemExit("failed to parse datagen output:\n" + text)
+    return {
+        "games": int(m.group(1)),
+        "samples": int(m.group(2)),
+        "truncated": int(m.group(3)),
+        "shards": int(m.group(4)),
+        "games_per_s": float(m.group(5)),
+        "samples_per_s": float(m.group(6)),
+    }
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--gen", type=int, required=True)
+    ap.add_argument("--games", type=int, required=True)
+    ap.add_argument("--threads", type=int, required=True)
+    ap.add_argument("--window", type=int, default=3)
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--gate-games", type=int, default=400)
+    ap.add_argument("--epochs", type=int, default=20)
+    ap.add_argument("--device", default="cuda")
+    ap.add_argument("--worlds", type=int, default=8)
+    ap.add_argument("--cands", type=int, default=12)
+    args = ap.parse_args()
+
+    gen = args.gen
+    data_dir = ROOT / "data" / f"gen{gen}"
+    net_path = ROOT / "nets" / f"gen{gen}.json"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (ROOT / "nets").mkdir(parents=True, exist_ok=True)
+
+    if gen == 0:
+        a = b = "matrix"
+    else:
+        prev = ROOT / "nets" / f"gen{gen - 1}.json"
+        if not prev.is_file():
+            raise SystemExit(f"missing previous net {prev}")
+        a = b = f"matrix-net:{prev}"
+
+    dg = run_out(
+        [
+            "cargo",
+            "run",
+            "--release",
+            "--bin",
+            "datagen",
+            "--",
+            "--games",
+            str(args.games),
+            "--threads",
+            str(args.threads),
+            "--seed",
+            str(args.seed + gen),
+            "--out",
+            str(data_dir),
+            "--a",
+            a,
+            "--b",
+            b,
+            "--worlds",
+            str(args.worlds),
+            "--cands",
+            str(args.cands),
+        ]
+    )
+    dg_stats = parse_datagen(dg)
+
+    train_dirs = []
+    lo = max(0, gen - args.window + 1)
+    for g in range(lo, gen + 1):
+        d = ROOT / "data" / f"gen{g}"
+        if d.is_dir():
+            train_dirs.append(str(d))
+    if not train_dirs:
+        raise SystemExit("no training data dirs")
+
+    train_cmd = [
+        sys.executable,
+        str(ROOT / "py" / "train_value.py"),
+        "--data",
+        *train_dirs,
+        "--out",
+        str(net_path),
+        "--epochs",
+        str(args.epochs),
+        "--device",
+        args.device,
+    ]
+    if gen > 0:
+        train_cmd += ["--init", str(ROOT / "nets" / f"gen{gen - 1}.json")]
+    run(train_cmd)
+
+    vs_matrix = parse_matchup(
+        run_out(
+            [
+                "cargo",
+                "run",
+                "--release",
+                "--bin",
+                "matchup",
+                "--",
+                "--a",
+                f"matrix-net:{net_path}",
+                "--b",
+                "matrix",
+                "--games",
+                str(args.gate_games),
+                "--seed",
+                "1",
+                "--threads",
+                str(args.threads),
+            ]
+        )
+    )
+    vs_greedy = parse_matchup(
+        run_out(
+            [
+                "cargo",
+                "run",
+                "--release",
+                "--bin",
+                "matchup",
+                "--",
+                "--a",
+                f"matrix-net:{net_path}",
+                "--b",
+                "greedy",
+                "--games",
+                str(args.gate_games),
+                "--seed",
+                "1",
+                "--threads",
+                str(args.threads),
+            ]
+        )
+    )
+
+    meta = {}
+    if net_path.is_file():
+        meta = json.loads(net_path.read_text(encoding="utf-8")).get("meta", {})
+    val = meta.get("val", {})
+    net_m = val.get("net", {})
+    hand_m = val.get("hand_eval", {})
+
+    ladder = ROOT / "nets" / "ladder.csv"
+    header = [
+        "gen",
+        "games",
+        "samples",
+        "val_logloss",
+        "val_auc",
+        "hand_logloss",
+        "hand_auc",
+        "vs_matrix_wr",
+        "vs_matrix_lo",
+        "vs_matrix_hi",
+        "vs_greedy_wr",
+        "vs_greedy_lo",
+        "vs_greedy_hi",
+        "ms_decision_net",
+        "ms_decision_matrix",
+    ]
+    row = [
+        gen,
+        dg_stats["games"],
+        dg_stats["samples"],
+        net_m.get("logloss", ""),
+        net_m.get("auc", ""),
+        hand_m.get("logloss", ""),
+        hand_m.get("auc", ""),
+        vs_matrix["winrate"],
+        vs_matrix["wilson_lo"],
+        vs_matrix["wilson_hi"],
+        vs_greedy["winrate"],
+        vs_greedy["wilson_lo"],
+        vs_greedy["wilson_hi"],
+        next(iter(vs_matrix["ms"].values()), {}).get("median", ""),
+        vs_matrix["ms"].get("matrix", {}).get("median", ""),
+    ]
+    new_file = not ladder.is_file()
+    with ladder.open("a", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        if new_file:
+            w.writerow(header)
+        w.writerow(row)
+    print(f"appended {ladder}")
+
+
+if __name__ == "__main__":
+    main()

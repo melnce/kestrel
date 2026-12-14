@@ -1,8 +1,11 @@
 target/
 __pycache__/
 *.pyc
+.venv/
 ui/pkg/
 ui/node_modules/
 ui/dist/
 ui/test-results/
 ui/playwright-report/
+data/
+nets/

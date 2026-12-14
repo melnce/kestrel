@@ -1,26 +1,36 @@
 //! Per-round policies: random, greedy, and a regret-matching matrix bot.
 
 pub mod candidates;
+pub mod datagen;
 pub mod determinize;
+pub mod encode;
 pub mod eval;
 pub mod hidden;
 pub mod matrix;
+pub mod net;
+pub mod par;
+
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use crate::db::{CardDb, CardId, LocId};
 use crate::game::{self, Setup};
 use crate::plan::Plan;
 use crate::rng::Rng;
 use crate::sim::{random_plan, GameResult};
-use crate::state::{Phase, State};
+use crate::state::{Outcome, Phase, State, BARRIERS_TO_LOSE};
 
 pub use candidates::{candidates, greedy_plan};
 pub use determinize::determinize;
+pub use encode::{encode, Obs, Vocab, DENSE_LEN, IDS_LEN, LAYOUT_VERSION};
 pub use eval::{evaluate, EvalWeights};
 pub use hidden::{
     pad_from_decklist, sample_opponent_cards, seen_cards, DeckInfo, OppPrior,
     SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
 };
 pub use matrix::{regret_matching, MatrixPolicy};
+pub use net::{SharedNet, ValueNet};
+pub use par::parallel_map;
 
 /// A player: mulligan mask, then a plan each round, from `me`'s information.
 pub trait Policy {
@@ -139,17 +149,121 @@ pub fn play_game(
     (st, r)
 }
 
-/// Resolve `plans` on a clone of `st` and evaluate.
+/// Resolve `plans` on a clone of `st` and score the resulting position.
+/// Terminal / `destroyed >= BARRIERS_TO_LOSE` leaves are exact; otherwise the
+/// value net is used when provided, else the hand-written logistic eval.
 pub(crate) fn try_resolve_eval(
     st: &State,
     db: &CardDb,
     me: usize,
     plans: [&Plan; 2],
     weights: &EvalWeights,
+    net: Option<&ValueNet>,
 ) -> f32 {
     let mut fork = st.clone();
     game::resolve_round(db, &mut fork, plans);
-    eval::evaluate_weighted(&fork, db, me, weights)
+    leaf_value(&fork, db, me, weights, net)
+}
+
+pub(crate) fn leaf_value(
+    st: &State,
+    db: &CardDb,
+    me: usize,
+    weights: &EvalWeights,
+    net: Option<&ValueNet>,
+) -> f32 {
+    match st.outcome {
+        Some(Outcome::Win(p)) if p as usize == me => return 1.0,
+        Some(Outcome::Win(_)) => return 0.0,
+        Some(Outcome::Draw) => return 0.5,
+        None => {}
+    }
+    let opp = 1 - me;
+    if st.players[me].destroyed >= BARRIERS_TO_LOSE {
+        return 0.0;
+    }
+    if st.players[opp].destroyed >= BARRIERS_TO_LOSE {
+        return 1.0;
+    }
+    if let Some(n) = net {
+        return n.value(st, db, me);
+    }
+    eval::evaluate_weighted(st, db, me, weights)
+}
+
+/// CLI policy name: `random`, `greedy`, `matrix`, or `matrix-net:<path>`.
+#[derive(Clone, Debug)]
+pub enum PolicySpec {
+    Random,
+    Greedy,
+    Matrix,
+    MatrixNet(PathBuf),
+}
+
+impl PolicySpec {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        if s == "random" {
+            return Ok(Self::Random);
+        }
+        if s == "greedy" {
+            return Ok(Self::Greedy);
+        }
+        if s == "matrix" {
+            return Ok(Self::Matrix);
+        }
+        if let Some(p) = s.strip_prefix("matrix-net:") {
+            if p.is_empty() {
+                return Err("matrix-net: missing path".into());
+            }
+            return Ok(Self::MatrixNet(PathBuf::from(p)));
+        }
+        Err(format!(
+            "unknown policy {s} (random|greedy|matrix|matrix-net:<path>)"
+        ))
+    }
+}
+
+impl std::fmt::Display for PolicySpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Random => write!(f, "random"),
+            Self::Greedy => write!(f, "greedy"),
+            Self::Matrix => write!(f, "matrix"),
+            Self::MatrixNet(p) => write!(f, "matrix-net:{}", p.display()),
+        }
+    }
+}
+
+pub fn build_policy(
+    spec: &PolicySpec,
+    seed: u64,
+    deck_info: DeckInfo,
+    prior: Option<&OppPrior>,
+    net: Option<Arc<ValueNet>>,
+    worlds: usize,
+    cands: usize,
+) -> Result<Box<dyn Policy>, String> {
+    Ok(match spec {
+        PolicySpec::Random => Box::new(RandomPolicy::new(seed)),
+        PolicySpec::Greedy => {
+            let mut g = GreedyPolicy::new(seed);
+            g.deck_info = deck_info;
+            Box::new(g)
+        }
+        PolicySpec::Matrix | PolicySpec::MatrixNet(_) => {
+            let mut m = MatrixPolicy::new(seed);
+            m.deck_info = deck_info;
+            m.worlds = worlds.max(1);
+            m.cands = cands.max(1);
+            if let Some(p) = prior {
+                m = m.with_prior(p.clone());
+            }
+            if matches!(spec, PolicySpec::MatrixNet(_)) {
+                m.value = Some(net.ok_or_else(|| "matrix-net: net not loaded".to_string())?);
+            }
+            Box::new(m)
+        }
+    })
 }
 
 /// Uniform index in `0..n` from a `u64` draw, then a unit random in `[0, 1)`.
