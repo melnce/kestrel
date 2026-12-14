@@ -9,8 +9,8 @@ use kestrel_engine::snapshot;
 use kestrel_engine::state::State;
 
 /// FNV-1a of `snapshot::save` for each seed `0..300`.
-/// Regenerated: spell/On-Reveal chosen spaces now reserved during planning;
-/// planned Moves are instant and must precede cards (owner 2026-12-14).
+/// Regenerated: spell/On-Reveal chosen spaces reserved; planned Moves instant
+/// (owner 2026-12-14); move `as` binds only if the unit actually moved.
 /// Dump: `tests/statics_exactness.expected`.
 const EXPECTED: [u64; 300] = [
     0xa15860cbf490bf07, 0x10398dadf0a6fceb, 0xa81ad421a7f57604, 0x088415ee67ef9638,
@@ -19,7 +19,7 @@ const EXPECTED: [u64; 300] = [
     0x71bb4cb63bf19235, 0x9eb3687970557be1, 0x6bccadbc48a08df6, 0x4f6dbcbd332842b9,
     0x65aef3625e868b4a, 0x8b852d9ec65e6471, 0x7e43d88c7491769b, 0xf652710106f9d735,
     0x24f02fa268c619b2, 0xbef6c152940b15cc, 0x567d1e62553af0d1, 0x6deed7ba8a16d9ed,
-    0x4b15e0782e0779ac, 0xf7824cd8627e023e, 0xa70feac39bbefe3c, 0xc19a2e5cf60c6c26,
+    0x4b15e0782e0779ac, 0xf7824cd8627e023e, 0xfd7c947cd52f7c2d, 0xc19a2e5cf60c6c26,
     0x94abafd715771df6, 0xefd7bb84fdc8849f, 0x60b4fa449d4dbc74, 0x548ee5c2700c2625,
     0x66481dabe98ffd73, 0x73fc1ad3242ff71f, 0x2057c311ce279928, 0xe4101bfa0e1d35ed,
     0xd4eba6cc39c39336, 0x7cc765efd96718d2, 0x796b03bdc192e787, 0x863bc626445448e8,

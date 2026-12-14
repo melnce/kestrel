@@ -98,3 +98,81 @@ fn en_passant_alone_moves_pigs_and_damages_across() {
         "Musketeer (2/1) died to Pigs' 3 damage before combat"
     );
 }
+
+/// Dest occupied at resolution after a legal En Passant plan: move fails, so
+/// the bound `"a"` is not set and the follow-up damage is a no-op (owner
+/// 2026-12-14). Combat is stunned so it cannot explain Musketeer damage.
+///
+/// Putting a unit on dest before `resolve_round` makes validate drop the
+/// spell (`Slot::Space` requires empty). Occupy dest after planning by
+/// putting Roo on (0,2) and having priority P0 reveal Flying Monkey, which
+/// moves Roo onto dest before En Passant.
+#[test]
+fn en_passant_failed_move_deals_no_damage() {
+    let db = load_sets();
+    let mut st = board(&db);
+    put_named(&db, &mut st, 1, 0, 1, "three-not-so-little-pigs");
+    put_named(&db, &mut st, 0, 0, 1, "musketeer");
+    // Occupying unit: moved onto dest at resolution, before En Passant.
+    put_named(&db, &mut st, 1, 0, 2, "roo");
+    if let Some(u) = st.board[1][0][1].as_mut() {
+        u.traits.stun = true;
+    }
+    if let Some(u) = st.board[0][0][1].as_mut() {
+        u.traits.stun = true;
+    }
+    if let Some(u) = st.board[1][0][2].as_mut() {
+        u.traits.stun = true;
+    }
+    st.players[0].mana = 10;
+    st.players[1].mana = 10;
+    st.priority = 0;
+    let monkey = into_hand(&mut st, 0, db.id("flying-monkey").unwrap());
+    let ep = into_hand(&mut st, 1, db.id("en-passant").unwrap());
+    let spell = Play::Spell {
+        hand: ep,
+        targets: vec![
+            Target::Char { p: 1, l: 0, s: 1 },
+            Target::Space { l: 0, s: 0 },
+        ],
+        choices: vec![],
+    };
+    assert_eq!(
+        plan::validate(&st, &db, 1, &vec![spell.clone()]),
+        Ok(()),
+        "dest is empty at plan time"
+    );
+    let occupy = Play::Unit {
+        hand: monkey,
+        l: 0,
+        s: 0,
+        targets: vec![Target::Char { p: 1, l: 0, s: 2 }],
+        choices: vec![],
+    };
+
+    let (accepted, steps) = game::resolve_round_steps(&db, &mut st, [&vec![occupy], &vec![spell]]);
+    let after = &steps
+        .iter()
+        .find(|s| s.label.contains("En Passant"))
+        .expect("En Passant step")
+        .state;
+    assert_eq!(
+        accepted[1], 1,
+        "spell was accepted (planned while dest empty)"
+    );
+    assert_eq!(
+        after.board[1][0][0].as_ref().map(|u| u.card),
+        Some(db.id("roo").unwrap()),
+        "Roo occupied dest before En Passant"
+    );
+    assert_eq!(
+        after.board[1][0][1].as_ref().map(|u| u.card),
+        Some(db.id("three-not-so-little-pigs").unwrap()),
+        "Pigs stayed at s1; dest was occupied"
+    );
+    assert_eq!(
+        after.board[0][0][1].as_ref().map(|u| u.damage),
+        Some(0),
+        "Musketeer took 0 damage from the spell"
+    );
+}
