@@ -20,3 +20,7 @@ Chris's answers, verbatim where short. Newest last. A ruling supersedes printed 
 - **Targets follow the character (Chris, 2026-12-13):** a targeted spell still hits its target if the target moved before the spell resolved.
 - **Defender strikes back (Chris, 2026-12-13):** a Defender that tanks an attack deals damage back to the attacker like a normal blocker.
 - **Face-down cards (Chris, 2026-12-13):** planned characters sit face-down on their spaces during reveal; they count for 'cards here' but cannot be affected until they reveal.
+
+## 2026-12-14 (planning Moves)
+
+- **Moves are instant (Chris, 2026-12-14):** "moving is instant. there is a rule you need to move before placing any cards otherwise it doesnt work anymore. but moving is instant. so i can move a unit and place/move another one to that field." A planned Move relocates the unit immediately for later plays in the same plan (vacated space is free; destination is taken). At reveal, both players' planned Moves resolve first (priority player, then the other), before face-down marks and before any card. The opponent does not see those Moves until reveal.

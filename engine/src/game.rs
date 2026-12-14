@@ -1440,15 +1440,36 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
         checked[p] = plan[..n].to_vec();
         accepted[p] = n;
     }
-    // 5.4 Reveal: priority player's whole list, then the other's.
-    // Character targets are the uids that stood on those spaces at this moment.
-    let chosen_chars = snapshot_char_targets(st, &checked);
-    place_face_down_plans(st, &checked);
+    // 5.4 Reveal. Moves are instant (owner 2026-12-14): both players' planned
+    // Moves resolve first (priority player, then the other; each in plan
+    // order) before face-down marks and before any card. Character targets
+    // are the uids that stood on those spaces after the Moves.
     let order = [st.priority as usize, 1 - st.priority as usize];
     for p in order {
         for play in &checked[p] {
             if st.is_over() {
                 break;
+            }
+            if !matches!(play, Play::Move { .. }) {
+                continue;
+            }
+            let label = steps.is_some().then(|| play_label(db, st, p, play));
+            resolve_play(db, st, p, play, &HashMap::new());
+            settle(db, st);
+            if let Some(label) = label {
+                push_step(&mut steps, label, st);
+            }
+        }
+    }
+    let chosen_chars = snapshot_char_targets(st, &checked);
+    place_face_down_plans(st, &checked);
+    for p in order {
+        for play in &checked[p] {
+            if st.is_over() {
+                break;
+            }
+            if matches!(play, Play::Move { .. }) {
+                continue;
             }
             let label = steps.is_some().then(|| play_label(db, st, p, play));
             resolve_play(db, st, p, play, &chosen_chars);
