@@ -27,7 +27,16 @@ import {
   playBoardAnimations,
   setAnimationsEnabled,
 } from "./anim.ts";
-import { esc, headerView, renderBoard, renderHand, renderLegendary, renderPlanList, viewDiff } from "./render.ts";
+import {
+  esc,
+  headerView,
+  paintSideMana,
+  renderBoard,
+  renderHand,
+  renderLegendary,
+  renderPlanList,
+  viewDiff,
+} from "./render.ts";
 import { downloadJson, loadRecent, saveRecent } from "./storage.ts";
 import type { BotPolicyInfo, Catalog, CatalogDeck, GameView, Mode, Plan, Play, Policy, RecordJson, ResolveResult } from "./types.ts";
 import { handCards, isRecordJson, isSnapshotJson, playHandUid } from "./types.ts";
@@ -287,6 +296,7 @@ function paint(): void {
   }
   if (!game) {
     headerView(null, mode, ver, null);
+    paintSideMana(null, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
     return;
   }
   const base = parseView(viewerForPaint());
@@ -298,7 +308,13 @@ function paint(): void {
       : base;
   const remaining =
     humanPlanning && game ? game.planManaLeft(acting, JSON.stringify(plans[acting])) : null;
+  const sideManaOpts = {
+    acting,
+    humanPlanning,
+    planManaLeft: remaining,
+  };
   headerView(view, mode, ver, mode === "hotseat" ? acting : human, remaining);
+  paintSideMana(godView, bottom, sideManaOpts);
   if (view.phase === "Over") {
     showOutcome(godView);
     return;
@@ -448,6 +464,7 @@ function showOutcome(view: GameView): void {
     o == null ? "Round cap — no winner." : o === "draw" ? "Draw." : `Player ${o.win === 0 ? "A" : "B"} wins.`;
   $("outcomeText").textContent = text;
   headerView(view, mode, version, null);
+  paintSideMana(view, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
   if (game) saveRecent(JSON.parse(game.record()) as RecordJson, `${mode} round ${view.round}`);
 }
 
@@ -766,6 +783,7 @@ function showHistoryStep(): void {
   const prev = previousHistoryStep(gameHistory, historyCursor)?.view;
   headerView(view, mode, version, null);
   freezeRevealOrderHeader(steps, view);
+  paintSideMana(view, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
   paintBoard($("board"), view, {
     bottom,
     highlights: [],
@@ -880,6 +898,7 @@ function showRevealStep(): void {
   const prev = reveal.i > 0 ? steps[reveal.i - 1]?.view : undefined;
   headerView(view, mode, version, null);
   freezeRevealOrderHeader(steps, view);
+  paintSideMana(view, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
   paintBoard($("board"), view, {
     bottom,
     highlights: [],
