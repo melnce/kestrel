@@ -1,0 +1,20 @@
+{
+  "name": "Control Magic",
+  "source": "https://originsmeta.com/en/decks/community/control-magic-4bea",
+  "patch": "0.7",
+  "legendary": "legion-of-the-dead",
+  "cards": [
+    "baby-bear",
+    "boitata",
+    "boogeyman",
+    "first-aid",
+    "forbidden-knowledge",
+    "guy-of-gisborne",
+    "obliterate",
+    "rumple",
+    "sandman",
+    "searing-light",
+    "spellbook",
+    "three-blind-mice"
+  ]
+}

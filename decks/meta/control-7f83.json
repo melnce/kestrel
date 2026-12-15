@@ -1,0 +1,20 @@
+{
+  "name": "control",
+  "source": "https://originsmeta.com/en/decks/community/control-7f83",
+  "patch": "0.7",
+  "legendary": "dracula",
+  "cards": [
+    "baby-bear",
+    "bullseye",
+    "first-aid",
+    "forbidden-knowledge",
+    "jekyll",
+    "merlins-prophecy",
+    "mind-palace",
+    "rain-of-arrows",
+    "rumple",
+    "scarecrow",
+    "shield-maiden",
+    "spellbook"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "Legion Boogeyman",
+  "source": "https://originsmeta.com/en/decks/community/legion-boogeyman-4ed4",
+  "patch": "0.7",
+  "legendary": "legion-of-the-dead",
+  "cards": [
+    "asanbosam",
+    "bigfoot",
+    "boogeyman",
+    "en-passant",
+    "flying-monkey",
+    "golden-egg",
+    "impundulu",
+    "morgiana",
+    "mummy",
+    "roo",
+    "stroke-of-midnight",
+    "trash-for-treasure"
+  ]
+}

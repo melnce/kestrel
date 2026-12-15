@@ -1,0 +1,20 @@
+{
+  "name": "Zombie Good Musketeers",
+  "source": "https://originsmeta.com/en/decks/community/zombie-good-combo-c4c7",
+  "patch": "0.7",
+  "legendary": "legion-of-the-dead",
+  "cards": [
+    "bagheera",
+    "bullseye",
+    "cowardly-lion",
+    "ellen-trechend",
+    "en-passant",
+    "galahad",
+    "huntsman",
+    "lancelot",
+    "musketeer",
+    "roo",
+    "shield-maiden",
+    "three-musketeers"
+  ]
+}

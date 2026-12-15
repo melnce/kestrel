@@ -21,6 +21,10 @@ use crate::state::{Outcome, State};
 pub enum DeckOrigin {
     Random,
     Starter(String),
+    /// Community list from `--deck-pool`; string is the filename.
+    Meta(String),
+    /// Themed random; string is the Legendary id.
+    Themed(String),
 }
 
 #[derive(Clone, Debug)]
@@ -48,6 +52,14 @@ pub struct GameReview {
     pub r1_priority: u8,
     pub decks: [Vec<String>; 2],
     pub deck_origin: [DeckOrigin; 2],
+    /// Theme tags when the seat used a themed random deck.
+    pub themes: [Option<Vec<String>>; 2],
+    pub payoff: [BTreeMap<String, u32>; 2],
+    pub enabler: [BTreeMap<String, u32>; 2],
+    pub curve_le2: [usize; 2],
+    pub curve_ge7: [usize; 2],
+    /// Instances of each card in hand or on the board across Plan snapshots.
+    pub positions: BTreeMap<String, u64>,
     pub legendaries: [String; 2],
     pub mulligans: [u8; 2],
     pub unspent_mana: Vec<[i32; 2]>,
@@ -61,6 +73,7 @@ pub struct ReportMeta {
     pub b: String,
     pub decks: String,
     pub max_rounds: u32,
+    pub min_card_count: u64,
 }
 
 /// Game indices `i * games / k` for `i in 0..k`, de-duplicated.
@@ -227,6 +240,7 @@ struct CardRow {
     name: String,
     text: String,
     games_in_deck: u64,
+    positions_in_hand_or_board: u64,
     times_played: u64,
     play_rate_per_game_in_deck: f64,
     play_n: u64,
@@ -309,6 +323,7 @@ struct GameSummary {
     truncated: bool,
     decks: [Vec<String>; 2],
     deck_origin: [String; 2],
+    theme: [Option<Vec<String>>; 2],
     legendaries: [String; 2],
     mulligans: [u8; 2],
     unspent_mana: Vec<[i32; 2]>,
@@ -324,11 +339,30 @@ struct Report {
     cards: Vec<CardRow>,
     legendaries: Vec<NamedWr>,
     starter_decks: Vec<NamedWr>,
+    deck_origins: Vec<NamedWr>,
+    category_pairs: Vec<NamedWr>,
+    coverage: CoverageBlock,
     anomalies: Anomalies,
+}
+
+#[derive(Serialize)]
+struct CoverageBlock {
+    min: u64,
+    p10: u64,
+    median: u64,
+    min_card_count: u64,
+    below: Vec<CoverageBelow>,
+}
+
+#[derive(Serialize)]
+struct CoverageBelow {
+    id: String,
+    positions_in_hand_or_board: u64,
 }
 
 struct CardAcc {
     games_in_deck: u64,
+    positions_in_hand_or_board: u64,
     times_played: u64,
     play_n: u64,
     play_wins: u64,
@@ -354,6 +388,8 @@ fn build_report(reviews: &[GameReview], db: &CardDb, meta: &ReportMeta) -> Repor
     let mut cards: BTreeMap<String, CardAcc> = BTreeMap::new();
     let mut legendaries: BTreeMap<String, WrAcc> = BTreeMap::new();
     let mut starters: BTreeMap<String, WrAcc> = BTreeMap::new();
+    let mut origins: BTreeMap<String, WrAcc> = BTreeMap::new();
+    let mut pairs: BTreeMap<String, WrAcc> = BTreeMap::new();
     let mut long_games: Vec<LongGameAnom> = Vec::new();
 
     for g in reviews {
@@ -384,6 +420,12 @@ fn build_report(reviews: &[GameReview], db: &CardDb, meta: &ReportMeta) -> Repor
                     .or_insert(WrAcc { n: 0, wins: 0 }),
                 won,
             );
+            wr_bump(
+                origins
+                    .entry(origin_label(origin))
+                    .or_insert(WrAcc { n: 0, wins: 0 }),
+                won,
+            );
             if let DeckOrigin::Starter(name) = origin {
                 wr_bump(
                     starters
@@ -392,6 +434,22 @@ fn build_report(reviews: &[GameReview], db: &CardDb, meta: &ReportMeta) -> Repor
                     won,
                 );
             }
+        }
+        wr_bump(
+            pairs
+                .entry(format!(
+                    "{}-{}",
+                    origin_kind(&g.deck_origin[0]),
+                    origin_kind(&g.deck_origin[1])
+                ))
+                .or_insert(WrAcc { n: 0, wins: 0 }),
+            seat_won(0),
+        );
+        for (id, n) in &g.positions {
+            cards
+                .entry(id.clone())
+                .or_insert_with(CardAcc::new)
+                .positions_in_hand_or_board += n;
         }
 
         let mut in_deck: BTreeMap<&str, [bool; 2]> = BTreeMap::new();
@@ -490,6 +548,7 @@ fn build_report(reviews: &[GameReview], db: &CardDb, meta: &ReportMeta) -> Repor
                 name,
                 text,
                 games_in_deck: acc.games_in_deck,
+                positions_in_hand_or_board: acc.positions_in_hand_or_board,
                 times_played: acc.times_played,
                 play_rate_per_game_in_deck: play_rate,
                 play_n: acc.play_n,
@@ -523,6 +582,7 @@ fn build_report(reviews: &[GameReview], db: &CardDb, meta: &ReportMeta) -> Repor
             .collect()
     };
 
+    let coverage = coverage_block(db, &card_rows, meta.min_card_count);
     let anomalies = build_anomalies(&card_rows, long_games);
     let games: Vec<GameSummary> = reviews
         .iter()
@@ -537,6 +597,7 @@ fn build_report(reviews: &[GameReview], db: &CardDb, meta: &ReportMeta) -> Repor
                 origin_label(&g.deck_origin[0]),
                 origin_label(&g.deck_origin[1]),
             ],
+            theme: g.themes.clone(),
             legendaries: g.legendaries.clone(),
             mulligans: g.mulligans,
             unspent_mana: g.unspent_mana.clone(),
@@ -574,6 +635,9 @@ fn build_report(reviews: &[GameReview], db: &CardDb, meta: &ReportMeta) -> Repor
         cards: card_rows,
         legendaries: named(legendaries),
         starter_decks: named(starters),
+        deck_origins: named(origins),
+        category_pairs: named(pairs),
+        coverage,
         anomalies,
     }
 }
@@ -582,6 +646,7 @@ impl CardAcc {
     fn new() -> Self {
         CardAcc {
             games_in_deck: 0,
+            positions_in_hand_or_board: 0,
             times_played: 0,
             play_n: 0,
             play_wins: 0,
@@ -594,10 +659,74 @@ impl CardAcc {
     }
 }
 
-fn origin_label(o: &DeckOrigin) -> String {
+pub fn origin_label(o: &DeckOrigin) -> String {
     match o {
         DeckOrigin::Random => "random".into(),
         DeckOrigin::Starter(n) => format!("starter:{n}"),
+        DeckOrigin::Meta(f) => format!("meta:{f}"),
+        DeckOrigin::Themed(leg) => format!("themed:{leg}"),
+    }
+}
+
+/// Shard `deck_origin` / `opp_origin` u8: 0 starter, 1 meta, 2 themed, 3 random.
+pub fn origin_code(o: &DeckOrigin) -> u8 {
+    match o {
+        DeckOrigin::Starter(_) => 0,
+        DeckOrigin::Meta(_) => 1,
+        DeckOrigin::Themed(_) => 2,
+        DeckOrigin::Random => 3,
+    }
+}
+
+pub fn origin_kind(o: &DeckOrigin) -> &'static str {
+    match o {
+        DeckOrigin::Starter(_) => "starter",
+        DeckOrigin::Meta(_) => "meta",
+        DeckOrigin::Themed(_) => "themed",
+        DeckOrigin::Random => "random",
+    }
+}
+
+fn coverage_block(db: &CardDb, cards: &[CardRow], min_card_count: u64) -> CoverageBlock {
+    let by_id: BTreeMap<&str, u64> = cards
+        .iter()
+        .map(|c| (c.id.as_str(), c.positions_in_hand_or_board))
+        .collect();
+    let mut counts: Vec<(String, u64)> = Vec::new();
+    for c in &db.cards {
+        if c.token || c.unsupported().is_some() {
+            continue;
+        }
+        let n = by_id.get(c.id.as_str()).copied().unwrap_or(0);
+        counts.push((c.id.clone(), n));
+    }
+    counts.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+    let vals: Vec<u64> = counts.iter().map(|(_, n)| *n).collect();
+    let min = vals.first().copied().unwrap_or(0);
+    let p10 = if vals.is_empty() {
+        0
+    } else {
+        vals[((vals.len() - 1) as f64 * 0.10).round() as usize]
+    };
+    let median = if vals.is_empty() {
+        0
+    } else {
+        vals[vals.len() / 2]
+    };
+    let below: Vec<CoverageBelow> = counts
+        .into_iter()
+        .filter(|(_, n)| *n < min_card_count)
+        .map(|(id, n)| CoverageBelow {
+            id,
+            positions_in_hand_or_board: n,
+        })
+        .collect();
+    CoverageBlock {
+        min,
+        p10,
+        median,
+        min_card_count,
+        below,
     }
 }
 
@@ -764,6 +893,58 @@ fn render_md(r: &Report) -> String {
     } else {
         s.push_str("| deck | n | wins | win rate | Wilson |\n|---|---:|---:|---:|---|\n");
         for row in &r.starter_decks {
+            s.push_str(&format!(
+                "| {} | {} | {} | {:.4} | [{:.4}, {:.4}] |\n",
+                row.id, row.n, row.wins, row.win_rate, row.wilson.lo, row.wilson.hi
+            ));
+        }
+        s.push('\n');
+    }
+
+    s.push_str("## Coverage\n\n");
+    let cov = &r.coverage;
+    s.push_str(&format!(
+        "per-card positions in hand or board (collectible cards): min {} · p10 {} · median {} · min_card_count {}\n\n",
+        cov.min, cov.p10, cov.median, cov.min_card_count
+    ));
+    if cov.below.is_empty() {
+        s.push_str("No cards below `--min-card-count`.\n\n");
+    } else {
+        s.push_str(&format!(
+            "{} cards below {} positions:\n\n",
+            cov.below.len(),
+            cov.min_card_count
+        ));
+        s.push_str("| id | positions |\n|---|---:|\n");
+        for row in &cov.below {
+            s.push_str(&format!(
+                "| {} | {} |\n",
+                row.id, row.positions_in_hand_or_board
+            ));
+        }
+        s.push('\n');
+    }
+
+    s.push_str("## Category pairs\n\n");
+    if r.category_pairs.is_empty() {
+        s.push_str("(none)\n\n");
+    } else {
+        s.push_str("| pair | n | seat-0 wins | win rate | Wilson |\n|---|---:|---:|---:|---|\n");
+        for row in &r.category_pairs {
+            s.push_str(&format!(
+                "| {} | {} | {} | {:.4} | [{:.4}, {:.4}] |\n",
+                row.id, row.n, row.wins, row.win_rate, row.wilson.lo, row.wilson.hi
+            ));
+        }
+        s.push('\n');
+    }
+
+    s.push_str("## Deck origins\n\n");
+    if r.deck_origins.is_empty() {
+        s.push_str("(none)\n\n");
+    } else {
+        s.push_str("| origin | n | wins | win rate | Wilson |\n|---|---:|---:|---:|---|\n");
+        for row in &r.deck_origins {
             s.push_str(&format!(
                 "| {} | {} | {} | {:.4} | [{:.4}, {:.4}] |\n",
                 row.id, row.n, row.wins, row.win_rate, row.wilson.lo, row.wilson.hi

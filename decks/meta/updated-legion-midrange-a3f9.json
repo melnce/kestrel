@@ -1,0 +1,20 @@
+{
+  "name": "Updated Legion Midrange",
+  "source": "https://originsmeta.com/en/decks/community/updated-legion-midrange-a3f9",
+  "patch": "0.9",
+  "legendary": "legion-of-the-dead",
+  "cards": [
+    "ali-baba",
+    "bagheera",
+    "boitata",
+    "bridge-troll",
+    "count-orlok",
+    "dragons-breath",
+    "forbidden-knowledge",
+    "obliterate",
+    "paul-bunyan",
+    "roo",
+    "searing-light",
+    "spellbook"
+  ]
+}

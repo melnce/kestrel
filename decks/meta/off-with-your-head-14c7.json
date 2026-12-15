@@ -1,0 +1,20 @@
+{
+  "name": "Off With Your Head!",
+  "source": "https://originsmeta.com/en/decks/community/off-with-your-head-14c7",
+  "patch": "0.7",
+  "legendary": "queen-of-hearts",
+  "cards": [
+    "axe-throw",
+    "baby-bear",
+    "billy",
+    "boogeyman",
+    "bullseye",
+    "cockatrice",
+    "golden-egg",
+    "imhotep",
+    "merlins-prophecy",
+    "obliterate",
+    "sandman",
+    "trash-for-treasure"
+  ]
+}

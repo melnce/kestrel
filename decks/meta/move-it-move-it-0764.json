@@ -1,0 +1,20 @@
+{
+  "name": "Move It Move It",
+  "source": "https://originsmeta.com/en/decks/community/move-it-move-it-0764",
+  "patch": "0.9",
+  "legendary": "dorothy",
+  "cards": [
+    "ali-baba",
+    "card-soldier",
+    "defense-matrix",
+    "en-passant",
+    "flying-monkey",
+    "magic-carpet",
+    "mind-palace",
+    "pegasus",
+    "roo",
+    "sandman",
+    "twister-toss",
+    "wicked-witch-of-the-west"
+  ]
+}

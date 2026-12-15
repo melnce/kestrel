@@ -1,0 +1,20 @@
+{
+  "name": "Power of the legion",
+  "source": "https://originsmeta.com/en/decks/community/power-of-the-legion-7de0",
+  "patch": "0.9",
+  "legendary": "legion-of-the-dead",
+  "cards": [
+    "ali-baba",
+    "baby-bear",
+    "bagheera",
+    "boitata",
+    "bridge-troll",
+    "cockatrice",
+    "dark-omen",
+    "humpty",
+    "jekyll",
+    "obliterate",
+    "roo",
+    "searing-light"
+  ]
+}

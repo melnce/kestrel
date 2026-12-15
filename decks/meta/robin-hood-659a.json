@@ -1,0 +1,20 @@
+{
+  "name": "Robin Hood",
+  "source": "https://originsmeta.com/en/decks/community/robin-hood-659a",
+  "patch": "0.7",
+  "legendary": "robin-hood",
+  "cards": [
+    "ali-baba",
+    "baby-bear",
+    "big-bad-wolf",
+    "bullseye",
+    "galahad",
+    "guy-of-gisborne",
+    "jekyll",
+    "marian",
+    "obliterate",
+    "roo",
+    "rumple",
+    "stroke-of-midnight"
+  ]
+}

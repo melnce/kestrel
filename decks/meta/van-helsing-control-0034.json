@@ -1,0 +1,20 @@
+{
+  "name": "Van Helsing Control",
+  "source": "https://originsmeta.com/en/decks/community/van-helsing-control-0034",
+  "patch": "0.7",
+  "legendary": "van-helsing",
+  "cards": [
+    "ali-baba",
+    "baby-bear",
+    "boitata",
+    "forbidden-knowledge",
+    "jill",
+    "obliterate",
+    "phuong-hoang",
+    "scarecrow",
+    "searing-light",
+    "shahrazad",
+    "spellbook",
+    "tin-woodman"
+  ]
+}

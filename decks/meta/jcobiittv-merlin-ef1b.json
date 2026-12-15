@@ -1,0 +1,20 @@
+{
+  "name": "JcobiiTTV Merlin",
+  "source": "https://originsmeta.com/en/decks/community/jcobiittv-merlin-ef1b",
+  "patch": "0.7",
+  "legendary": "merlin",
+  "cards": [
+    "axe-throw",
+    "bullseye",
+    "dark-omen",
+    "glinda",
+    "merlins-prophecy",
+    "obliterate",
+    "piggy-bank",
+    "queen-of-the-night",
+    "sandman",
+    "sorcerers-apprentice",
+    "spellbook",
+    "tin-woodman"
+  ]
+}

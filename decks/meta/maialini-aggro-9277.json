@@ -1,0 +1,20 @@
+{
+  "name": "Maialini aggro",
+  "source": "https://originsmeta.com/en/decks/community/maialini-aggro-9277",
+  "patch": "0.7",
+  "legendary": "three-not-so-little-pigs",
+  "cards": [
+    "baby-bear",
+    "bagheera",
+    "beast",
+    "beauty",
+    "bullseye",
+    "cowardly-lion",
+    "en-passant",
+    "galahad",
+    "paul-bunyan",
+    "roo",
+    "scarecrow",
+    "thumbelina"
+  ]
+}

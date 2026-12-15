@@ -1,0 +1,20 @@
+{
+  "name": "Van Helsing Control",
+  "source": "https://originsmeta.com/en/decks/community/van-helsing-control-c220",
+  "patch": "0.7",
+  "legendary": "van-helsing",
+  "cards": [
+    "ali-baba",
+    "baby-bear",
+    "dark-omen",
+    "forbidden-knowledge",
+    "jekyll",
+    "jill",
+    "phuong-hoang",
+    "roo",
+    "searing-light",
+    "shahrazad",
+    "spellbook",
+    "tin-woodman"
+  ]
+}

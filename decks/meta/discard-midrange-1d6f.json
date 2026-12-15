@@ -1,0 +1,20 @@
+{
+  "name": "Discard Midrange",
+  "source": "https://originsmeta.com/en/decks/community/discard-midrange-1d6f",
+  "patch": "0.7",
+  "legendary": "dracula",
+  "cards": [
+    "aladdin",
+    "ali-baba",
+    "asanbosam",
+    "boitata",
+    "bullseye",
+    "captain-ahab",
+    "esmeralda",
+    "impundulu",
+    "koschei",
+    "quasimodo",
+    "ugly-duckling",
+    "underworld-flare"
+  ]
+}

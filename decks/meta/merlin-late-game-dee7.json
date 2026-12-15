@@ -1,0 +1,20 @@
+{
+  "name": "Merlin late game",
+  "source": "https://originsmeta.com/en/decks/community/merlin-late-game-dee7",
+  "patch": "0.7",
+  "legendary": "merlin",
+  "cards": [
+    "baby-bear",
+    "cowardly-lion",
+    "dark-omen",
+    "first-aid",
+    "forbidden-knowledge",
+    "golden-egg",
+    "merlins-prophecy",
+    "mind-palace",
+    "obliterate",
+    "sandman",
+    "searing-light",
+    "trash-for-treasure"
+  ]
+}

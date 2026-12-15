@@ -1,0 +1,20 @@
+{
+  "name": "Death",
+  "source": "https://originsmeta.com/en/decks/community/death-102c",
+  "patch": "0.7",
+  "legendary": "queen-of-hearts",
+  "cards": [
+    "banshee",
+    "billy",
+    "boogeyman",
+    "cockatrice",
+    "davy-crockett",
+    "forbidden-knowledge",
+    "humpty",
+    "imhotep",
+    "jack-in-the-box",
+    "mary",
+    "three-blind-mice",
+    "trash-for-treasure"
+  ]
+}

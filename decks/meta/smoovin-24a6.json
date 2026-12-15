@@ -1,0 +1,20 @@
+{
+  "name": "Smoovin",
+  "source": "https://originsmeta.com/en/decks/community/smoovin-24a6",
+  "patch": "0.7",
+  "legendary": "dorothy",
+  "cards": [
+    "blow-the-house-down",
+    "en-passant",
+    "hare",
+    "heroic-charge",
+    "kanga",
+    "magic-carpet",
+    "pegasus",
+    "phuong-hoang",
+    "roo",
+    "toto",
+    "twister-toss",
+    "wicked-witch-of-the-west"
+  ]
+}

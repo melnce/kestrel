@@ -1,0 +1,20 @@
+{
+  "name": "Robin Hood Midrange",
+  "source": "https://originsmeta.com/en/decks/community/robin-hood-midrange-ae97",
+  "patch": "0.7",
+  "legendary": "robin-hood",
+  "cards": [
+    "ali-baba",
+    "axe-throw",
+    "baby-bear",
+    "big-bad-wolf",
+    "galahad",
+    "golden-egg",
+    "guy-of-gisborne",
+    "jekyll",
+    "poison-apple",
+    "roo",
+    "rumple",
+    "three-musketeers"
+  ]
+}
