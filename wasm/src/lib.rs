@@ -1,7 +1,7 @@
 //! Thin WASM wrapper. JSON strings in and out — the client has no game logic.
 
 use kestrel_engine::bot::{
-    sample_opponent_cards, DeckInfo, GreedyPolicy, MatrixPolicy, OppPrior, Policy,
+    sample_opponent_cards, DeckInfo, GreedyPolicy, MatrixPolicy, OppPrior, Policy, PolicySpec,
 };
 use kestrel_engine::db::{CardDb, CardId, Deck, LocId};
 use kestrel_engine::game::{self, Setup};
@@ -15,9 +15,15 @@ use kestrel_engine::view;
 use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 
-/// When true, matrix/greedy see only a masked copy of the state (player `p`'s
-/// information set). Flip to false to demonstrate the no-peek test failing.
+/// When true, matrix/greedy/strongest see only a masked copy of the state
+/// (player `p`'s information set). Flip to false to demonstrate the no-peek
+/// test failing.
 const APPLY_INFO_MASK: bool = true;
+
+/// Sandbox "strongest" bot. Upgrade it by changing this one line; `bot_plan`
+/// parses it with `PolicySpec` and applies options the same way `matchup` /
+/// `build_policy` do.
+const STRONGEST_SPEC: &str = "matrix@oracle=2,worlds=16,cands=16";
 
 mod bundle;
 use crate::bundle::{bundle, card_text, catalog_json, loc_text, version as bundle_version};
@@ -36,6 +42,10 @@ pub fn version() -> String {
 #[wasm_bindgen(js_name = botPolicies)]
 pub fn bot_policies() -> String {
     json!([
+        {
+            "id": "strongest",
+            "description": "Strongest: double oracle, 16 worlds x 16 candidates (~0.2-0.6 s per round)"
+        },
         {
             "id": "matrix",
             "description": "B1: determinized worlds + regret matching"
@@ -287,6 +297,11 @@ impl Inner {
                     _ => unreachable!(),
                 }
             }
+            "strongest" => {
+                let st = policy_state(&self.state, p, seed, self.deck_info);
+                let mut pol = strongest_matrix(seed, self.deck_info)?;
+                pol.plan(&st, db(), p, &self.loc_pool)
+            }
             other => return Err(format!("unknown policy {other}")),
         };
         serde_json::to_string(&plan).map_err(|e| e.to_string())
@@ -301,7 +316,7 @@ impl Inner {
                 let mut rng = Rng::new(seed);
                 sim::bot_mulligan(policy, &mut rng)
             }
-            "matrix" => {
+            "matrix" | "strongest" => {
                 let st = policy_state(&self.state, p, seed, self.deck_info);
                 let mut pol = MatrixPolicy::new(seed);
                 pol.deck_info = self.deck_info;
@@ -319,6 +334,22 @@ impl Inner {
             other => Err(format!("unknown policy {other}")),
         }
     }
+}
+
+fn strongest_matrix(seed: u64, deck_info: DeckInfo) -> Result<MatrixPolicy, String> {
+    let spec = PolicySpec::parse(STRONGEST_SPEC)?;
+    let opts = spec
+        .matrix_options()
+        .ok_or_else(|| format!("{STRONGEST_SPEC} is not a matrix spec"))?;
+    let mut pol = MatrixPolicy::new(seed);
+    pol.deck_info = deck_info;
+    pol.worlds = 8;
+    pol.cands = 12;
+    pol.apply_options(opts);
+    if deck_info == DeckInfo::Closed {
+        pol = pol.with_prior(sandbox_prior().clone());
+    }
+    Ok(pol)
 }
 
 fn policy_state(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> State {
@@ -1113,7 +1144,7 @@ mod tests {
     }
 
     #[test]
-    fn bot_policies_lists_matrix_greedy_random_eager() {
+    fn bot_policies_lists_strongest_first() {
         let v: Value = serde_json::from_str(&bot_policies()).unwrap();
         let ids: Vec<&str> = v
             .as_array()
@@ -1121,10 +1152,23 @@ mod tests {
             .iter()
             .map(|p| p["id"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, ["matrix", "greedy", "random", "eager"]);
+        assert_eq!(ids, ["strongest", "matrix", "greedy", "random", "eager"]);
         for p in v.as_array().unwrap() {
             assert!(!p["description"].as_str().unwrap().is_empty(), "{p}");
         }
+        let desc = v.as_array().unwrap()[0]["description"].as_str().unwrap();
+        assert!(desc.contains("double oracle"), "{desc}");
+        assert!(desc.contains("16 worlds"), "{desc}");
+        assert!(desc.contains("16 candidates"), "{desc}");
+    }
+
+    #[test]
+    fn strongest_spec_parses_like_matchup() {
+        let spec = PolicySpec::parse(STRONGEST_SPEC).unwrap();
+        let opts = spec.matrix_options().expect("matrix spec");
+        assert_eq!(opts.oracle_iters, 2);
+        assert_eq!(opts.worlds, Some(16));
+        assert_eq!(opts.cands, Some(16));
     }
 
     fn replace_opp_decklist(st: &mut State) {
@@ -1221,6 +1265,7 @@ mod tests {
 
         let mut matrix_ok = 0u32;
         let mut greedy_ok = 0u32;
+        let mut strongest_ok = 0u32;
         for (i, (g, hidden, seed)) in cases.iter().enumerate() {
             let plan_seed = 10_000 + *seed;
             let masked_a = mask_hidden(&g.state, 0, plan_seed);
@@ -1260,9 +1305,18 @@ mod tests {
                     "greedy mismatch case {i} seed {seed}: {pg_a} vs {pg_b} (mask={APPLY_INFO_MASK})"
                 );
             }
+            let ps_a = g.bot_plan("strongest", 0, plan_seed).unwrap();
+            let ps_b = g2.bot_plan("strongest", 0, plan_seed).unwrap();
+            if ps_a == ps_b {
+                strongest_ok += 1;
+            } else {
+                eprintln!(
+                    "strongest mismatch case {i} seed {seed}: {ps_a} vs {ps_b} (mask={APPLY_INFO_MASK})"
+                );
+            }
         }
         println!(
-            "no-peek: matrix {matrix_ok}/30 identical, greedy {greedy_ok}/30 identical (APPLY_INFO_MASK={APPLY_INFO_MASK})"
+            "no-peek: matrix {matrix_ok}/30 identical, greedy {greedy_ok}/30 identical, strongest {strongest_ok}/30 identical (APPLY_INFO_MASK={APPLY_INFO_MASK})"
         );
         assert_eq!(
             matrix_ok, 30,
@@ -1271,6 +1325,10 @@ mod tests {
         assert_eq!(
             greedy_ok, 30,
             "greedy no-peek {greedy_ok}/30 (APPLY_INFO_MASK={APPLY_INFO_MASK})"
+        );
+        assert_eq!(
+            strongest_ok, 30,
+            "strongest no-peek {strongest_ok}/30 (APPLY_INFO_MASK={APPLY_INFO_MASK})"
         );
     }
 
@@ -1342,6 +1400,30 @@ mod tests {
         let max = samples[samples.len() - 1];
         println!(
             "native botPlan(matrix): n={} median {med:.2} ms, max {max:.2} ms samples={samples:?}",
+            samples.len()
+        );
+    }
+
+    #[test]
+    fn strongest_bot_plan_native_timing() {
+        let mut samples = Vec::new();
+        let mut seed = 7u64;
+        while samples.len() < 8 && seed < 80 {
+            if let Some(g) = play_to_midgame(seed, 3, 6) {
+                let t0 = std::time::Instant::now();
+                let plan = g.bot_plan("strongest", 0, 9_000 + seed).unwrap();
+                let ms = t0.elapsed().as_secs_f64() * 1000.0;
+                assert!(plan.starts_with('['), "{plan}");
+                samples.push(ms);
+            }
+            seed += 1;
+        }
+        assert!(samples.len() >= 6, "only {} timing samples", samples.len());
+        samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let med = samples[samples.len() / 2];
+        let max = samples[samples.len() - 1];
+        println!(
+            "native botPlan(strongest): n={} median {med:.2} ms, max {max:.2} ms samples={samples:?}",
             samples.len()
         );
     }

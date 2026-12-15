@@ -66,7 +66,7 @@ let seed = 1;
 let deckJson: [string, string] = ["", ""];
 let human: 0 | 1 | null = null;
 let bots: [Bot | null, Bot | null] = [null, null];
-let policies: [Policy, Policy] = ["matrix", "matrix"];
+let policies: [Policy, Policy] = ["strongest", "matrix"];
 let planGen = 0;
 let botPlanWait: Promise<void> | null = null;
 let showBotHand = false;
@@ -181,7 +181,11 @@ function fillPolicies(): void {
       o.textContent = `${p.id} — ${p.description}`;
       sel.appendChild(o);
     }
-    sel.value = "matrix";
+    // First list entry is `strongest`. No saved policy preference exists.
+    // vs-bot and watch A keep that default; watch B stays historical `matrix`.
+    if (id === "policyBSelect") {
+      sel.value = "matrix";
+    }
   }
 }
 

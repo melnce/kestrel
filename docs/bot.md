@@ -13,6 +13,16 @@ Both players commit a whole round at once, so the best plan depends on the oppon
 
 `GreedyPolicy` is the greedy candidate on one world. It does not inspect hidden opponent cards itself; it calls `determinize` then `greedy_plan`. Mulligan (matrix and greedy): send back cards costing more than 4.
 
+## Sandbox `strongest`
+
+The browser sandbox lists a policy id `strongest` first and selects it by default for vs-bot (watch A also defaults to it; watch B stays `matrix`). It is not a separate algorithm: wasm parses one constant
+
+```
+const STRONGEST_SPEC: &str = "matrix@oracle=2,worlds=16,cands=16";
+```
+
+with `PolicySpec::parse` and applies options the same way `matchup` / `build_policy` do (Closed deck info, `sandbox_prior`, no-peek `policy_state`). Mulligan is the matrix/greedy cost-over-4 rule. Upgrading the sandbox bot is a one-line change to `STRONGEST_SPEC` in `wasm/src/lib.rs`. `MatrixPolicy::plan` skips `Instant::now` on wasm (`matrix_tick`) because rustc 1.100's `std` panics there; `KESTREL_MATRIX_LOG` timings stay native-only. Native paired matchups on the meta pool: this spec beats `matrix@oracle=2` about 52% (~+15 Elo); `matrix@oracle=2` beats plain `matrix` about 53% (~+20 Elo). Per decision ~150 ms median / ~350 ms p95 on one native core; a human waiting a few hundred ms per round is the intended sandbox tradeoff.
+
 ## Policy spec syntax
 
 `--a` / `--b` accept `random`, `greedy`, `matrix`, `matrix-net:<path>`, and an optional `@key=val,key=val` suffix on the matrix forms. Unknown keys are an error. `Display` round-trips. Keys:
