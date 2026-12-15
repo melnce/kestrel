@@ -619,13 +619,8 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
   color: var(--muted);
 }
 .loc-card.hidden { color: var(--muted); font-style: italic; }
-.barrier-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.22rem;
-  flex: 0 0 auto;
-}
 .barrier {
+  flex: 0 0 auto;
   min-height: 0;
   padding: 0.15rem 0.35rem 0.15rem 0.2rem;
   font-size: 0.75rem;

@@ -317,13 +317,11 @@ export function renderBoard(
       return `<div class="spaces">${bits.join("")}</div>`;
     };
     lanes.push(`<div class="lane">
+      ${barrierHtml(view, top, l, opts.bottom, opts.highlights, changed)}
       ${spaces(top)}
       <div class="loc-card ${loc.revealed ? "" : "hidden"}">${locBody}</div>
-      <div class="barrier-row">
-        ${barrierHtml(view, top, l, opts.bottom, opts.highlights, changed)}
-        ${barrierHtml(view, opts.bottom, l, opts.bottom, opts.highlights, changed)}
-      </div>
       ${spaces(opts.bottom)}
+      ${barrierHtml(view, opts.bottom, l, opts.bottom, opts.highlights, changed)}
     </div>`);
   }
   el.innerHTML = lanes.join("");

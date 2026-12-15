@@ -289,11 +289,17 @@ function playDeath(layer: HTMLElement, anchor: Element, u: UnitView): void {
 }
 
 function playLunge(board: HTMLElement, bottom: 0 | 1, info: CombatLunge): void {
+  const top = (1 - bottom) as 0 | 1;
   for (const p of info.attackers) {
     const el = spaceEl(board, p, info.l, info.s);
     if (!el || !el.classList.contains("unit")) continue;
-    const towardBottom = p !== bottom;
-    const dy = towardBottom ? 14 : -14;
+    let dy: number;
+    if (info.target?.kind === "barrier") {
+      dy = info.target.p === top ? -14 : 14;
+    } else {
+      const towardBottom = p !== bottom;
+      dy = towardBottom ? 14 : -14;
+    }
     track(
       el.animate(
         [
