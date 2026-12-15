@@ -21,6 +21,10 @@ use crate::state::{Outcome, State};
 pub enum DeckOrigin {
     Random,
     Starter(String),
+    /// Community list from `--deck-pool`; string is the filename.
+    Meta(String),
+    /// Themed random; string is the Legendary id.
+    Themed(String),
 }
 
 #[derive(Clone, Debug)]
@@ -48,6 +52,8 @@ pub struct GameReview {
     pub r1_priority: u8,
     pub decks: [Vec<String>; 2],
     pub deck_origin: [DeckOrigin; 2],
+    /// Theme tags when the seat used a themed random deck.
+    pub themes: [Option<Vec<String>>; 2],
     pub legendaries: [String; 2],
     pub mulligans: [u8; 2],
     pub unspent_mana: Vec<[i32; 2]>,
@@ -309,6 +315,7 @@ struct GameSummary {
     truncated: bool,
     decks: [Vec<String>; 2],
     deck_origin: [String; 2],
+    theme: [Option<Vec<String>>; 2],
     legendaries: [String; 2],
     mulligans: [u8; 2],
     unspent_mana: Vec<[i32; 2]>,
@@ -324,6 +331,7 @@ struct Report {
     cards: Vec<CardRow>,
     legendaries: Vec<NamedWr>,
     starter_decks: Vec<NamedWr>,
+    deck_origins: Vec<NamedWr>,
     anomalies: Anomalies,
 }
 
@@ -354,6 +362,7 @@ fn build_report(reviews: &[GameReview], db: &CardDb, meta: &ReportMeta) -> Repor
     let mut cards: BTreeMap<String, CardAcc> = BTreeMap::new();
     let mut legendaries: BTreeMap<String, WrAcc> = BTreeMap::new();
     let mut starters: BTreeMap<String, WrAcc> = BTreeMap::new();
+    let mut origins: BTreeMap<String, WrAcc> = BTreeMap::new();
     let mut long_games: Vec<LongGameAnom> = Vec::new();
 
     for g in reviews {
@@ -381,6 +390,12 @@ fn build_report(reviews: &[GameReview], db: &CardDb, meta: &ReportMeta) -> Repor
             wr_bump(
                 legendaries
                     .entry(g.legendaries[seat as usize].clone())
+                    .or_insert(WrAcc { n: 0, wins: 0 }),
+                won,
+            );
+            wr_bump(
+                origins
+                    .entry(origin_label(origin))
                     .or_insert(WrAcc { n: 0, wins: 0 }),
                 won,
             );
@@ -537,6 +552,7 @@ fn build_report(reviews: &[GameReview], db: &CardDb, meta: &ReportMeta) -> Repor
                 origin_label(&g.deck_origin[0]),
                 origin_label(&g.deck_origin[1]),
             ],
+            theme: g.themes.clone(),
             legendaries: g.legendaries.clone(),
             mulligans: g.mulligans,
             unspent_mana: g.unspent_mana.clone(),
@@ -574,6 +590,7 @@ fn build_report(reviews: &[GameReview], db: &CardDb, meta: &ReportMeta) -> Repor
         cards: card_rows,
         legendaries: named(legendaries),
         starter_decks: named(starters),
+        deck_origins: named(origins),
         anomalies,
     }
 }
@@ -594,10 +611,12 @@ impl CardAcc {
     }
 }
 
-fn origin_label(o: &DeckOrigin) -> String {
+pub fn origin_label(o: &DeckOrigin) -> String {
     match o {
         DeckOrigin::Random => "random".into(),
         DeckOrigin::Starter(n) => format!("starter:{n}"),
+        DeckOrigin::Meta(f) => format!("meta:{f}"),
+        DeckOrigin::Themed(leg) => format!("themed:{leg}"),
     }
 }
 
@@ -764,6 +783,20 @@ fn render_md(r: &Report) -> String {
     } else {
         s.push_str("| deck | n | wins | win rate | Wilson |\n|---|---:|---:|---:|---|\n");
         for row in &r.starter_decks {
+            s.push_str(&format!(
+                "| {} | {} | {} | {:.4} | [{:.4}, {:.4}] |\n",
+                row.id, row.n, row.wins, row.win_rate, row.wilson.lo, row.wilson.hi
+            ));
+        }
+        s.push('\n');
+    }
+
+    s.push_str("## Deck origins\n\n");
+    if r.deck_origins.is_empty() {
+        s.push_str("(none)\n\n");
+    } else {
+        s.push_str("| origin | n | wins | win rate | Wilson |\n|---|---:|---:|---:|---|\n");
+        for row in &r.deck_origins {
             s.push_str(&format!(
                 "| {} | {} | {} | {:.4} | [{:.4}, {:.4}] |\n",
                 row.id, row.n, row.wins, row.win_rate, row.wilson.lo, row.wilson.hi

@@ -7,11 +7,14 @@ use std::time::Instant;
 
 use serde_json::json;
 
+use crate::bot::decks::{
+    self, load_deck_pool, load_starter_decks, resolve_pool_dir, themed_deck, DeckMix, NamedDeck,
+};
 use crate::bot::encode::{encode, layout_json, Obs, Vocab, DENSE_LEN, IDS_LEN};
 use crate::bot::eval::evaluate;
 use crate::bot::net::ValueNet;
 use crate::bot::par::parallel_map;
-use crate::bot::review::{self, DeckOrigin, GameReview, ReportMeta};
+use crate::bot::review::{self, origin_label, DeckOrigin, GameReview, ReportMeta};
 use crate::bot::{build_policy, DeckInfo, OppPrior, PolicySpec};
 use crate::db::{CardDb, CardId};
 use crate::npy;
@@ -38,6 +41,10 @@ pub struct DatagenConfig {
     pub worlds: usize,
     pub cands: usize,
     pub decks: DeckMode,
+    /// When set, overrides `--decks`. Each seat is drawn independently.
+    pub deck_mix: Option<DeckMix>,
+    /// Community lists for the `meta` mix bucket (`--deck-pool`, default `decks/meta`).
+    pub deck_pool: PathBuf,
     pub deck_info: DeckInfo,
     pub max_rounds: u32,
     pub cards: PathBuf,
@@ -75,6 +82,13 @@ impl DeckMode {
     }
 }
 
+fn decks_arg(cfg: &DatagenConfig) -> String {
+    match cfg.deck_mix {
+        Some(mix) => mix.as_arg(),
+        None => cfg.decks.as_str().to_string(),
+    }
+}
+
 pub struct DatagenStats {
     pub games: u64,
     pub samples: usize,
@@ -107,6 +121,8 @@ struct GameOut {
 struct GameMeta {
     game_id: u64,
     decks: [Vec<String>; 2],
+    origins: [String; 2],
+    themes: [Option<Vec<String>>; 2],
 }
 
 struct ShardBuf {
@@ -129,13 +145,23 @@ pub fn game_id(seed: u64, g: u64) -> u64 {
 pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Error>> {
     let db = CardDb::load_dir(&cfg.cards)?;
     let vocab = Vocab::from_db(&db);
-    let pool = db.supported_locations();
+    let loc_pool = db.supported_locations();
     let starter = load_starter_decks(&db)?;
+    let meta_pool = if cfg.deck_mix.is_some() {
+        let dir = resolve_pool_dir(&cfg.deck_pool);
+        load_deck_pool(&db, &dir)?
+    } else {
+        Vec::new()
+    };
     let net_a = load_net(&cfg.a)?;
     let net_b = load_net(&cfg.b)?;
     let prior = if cfg.deck_info == DeckInfo::Closed {
         let mut p = OppPrior::from_db(&db);
-        p.known_decks = starter.iter().map(|(_, d)| d.clone()).collect();
+        p.known_decks = starter.iter().map(|d| d.cards.clone()).collect();
+        if cfg.deck_mix.is_some() {
+            p.known_decks
+                .extend(meta_pool.iter().map(|d| d.cards.clone()));
+        }
         Some(p)
     } else {
         None
@@ -156,8 +182,9 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
     let t0 = Instant::now();
     let db = Arc::new(db);
     let vocab = Arc::new(vocab);
-    let pool = Arc::new(pool);
+    let loc_pool = Arc::new(loc_pool);
     let starter = Arc::new(starter);
+    let meta_pool = Arc::new(meta_pool);
     let prior = Arc::new(prior);
     let record_set: Arc<HashSet<u64>> = Arc::new(
         record_game_indices(cfg.games, cfg.records)
@@ -187,8 +214,9 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
         let results: Vec<Result<GameOut, String>> = parallel_map(take, threads, {
             let db = db.clone();
             let vocab = vocab.clone();
-            let pool = pool.clone();
+            let loc_pool = loc_pool.clone();
             let starter = starter.clone();
+            let meta_pool = meta_pool.clone();
             let prior = prior.clone();
             let net_a = net_a.clone();
             let net_b = net_b.clone();
@@ -204,8 +232,9 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
                     &cfg_c,
                     &db,
                     &vocab,
-                    &pool,
+                    &loc_pool,
                     &starter,
+                    &meta_pool,
                     prior.as_ref().as_ref(),
                     net_a.as_ref(),
                     net_b.as_ref(),
@@ -231,6 +260,11 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
             buf.games.push(GameMeta {
                 game_id: g.game_id,
                 decks: g.decks,
+                origins: [
+                    origin_label(&g.review.deck_origin[0]),
+                    origin_label(&g.review.deck_origin[1]),
+                ],
+                themes: g.review.themes.clone(),
             });
             buf.samples.extend(g.samples);
             if let Some(rec) = g.record {
@@ -263,10 +297,12 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
             games: cfg.games,
             a: cfg.a.to_string(),
             b: cfg.b.to_string(),
-            decks: cfg.decks.as_str().to_string(),
+            decks: decks_arg(cfg),
             max_rounds: cfg.max_rounds,
         },
     )?;
+
+    print_origin_summary(&reviews, &db);
 
     let gen_secs = t0.elapsed().as_secs_f64().max(1e-9);
     let stats = DatagenStats {
@@ -287,42 +323,14 @@ fn load_net(spec: &PolicySpec) -> Result<Option<Arc<ValueNet>>, Box<dyn std::err
     }
 }
 
-fn starter_decks_dir() -> PathBuf {
-    let candidates = [
-        PathBuf::from("decks"),
-        PathBuf::from("../decks"),
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../decks"),
-    ];
-    for p in candidates {
-        if p.join("three-pigs.json").is_file() {
-            return p;
-        }
-    }
-    PathBuf::from("decks")
-}
-
-fn load_starter_decks(
-    db: &CardDb,
-) -> Result<Vec<(String, Vec<CardId>)>, Box<dyn std::error::Error>> {
-    let root = starter_decks_dir();
-    let files = ["three-pigs.json", "king-arthur.json"];
-    let mut out = Vec::new();
-    for f in files {
-        let p = root.join(f);
-        let d: crate::db::Deck = serde_json::from_str(&std::fs::read_to_string(&p)?)?;
-        let name = d.name.clone();
-        out.push((name, db.deck(&d)?));
-    }
-    Ok(out)
-}
-
 fn play_one(
     g: u64,
     cfg: &DatagenConfig,
     db: &CardDb,
     vocab: &Vocab,
-    pool: &[u16],
-    starter: &[(String, Vec<CardId>)],
+    loc_pool: &[u16],
+    starter: &[NamedDeck],
+    meta_pool: &[NamedDeck],
     prior: Option<&OppPrior>,
     net_a: Option<&Arc<ValueNet>>,
     net_b: Option<&Arc<ValueNet>>,
@@ -330,7 +338,10 @@ fn play_one(
 ) -> Result<GameOut, Box<dyn std::error::Error>> {
     let gid = game_id(cfg.seed, g);
     let mut rng = Rng::new(gid);
-    let (decks, origins) = pick_decks(cfg.decks, db, starter, &mut rng);
+    let picked = pick_decks(cfg.decks, cfg.deck_mix, db, starter, meta_pool, &mut rng);
+    let decks = [picked[0].cards.clone(), picked[1].cards.clone()];
+    let origins = [picked[0].origin.clone(), picked[1].origin.clone()];
+    let themes = [picked[0].theme.clone(), picked[1].theme.clone()];
     let deck_names = [ids_to_names(db, &decks[0]), ids_to_names(db, &decks[1])];
     let legendaries = [
         db.card(decks[0][0]).id.clone(),
@@ -366,7 +377,7 @@ fn play_one(
         db,
         &crate::game::Setup {
             decks: [decks[0].clone(), decks[1].clone()],
-            location_pool: pool.to_vec(),
+            location_pool: loc_pool.to_vec(),
             seed: cfg.seed.wrapping_add(g),
         },
     );
@@ -396,8 +407,8 @@ fn play_one(
             encode(&st, db, me, vocab, &mut obs);
             samples_raw.push((obs, st.round as u16, me as u8, evaluate(&st, db, me)));
         }
-        let a = pa.plan(&st, db, 0, pool);
-        let b = pb.plan(&st, db, 1, pool);
+        let a = pa.plan(&st, db, 0, loc_pool);
+        let b = pb.plan(&st, db, 1, loc_pool);
         rec_rounds.push([a.clone(), b.clone()]);
         let pre_mana = [st.players[0].mana, st.players[1].mana];
         let mut round_plays = [
@@ -457,6 +468,7 @@ fn play_one(
         r1_priority,
         decks: deck_names.clone(),
         deck_origin: origins,
+        themes,
         legendaries,
         mulligans,
         unspent_mana,
@@ -483,32 +495,100 @@ fn label_for(outcome: Option<Outcome>, seat: u8, truncated: bool) -> f32 {
     }
 }
 
+struct PickedDeck {
+    cards: Vec<CardId>,
+    origin: DeckOrigin,
+    theme: Option<Vec<String>>,
+}
+
 fn pick_decks(
     mode: DeckMode,
+    mix: Option<DeckMix>,
     db: &CardDb,
-    starter: &[(String, Vec<CardId>)],
+    starter: &[NamedDeck],
+    meta_pool: &[NamedDeck],
     rng: &mut Rng,
-) -> ([Vec<CardId>; 2], [DeckOrigin; 2]) {
+) -> [PickedDeck; 2] {
+    if let Some(mix) = mix {
+        return [
+            pick_one(mix, db, starter, meta_pool, rng),
+            pick_one(mix, db, starter, meta_pool, rng),
+        ];
+    }
+    // Legacy `--decks`: both seats share one coin-flip (byte-identical .npy).
     let use_random = match mode {
         DeckMode::Starter => false,
         DeckMode::Random => true,
         DeckMode::Mix => rng.below(2) == 0,
     };
     if use_random {
-        (
-            [random_legal_deck(db, rng), random_legal_deck(db, rng)],
-            [DeckOrigin::Random, DeckOrigin::Random],
-        )
+        [
+            PickedDeck {
+                cards: random_legal_deck(db, rng),
+                origin: DeckOrigin::Random,
+                theme: None,
+            },
+            PickedDeck {
+                cards: random_legal_deck(db, rng),
+                origin: DeckOrigin::Random,
+                theme: None,
+            },
+        ]
     } else {
         let i0 = rng.below(starter.len());
         let i1 = rng.below(starter.len());
-        (
-            [starter[i0].1.clone(), starter[i1].1.clone()],
-            [
-                DeckOrigin::Starter(starter[i0].0.clone()),
-                DeckOrigin::Starter(starter[i1].0.clone()),
-            ],
-        )
+        [
+            PickedDeck {
+                cards: starter[i0].cards.clone(),
+                origin: DeckOrigin::Starter(starter[i0].name.clone()),
+                theme: None,
+            },
+            PickedDeck {
+                cards: starter[i1].cards.clone(),
+                origin: DeckOrigin::Starter(starter[i1].name.clone()),
+                theme: None,
+            },
+        ]
+    }
+}
+
+fn pick_one(
+    mix: DeckMix,
+    db: &CardDb,
+    starter: &[NamedDeck],
+    meta_pool: &[NamedDeck],
+    rng: &mut Rng,
+) -> PickedDeck {
+    match mix.sample(rng) {
+        decks::MixBucket::Meta => {
+            let i = rng.below(meta_pool.len());
+            PickedDeck {
+                cards: meta_pool[i].cards.clone(),
+                origin: DeckOrigin::Meta(meta_pool[i].file.clone()),
+                theme: None,
+            }
+        }
+        decks::MixBucket::Themed => {
+            let t = themed_deck(db, rng);
+            PickedDeck {
+                cards: t.deck,
+                origin: DeckOrigin::Themed(t.legendary.clone()),
+                theme: Some(t.theme),
+            }
+        }
+        decks::MixBucket::Random => PickedDeck {
+            cards: random_legal_deck(db, rng),
+            origin: DeckOrigin::Random,
+            theme: None,
+        },
+        decks::MixBucket::Starter => {
+            let i = rng.below(starter.len());
+            PickedDeck {
+                cards: starter[i].cards.clone(),
+                origin: DeckOrigin::Starter(starter[i].name.clone()),
+                theme: None,
+            }
+        }
     }
 }
 
@@ -584,11 +664,20 @@ fn write_shard(
     let decks: Vec<serde_json::Value> = games
         .iter()
         .map(|g| {
-            json!({
+            let mut obj = json!({
                 "game_id": g.game_id,
                 "p0": g.decks[0],
                 "p1": g.decks[1],
-            })
+                "p0_origin": g.origins[0],
+                "p1_origin": g.origins[1],
+            });
+            if let Some(t) = &g.themes[0] {
+                obj["p0_theme"] = json!(t);
+            }
+            if let Some(t) = &g.themes[1] {
+                obj["p1_theme"] = json!(t);
+            }
+            obj
         })
         .collect();
     let meta = json!({
@@ -602,7 +691,7 @@ fn write_shard(
             "b": cfg.b.to_string(),
             "worlds": cfg.worlds,
             "cands": cfg.cands,
-            "decks": cfg.decks.as_str(),
+            "decks": decks_arg(cfg),
             "deck_info": match cfg.deck_info {
                 DeckInfo::Open => "open",
                 DeckInfo::Closed => "closed",
@@ -618,4 +707,61 @@ fn write_shard(
         serde_json::to_string_pretty(&meta)?,
     )?;
     Ok(())
+}
+
+fn origin_kind(label: &str) -> &'static str {
+    if let Some((k, _)) = label.split_once(':') {
+        match k {
+            "meta" => "meta",
+            "themed" => "themed",
+            "starter" => "starter",
+            _ => "other",
+        }
+    } else if label == "random" {
+        "random"
+    } else {
+        "other"
+    }
+}
+
+fn print_origin_summary(reviews: &[GameReview], _db: &CardDb) {
+    let mut counts = std::collections::BTreeMap::<&'static str, u64>::new();
+    let mut themed_examples: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
+    for g in reviews {
+        for seat in 0..2 {
+            let label = origin_label(&g.deck_origin[seat]);
+            *counts.entry(origin_kind(&label)).or_insert(0) += 1;
+            if themed_examples.len() < 3 {
+                if let (DeckOrigin::Themed(leg), Some(theme)) =
+                    (&g.deck_origin[seat], &g.themes[seat])
+                {
+                    let mut names = g.decks[seat].clone();
+                    names.sort();
+                    names.dedup();
+                    names.retain(|id| id != leg);
+                    themed_examples.push((leg.clone(), theme.clone(), names));
+                }
+            }
+        }
+    }
+    let total: u64 = counts.values().sum();
+    let mut parts: Vec<String> = Vec::new();
+    for key in ["meta", "themed", "random", "starter"] {
+        let n = counts.get(key).copied().unwrap_or(0);
+        let pct = if total == 0 {
+            0.0
+        } else {
+            100.0 * n as f64 / total as f64
+        };
+        parts.push(format!("{key}={n} ({pct:.1}%)"));
+    }
+    eprintln!("deck-origin counts ({total} seats): {}", parts.join("  "));
+    for (i, (leg, theme, cards)) in themed_examples.iter().enumerate() {
+        eprintln!(
+            "themed example {}: {leg}  theme={}  cards={}",
+            i + 1,
+            theme.join(","),
+            cards.join(",")
+        );
+    }
 }
