@@ -1,11 +1,15 @@
-//! Head-to-head policies with Wilson intervals and plan-call timings.
+//! Head-to-head policies with Wilson intervals, paired deals, SPRT, and plan timings.
 //!
 //! cargo run --release --bin matchup -- --a matrix --b greedy --games 400 --seed 1
 //!     [--cards DIR] [--decks A.json,B.json] [--deck-pool DIR]
 //!     [--deck-info open|closed] [--known-decks on|off]
 //!     [--threads N] [--a matrix-net:PATH]
+//!     [--pairing on|off] [--sprt ELO0,ELO1] [--alpha A] [--beta B]
+//!     [--max-games N] [--chunk PAIRS] [--results-csv PATH]
 
-use std::path::PathBuf;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -18,9 +22,13 @@ use kestrel_engine::bot::{
 use kestrel_engine::db::{CardDb, LocId};
 use kestrel_engine::plan::Plan;
 use kestrel_engine::state::{Outcome, State};
+use kestrel_engine::stats::{
+    deal_seed, expected_score, sprt_bounds, sprt_decide, sprt_llr, summarize_pairs, SprtVerdict,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut games = 400u64;
+    let mut games_set = false;
     let mut seed = 1u64;
     let mut a_name = "matrix".to_string();
     let mut b_name = "random".to_string();
@@ -33,12 +41,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut deck_info = DeckInfo::Closed;
     let mut known_decks = true;
     let mut threads = default_threads();
+    let mut pairing = true;
+    let mut sprt: Option<(f64, f64)> = None;
+    let mut alpha = 0.05f64;
+    let mut beta = 0.05f64;
+    let mut max_games = 3000u64;
+    let mut max_games_set = false;
+    let mut chunk_pairs = 100u64;
+    let mut results_csv: Option<PathBuf> = None;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < args.len() {
         let v = args.get(i + 1).cloned().unwrap_or_default();
         match args[i].as_str() {
-            "--games" => games = v.parse()?,
+            "--games" => {
+                games = v.parse()?;
+                games_set = true;
+            }
             "--seed" => seed = v.parse()?,
             "--a" => a_name = v,
             "--b" => b_name = v,
@@ -60,14 +79,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             "--threads" => threads = v.parse::<usize>()?.max(1),
+            "--pairing" => {
+                pairing = match v.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => return Err(format!("--pairing {other}: want on|off").into()),
+                }
+            }
+            "--sprt" => sprt = Some(parse_elo_pair(&v)?),
+            "--alpha" => alpha = v.parse()?,
+            "--beta" => beta = v.parse()?,
+            "--max-games" => {
+                max_games = v.parse()?;
+                max_games_set = true;
+            }
+            "--chunk" => chunk_pairs = v.parse::<u64>()?.max(1),
+            "--results-csv" => results_csv = Some(PathBuf::from(&v)),
             flag => return Err(format!("unknown argument {flag}").into()),
         }
         i += 2;
     }
+    if !(alpha > 0.0 && alpha < 1.0 && beta > 0.0 && beta < 1.0) {
+        return Err("--alpha/--beta must be in (0, 1)".into());
+    }
+
     let a_spec = PolicySpec::parse(&a_name)?;
     let b_spec = PolicySpec::parse(&b_name)?;
     let db = Arc::new(CardDb::load_dir(&cards)?);
     let loc_pool = Arc::new(db.supported_locations());
+    let pool_path = deck_pool.clone();
     let pool_decks: Option<Arc<Vec<Vec<u16>>>> = if let Some(dir) = deck_pool {
         let dir = resolve_pool_dir(&dir);
         let loaded = load_deck_pool(&db, &dir)?;
@@ -106,44 +146,61 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     let net_a = load_spec_net(&a_spec, &db)?;
-    let net_b = load_spec_net(&b_spec, &db)?;
+    let mut net_b = load_spec_net(&b_spec, &db)?;
+    if sprt.is_some() && same_net_path(&a_spec, &b_spec) {
+        // Same file: share the loaded net so SPRT vs self is not two copies.
+        net_b = net_a.clone();
+    }
 
-    let n = games as usize;
-    let results = parallel_map(n, threads, {
-        let db = db.clone();
-        let loc_pool = loc_pool.clone();
-        let deck0 = deck0.clone();
-        let deck1 = deck1.clone();
-        let pool_decks = pool_decks.clone();
-        let prior = prior.clone();
-        let net_a = net_a.clone();
-        let net_b = net_b.clone();
-        let a_spec = a_spec.clone();
-        let b_spec = b_spec.clone();
-        move |g| {
-            let g = g as u64;
-            let (d0, d1) = if let Some(pool) = pool_decks.as_ref() {
-                let (i0, i1) = matchup_pool_pair(seed, g, pool.len());
-                (pool[i0].clone(), pool[i1].clone())
-            } else {
-                (deck0.clone(), deck1.clone())
-            };
-            run_one(
-                g,
-                seed,
-                &a_spec,
-                &b_spec,
-                deck_info,
-                prior.as_ref(),
-                net_a.clone(),
-                net_b.clone(),
-                &db,
-                &d0,
-                &d1,
-                &loc_pool,
-            )
+    let ctx = GameCtx {
+        db: db.clone(),
+        loc_pool: loc_pool.clone(),
+        deck0: deck0.clone(),
+        deck1: deck1.clone(),
+        pool_decks: pool_decks.clone(),
+        prior: prior.clone(),
+        net_a: net_a.clone(),
+        net_b: net_b.clone(),
+        a_spec: a_spec.clone(),
+        b_spec: b_spec.clone(),
+        deck_info,
+        seed,
+        pairing,
+    };
+
+    let mut sprt_verdict: Option<SprtVerdict> = None;
+    let results = if let Some((elo0, elo1)) = sprt {
+        if !max_games_set && games_set {
+            max_games = games;
         }
-    });
+        if pairing && max_games % 2 == 1 {
+            println!(
+                "pairing on; rounded --max-games {max_games} -> {}",
+                max_games + 1
+            );
+            max_games += 1;
+        } else if max_games % 2 == 1 {
+            // SPRT always consumes complete pairs.
+            max_games += 1;
+        }
+        run_sprt(
+            &ctx,
+            threads,
+            max_games,
+            chunk_pairs,
+            elo0,
+            elo1,
+            alpha,
+            beta,
+            &mut sprt_verdict,
+        )
+    } else {
+        if pairing && games % 2 == 1 {
+            println!("pairing on; rounded --games {games} -> {}", games + 1);
+            games += 1;
+        }
+        play_games(&ctx, 0, games as usize, threads)
+    };
 
     let mut a_wins = 0u64;
     let mut b_wins = 0u64;
@@ -151,17 +208,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut capped = 0u64;
     let mut times_a: Vec<f64> = Vec::new();
     let mut times_b: Vec<f64> = Vec::new();
-    for r in results {
+    let mut kinds: Vec<u8> = Vec::with_capacity(results.len());
+    for r in &results {
         match r.kind {
             0 => a_wins += 1,
             1 => b_wins += 1,
             2 => draws += 1,
             _ => capped += 1,
         }
-        times_a.extend(r.times_a);
-        times_b.extend(r.times_b);
+        kinds.push(r.kind);
+        times_a.extend_from_slice(&r.times_a);
+        times_b.extend_from_slice(&r.times_b);
     }
 
+    let games = results.len() as u64;
     let nn = games.max(1) as f64;
     let p = a_wins as f64 / nn;
     let (lo, hi) = wilson(a_wins, games, 1.96);
@@ -169,10 +229,159 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "{games} games; A ({a_name}) {a_wins}  B ({b_name}) {b_wins}  draws {draws}  capped {capped}"
     );
     println!("A win rate {p:.4}  95% Wilson [{lo:.4}, {hi:.4}]");
+    let pairs = summarize_pairs(&kinds);
+    if let Some(s) = &pairs {
+        println!(
+            "{} pairs  pair score {:.4}  95% [{:.4}, {:.4}]",
+            s.n, s.mean, s.ci_lo, s.ci_hi
+        );
+        println!("rho {}", fmt_rho(s.rho));
+        println!(
+            "Elo {}  95% [{}, {}]",
+            fmt_elo(s.elo),
+            fmt_elo(s.elo_lo),
+            fmt_elo(s.elo_hi)
+        );
+    }
     print_times(&a_name, &times_a);
     print_times(&b_name, &times_b);
     println!("threads {threads}");
+    println!("pairing {}", if pairing { "on" } else { "off" });
+    if let Some(v) = sprt_verdict {
+        println!("SPRT {}", v.as_str());
+    }
+
+    if let Some(path) = results_csv {
+        let deck_mode = if pool_path.is_some() {
+            "pool".to_string()
+        } else {
+            "starter".to_string()
+        };
+        append_results_csv(
+            &path,
+            CsvRow {
+                a: &a_name,
+                b: &b_name,
+                seed,
+                pairing,
+                deck_mode: &deck_mode,
+                games,
+                a_wins,
+                b_wins,
+                draws,
+                capped,
+                pairs: pairs.as_ref(),
+                sprt: sprt_verdict,
+            },
+        )?;
+    }
     Ok(())
+}
+
+struct GameCtx {
+    db: Arc<CardDb>,
+    loc_pool: Arc<Vec<LocId>>,
+    deck0: Vec<u16>,
+    deck1: Vec<u16>,
+    pool_decks: Option<Arc<Vec<Vec<u16>>>>,
+    prior: Option<OppPrior>,
+    net_a: Option<Arc<ValueNet>>,
+    net_b: Option<Arc<ValueNet>>,
+    a_spec: PolicySpec,
+    b_spec: PolicySpec,
+    deck_info: DeckInfo,
+    seed: u64,
+    pairing: bool,
+}
+
+fn play_games(ctx: &GameCtx, start: usize, n: usize, threads: usize) -> Vec<GameOut> {
+    let db = ctx.db.clone();
+    let loc_pool = ctx.loc_pool.clone();
+    let deck0 = ctx.deck0.clone();
+    let deck1 = ctx.deck1.clone();
+    let pool_decks = ctx.pool_decks.clone();
+    let prior = ctx.prior.clone();
+    let net_a = ctx.net_a.clone();
+    let net_b = ctx.net_b.clone();
+    let a_spec = ctx.a_spec.clone();
+    let b_spec = ctx.b_spec.clone();
+    let deck_info = ctx.deck_info;
+    let seed = ctx.seed;
+    let pairing = ctx.pairing;
+    parallel_map(n, threads, move |i| {
+        let g = (start + i) as u64;
+        let (d0, d1) = if let Some(pool) = pool_decks.as_ref() {
+            let (i0, i1) = matchup_pool_pair(seed, g, pool.len());
+            (pool[i0].clone(), pool[i1].clone())
+        } else {
+            (deck0.clone(), deck1.clone())
+        };
+        run_one(
+            g,
+            seed,
+            pairing,
+            &a_spec,
+            &b_spec,
+            deck_info,
+            prior.as_ref(),
+            net_a.clone(),
+            net_b.clone(),
+            &db,
+            &d0,
+            &d1,
+            &loc_pool,
+        )
+    })
+}
+
+fn run_sprt(
+    ctx: &GameCtx,
+    threads: usize,
+    max_games: u64,
+    chunk_pairs: u64,
+    elo0: f64,
+    elo1: f64,
+    alpha: f64,
+    beta: f64,
+    verdict: &mut Option<SprtVerdict>,
+) -> Vec<GameOut> {
+    let s0 = expected_score(elo0);
+    let s1 = expected_score(elo1);
+    let (bound_lo, bound_hi) = sprt_bounds(alpha, beta);
+    let mut all = Vec::new();
+    let mut kinds: Vec<u8> = Vec::new();
+    loop {
+        let played = all.len() as u64;
+        let remain_pairs = max_games.saturating_sub(played) / 2;
+        if remain_pairs == 0 {
+            *verdict = Some(SprtVerdict::Inconclusive);
+            break;
+        }
+        let take_pairs = remain_pairs.min(chunk_pairs);
+        let take = (take_pairs * 2) as usize;
+        let batch = play_games(ctx, all.len(), take, threads);
+        for r in &batch {
+            kinds.push(r.kind);
+        }
+        all.extend(batch);
+        let summary = summarize_pairs(&kinds).expect("complete pairs");
+        let llr = sprt_llr(summary.mean, summary.var, summary.n, s0, s1);
+        println!(
+            "SPRT {}/{} games  score {:.4}  LLR {}  bounds [{}, {}]",
+            all.len(),
+            max_games,
+            summary.mean,
+            fmt_llr(llr),
+            fmt_llr(bound_lo),
+            fmt_llr(bound_hi),
+        );
+        let at_cap = all.len() as u64 >= max_games;
+        if let Some(v) = sprt_decide(llr, bound_lo, bound_hi, at_cap) {
+            *verdict = Some(v);
+            break;
+        }
+    }
+    all
 }
 
 struct GameOut {
@@ -185,6 +394,7 @@ struct GameOut {
 fn run_one(
     g: u64,
     seed: u64,
+    pairing: bool,
     a_spec: &PolicySpec,
     b_spec: &PolicySpec,
     deck_info: DeckInfo,
@@ -227,12 +437,13 @@ fn run_one(
         times: &mut times_b,
     };
     let a_is_p0 = g % 2 == 0;
+    let deal = deal_seed(seed, g, pairing);
     let (_, r) = if a_is_p0 {
         play_game(
             db,
             [deck0.to_vec(), deck1.to_vec()],
             pool,
-            seed + g,
+            deal,
             200,
             [&mut ta, &mut tb],
         )
@@ -241,7 +452,7 @@ fn run_one(
             db,
             [deck0.to_vec(), deck1.to_vec()],
             pool,
-            seed + g,
+            deal,
             200,
             [&mut tb, &mut ta],
         )
@@ -266,6 +477,13 @@ fn load_spec_net(
     match spec {
         PolicySpec::MatrixNet(p) => Ok(Some(Arc::new(ValueNet::load_with_db(p, Some(db))?))),
         _ => Ok(None),
+    }
+}
+
+fn same_net_path(a: &PolicySpec, b: &PolicySpec) -> bool {
+    match (a, b) {
+        (PolicySpec::MatrixNet(x), PolicySpec::MatrixNet(y)) => x == y,
+        _ => false,
     }
 }
 
@@ -334,4 +552,183 @@ fn wilson(k: u64, n: u64, z: f64) -> (f64, f64) {
     let centre = p + z2 / (2.0 * n);
     let err = z * (p * (1.0 - p) / n + z2 / (4.0 * n * n)).sqrt();
     ((centre - err) / den, (centre + err) / den)
+}
+
+fn parse_elo_pair(s: &str) -> Result<(f64, f64), Box<dyn std::error::Error>> {
+    let mut parts = s.split(',');
+    let a = parts.next().ok_or("--sprt want ELO0,ELO1")?;
+    let b = parts.next().ok_or("--sprt want ELO0,ELO1")?;
+    if parts.next().is_some() {
+        return Err("--sprt want ELO0,ELO1".into());
+    }
+    Ok((a.trim().parse()?, b.trim().parse()?))
+}
+
+fn fmt_elo(x: f64) -> String {
+    if x.is_nan() {
+        "nan".into()
+    } else if x.is_infinite() {
+        if x.is_sign_positive() {
+            "+inf".into()
+        } else {
+            "-inf".into()
+        }
+    } else {
+        format!("{x:.1}")
+    }
+}
+
+fn fmt_rho(x: f64) -> String {
+    if x.is_nan() {
+        "nan".into()
+    } else {
+        format!("{x:.3}")
+    }
+}
+
+fn fmt_llr(x: f64) -> String {
+    if x.is_nan() {
+        "nan".into()
+    } else if x.is_infinite() {
+        if x.is_sign_positive() {
+            "+inf".into()
+        } else {
+            "-inf".into()
+        }
+    } else {
+        format!("{x:+.3}")
+    }
+}
+
+const RESULTS_HEADER: &str = "timestamp,a,b,seed,pairing,deck_mode,games,a_wins,b_wins,draws,capped,pair_score,ci_lo,ci_hi,elo,elo_lo,elo_hi,sprt";
+
+struct CsvRow<'a> {
+    a: &'a str,
+    b: &'a str,
+    seed: u64,
+    pairing: bool,
+    deck_mode: &'a str,
+    games: u64,
+    a_wins: u64,
+    b_wins: u64,
+    draws: u64,
+    capped: u64,
+    pairs: Option<&'a kestrel_engine::stats::PairSummary>,
+    sprt: Option<SprtVerdict>,
+}
+
+fn append_results_csv(path: &Path, row: CsvRow<'_>) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let new_file = !path.exists() || path.metadata()?.len() == 0;
+    let mut f = OpenOptions::new().create(true).append(true).open(path)?;
+    if new_file {
+        writeln!(f, "{RESULTS_HEADER}")?;
+    }
+    let (pair_score, ci_lo, ci_hi, elo, elo_lo, elo_hi) = if let Some(s) = row.pairs {
+        (
+            csv_f64(s.mean),
+            csv_f64(s.ci_lo),
+            csv_f64(s.ci_hi),
+            csv_f64(s.elo),
+            csv_f64(s.elo_lo),
+            csv_f64(s.elo_hi),
+        )
+    } else {
+        (
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+        )
+    };
+    let sprt = row.sprt.map(|v| v.as_str()).unwrap_or("");
+    writeln!(
+        f,
+        "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+        csv_escape(&utc_rfc3339()),
+        csv_escape(row.a),
+        csv_escape(row.b),
+        row.seed,
+        if row.pairing { "on" } else { "off" },
+        csv_escape(row.deck_mode),
+        row.games,
+        row.a_wins,
+        row.b_wins,
+        row.draws,
+        row.capped,
+        pair_score,
+        ci_lo,
+        ci_hi,
+        elo,
+        elo_lo,
+        elo_hi,
+        csv_escape(sprt),
+    )?;
+    Ok(())
+}
+
+fn csv_f64(x: f64) -> String {
+    if x.is_nan() {
+        String::new()
+    } else if x.is_infinite() {
+        if x.is_sign_positive() {
+            "inf".into()
+        } else {
+            "-inf".into()
+        }
+    } else {
+        format!("{x:.6}")
+    }
+}
+
+fn csv_escape(s: &str) -> String {
+    if s.contains([',', '"', '\n', '\r']) {
+        let mut out = String::from("\"");
+        for c in s.chars() {
+            if c == '"' {
+                out.push_str("\"\"");
+            } else {
+                out.push(c);
+            }
+        }
+        out.push('"');
+        out
+    } else {
+        s.to_string()
+    }
+}
+
+fn utc_rfc3339() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let days = (secs / 86400) as i64;
+    let tod = secs % 86400;
+    let hh = tod / 3600;
+    let mm = (tod % 3600) / 60;
+    let ss = tod % 60;
+    let (y, m, d) = civil_from_days(days);
+    format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
+}
+
+/// Howard Hinnant `civil_from_days`: Unix day number → (year, month, day).
+fn civil_from_days(z: i64) -> (i32, u32, u32) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    (y as i32, m as u32, d as u32)
 }
