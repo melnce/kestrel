@@ -290,6 +290,27 @@ fn loc_anti_magic_vault_strips_printed_not_grants() {
 }
 
 #[test]
+fn loc_foot_race_power_equals_remaining_health() {
+    let db = load_sets();
+    assert_supported(&db, "loc-foot-race");
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-foot-race");
+    put_named(&db, &mut st, 0, 0, 0, "roo"); // 2/4
+    st.board[0][0][0].as_mut().unwrap().damage = 3;
+    assert_eq!(power(&db, &st, 0, 0, 0), 1, "powerEqualsHealth uses remaining");
+    st.board[0][0][0].as_mut().unwrap().damage = 0;
+    assert_eq!(power(&db, &st, 0, 0, 0), 4);
+
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-foot-race");
+    put_named(&db, &mut st, 0, 0, 0, "boogeyman"); // 7/7
+    st.board[0][0][0].as_mut().unwrap().damage = 5;
+    assert_eq!(power(&db, &st, 0, 0, 0), 2);
+    fight(&db, &mut st);
+    assert_eq!(hp(&st, 1, 0), 18, "unblocked damaged boogeyman hits for remaining 2 not max 7");
+}
+
+#[test]
 fn loc_stats_foot_race_nursery_shoe_armory() {
     let db = load_sets();
     for id in ["loc-foot-race", "loc-the-nursery", "loc-the-old-womans-shoe", "loc-vacant-armory"] {
