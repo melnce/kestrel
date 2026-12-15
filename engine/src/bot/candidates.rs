@@ -114,9 +114,27 @@ fn climb(
     temp: Option<f32>,
     net: Option<&ValueNet>,
 ) -> Plan {
+    climb_scored(st, db, p, rng, temp, |pl| {
+        score_vs_pass(st, db, p, pl, eval, net)
+    })
+}
+
+/// Hill-climb with a caller-supplied score. Same extension cap and legal-play
+/// machinery as the pass-scored climb used for candidates.
+pub(crate) fn climb_scored<S>(
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    rng: &mut Rng,
+    temp: Option<f32>,
+    mut score: S,
+) -> Plan
+where
+    S: FnMut(&Plan) -> f32,
+{
     let mut ps = PlanState::new(st, p);
     let mut plan: Plan = Vec::new();
-    let mut best = score_vs_pass(st, db, p, &plan, eval, net);
+    let mut best = score(&plan);
     loop {
         let legal = legal_plays(st, db, p, &ps);
         if legal.is_empty() {
@@ -127,7 +145,7 @@ fn climb(
         for play in &legal {
             let mut ext = plan.clone();
             ext.push(play.clone());
-            scores.push(score_vs_pass(st, db, p, &ext, eval, net));
+            scores.push(score(&ext));
         }
         let i = match temp {
             None => argmax(&scores),
@@ -144,7 +162,7 @@ fn climb(
     plan
 }
 
-fn score_vs_pass(
+pub(crate) fn score_vs_pass(
     st: &State,
     db: &CardDb,
     p: usize,

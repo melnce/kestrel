@@ -32,7 +32,7 @@ pub use hidden::{
     pad_from_decklist, sample_opponent_cards, seen_cards, DeckInfo, OppPrior,
     SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
 };
-pub use matrix::{regret_matching, MatrixPolicy};
+pub use matrix::{regret_matching, MatrixOptions, MatrixPolicy, Solve};
 pub use net::{SharedNet, ValueNet};
 pub use par::parallel_map;
 
@@ -195,13 +195,14 @@ pub(crate) fn leaf_value(
     eval::evaluate_weighted(st, db, me, weights)
 }
 
-/// CLI policy name: `random`, `greedy`, `matrix`, or `matrix-net:<path>`.
-#[derive(Clone, Debug)]
+/// CLI policy name: `random`, `greedy`, `matrix`, `matrix-net:<path>`,
+/// with optional `@key=val,key=val` on the matrix forms.
+#[derive(Clone, Debug, PartialEq)]
 pub enum PolicySpec {
     Random,
     Greedy,
-    Matrix,
-    MatrixNet(PathBuf),
+    Matrix(MatrixOptions),
+    MatrixNet(PathBuf, MatrixOptions),
 }
 
 impl PolicySpec {
@@ -212,18 +213,34 @@ impl PolicySpec {
         if s == "greedy" {
             return Ok(Self::Greedy);
         }
-        if s == "matrix" {
-            return Ok(Self::Matrix);
+        if s == "matrix" || s.starts_with("matrix@") {
+            let opts = if let Some(rest) = s.strip_prefix("matrix@") {
+                MatrixOptions::parse(rest)?
+            } else {
+                MatrixOptions::default()
+            };
+            return Ok(Self::Matrix(opts));
         }
-        if let Some(p) = s.strip_prefix("matrix-net:") {
-            if p.is_empty() {
+        if let Some(rest) = s.strip_prefix("matrix-net:") {
+            let (path, opts) = match rest.rsplit_once('@') {
+                Some((p, o)) if o.contains('=') => (p, MatrixOptions::parse(o)?),
+                _ => (rest, MatrixOptions::default()),
+            };
+            if path.is_empty() {
                 return Err("matrix-net: missing path".into());
             }
-            return Ok(Self::MatrixNet(PathBuf::from(p)));
+            return Ok(Self::MatrixNet(PathBuf::from(path), opts));
         }
         Err(format!(
-            "unknown policy {s} (random|greedy|matrix|matrix-net:<path>)"
+            "unknown policy {s} (random|greedy|matrix|matrix-net:<path>[@k=v,…])"
         ))
+    }
+
+    pub fn matrix_options(&self) -> Option<&MatrixOptions> {
+        match self {
+            Self::Matrix(o) | Self::MatrixNet(_, o) => Some(o),
+            _ => None,
+        }
     }
 }
 
@@ -232,8 +249,22 @@ impl std::fmt::Display for PolicySpec {
         match self {
             Self::Random => write!(f, "random"),
             Self::Greedy => write!(f, "greedy"),
-            Self::Matrix => write!(f, "matrix"),
-            Self::MatrixNet(p) => write!(f, "matrix-net:{}", p.display()),
+            Self::Matrix(opts) => {
+                let s = opts.to_string();
+                if s.is_empty() {
+                    write!(f, "matrix")
+                } else {
+                    write!(f, "matrix@{s}")
+                }
+            }
+            Self::MatrixNet(p, opts) => {
+                let s = opts.to_string();
+                if s.is_empty() {
+                    write!(f, "matrix-net:{}", p.display())
+                } else {
+                    write!(f, "matrix-net:{}@{s}", p.display())
+                }
+            }
         }
     }
 }
@@ -254,15 +285,16 @@ pub fn build_policy(
             g.deck_info = deck_info;
             Box::new(g)
         }
-        PolicySpec::Matrix | PolicySpec::MatrixNet(_) => {
+        PolicySpec::Matrix(opts) | PolicySpec::MatrixNet(_, opts) => {
             let mut m = MatrixPolicy::new(seed);
             m.deck_info = deck_info;
             m.worlds = worlds.max(1);
             m.cands = cands.max(1);
+            m.apply_options(opts);
             if let Some(p) = prior {
                 m = m.with_prior(p.clone());
             }
-            if matches!(spec, PolicySpec::MatrixNet(_)) {
+            if matches!(spec, PolicySpec::MatrixNet(_, _)) {
                 m.value = Some(net.ok_or_else(|| "matrix-net: net not loaded".to_string())?);
             }
             Box::new(m)
@@ -297,4 +329,76 @@ pub(crate) fn argmax(xs: &[f32]) -> usize {
         }
     }
     i
+}
+
+#[cfg(test)]
+mod policy_spec_tests {
+    use super::*;
+
+    fn round_trip(s: &str) {
+        let p = PolicySpec::parse(s).expect(s);
+        assert_eq!(p.to_string(), s, "display");
+        let p2 = PolicySpec::parse(&p.to_string()).expect("reparse");
+        assert_eq!(p, p2);
+    }
+
+    #[test]
+    fn parse_plain_policies() {
+        round_trip("random");
+        round_trip("greedy");
+        round_trip("matrix");
+        round_trip("matrix-net:nets/a.json");
+    }
+
+    #[test]
+    fn parse_matrix_option_suffix() {
+        round_trip("matrix@solve=world");
+        round_trip("matrix@solve=world,oracle=2");
+        round_trip("matrix@solve=world,oracle=2,rm_plus=1");
+        round_trip("matrix@solve=world,purify=0.6");
+        round_trip("matrix@worlds=4,cands=8");
+        round_trip("matrix-net:nets/a.json@solve=world");
+        round_trip("matrix@oracle_worlds=2,oracle_support=3");
+    }
+
+    #[test]
+    fn parse_unknown_key_is_error() {
+        let e = PolicySpec::parse("matrix@foo=1").unwrap_err();
+        assert!(e.contains("unknown"), "{e}");
+    }
+
+    #[test]
+    fn parse_bad_solve_is_error() {
+        let e = PolicySpec::parse("matrix@solve=nope").unwrap_err();
+        assert!(e.contains("solve"), "{e}");
+    }
+
+    #[test]
+    fn build_policy_applies_options() {
+        let spec = PolicySpec::parse("matrix@solve=world,oracle=2,worlds=4,cands=6").unwrap();
+        match &spec {
+            PolicySpec::Matrix(opts) => {
+                assert_eq!(opts.solve, Solve::PerWorld);
+                assert_eq!(opts.oracle_iters, 2);
+                assert_eq!(opts.worlds, Some(4));
+                assert_eq!(opts.cands, Some(6));
+            }
+            other => panic!("{other}"),
+        }
+        let p = build_policy(&spec, 1, DeckInfo::Closed, None, None, 8, 12).unwrap();
+        assert_eq!(p.name(), "matrix");
+    }
+
+    #[test]
+    fn matrix_net_keeps_path_and_options() {
+        let spec = PolicySpec::parse("matrix-net:nets/a.json@solve=world,rm_plus=1").unwrap();
+        match spec {
+            PolicySpec::MatrixNet(path, opts) => {
+                assert_eq!(path.as_os_str(), "nets/a.json");
+                assert_eq!(opts.solve, Solve::PerWorld);
+                assert!(opts.rm_plus);
+            }
+            other => panic!("{other}"),
+        }
+    }
 }

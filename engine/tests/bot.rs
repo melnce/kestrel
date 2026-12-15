@@ -228,6 +228,52 @@ fn matrix_does_not_peek() {
     }
 }
 
+/// Default `MatrixPolicy` (pooled, no oracle) must keep the plans recorded
+/// on `origin/main` for these opening states.
+#[test]
+fn default_matrix_plans_match_main() {
+    let (db, decks, pool) = load();
+    let unit = |hand, l, s| Play::Unit {
+        hand,
+        l,
+        s,
+        targets: vec![],
+        choices: vec![],
+    };
+    let expected: &[(u64, usize, plan::Plan)] = &[
+        (1, 0, vec![unit(3, 0, 0)]),
+        (1, 1, vec![unit(13, 1, 1)]),
+        (2, 0, vec![]),
+        (2, 1, vec![unit(6, 0, 0)]),
+        (3, 0, vec![unit(4, 2, 1)]),
+        (
+            3,
+            1,
+            vec![
+                unit(5, 0, 1),
+                Play::Spell {
+                    hand: 9,
+                    targets: vec![Target::Char { p: 1, l: 0, s: 1 }],
+                    choices: vec![],
+                },
+            ],
+        ),
+        (7, 0, vec![unit(3, 0, 1)]),
+        (7, 1, vec![unit(13, 1, 1)]),
+        (11, 0, vec![unit(1, 0, 1)]),
+        (11, 1, vec![]),
+        (42, 0, vec![]),
+        (42, 1, vec![]),
+    ];
+    for &(seed, me, ref want) in expected {
+        let st = opening(&db, decks.clone(), pool.clone(), seed);
+        let mut m = MatrixPolicy::new(1000 + seed + me as u64);
+        m.deterministic = true;
+        let got = m.plan(&st, &db, me, &pool);
+        assert_eq!(got, *want, "seed={seed} me={me}");
+    }
+}
+
 #[test]
 fn open_determinize_keeps_true_remaining_multiset() {
     let (db, decks, pool) = load();

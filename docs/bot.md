@@ -9,7 +9,26 @@ Both players commit a whole round at once, so the best plan depends on the oppon
 3. Payoff `A[i][j]` = mean over worlds of `evaluate` after resolving my candidate *i* against that world's opponent candidate *j*. Rows within 1e-4 everywhere keep only the shorter plan (then lower mana).
 4. **Regret matching** (2000 iterations, zero-sum on `A` vs `1 − A`); sample from my average strategy (`deterministic: true` takes argmax). The chosen plan is pruned once more against the mean matrix-row payoff.
 
+**Defaults are the historical pooled solver.** New behaviour is opt-in via `matrix@key=val` (see below). `solve=world` keeps `a[w][i][j]` per world and gives the opponent its own mix `q_w` (this is a one-round Bayesian game: they know their hand). `oracle=K` is a double oracle: after the first solve, hill-climb best responses against the current mix (top `oracle_support` replies, `oracle_worlds` of the worlds) and add them if they improve value by more than 1e-3, up to `K` rounds. `rm_plus=1` is regret-matching+; `purify=X` plays the top row when its weight is at least `X`.
+
 `GreedyPolicy` is the greedy candidate on one world. It does not inspect hidden opponent cards itself; it calls `determinize` then `greedy_plan`. Mulligan (matrix and greedy): send back cards costing more than 4.
+
+## Policy spec syntax
+
+`--a` / `--b` accept `random`, `greedy`, `matrix`, `matrix-net:<path>`, and an optional `@key=val,key=val` suffix on the matrix forms. Unknown keys are an error. `Display` round-trips. Keys:
+
+| key | default | meaning |
+|---|---|---|
+| `solve` | `pooled` | `pooled` (today) or `world` (per-world opponent mix) |
+| `oracle` | `0` | double-oracle iterations |
+| `oracle_worlds` | `4` | worlds used when scoring oracle best responses |
+| `oracle_support` | `4` | top mix atoms (renormalised) the oracle scores against |
+| `rm_plus` | `0` | `1` = regret-matching+ (clip regrets, linear averaging) |
+| `purify` | unset | if the top row weight ≥ this, play it; else sample |
+| `worlds` | CLI / 8 | override world count |
+| `cands` | CLI / 12 | override candidate count |
+
+Examples: `matrix@solve=world`, `matrix@oracle=2`, `matrix@solve=world,oracle=2,rm_plus=1`, `matrix-net:nets/a.json@solve=world`. Set `KESTREL_MATRIX_LOG=1` to log per decision: matrix size, oracle iterations used, game value before/after oracle, ms.
 
 ## Deck information (`DeckInfo`)
 
@@ -18,7 +37,7 @@ Both modes are supported; Origins tournament decklist rules are not yet known.
 - **`Closed` (default, ladder / sandbox vs-bot):** only both Legendaries and public seen cards (board units and graveyard, non-token, non-Legendary, capped at 2 copies each) are known. The rest of the opponent's unknown hand and deck is sampled from `OppPrior`: with probability `known_deck_weight` (0.5 from `from_db`) a matching known full decklist, otherwise a uniform 12-card set from the collectible pool. Remaining cards are 2× each of those 12 plus the Legendary once, minus seen copies. The true remaining multiset is not used — only its **size**.
 - **`Open`:** the previous behaviour: the opponent's remaining cards (unknown hand + deck) are treated as known. The split is resampled from the sorted pool so the true split cannot leak.
 
-`MatrixPolicy.deck_info` defaults to `Closed`. `OppPrior` is only consulted in Closed; `with_prior` sets known decks / weight. `matchup` flags: `--deck-info open|closed` (default `closed`), `--known-decks on|off` (default `on`, Closed only), `--deck-pool DIR` (independent uniform lists from that directory; Closed prior is the pool plus the starter decks), `--threads N` (default: available parallelism; game outcomes are identical for any `N`), `--a`/`--b` `random|greedy|matrix|matrix-net:<path>`. When `MatrixPolicy.value` is set (`matrix-net:`), non-terminal payoff-matrix leaves use the net; terminals stay exact. Candidate generation still uses the hand-written eval unless `value_for_candidates` is on. WASM: `Game.setDeckInfo("open"|"closed")` / `deckInfo()`; vs-bot stays Closed unless the UI sets Open. Self-play with `--deck-mix` fills `known_decks` from the meta pool plus starters. Self-play value-net pipeline: [value-net.md](value-net.md).
+`MatrixPolicy.deck_info` defaults to `Closed`. `OppPrior` is only consulted in Closed; `with_prior` sets known decks / weight. `matchup` flags: `--deck-info open|closed` (default `closed`), `--known-decks on|off` (default `on`, Closed only), `--deck-pool DIR` (independent uniform lists from that directory; Closed prior is the pool plus the starter decks), `--threads N` (default: available parallelism; game outcomes are identical for any `N`), `--a`/`--b` `random|greedy|matrix|matrix-net:<path>[@k=v,…]`. When `MatrixPolicy.value` is set (`matrix-net:`), non-terminal payoff-matrix leaves use the net; terminals stay exact. Candidate generation still uses the hand-written eval unless `value_for_candidates` is on. WASM: `Game.setDeckInfo("open"|"closed")` / `deckInfo()`; vs-bot stays Closed unless the UI sets Open. Self-play with `--deck-mix` fills `known_decks` from the meta pool plus starters. Self-play value-net pipeline: [value-net.md](value-net.md).
 
 ## Approximations
 
@@ -40,6 +59,20 @@ Both modes are supported; Origins tournament decklist rules are not yet known.
 | `cargo check -p kestrel-wasm --target wasm32-unknown-unknown` | ok |
 
 B1 with the true remaining decklist (Open, both bots) was matrix vs greedy **73%**. Closed vs greedy is ~71% here; greedy uses the same `DeckInfo`, so this is not “matrix cheated vs honest greedy”. A drop vs a greedy that still saw the true list would be a different comparison.
+
+## Opt-in solver vs plain `matrix`
+
+`origin/main` has no paired `--sprt` matchup yet, so these are 1000-game unpaired matchups (Wilson CI ≈ ±3 points). Seed **1** (tuning smokes used seed 99). Closed, `--known-decks on`, `--deck-pool decks/meta` (159 lists; starters stay in the Closed prior). `--threads 4`. Default `matrix` is unchanged: 40 games vs greedy `--threads 1 --seed 1` is still A 31 / B 9.
+
+| A vs `matrix` | A wins | win rate | 95% Wilson | A median / p95 ms | B (`matrix`) median / p95 ms |
+|---|---|---|---|---|---|
+| `matrix@solve=world` | 483 / 517 | **0.4830** | [0.4522, 0.5140] | 52.32 / 113.87 | 46.50 / 105.48 |
+| `matrix@oracle=2` | 535 / 464 / 1 draw | **0.5350** | [0.5040, 0.5657] | 68.62 / 181.43 | 45.99 / 106.61 |
+| `matrix@solve=world,oracle=2` | 508 / 492 | **0.5080** | [0.4770, 0.5389] | 126.80 / 325.33 | 47.30 / 107.58 |
+| `matrix@solve=world,oracle=2,rm_plus=1` | 522 / 478 | **0.5220** | [0.4910, 0.5528] | 123.81 / 315.71 | 46.72 / 105.11 |
+| `matrix@solve=world,purify=0.6` | 493 / 507 | **0.4930** | [0.4621, 0.5240] | 51.81 / 110.60 | 46.32 / 105.28 |
+
+Honest read: **pooled double oracle (`oracle=2`) is the only variant whose Wilson interval is above 50%**. Per-world solve alone does not beat today’s pooled matrix (slightly worse, interval includes 50%). Combining `solve=world` with the oracle is a coin flip. `rm_plus` on that combo is +2.2 points vs matrix but still includes 50%. Speed: every median is well under the 300 ms/decision budget; `oracle=2` is the best strength/ms trade (median 69 ms). `KESTREL_MATRIX_LOG=1` logs per decision: rows, cols, oracle iterations used, value before→after, ms.
 
 ## Commands
 
