@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use kestrel_engine::bot::datagen::random_legal_deck;
 use kestrel_engine::bot::decks::{
-    card_tags, load_deck_pool, matchup_pool_pair, themed_deck, DeckMix,
+    card_roles, card_tags, is_payoff_event, load_deck_pool, matchup_pool_pair,
+    playable_random_deck, themed_deck, Coverage, DeckMix, EVENT_ENABLERS,
 };
 use kestrel_engine::db::{CardDb, Deck};
 use kestrel_engine::rng::Rng;
@@ -51,7 +52,7 @@ fn themed_deck_is_always_legal() {
     let db = CardDb::load_dir(&cards_dir()).unwrap();
     for seed in 0..80u64 {
         let mut rng = Rng::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        let pick = themed_deck(&db, &mut rng);
+        let pick = themed_deck(&db, &mut rng, None);
         assert_eq!(pick.deck.len(), 25, "seed {seed}");
         let leg = db.card(pick.deck[0]);
         assert!(leg.legendary, "seed {seed} first card not legendary");
@@ -64,7 +65,106 @@ fn themed_deck_is_always_legal() {
         }
         assert_eq!(seen.len(), 12, "seed {seed} distinct cards");
         assert!(!pick.theme.is_empty(), "seed {seed} empty theme");
+        let uniques: Vec<_> = pick
+            .deck
+            .iter()
+            .skip(1)
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let le2 = uniques.iter().filter(|&&id| db.card(id).cost <= 2).count();
+        let ge7 = uniques.iter().filter(|&&id| db.card(id).cost >= 7).count();
+        assert!(le2 >= 4, "seed {seed} curve ≤2 got {le2}");
+        assert!(ge7 <= 3, "seed {seed} curve ≥7 got {ge7}");
+        for (event, p) in &pick.payoff {
+            let e = pick.enabler.get(event).copied().unwrap_or(0);
+            let need = (*p).max(3);
+            if e < need {
+                assert_eq!(
+                    *p, 1,
+                    "seed {seed} event {event}: {e} enablers < max(3, {p}) and payoff is not legendary-only"
+                );
+            }
+        }
     }
+}
+
+#[test]
+fn playable_random_deck_meets_curve() {
+    let db = CardDb::load_dir(&cards_dir()).unwrap();
+    for seed in 0..40u64 {
+        let mut rng = Rng::new(seed.wrapping_mul(0xD1B5_4A32_D192_ED03));
+        let d = playable_random_deck(&db, &mut rng, None);
+        assert_eq!(d.len(), 25, "seed {seed}");
+        let uniques: Vec<_> = d
+            .iter()
+            .skip(1)
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let le2 = uniques.iter().filter(|&&id| db.card(id).cost <= 2).count();
+        let ge7 = uniques.iter().filter(|&&id| db.card(id).cost >= 7).count();
+        assert!(le2 >= 4, "seed {seed} ≤2={le2}");
+        assert!(ge7 <= 3, "seed {seed} ≥7={ge7}");
+    }
+}
+
+#[test]
+fn event_enablers_table_covers_discard_death_move() {
+    let by: std::collections::BTreeMap<&str, &[&str]> = EVENT_ENABLERS.iter().copied().collect();
+    assert_eq!(by["discard"], &["discard"][..]);
+    assert!(by["death"].contains(&"destroy") && by["death"].contains(&"damage"));
+    assert_eq!(by["moved"], &["move"][..]);
+    assert!(is_payoff_event("discard") && is_payoff_event("death"));
+    assert!(!is_payoff_event("good") && !is_payoff_event("trample"));
+    let db = CardDb::load_dir(&cards_dir()).unwrap();
+    let mut saw_pay = false;
+    let mut saw_en = false;
+    for i in 0..db.cards.len() as u16 {
+        let r = card_roles(&db, i);
+        if r.payoffs.contains("discard") {
+            saw_pay = true;
+        }
+        if r.enablers.contains("discard") {
+            saw_en = true;
+        }
+    }
+    assert!(saw_pay && saw_en, "need discard payoff and enabler cards");
+}
+
+#[test]
+fn coverage_weight_prefers_unseen() {
+    let mut cov = Coverage::default();
+    cov.seen.insert("seen-a-lot".into(), 99.0);
+    assert!((cov.weight("never") - 1.0).abs() < 1e-6);
+    assert!((cov.weight("seen-a-lot") - 0.1).abs() < 1e-5);
+}
+
+#[test]
+fn same_category_pairs() {
+    let mix = DeckMix::parse("meta=0.5,themed=0.33,random=0.17").unwrap();
+    let mut rng = Rng::new(1);
+    let mut same = 0u32;
+    for _ in 0..200 {
+        let (a, b) = mix.sample_pair(1.0, &mut rng);
+        assert_eq!(a, b);
+        same += 1;
+    }
+    assert_eq!(same, 200);
+    let mut mixed = 0u32;
+    let mut rng = Rng::new(2);
+    for _ in 0..400 {
+        let (a, b) = mix.sample_pair(0.0, &mut rng);
+        if a != b {
+            mixed += 1;
+        }
+    }
+    assert!(
+        mixed > 50,
+        "independent draws should mix categories, got {mixed}"
+    );
 }
 
 #[test]

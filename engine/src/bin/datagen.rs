@@ -3,7 +3,8 @@
 //! cargo run --release --bin datagen -- --games N --threads T --seed S --out DIR
 //!    [--a matrix|matrix-net:<path>|greedy] [--b same] [--worlds 8] [--cands 12]
 //!    [--decks starter|random|mix] [--deck-mix meta=W,themed=W,random=W[,starter=W]]
-//!    [--deck-pool DIR] [--deck-info closed|open] [--max-rounds R]
+//!    [--deck-pool DIR] [--same-category P] [--coverage FILE] [--min-card-count N]
+//!    [--deck-info closed|open] [--max-rounds R]
 //!    [--only-game I] [--records K] [--print-tags]
 
 use std::path::PathBuf;
@@ -28,6 +29,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut decks = DeckMode::Mix;
     let mut deck_mix: Option<DeckMix> = None;
     let mut deck_pool = PathBuf::from("decks/meta");
+    let mut same_category = 0.8f32;
+    let mut coverage: Option<PathBuf> = None;
+    let mut min_card_count = 500u64;
     let mut deck_info = DeckInfo::Closed;
     let mut max_rounds = 200u32;
     let mut cards = PathBuf::from("cards/sets");
@@ -57,6 +61,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "--decks" => decks = DeckMode::parse(&v)?,
                     "--deck-mix" => deck_mix = Some(DeckMix::parse(&v)?),
                     "--deck-pool" => deck_pool = PathBuf::from(&v),
+                    "--same-category" => same_category = v.parse()?,
+                    "--coverage" => coverage = Some(PathBuf::from(&v)),
+                    "--min-card-count" => min_card_count = v.parse()?,
                     "--deck-info" => {
                         deck_info = match v.as_str() {
                             "open" => DeckInfo::Open,
@@ -93,6 +100,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         decks,
         deck_mix,
         deck_pool: deck_pool.clone(),
+        same_category,
+        coverage,
+        min_card_count,
         deck_info,
         max_rounds,
         cards,
@@ -107,12 +117,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     match only_game {
         Some(i) => eprintln!(
-            "datagen only-game={i} (of --games {games}) threads=1 seed={seed} a={a} b={b} worlds={worlds} cands={cands} decks={decks_s} pool={} records={records} -> {}",
+            "datagen only-game={i} (of --games {games}) threads=1 seed={seed} a={a} b={b} worlds={worlds} cands={cands} decks={decks_s} same_category={same_category} pool={} records={records} -> {}",
             resolve_pool_dir(&deck_pool).display(),
             out.display()
         ),
         None => eprintln!(
-            "datagen games={games} threads={threads} seed={seed} a={a} b={b} worlds={worlds} cands={cands} decks={decks_s} pool={} records={records} -> {}",
+            "datagen games={games} threads={threads} seed={seed} a={a} b={b} worlds={worlds} cands={cands} decks={decks_s} same_category={same_category} pool={} records={records} -> {}",
             resolve_pool_dir(&deck_pool).display(),
             out.display()
         ),

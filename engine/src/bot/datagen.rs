@@ -8,13 +8,16 @@ use std::time::Instant;
 use serde_json::json;
 
 use crate::bot::decks::{
-    self, load_deck_pool, load_starter_decks, resolve_pool_dir, themed_deck, DeckMix, NamedDeck,
+    self, card_roles, load_deck_pool, load_starter_decks, playable_random_deck, resolve_pool_dir,
+    themed_deck, CardRoles, Coverage, DeckMix, MixBucket, NamedDeck,
 };
 use crate::bot::encode::{encode, layout_json, Obs, Vocab, DENSE_LEN, IDS_LEN};
 use crate::bot::eval::evaluate;
 use crate::bot::net::ValueNet;
 use crate::bot::par::parallel_map;
-use crate::bot::review::{self, origin_label, DeckOrigin, GameReview, ReportMeta};
+use crate::bot::review::{
+    self, origin_code, origin_kind, origin_label, DeckOrigin, GameReview, ReportMeta,
+};
 use crate::bot::{build_policy, DeckInfo, OppPrior, PolicySpec};
 use crate::db::{CardDb, CardId};
 use crate::npy;
@@ -45,6 +48,12 @@ pub struct DatagenConfig {
     pub deck_mix: Option<DeckMix>,
     /// Community lists for the `meta` mix bucket (`--deck-pool`, default `decks/meta`).
     pub deck_pool: PathBuf,
+    /// Probability both seats share a mix category. Only used with `--deck-mix`.
+    pub same_category: f32,
+    /// Previous `report.json`; weights random/themed sampling by 1/sqrt(1+seen).
+    pub coverage: Option<PathBuf>,
+    /// Report cards with fewer than this many hand/board positions.
+    pub min_card_count: u64,
     pub deck_info: DeckInfo,
     pub max_rounds: u32,
     pub cards: PathBuf,
@@ -107,6 +116,9 @@ struct Sample {
     hand_eval: f32,
     label: f32,
     truncated: u8,
+    origin: u8,
+    opp_origin: u8,
+    package: u8,
 }
 
 struct GameOut {
@@ -153,6 +165,13 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
     } else {
         Vec::new()
     };
+    let coverage = match &cfg.coverage {
+        Some(p) => Some(Coverage::load(p)?),
+        None => None,
+    };
+    let roles: Vec<CardRoles> = (0..db.cards.len() as CardId)
+        .map(|id| card_roles(&db, id))
+        .collect();
     let net_a = load_net(&cfg.a)?;
     let net_b = load_net(&cfg.b)?;
     let prior = if cfg.deck_info == DeckInfo::Closed {
@@ -185,6 +204,8 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
     let loc_pool = Arc::new(loc_pool);
     let starter = Arc::new(starter);
     let meta_pool = Arc::new(meta_pool);
+    let coverage = Arc::new(coverage);
+    let roles = Arc::new(roles);
     let prior = Arc::new(prior);
     let record_set: Arc<HashSet<u64>> = Arc::new(
         record_game_indices(cfg.games, cfg.records)
@@ -217,6 +238,8 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
             let loc_pool = loc_pool.clone();
             let starter = starter.clone();
             let meta_pool = meta_pool.clone();
+            let coverage = coverage.clone();
+            let roles = roles.clone();
             let prior = prior.clone();
             let net_a = net_a.clone();
             let net_b = net_b.clone();
@@ -235,6 +258,8 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
                     &loc_pool,
                     &starter,
                     &meta_pool,
+                    coverage.as_ref().as_ref(),
+                    roles.as_ref(),
                     prior.as_ref().as_ref(),
                     net_a.as_ref(),
                     net_b.as_ref(),
@@ -299,6 +324,7 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
             b: cfg.b.to_string(),
             decks: decks_arg(cfg),
             max_rounds: cfg.max_rounds,
+            min_card_count: cfg.min_card_count,
         },
     )?;
 
@@ -331,6 +357,8 @@ fn play_one(
     loc_pool: &[u16],
     starter: &[NamedDeck],
     meta_pool: &[NamedDeck],
+    coverage: Option<&Coverage>,
+    roles: &[CardRoles],
     prior: Option<&OppPrior>,
     net_a: Option<&Arc<ValueNet>>,
     net_b: Option<&Arc<ValueNet>>,
@@ -338,10 +366,28 @@ fn play_one(
 ) -> Result<GameOut, Box<dyn std::error::Error>> {
     let gid = game_id(cfg.seed, g);
     let mut rng = Rng::new(gid);
-    let picked = pick_decks(cfg.decks, cfg.deck_mix, db, starter, meta_pool, &mut rng);
+    let picked = pick_decks(
+        cfg.decks,
+        cfg.deck_mix,
+        cfg.same_category,
+        db,
+        starter,
+        meta_pool,
+        coverage,
+        &mut rng,
+    );
     let decks = [picked[0].cards.clone(), picked[1].cards.clone()];
     let origins = [picked[0].origin.clone(), picked[1].origin.clone()];
     let themes = [picked[0].theme.clone(), picked[1].theme.clone()];
+    let payoff = [picked[0].payoff.clone(), picked[1].payoff.clone()];
+    let enabler = [picked[0].enabler.clone(), picked[1].enabler.clone()];
+    let curve_le2 = [picked[0].curve_le2, picked[1].curve_le2];
+    let curve_ge7 = [picked[0].curve_ge7, picked[1].curve_ge7];
+    let codes = [origin_code(&origins[0]), origin_code(&origins[1])];
+    let theme_events = [
+        theme_payoff_events(&themes[0]),
+        theme_payoff_events(&themes[1]),
+    ];
     let deck_names = [ids_to_names(db, &decks[0]), ids_to_names(db, &decks[1])];
     let legendaries = [
         db.card(decks[0][0]).id.clone(),
@@ -397,15 +443,18 @@ fn play_one(
         mulligans[p] = mask;
         crate::game::mulligan(db, &mut st, p, mask);
     }
-    let mut samples_raw: Vec<(Obs, u16, u8, f32)> = Vec::new();
+    let mut samples_raw: Vec<(Obs, u16, u8, f32, u8)> = Vec::new();
     let mut rec_rounds: Vec<[crate::plan::Plan; 2]> = Vec::new();
     let mut plays = Vec::new();
     let mut unspent_mana = Vec::new();
+    let mut positions: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
     while st.phase == Phase::Plan && st.round <= cfg.max_rounds {
+        count_positions(db, &st, &mut positions);
         for me in 0..2 {
             let mut obs = Obs::default();
             encode(&st, db, me, vocab, &mut obs);
-            samples_raw.push((obs, st.round as u16, me as u8, evaluate(&st, db, me)));
+            let pkg = package_assembled(&st, me, &theme_events[me], roles);
+            samples_raw.push((obs, st.round as u16, me as u8, evaluate(&st, db, me), pkg));
         }
         let a = pa.plan(&st, db, 0, loc_pool);
         let b = pb.plan(&st, db, 1, loc_pool);
@@ -432,8 +481,10 @@ fn play_one(
     let rounds_played = rec_rounds.len() as u32;
     let samples = samples_raw
         .into_iter()
-        .map(|(obs, round, seat, hand_eval)| {
+        .map(|(obs, round, seat, hand_eval, package)| {
             let label = label_for(st.outcome, seat, truncated);
+            let origin = codes[seat as usize];
+            let opp_origin = codes[1 - seat as usize];
             Sample {
                 dense: obs.dense,
                 ids: obs.ids,
@@ -443,6 +494,9 @@ fn play_one(
                 hand_eval,
                 label,
                 truncated: u8::from(truncated),
+                origin,
+                opp_origin,
+                package,
             }
         })
         .collect();
@@ -469,6 +523,11 @@ fn play_one(
         decks: deck_names.clone(),
         deck_origin: origins,
         themes,
+        payoff,
+        enabler,
+        curve_le2,
+        curve_ge7,
+        positions,
         legendaries,
         mulligans,
         unspent_mana,
@@ -499,20 +558,41 @@ struct PickedDeck {
     cards: Vec<CardId>,
     origin: DeckOrigin,
     theme: Option<Vec<String>>,
+    payoff: std::collections::BTreeMap<String, u32>,
+    enabler: std::collections::BTreeMap<String, u32>,
+    curve_le2: usize,
+    curve_ge7: usize,
+}
+
+impl PickedDeck {
+    fn plain(cards: Vec<CardId>, origin: DeckOrigin) -> Self {
+        Self {
+            cards,
+            origin,
+            theme: None,
+            payoff: std::collections::BTreeMap::new(),
+            enabler: std::collections::BTreeMap::new(),
+            curve_le2: 0,
+            curve_ge7: 0,
+        }
+    }
 }
 
 fn pick_decks(
     mode: DeckMode,
     mix: Option<DeckMix>,
+    same_category: f32,
     db: &CardDb,
     starter: &[NamedDeck],
     meta_pool: &[NamedDeck],
+    coverage: Option<&Coverage>,
     rng: &mut Rng,
 ) -> [PickedDeck; 2] {
     if let Some(mix) = mix {
+        let (c0, c1) = mix.sample_pair(same_category, rng);
         return [
-            pick_one(mix, db, starter, meta_pool, rng),
-            pick_one(mix, db, starter, meta_pool, rng),
+            pick_bucket(c0, db, starter, meta_pool, coverage, rng),
+            pick_bucket(c1, db, starter, meta_pool, coverage, rng),
         ];
     }
     // Legacy `--decks`: both seats share one coin-flip (byte-identical .npy).
@@ -523,71 +603,62 @@ fn pick_decks(
     };
     if use_random {
         [
-            PickedDeck {
-                cards: random_legal_deck(db, rng),
-                origin: DeckOrigin::Random,
-                theme: None,
-            },
-            PickedDeck {
-                cards: random_legal_deck(db, rng),
-                origin: DeckOrigin::Random,
-                theme: None,
-            },
+            PickedDeck::plain(random_legal_deck(db, rng), DeckOrigin::Random),
+            PickedDeck::plain(random_legal_deck(db, rng), DeckOrigin::Random),
         ]
     } else {
         let i0 = rng.below(starter.len());
         let i1 = rng.below(starter.len());
         [
-            PickedDeck {
-                cards: starter[i0].cards.clone(),
-                origin: DeckOrigin::Starter(starter[i0].name.clone()),
-                theme: None,
-            },
-            PickedDeck {
-                cards: starter[i1].cards.clone(),
-                origin: DeckOrigin::Starter(starter[i1].name.clone()),
-                theme: None,
-            },
+            PickedDeck::plain(
+                starter[i0].cards.clone(),
+                DeckOrigin::Starter(starter[i0].name.clone()),
+            ),
+            PickedDeck::plain(
+                starter[i1].cards.clone(),
+                DeckOrigin::Starter(starter[i1].name.clone()),
+            ),
         ]
     }
 }
 
-fn pick_one(
-    mix: DeckMix,
+fn pick_bucket(
+    bucket: MixBucket,
     db: &CardDb,
     starter: &[NamedDeck],
     meta_pool: &[NamedDeck],
+    coverage: Option<&Coverage>,
     rng: &mut Rng,
 ) -> PickedDeck {
-    match mix.sample(rng) {
-        decks::MixBucket::Meta => {
+    match bucket {
+        MixBucket::Meta => {
             let i = rng.below(meta_pool.len());
-            PickedDeck {
-                cards: meta_pool[i].cards.clone(),
-                origin: DeckOrigin::Meta(meta_pool[i].file.clone()),
-                theme: None,
-            }
+            PickedDeck::plain(
+                meta_pool[i].cards.clone(),
+                DeckOrigin::Meta(meta_pool[i].file.clone()),
+            )
         }
-        decks::MixBucket::Themed => {
-            let t = themed_deck(db, rng);
+        MixBucket::Themed => {
+            let t = themed_deck(db, rng, coverage);
             PickedDeck {
                 cards: t.deck,
                 origin: DeckOrigin::Themed(t.legendary.clone()),
                 theme: Some(t.theme),
+                payoff: t.payoff,
+                enabler: t.enabler,
+                curve_le2: t.curve_le2,
+                curve_ge7: t.curve_ge7,
             }
         }
-        decks::MixBucket::Random => PickedDeck {
-            cards: random_legal_deck(db, rng),
-            origin: DeckOrigin::Random,
-            theme: None,
-        },
-        decks::MixBucket::Starter => {
+        MixBucket::Random => {
+            PickedDeck::plain(playable_random_deck(db, rng, coverage), DeckOrigin::Random)
+        }
+        MixBucket::Starter => {
             let i = rng.below(starter.len());
-            PickedDeck {
-                cards: starter[i].cards.clone(),
-                origin: DeckOrigin::Starter(starter[i].name.clone()),
-                theme: None,
-            }
+            PickedDeck::plain(
+                starter[i].cards.clone(),
+                DeckOrigin::Starter(starter[i].name.clone()),
+            )
         }
     }
 }
@@ -642,6 +713,9 @@ fn write_shard(
     let mut label = Vec::with_capacity(n);
     let mut hand_eval = Vec::with_capacity(n);
     let mut truncated = Vec::with_capacity(n);
+    let mut origin = Vec::with_capacity(n);
+    let mut opp_origin = Vec::with_capacity(n);
+    let mut package = Vec::with_capacity(n);
     for s in samples {
         dense.extend_from_slice(&s.dense);
         ids.extend_from_slice(&s.ids);
@@ -651,6 +725,9 @@ fn write_shard(
         label.push(s.label);
         hand_eval.push(s.hand_eval);
         truncated.push(s.truncated);
+        origin.push(s.origin);
+        opp_origin.push(s.opp_origin);
+        package.push(s.package);
     }
     npy::write_f32_2d(shard.join("dense.npy"), n, DENSE_LEN, &dense)?;
     npy::write_u16_2d(shard.join("ids.npy"), n, IDS_LEN, &ids)?;
@@ -660,6 +737,9 @@ fn write_shard(
     npy::write_f32_1d(shard.join("label.npy"), &label)?;
     npy::write_f32_1d(shard.join("hand_eval.npy"), &hand_eval)?;
     npy::write_u8_1d(shard.join("truncated.npy"), &truncated)?;
+    npy::write_u8_1d(shard.join("deck_origin.npy"), &origin)?;
+    npy::write_u8_1d(shard.join("opp_origin.npy"), &opp_origin)?;
+    npy::write_u8_1d(shard.join("package_assembled.npy"), &package)?;
 
     let decks: Vec<serde_json::Value> = games
         .iter()
@@ -709,28 +789,28 @@ fn write_shard(
     Ok(())
 }
 
-fn origin_kind(label: &str) -> &'static str {
-    if let Some((k, _)) = label.split_once(':') {
-        match k {
-            "meta" => "meta",
-            "themed" => "themed",
-            "starter" => "starter",
-            _ => "other",
-        }
-    } else if label == "random" {
-        "random"
-    } else {
-        "other"
-    }
-}
-
 fn print_origin_summary(reviews: &[GameReview], _db: &CardDb) {
     let mut counts = std::collections::BTreeMap::<&'static str, u64>::new();
-    let mut themed_examples: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
+    let mut pairs = std::collections::BTreeMap::<String, u64>::new();
+    let mut themed_examples: Vec<(
+        String,
+        Vec<String>,
+        std::collections::BTreeMap<String, u32>,
+        std::collections::BTreeMap<String, u32>,
+        usize,
+        usize,
+        Vec<String>,
+    )> = Vec::new();
     for g in reviews {
+        *pairs
+            .entry(format!(
+                "{}-{}",
+                origin_kind(&g.deck_origin[0]),
+                origin_kind(&g.deck_origin[1])
+            ))
+            .or_insert(0) += 1;
         for seat in 0..2 {
-            let label = origin_label(&g.deck_origin[seat]);
-            *counts.entry(origin_kind(&label)).or_insert(0) += 1;
+            *counts.entry(origin_kind(&g.deck_origin[seat])).or_insert(0) += 1;
             if themed_examples.len() < 3 {
                 if let (DeckOrigin::Themed(leg), Some(theme)) =
                     (&g.deck_origin[seat], &g.themes[seat])
@@ -739,7 +819,15 @@ fn print_origin_summary(reviews: &[GameReview], _db: &CardDb) {
                     names.sort();
                     names.dedup();
                     names.retain(|id| id != leg);
-                    themed_examples.push((leg.clone(), theme.clone(), names));
+                    themed_examples.push((
+                        leg.clone(),
+                        theme.clone(),
+                        g.payoff[seat].clone(),
+                        g.enabler[seat].clone(),
+                        g.curve_le2[seat],
+                        g.curve_ge7[seat],
+                        names,
+                    ));
                 }
             }
         }
@@ -756,12 +844,102 @@ fn print_origin_summary(reviews: &[GameReview], _db: &CardDb) {
         parts.push(format!("{key}={n} ({pct:.1}%)"));
     }
     eprintln!("deck-origin counts ({total} seats): {}", parts.join("  "));
-    for (i, (leg, theme, cards)) in themed_examples.iter().enumerate() {
+    let games = reviews.len() as u64;
+    let mut pair_parts: Vec<String> = Vec::new();
+    for (k, n) in &pairs {
+        let pct = if games == 0 {
+            0.0
+        } else {
+            100.0 * *n as f64 / games as f64
+        };
+        pair_parts.push(format!("{k}={n} ({pct:.1}%)"));
+    }
+    eprintln!("category pairs ({games} games): {}", pair_parts.join("  "));
+    for (i, (leg, theme, payoff, enabler, le2, ge7, cards)) in themed_examples.iter().enumerate() {
         eprintln!(
-            "themed example {}: {leg}  theme={}  cards={}",
+            "themed example {}: {leg}  theme={}  payoffs={}  enablers={}  curve=≤2:{le2} ≥7:{ge7}  cards={}",
             i + 1,
             theme.join(","),
+            fmt_counts(payoff),
+            fmt_counts(enabler),
             cards.join(",")
         );
+    }
+}
+
+fn fmt_counts(m: &std::collections::BTreeMap<String, u32>) -> String {
+    if m.is_empty() {
+        return "-".into();
+    }
+    m.iter()
+        .map(|(k, v)| format!("{k}:{v}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn theme_payoff_events(theme: &Option<Vec<String>>) -> std::collections::BTreeSet<String> {
+    theme
+        .as_ref()
+        .map(|t| {
+            t.iter()
+                .filter(|s| decks::is_payoff_event(s))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn package_assembled(
+    st: &crate::state::State,
+    me: usize,
+    events: &std::collections::BTreeSet<String>,
+    roles: &[CardRoles],
+) -> u8 {
+    if events.is_empty() {
+        return 0;
+    }
+    let mut pay = std::collections::BTreeSet::new();
+    let mut en = std::collections::BTreeSet::new();
+    let mut consider = |id: CardId| {
+        let r = &roles[id as usize];
+        if r.payoffs.intersection(events).next().is_some() {
+            pay.insert(id);
+        }
+        if r.enablers.intersection(events).next().is_some() {
+            en.insert(id);
+        }
+    };
+    for h in &st.players[me].hand {
+        consider(h.card);
+    }
+    for loc in 0..crate::state::LOCATIONS {
+        for sp in 0..crate::state::SPACES {
+            if let Some(u) = &st.board[me][loc][sp] {
+                consider(u.card);
+            }
+        }
+    }
+    for &id in &st.players[me].graveyard {
+        consider(id);
+    }
+    u8::from(pay.len() >= 2 && en.len() >= 2)
+}
+
+fn count_positions(
+    db: &CardDb,
+    st: &crate::state::State,
+    out: &mut std::collections::BTreeMap<String, u64>,
+) {
+    for p in 0..2 {
+        for h in &st.players[p].hand {
+            *out.entry(db.card(h.card).id.clone()).or_insert(0) += 1;
+        }
+        for loc in 0..crate::state::LOCATIONS {
+            for sp in 0..crate::state::SPACES {
+                if let Some(u) = &st.board[p][loc][sp] {
+                    *out.entry(db.card(u.card).id.clone()).or_insert(0) += 1;
+                }
+            }
+        }
     }
 }
