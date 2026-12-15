@@ -6,12 +6,15 @@
 
 use std::collections::HashMap;
 
+use crate::bot::features::{CardSynergy, N_ALIGN, N_BOARD_TRIG, N_ENABLER, N_KIND, N_TRIG, SYNERGY_DENSE};
+use crate::card::Kind;
 use crate::db::{CardDb, CardId, LocId};
 use crate::game;
 use crate::state::{State, BARRIER_RESPAWN, HAND_LIMIT, LOCATIONS, MANA_CAP, SPACES};
 
 /// Bumped when `DENSE_LEN`, `IDS_LEN`, or the meaning of any slot changes.
-pub const LAYOUT_VERSION: u32 = 1;
+pub const LAYOUT_VERSION: u32 = 2;
+pub const LAYOUT_VERSION_V1: u32 = 1;
 
 pub const N_BOARD: usize = 2 * LOCATIONS * SPACES; // 18
 pub const N_LOC: usize = LOCATIONS; // 3
@@ -24,8 +27,11 @@ pub const N_BAGS: usize = 4; // own deck, own gy, opp gy, legendaries
 pub const SLOT_DENSE: usize = 18;
 pub const LOC_DENSE: usize = 8;
 pub const HAND_DENSE: usize = 4;
-pub const GLOBAL_DENSE: usize = 18;
+pub const GLOBAL_DENSE_V1: usize = 18;
+pub const GLOBAL_DENSE: usize = GLOBAL_DENSE_V1 + SYNERGY_DENSE;
 
+pub const DENSE_LEN_V1: usize =
+    N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE + GLOBAL_DENSE_V1;
 pub const DENSE_LEN: usize =
     N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE + GLOBAL_DENSE;
 pub const IDS_LEN: usize = N_BOARD + N_LOC + N_HAND + N_DECK + N_GY + N_GY + N_LEG;
@@ -53,15 +59,24 @@ pub const VOCAB_UNREVEALED_STR: &str = "<unrevealed>";
 
 /// Number of concatenated input units to the first linear layer for embedding dim `e`.
 pub fn in_dim(e: usize) -> usize {
+    in_dim_globals(e, GLOBAL_DENSE)
+}
+
+pub fn in_dim_globals(e: usize, global_dense: usize) -> usize {
     N_BOARD * (e + SLOT_DENSE)
         + N_LOC * (e + LOC_DENSE)
         + N_HAND * (e + HAND_DENSE)
         + N_BAGS * e
-        + GLOBAL_DENSE
+        + global_dense
 }
 
 /// Column in the concatenated vector `x` of dense feature `dense_idx`.
 pub fn x_col_for_dense(dense_idx: usize, e: usize) -> usize {
+    x_col_for_dense_globals(dense_idx, e, GLOBAL_DENSE)
+}
+
+pub fn x_col_for_dense_globals(dense_idx: usize, e: usize, global_dense: usize) -> usize {
+    let _ = global_dense;
     if dense_idx < DENSE_LOC {
         let slot = dense_idx / SLOT_DENSE;
         let off = dense_idx % SLOT_DENSE;
@@ -198,6 +213,15 @@ impl Vocab {
 /// not encoded by the bot (they are scored exactly); this still produces a
 /// vector so tests can inspect any Plan-phase state.
 pub fn encode(st: &State, db: &CardDb, me: usize, vocab: &Vocab, out: &mut Obs) {
+    encode_layout(st, db, me, vocab, out, LAYOUT_VERSION);
+}
+
+/// Layout v1 observation (no synergy globals). Used when scoring a v1 net.
+pub fn encode_v1(st: &State, db: &CardDb, me: usize, vocab: &Vocab, out: &mut Obs) {
+    encode_layout(st, db, me, vocab, out, LAYOUT_VERSION_V1);
+}
+
+fn encode_layout(st: &State, db: &CardDb, me: usize, vocab: &Vocab, out: &mut Obs, layout: u32) {
     out.dense = [0.0; DENSE_LEN];
     out.ids = [0; IDS_LEN];
     let opp = 1 - me;
@@ -314,6 +338,103 @@ pub fn encode(st: &State, db: &CardDb, me: usize, vocab: &Vocab, out: &mut Obs) 
     out.dense[g + 15] = op.destroyed as f32 / 2.0;
     out.dense[g + 16] = mp.emblems.len() as f32 / 4.0;
     out.dense[g + 17] = op.emblems.len() as f32 / 4.0;
+
+    if layout >= LAYOUT_VERSION {
+        encode_synergy(st, db, me, opp, &mut out.dense[g + GLOBAL_DENSE_V1..]);
+    }
+}
+
+fn encode_synergy(st: &State, db: &CardDb, me: usize, opp: usize, dest: &mut [f32]) {
+    debug_assert!(dest.len() >= SYNERGY_DENSE);
+    let mut own_board_align = [0.0f32; N_ALIGN];
+    let mut own_board_trig = [0.0f32; N_BOARD_TRIG];
+    let mut opp_board_align = [0.0f32; N_ALIGN];
+    let mut opp_board_trig = [0.0f32; N_BOARD_TRIG];
+    let mut hand_enabler = [0.0f32; N_ENABLER];
+    let mut hand_trig = [0.0f32; N_TRIG];
+    let mut deck_align = [0.0f32; N_ALIGN];
+    let mut deck_kind = [0.0f32; N_KIND];
+
+    for l in 0..LOCATIONS {
+        for s in 0..SPACES {
+            if let Some(u) = &st.board[me][l][s] {
+                let syn = CardSynergy::of(db.card(u.card));
+                own_board_align[syn.align] += 1.0;
+                for (i, on) in syn.board_trigs.iter().enumerate() {
+                    if *on {
+                        own_board_trig[i] += 1.0;
+                    }
+                }
+            }
+            if let Some(u) = &st.board[opp][l][s] {
+                let syn = CardSynergy::of(db.card(u.card));
+                opp_board_align[syn.align] += 1.0;
+                for (i, on) in syn.board_trigs.iter().enumerate() {
+                    if *on {
+                        opp_board_trig[i] += 1.0;
+                    }
+                }
+            }
+        }
+    }
+    for h in &st.players[me].hand {
+        let syn = CardSynergy::of(db.card(h.card));
+        for (i, on) in syn.enablers.iter().enumerate() {
+            if *on {
+                hand_enabler[i] += 1.0;
+            }
+        }
+        for (i, on) in syn.hand_trigs.iter().enumerate() {
+            if *on {
+                hand_trig[i] += 1.0;
+            }
+        }
+    }
+    for &id in &st.players[me].deck {
+        let c = db.card(id);
+        let syn = CardSynergy::of(c);
+        deck_align[syn.align] += 1.0;
+        match c.kind {
+            Kind::Unit => deck_kind[0] += 1.0,
+            Kind::Spell => deck_kind[1] += 1.0,
+        }
+    }
+
+    let board_n = (LOCATIONS * SPACES) as f32;
+    let mut i = 0;
+    for v in own_board_align {
+        dest[i] = v / board_n;
+        i += 1;
+    }
+    for v in own_board_trig {
+        dest[i] = v / board_n;
+        i += 1;
+    }
+    for v in opp_board_align {
+        dest[i] = v / board_n;
+        i += 1;
+    }
+    for v in opp_board_trig {
+        dest[i] = v / board_n;
+        i += 1;
+    }
+    for v in hand_enabler {
+        dest[i] = v / N_HAND as f32;
+        i += 1;
+    }
+    for v in hand_trig {
+        dest[i] = v / N_HAND as f32;
+        i += 1;
+    }
+    for v in deck_align {
+        dest[i] = v / 25.0;
+        i += 1;
+    }
+    for v in deck_kind {
+        dest[i] = v / 25.0;
+        i += 1;
+    }
+    debug_assert_eq!(i, SYNERGY_DENSE);
 }
 
 fn flag(b: bool) -> f32 {
@@ -333,9 +454,18 @@ fn fill_sorted_multiset(cards: &[CardId], db: &CardDb, vocab: &Vocab, dest: &mut
 
 /// JSON object describing this compiled layout (stored in shards and nets).
 pub fn layout_json() -> serde_json::Value {
+    layout_json_for(LAYOUT_VERSION)
+}
+
+/// Encoding metadata for layout v1 (406 dense) or v2 (460 dense).
+pub fn layout_json_for(layout: u32) -> serde_json::Value {
+    let (dense_len, global_dense) = match layout {
+        LAYOUT_VERSION_V1 => (DENSE_LEN_V1, GLOBAL_DENSE_V1),
+        _ => (DENSE_LEN, GLOBAL_DENSE),
+    };
     serde_json::json!({
-        "layout_version": LAYOUT_VERSION,
-        "dense_len": DENSE_LEN,
+        "layout_version": layout,
+        "dense_len": dense_len,
         "ids_len": IDS_LEN,
         "n_board": N_BOARD,
         "n_loc": N_LOC,
@@ -348,7 +478,7 @@ pub fn layout_json() -> serde_json::Value {
         "slot_dense": SLOT_DENSE,
         "loc_dense": LOC_DENSE,
         "hand_dense": HAND_DENSE,
-        "global_dense": GLOBAL_DENSE,
+        "global_dense": global_dense,
         "id_board": ID_BOARD,
         "id_loc": ID_LOC,
         "id_hand": ID_HAND,

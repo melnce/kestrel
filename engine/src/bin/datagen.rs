@@ -4,7 +4,7 @@
 //!    [--a matrix|matrix-net:<path>|greedy] [--b same] [--worlds 8] [--cands 12]
 //!    [--decks starter|random|mix] [--deck-mix meta=W,themed=W,random=W[,starter=W]]
 //!    [--deck-pool DIR] [--same-category P] [--coverage FILE] [--min-card-count N]
-//!    [--deck-info closed|open] [--max-rounds R]
+//!    [--deck-info closed|open] [--max-rounds R] [--layout 1|2]
 //!    [--only-game I] [--records K] [--print-tags]
 
 use std::path::PathBuf;
@@ -37,6 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut cards = PathBuf::from("cards/sets");
     let mut only_game: Option<u64> = None;
     let mut records = 50u64;
+    let mut layout = 2u32;
     let mut print_tags = false;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -77,6 +78,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "--cards" => cards = v.into(),
                     "--only-game" => only_game = Some(v.parse()?),
                     "--records" => records = v.parse()?,
+                    "--layout" => {
+                        layout = v.parse()?;
+                        if layout != 1 && layout != 2 {
+                            return Err(format!("--layout {layout}: want 1|2").into());
+                        }
+                    }
                     other => return Err(format!("unknown argument {other}").into()),
                 }
                 i += 2;
@@ -110,6 +117,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         batch_games: GAME_BATCH,
         only_game,
         records,
+        layout,
     };
     let decks_s = match cfg.deck_mix {
         Some(m) => m.as_arg(),
@@ -117,12 +125,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     match only_game {
         Some(i) => eprintln!(
-            "datagen only-game={i} (of --games {games}) threads=1 seed={seed} a={a} b={b} worlds={worlds} cands={cands} decks={decks_s} same_category={same_category} pool={} records={records} -> {}",
+            "datagen only-game={i} (of --games {games}) threads=1 seed={seed} a={a} b={b} worlds={worlds} cands={cands} decks={decks_s} layout={layout} same_category={same_category} pool={} records={records} -> {}",
             resolve_pool_dir(&deck_pool).display(),
             out.display()
         ),
         None => eprintln!(
-            "datagen games={games} threads={threads} seed={seed} a={a} b={b} worlds={worlds} cands={cands} decks={decks_s} same_category={same_category} pool={} records={records} -> {}",
+            "datagen games={games} threads={threads} seed={seed} a={a} b={b} worlds={worlds} cands={cands} decks={decks_s} layout={layout} same_category={same_category} pool={} records={records} -> {}",
             resolve_pool_dir(&deck_pool).display(),
             out.display()
         ),

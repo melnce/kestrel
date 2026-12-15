@@ -11,7 +11,10 @@ use crate::bot::decks::{
     self, card_roles, load_deck_pool, load_starter_decks, playable_random_deck, resolve_pool_dir,
     themed_deck, CardRoles, Coverage, DeckMix, MixBucket, NamedDeck,
 };
-use crate::bot::encode::{encode, layout_json, Obs, Vocab, DENSE_LEN, IDS_LEN};
+use crate::bot::encode::{
+    encode, encode_v1, layout_json_for, Obs, Vocab, DENSE_LEN, DENSE_LEN_V1, IDS_LEN,
+    LAYOUT_VERSION, LAYOUT_VERSION_V1,
+};
 use crate::bot::eval::evaluate;
 use crate::bot::net::ValueNet;
 use crate::bot::par::parallel_map;
@@ -64,6 +67,8 @@ pub struct DatagenConfig {
     /// Save this many whole-game records, spread evenly (`i * games / records`).
     /// `0` writes none. CLI default is 50.
     pub records: u64,
+    /// Encoder layout: 1 = v1 dense (406, no feature matrices), 2 = v2 (default).
+    pub layout: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,6 +160,9 @@ pub fn game_id(seed: u64, g: u64) -> u64 {
 }
 
 pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Error>> {
+    if cfg.layout != LAYOUT_VERSION_V1 && cfg.layout != LAYOUT_VERSION {
+        return Err(format!("--layout {}: want 1|2", cfg.layout).into());
+    }
     let db = CardDb::load_dir(&cfg.cards)?;
     let vocab = Vocab::from_db(&db);
     let loc_pool = db.supported_locations();
@@ -172,8 +180,8 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
     let roles: Vec<CardRoles> = (0..db.cards.len() as CardId)
         .map(|id| card_roles(&db, id))
         .collect();
-    let net_a = load_net(&cfg.a)?;
-    let net_b = load_net(&cfg.b)?;
+    let net_a = load_net(&cfg.a, &db)?;
+    let net_b = load_net(&cfg.b, &db)?;
     let prior = if cfg.deck_info == DeckInfo::Closed {
         let mut p = OppPrior::from_db(&db);
         p.known_decks = starter.iter().map(|d| d.cards.clone()).collect();
@@ -275,7 +283,7 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
                 truncated += 1;
             }
             if buf.samples.len() + g.samples.len() > shard_rows && !buf.samples.is_empty() {
-                write_shard(&cfg.out, shard_idx, &buf.samples, &buf.games, &vocab, cfg)?;
+                write_shard(&cfg.out, shard_idx, &buf.samples, &buf.games, &vocab, cfg, &db)?;
                 written += 1;
                 shard_idx += 1;
                 buf.samples.clear();
@@ -309,7 +317,7 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
         );
     }
     if !buf.samples.is_empty() {
-        write_shard(&cfg.out, shard_idx, &buf.samples, &buf.games, &vocab, cfg)?;
+        write_shard(&cfg.out, shard_idx, &buf.samples, &buf.games, &vocab, cfg, &db)?;
         written += 1;
     }
 
@@ -342,9 +350,12 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
     Ok(stats)
 }
 
-fn load_net(spec: &PolicySpec) -> Result<Option<Arc<ValueNet>>, Box<dyn std::error::Error>> {
+fn load_net(
+    spec: &PolicySpec,
+    db: &CardDb,
+) -> Result<Option<Arc<ValueNet>>, Box<dyn std::error::Error>> {
     match spec {
-        PolicySpec::MatrixNet(p) => Ok(Some(Arc::new(ValueNet::load(p)?))),
+        PolicySpec::MatrixNet(p) => Ok(Some(Arc::new(ValueNet::load_with_db(p, Some(db))?))),
         _ => Ok(None),
     }
 }
@@ -452,7 +463,11 @@ fn play_one(
         count_positions(db, &st, &mut positions);
         for me in 0..2 {
             let mut obs = Obs::default();
-            encode(&st, db, me, vocab, &mut obs);
+            if cfg.layout == LAYOUT_VERSION_V1 {
+                encode_v1(&st, db, me, vocab, &mut obs);
+            } else {
+                encode(&st, db, me, vocab, &mut obs);
+            }
             let pkg = package_assembled(&st, me, &theme_events[me], roles);
             samples_raw.push((obs, st.round as u16, me as u8, evaluate(&st, db, me), pkg));
         }
@@ -701,11 +716,17 @@ fn write_shard(
     games: &[GameMeta],
     vocab: &Vocab,
     cfg: &DatagenConfig,
+    db: &CardDb,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let shard = dir.join(format!("{idx:06}"));
     std::fs::create_dir_all(&shard)?;
     let n = samples.len();
-    let mut dense = Vec::with_capacity(n * DENSE_LEN);
+    let dense_len = if cfg.layout == LAYOUT_VERSION_V1 {
+        DENSE_LEN_V1
+    } else {
+        DENSE_LEN
+    };
+    let mut dense = Vec::with_capacity(n * dense_len);
     let mut ids = Vec::with_capacity(n * IDS_LEN);
     let mut game_id = Vec::with_capacity(n);
     let mut round = Vec::with_capacity(n);
@@ -717,7 +738,7 @@ fn write_shard(
     let mut opp_origin = Vec::with_capacity(n);
     let mut package = Vec::with_capacity(n);
     for s in samples {
-        dense.extend_from_slice(&s.dense);
+        dense.extend_from_slice(&s.dense[..dense_len]);
         ids.extend_from_slice(&s.ids);
         game_id.push(s.game_id);
         round.push(s.round);
@@ -729,8 +750,31 @@ fn write_shard(
         opp_origin.push(s.opp_origin);
         package.push(s.package);
     }
-    npy::write_f32_2d(shard.join("dense.npy"), n, DENSE_LEN, &dense)?;
+    npy::write_f32_2d(shard.join("dense.npy"), n, dense_len, &dense)?;
     npy::write_u16_2d(shard.join("ids.npy"), n, IDS_LEN, &ids)?;
+    let v2 = cfg.layout != LAYOUT_VERSION_V1;
+    let feat_meta = if v2 {
+        let (feat_layout, card_feat, loc_feat) =
+            crate::bot::features::vocab_feature_matrices(db, vocab);
+        npy::write_f32_2d(
+            shard.join("card_features.npy"),
+            vocab.len(),
+            feat_layout.f_card(),
+            &card_feat,
+        )?;
+        npy::write_f32_2d(
+            shard.join("loc_features.npy"),
+            vocab.len(),
+            feat_layout.f_loc(),
+            &loc_feat,
+        )?;
+        Some(json!({
+            "card": feat_layout.card_names,
+            "loc": feat_layout.loc_names,
+        }))
+    } else {
+        None
+    };
     npy::write_u64_1d(shard.join("game_id.npy"), &game_id)?;
     npy::write_u16_1d(shard.join("round.npy"), &round)?;
     npy::write_u8_1d(shard.join("seat.npy"), &seat)?;
@@ -760,8 +804,8 @@ fn write_shard(
             obj
         })
         .collect();
-    let meta = json!({
-        "encoding": layout_json(),
+    let mut meta = json!({
+        "encoding": layout_json_for(if v2 { LAYOUT_VERSION } else { LAYOUT_VERSION_V1 }),
         "vocab": vocab.strings,
         "args": {
             "games": cfg.games,
@@ -772,6 +816,7 @@ fn write_shard(
             "worlds": cfg.worlds,
             "cands": cfg.cands,
             "decks": decks_arg(cfg),
+            "layout": cfg.layout,
             "deck_info": match cfg.deck_info {
                 DeckInfo::Open => "open",
                 DeckInfo::Closed => "closed",
@@ -782,6 +827,9 @@ fn write_shard(
         "games_in_shard": games.len(),
         "decks": decks,
     });
+    if let Some(features) = feat_meta {
+        meta["features"] = features;
+    }
     std::fs::write(
         shard.join("shard.json"),
         serde_json::to_string_pretty(&meta)?,

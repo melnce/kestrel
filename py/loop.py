@@ -220,6 +220,19 @@ def main() -> None:
     ap.add_argument("--emb", type=int, default=None)
     ap.add_argument("--hidden", default=None)
     ap.add_argument("--weight-decay", type=float, default=None)
+    ap.add_argument(
+        "--layout",
+        type=int,
+        choices=(1, 2),
+        default=2,
+        help="encoder layout passed to datagen (1=v1 dense, 2=v2 features; default 2)",
+    )
+    ap.add_argument(
+        "--id-dropout",
+        type=float,
+        default=0.2,
+        help="passed to train_value.py (v2 only; default 0.2)",
+    )
     args = ap.parse_args()
 
     gen = args.gen
@@ -267,6 +280,8 @@ def main() -> None:
         str(args.same_category),
         "--min-card-count",
         str(args.min_card_count),
+        "--layout",
+        str(args.layout),
     ]
     coverage = args.coverage
     if coverage is None and gen > 0:
@@ -301,9 +316,18 @@ def main() -> None:
         args.device,
         "--lr",
         str(args.lr),
+        "--id-dropout",
+        str(args.id_dropout),
     ]
     if gen > 0:
         prev_net = ROOT / "nets" / f"gen{gen - 1}.json"
+        prev_obj = json.loads(prev_net.read_text(encoding="utf-8"))
+        prev_layout = int(prev_obj.get("encoding", {}).get("layout_version", 1))
+        if prev_layout != args.layout:
+            raise SystemExit(
+                f"--init {prev_net} is layout v{prev_layout} but this run is layout v{args.layout}; "
+                "retrain from scratch when switching to v2 (no --init from a v1 net)"
+            )
         train_cmd += ["--init", str(prev_net), "--finetune-lr", str(args.finetune_lr)]
         if args.emb is None or args.hidden is None or args.weight_decay is None:
             n_emb, n_hidden, n_wd = arch_from_net(prev_net)
