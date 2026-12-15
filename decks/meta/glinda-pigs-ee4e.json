@@ -1,0 +1,20 @@
+{
+  "name": "Glinda Pigs",
+  "source": "https://originsmeta.com/en/decks/community/glinda-pigs-ee4e",
+  "patch": "0.7",
+  "legendary": "three-not-so-little-pigs",
+  "cards": [
+    "bullseye",
+    "defense-matrix",
+    "glinda",
+    "mind-palace",
+    "mummy",
+    "paul-bunyan",
+    "reinforcements",
+    "roo",
+    "sandman",
+    "scarecrow",
+    "stroke-of-midnight",
+    "trash-for-treasure"
+  ]
+}

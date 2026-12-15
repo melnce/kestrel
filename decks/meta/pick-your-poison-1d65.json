@@ -1,0 +1,20 @@
+{
+  "name": "Pick your Poison",
+  "source": "https://originsmeta.com/en/decks/community/pick-your-poison-1d65",
+  "patch": "0.7",
+  "legendary": "legion-of-the-dead",
+  "cards": [
+    "basilisk",
+    "big-bad-wolf",
+    "boogeyman",
+    "dark-omen",
+    "imhotep",
+    "itsy-bitsy-spider",
+    "mowgli",
+    "mummy",
+    "paul-bunyan",
+    "poison-apple",
+    "scarecrow",
+    "three-musketeers"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "Armata Potionsky",
+  "source": "https://originsmeta.com/en/decks/community/armata-potionsky-cdda",
+  "patch": "0.7",
+  "legendary": "king-arthur",
+  "cards": [
+    "baby-bear",
+    "card-soldier",
+    "dark-omen",
+    "defense-matrix",
+    "en-passant",
+    "flying-monkey",
+    "magic-carpet",
+    "mind-palace",
+    "obliterate",
+    "scarecrow",
+    "twister-toss",
+    "wicked-witch-of-the-west"
+  ]
+}

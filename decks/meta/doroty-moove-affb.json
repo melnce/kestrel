@@ -1,0 +1,20 @@
+{
+  "name": "Doroty moove",
+  "source": "https://originsmeta.com/en/decks/community/doroty-moove-affb",
+  "patch": "EA · 4 Nov",
+  "legendary": "dorothy",
+  "cards": [
+    "card-soldier",
+    "defense-matrix",
+    "en-passant",
+    "flying-monkey",
+    "heroic-charge",
+    "kanga",
+    "lancelot",
+    "mind-palace",
+    "pegasus",
+    "roo",
+    "twister-toss",
+    "wicked-witch-of-the-west"
+  ]
+}

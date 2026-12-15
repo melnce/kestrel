@@ -1,0 +1,20 @@
+{
+  "name": "Dorothy/Pegasus Combo",
+  "source": "https://originsmeta.com/en/decks/community/dorothy-pegasus-combo-8378",
+  "patch": "0.7",
+  "legendary": "dorothy",
+  "cards": [
+    "blow-the-house-down",
+    "card-soldier",
+    "defense-matrix",
+    "en-passant",
+    "flying-monkey",
+    "heroic-charge",
+    "kanga",
+    "magic-carpet",
+    "mind-palace",
+    "pegasus",
+    "sandman",
+    "twister-toss"
+  ]
+}

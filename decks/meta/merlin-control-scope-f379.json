@@ -1,0 +1,20 @@
+{
+  "name": "Merlin control Scope",
+  "source": "https://originsmeta.com/en/decks/community/merlin-control-scope-f379",
+  "patch": "0.7",
+  "legendary": "merlin",
+  "cards": [
+    "animate-object",
+    "boitata",
+    "dark-omen",
+    "forbidden-knowledge",
+    "merlins-prophecy",
+    "piggy-bank",
+    "reinforcements",
+    "sandman",
+    "scarecrow",
+    "sorcerers-apprentice",
+    "spellbook",
+    "stroke-of-midnight"
+  ]
+}

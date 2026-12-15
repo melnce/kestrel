@@ -1,0 +1,20 @@
+{
+  "name": "Small Soldiers",
+  "source": "https://originsmeta.com/en/decks/community/small-soldiers-8761",
+  "patch": "0.7",
+  "legendary": "robin-hood",
+  "cards": [
+    "bagheera",
+    "basilisk",
+    "beast",
+    "defense-matrix",
+    "en-passant",
+    "fairy-godmother",
+    "galahad",
+    "glinda",
+    "mind-palace",
+    "mowgli",
+    "musketeer",
+    "three-blind-mice"
+  ]
+}

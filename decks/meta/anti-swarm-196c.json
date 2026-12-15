@@ -1,0 +1,20 @@
+{
+  "name": "Anti-Swarm",
+  "source": "https://originsmeta.com/en/decks/community/anti-swarm-196c",
+  "patch": "0.9",
+  "legendary": "van-helsing",
+  "cards": [
+    "baby-bear",
+    "boitata",
+    "forbidden-knowledge",
+    "grendel",
+    "jill",
+    "obliterate",
+    "phuong-hoang",
+    "poison-apple",
+    "roo",
+    "shahrazad",
+    "spellbook",
+    "tin-woodman"
+  ]
+}

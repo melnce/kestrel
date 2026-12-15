@@ -1,0 +1,20 @@
+{
+  "name": "Beowulf Ping",
+  "source": "https://originsmeta.com/en/decks/community/beowulf-ping-cd28",
+  "patch": "0.9",
+  "legendary": "beowulf",
+  "cards": [
+    "ali-baba",
+    "animate-object",
+    "bell-witch",
+    "bullseye",
+    "eeyores-tail",
+    "glinda",
+    "lightning-strike",
+    "magic-lamp",
+    "queen-of-the-night",
+    "reinforcements",
+    "slime",
+    "sorcerers-apprentice"
+  ]
+}

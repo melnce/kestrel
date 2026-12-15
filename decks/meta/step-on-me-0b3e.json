@@ -1,0 +1,20 @@
+{
+  "name": "Step on me",
+  "source": "https://originsmeta.com/en/decks/community/step-on-me-0b3e",
+  "patch": "0.9",
+  "legendary": "wicked-stepmother",
+  "cards": [
+    "boitata",
+    "bridge-troll",
+    "count-orlok",
+    "en-passant",
+    "grendel",
+    "jack",
+    "mind-palace",
+    "musketeer",
+    "obliterate",
+    "poison-apple",
+    "roo",
+    "rumple"
+  ]
+}
