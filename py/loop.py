@@ -491,6 +491,12 @@ def main() -> None:
                 f"--init {prev_net} is layout v{prev_layout} but this run is layout v{args.layout}; "
                 "retrain from scratch when switching to v2 (no --init from a v1 net)"
             )
+        prev_residual = bool(prev_obj.get("residual"))
+        if args.residual and not prev_residual:
+            raise SystemExit(
+                f"--init {prev_net} is not a residual net; "
+                "retrain from scratch when switching to residual (no --init from a non-residual net)"
+            )
         train_cmd += ["--init", str(prev_net), "--finetune-lr", str(args.finetune_lr)]
         if args.emb is None or args.hidden is None or args.weight_decay is None:
             n_emb, n_hidden, n_wd = arch_from_net(prev_net)

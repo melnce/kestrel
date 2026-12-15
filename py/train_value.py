@@ -360,6 +360,15 @@ def check_parity_must_fail(py, rs) -> float:
     return diff
 
 
+def refuse_residual_from_nonresidual(init_is_residual: bool, want_residual: bool, init_path: str) -> None:
+    """Like the v1/v2 layout refusal: do not silently convert a plain net into a residual."""
+    if want_residual and not init_is_residual:
+        raise SystemExit(
+            f"--init {init_path} is not a residual net; "
+            "retrain from scratch when switching to residual (no --init from a non-residual net)"
+        )
+
+
 def perturb_output_bias(model: ValueNet, delta: float = 0.5) -> None:
     """Shift the final logit of every row; does not depend on a live hidden unit."""
     with torch.no_grad():
@@ -422,6 +431,14 @@ def selftest() -> None:
     if float(np.max(np.abs(pr - 0.5))) > 1e-5:
         raise ParityError(f"selftest residual equals hand_eval {pr[:3]}")
     model.residual = False
+    try:
+        refuse_residual_from_nonresidual(False, True, "nets/gen0.json")
+        raise ParityError("selftest broken: residual init refusal did not fire")
+    except SystemExit as e:
+        if "not a residual net" not in str(e):
+            raise ParityError(str(e)) from e
+    refuse_residual_from_nonresidual(True, True, "nets/res.json")
+    refuse_residual_from_nonresidual(False, False, "nets/gen0.json")
     print(
         f"selftest ok  unperturbed diff {d1:.3e}  perturbed-bias diff {d2:.3e}  "
         "mix/lambda/residual ok"
@@ -687,6 +704,7 @@ def main() -> None:
     if args.init:
         model = load_init(Path(args.init), len(vocab), args.emb, hidden, device, layout)
         init_residual = bool(model.residual)
+        refuse_residual_from_nonresidual(init_residual, bool(args.residual), args.init)
     else:
         model = ValueNet(
             len(vocab),
