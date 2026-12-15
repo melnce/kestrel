@@ -9,7 +9,7 @@ Both players commit a whole round at once, so the best plan depends on the oppon
 3. Payoff `A[i][j]` = mean over worlds of `evaluate` after resolving my candidate *i* against that world's opponent candidate *j*. Rows within 1e-4 everywhere keep only the shorter plan (then lower mana).
 4. **Regret matching** (2000 iterations, zero-sum on `A` vs `1 − A`); sample from my average strategy (`deterministic: true` takes argmax). The chosen plan is pruned once more against the mean matrix-row payoff.
 
-**Defaults are the historical pooled solver.** New behaviour is opt-in via `matrix@key=val` (see below). `solve=world` keeps `a[w][i][j]` per world and gives the opponent its own mix `q_w` (this is a one-round Bayesian game: they know their hand). `oracle=K` is a double oracle: after the first solve, hill-climb best responses against the current mix (top `oracle_support` replies, `oracle_worlds` of the worlds) and add them if they improve value by more than 1e-3, up to `K` rounds. `rm_plus=1` is regret-matching+; `purify=X` plays the top row when its weight is at least `X`.
+**Defaults are the historical pooled solver.** New behaviour is opt-in via `matrix@key=val` (see below). `solve=world` keeps `a[w][i][j]` per world and gives the opponent its own mix `q_w`, but a world also redraws unrevealed locations and reseeds `st.rng`, so that mix is clairvoyant. `solve=hand` is the information-set fix: sample `hands` opponent hand/decks and, for each, `chance` location/rng draws (default 4×2 = 8 worlds). The opponent has one mix per hand, averaged over that hand's chance samples; candidate columns are generated once per hand. `oracle=K` is a double oracle: after the first solve, hill-climb best responses against the current mix (top `oracle_support` replies, `oracle_worlds` of the worlds; per-hand BRs are scored over that hand's chance samples) and add them if they improve value by more than 1e-3, up to `K` rounds. `rm_plus=1` is regret-matching+; `purify=X` plays the top row when its weight is at least `X`.
 
 `GreedyPolicy` is the greedy candidate on one world. It does not inspect hidden opponent cards itself; it calls `determinize` then `greedy_plan`. Mulligan (matrix and greedy): send back cards costing more than 4.
 
@@ -19,16 +19,18 @@ Both players commit a whole round at once, so the best plan depends on the oppon
 
 | key | default | meaning |
 |---|---|---|
-| `solve` | `pooled` | `pooled` (today) or `world` (per-world opponent mix) |
+| `solve` | `pooled` | `pooled` (today), `world` (one mix per determinized world), or `hand` (one mix per opponent hand) |
 | `oracle` | `0` | double-oracle iterations |
 | `oracle_worlds` | `4` | worlds used when scoring oracle best responses |
 | `oracle_support` | `4` | top mix atoms (renormalised) the oracle scores against |
 | `rm_plus` | `0` | `1` = regret-matching+ (clip regrets, linear averaging) |
 | `purify` | unset | if the top row weight ≥ this, play it; else sample |
-| `worlds` | CLI / 8 | override world count |
+| `worlds` | CLI / 8 | override world count (`pooled` / `world`) |
 | `cands` | CLI / 12 | override candidate count |
+| `hands` | `4` | opponent hand/deck draws (`solve=hand`; worlds = hands × chance) |
+| `chance` | `2` | location/rng draws per hand (`solve=hand`) |
 
-Examples: `matrix@solve=world`, `matrix@oracle=2`, `matrix@solve=world,oracle=2,rm_plus=1`, `matrix-net:nets/a.json@solve=world`. Set `KESTREL_MATRIX_LOG=1` to log per decision: matrix size, oracle iterations used, game value before/after oracle, ms.
+Examples: `matrix@solve=hand`, `matrix@oracle=2`, `matrix@solve=hand,oracle=2`, `matrix-net:nets/a.json@solve=hand`. Set `KESTREL_MATRIX_LOG=1` to log per decision: matrix size, oracle iterations used, game value before/after oracle, ms. The greedy candidate still scores as if the opponent passes; `determinize` is `sample_hidden_hand` then `resample_chance` and is bit-identical to before.
 
 ## Deck information (`DeckInfo`)
 
@@ -74,6 +76,20 @@ B1 with the true remaining decklist (Open, both bots) was matrix vs greedy **73%
 | 10 points | ~200 | ~170 |
 
 `matchup --sprt 0,20` stops when the pair-score GSPRT crosses `ln(β/(1−α))` / `ln((1−β)/α)` (about ±2.94 at the default 5%). Use `--results-csv` and `python py/elo.py` for a multi-player ladder.
+
+### Opt-in solver (paired SPRT, `--deck-pool decks/meta`, `--seed 1`)
+
+`--sprt -10,10 --max-games 3000`, pairing on (H0 = −10 Elo, H1 = +10 Elo). Defaults stay pooled. Nothing here beat `matrix@oracle=2`.
+
+| A vs B | games | pair score | 95% CI | Elo | SPRT | A median / p95 ms | B median / p95 ms |
+|---|---|---|---|---|---|---|---|
+| `matrix@oracle=2` vs `matrix` | 400 | **0.5413** | [0.5023, 0.5802] | 28.7 [1.6, 56.2] | **accept H1** | 69.40 / 175.33 | 46.40 / 105.96 |
+| `matrix@solve=hand` vs `matrix` | 400 | **0.4225** | [0.3802, 0.4648] | −54.3 [−84.9, −24.5] | **accept H0** | 38.61 / 82.63 | 46.86 / 104.41 |
+| `matrix@solve=hand,oracle=2` vs `matrix` | 1800 | **0.4881** | [0.4694, 0.5067] | −8.3 [−21.3, 4.6] | **accept H0** | 100.29 / 276.01 | 47.36 / 107.34 |
+| best vs `matrix@oracle=2` | — | not run (best of the three is already `oracle=2`) | | | | | |
+| `matrix@oracle=2` vs `greedy` | 200 | **0.6900** | [0.6364, 0.7436] | 139.0 [97.3, 184.9] | **accept H1** | 71.33 / 190.19 | 0.37 / 1.62 |
+
+Follow-up `--games 400` (no SPRT) `oracle=2` vs `greedy` on the same pool: pair score **0.6800** 95% [0.6419, 0.7181], Elo 130.9 [101.4, 162.4]; median 70.30 / p95 183.63 ms. Point estimate is under the historical starter-deck 0.70; the CI still covers it. `solve=hand` is the information-set-correct opponent mix; it lost to pooled `matrix` (and did not beat `oracle=2`).
 
 ## Commands
 

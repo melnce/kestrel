@@ -25,7 +25,7 @@ use crate::state::{Outcome, Phase, State, BARRIERS_TO_LOSE};
 
 pub use candidates::{candidates, greedy_plan, prune_candidates, prune_plan};
 pub use decks::{themed_deck, DeckMix, NamedDeck, ThemedPick};
-pub use determinize::determinize;
+pub use determinize::{determinize, resample_chance, sample_hidden_hand};
 pub use encode::{encode, Obs, Vocab, DENSE_LEN, IDS_LEN, LAYOUT_VERSION};
 pub use eval::{evaluate, EvalWeights};
 pub use hidden::{
@@ -353,6 +353,8 @@ mod policy_spec_tests {
     #[test]
     fn parse_matrix_option_suffix() {
         round_trip("matrix@solve=world");
+        round_trip("matrix@solve=hand");
+        round_trip("matrix@solve=hand,hands=8,chance=1");
         round_trip("matrix@solve=world,oracle=2");
         round_trip("matrix@solve=world,oracle=2,rm_plus=1");
         round_trip("matrix@solve=world,purify=0.6");

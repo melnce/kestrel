@@ -7,7 +7,7 @@ use std::time::Instant;
 use crate::bot::candidates::{
     candidates, climb_scored, prune_candidates, prune_plan, score_vs_pass,
 };
-use crate::bot::determinize::determinize;
+use crate::bot::determinize::{determinize, resample_chance, sample_hidden_hand};
 use crate::bot::eval::EvalWeights;
 use crate::bot::hidden::{DeckInfo, OppPrior};
 use crate::bot::net::ValueNet;
@@ -25,6 +25,8 @@ pub enum Solve {
     Pooled,
     /// One opponent mix per world; we keep a single row mix.
     PerWorld,
+    /// One opponent mix per sampled hand, averaged over chance (locations + rng).
+    PerHand,
 }
 
 /// CLI `@key=val` options for `matrix` / `matrix-net:<path>`.
@@ -38,6 +40,8 @@ pub struct MatrixOptions {
     pub oracle_support: usize,
     pub rm_plus: bool,
     pub purify: Option<f32>,
+    pub hands: usize,
+    pub chance: usize,
 }
 
 impl Default for MatrixOptions {
@@ -51,6 +55,8 @@ impl Default for MatrixOptions {
             oracle_support: 4,
             rm_plus: false,
             purify: None,
+            hands: 4,
+            chance: 2,
         }
     }
 }
@@ -74,8 +80,11 @@ impl MatrixOptions {
                     opts.solve = match v {
                         "pooled" => Solve::Pooled,
                         "world" | "per-world" | "perworld" | "per_world" => Solve::PerWorld,
+                        "hand" | "per-hand" | "perhand" | "per_hand" => Solve::PerHand,
                         other => {
-                            return Err(format!("matrix option solve={other}: want pooled|world"))
+                            return Err(format!(
+                                "matrix option solve={other}: want pooled|world|hand"
+                            ))
                         }
                     }
                 }
@@ -94,6 +103,8 @@ impl MatrixOptions {
                 }
                 "worlds" => opts.worlds = Some(parse_usize(k, v)?.max(1)),
                 "cands" => opts.cands = Some(parse_usize(k, v)?.max(1)),
+                "hands" => opts.hands = parse_usize(k, v)?.max(1),
+                "chance" => opts.chance = parse_usize(k, v)?.max(1),
                 other => return Err(format!("unknown matrix option {other}")),
             }
         }
@@ -104,8 +115,10 @@ impl MatrixOptions {
 impl fmt::Display for MatrixOptions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut parts: Vec<String> = Vec::new();
-        if self.solve != Solve::Pooled {
+        if self.solve == Solve::PerWorld {
             parts.push("solve=world".into());
+        } else if self.solve == Solve::PerHand {
+            parts.push("solve=hand".into());
         }
         if self.oracle_iters != 0 {
             parts.push(format!("oracle={}", self.oracle_iters));
@@ -127,6 +140,12 @@ impl fmt::Display for MatrixOptions {
         }
         if let Some(c) = self.cands {
             parts.push(format!("cands={c}"));
+        }
+        if self.hands != 4 {
+            parts.push(format!("hands={}", self.hands));
+        }
+        if self.chance != 2 {
+            parts.push(format!("chance={}", self.chance));
         }
         write!(f, "{}", parts.join(","))
     }
@@ -167,6 +186,8 @@ pub struct MatrixPolicy {
     pub oracle_support: usize,
     pub rm_plus: bool,
     pub purify: Option<f32>,
+    pub hands: usize,
+    pub chance: usize,
 }
 
 impl MatrixPolicy {
@@ -188,6 +209,8 @@ impl MatrixPolicy {
             oracle_support: 4,
             rm_plus: false,
             purify: None,
+            hands: 4,
+            chance: 2,
         }
     }
 
@@ -209,6 +232,8 @@ impl MatrixPolicy {
         self.oracle_support = opts.oracle_support.max(1);
         self.rm_plus = opts.rm_plus;
         self.purify = opts.purify;
+        self.hands = opts.hands.max(1);
+        self.chance = opts.chance.max(1);
     }
 
     fn ensure_prior(&mut self, db: &CardDb) {
@@ -235,20 +260,37 @@ impl Policy for MatrixPolicy {
     fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Plan {
         let t0 = Instant::now();
         self.ensure_prior(db);
-        let worlds_n = self.worlds.max(1);
         let cands_n = self.cands.max(1);
-        let mut worlds = Vec::with_capacity(worlds_n);
         let prior = self.prior.as_ref();
-        for _ in 0..worlds_n {
-            worlds.push(determinize(
-                st,
-                db,
-                me,
-                loc_pool,
-                &mut self.rng,
-                self.deck_info,
-                prior,
-            ));
+        let chance_n = if self.solve == Solve::PerHand {
+            self.chance.max(1)
+        } else {
+            1
+        };
+        let mut worlds = Vec::new();
+        if self.solve == Solve::PerHand {
+            let hands_n = self.hands.max(1);
+            worlds.reserve(hands_n * chance_n);
+            for _ in 0..hands_n {
+                let hand = sample_hidden_hand(st, db, me, &mut self.rng, self.deck_info, prior);
+                for _ in 0..chance_n {
+                    worlds.push(resample_chance(&hand, loc_pool, &mut self.rng));
+                }
+            }
+        } else {
+            let worlds_n = self.worlds.max(1);
+            worlds.reserve(worlds_n);
+            for _ in 0..worlds_n {
+                worlds.push(determinize(
+                    st,
+                    db,
+                    me,
+                    loc_pool,
+                    &mut self.rng,
+                    self.deck_info,
+                    prior,
+                ));
+            }
         }
         let value = self.value.clone();
         let cand_net = if self.value_for_candidates {
@@ -273,22 +315,40 @@ impl Policy for MatrixPolicy {
             &self.weights,
             cand_net,
         );
-        let mut theirs: Vec<Vec<Plan>> = Vec::with_capacity(worlds_n);
-        for w in &worlds {
-            theirs.push(candidates(
-                w,
-                db,
-                1 - me,
-                cands_n,
-                &mut self.rng,
-                &self.weights,
-                cand_net,
-            ));
+        let mut theirs: Vec<Vec<Plan>> = Vec::with_capacity(worlds.len());
+        if chance_n > 1 {
+            let hands_n = worlds.len() / chance_n;
+            for h in 0..hands_n {
+                let cands = candidates(
+                    &worlds[h * chance_n],
+                    db,
+                    1 - me,
+                    cands_n,
+                    &mut self.rng,
+                    &self.weights,
+                    cand_net,
+                );
+                for _ in 0..chance_n {
+                    theirs.push(cands.clone());
+                }
+            }
+        } else {
+            for w in &worlds {
+                theirs.push(candidates(
+                    w,
+                    db,
+                    1 - me,
+                    cands_n,
+                    &mut self.rng,
+                    &self.weights,
+                    cand_net,
+                ));
+            }
         }
         if self.use_legacy_matrix() {
             return self.plan_pooled(st, db, me, &worlds, mine, theirs, leaf_net, t0);
         }
-        self.plan_advanced(st, db, me, worlds, mine, theirs, leaf_net, t0)
+        self.plan_advanced(st, db, me, worlds, mine, theirs, leaf_net, chance_n, t0)
     }
 }
 
@@ -359,12 +419,14 @@ impl MatrixPolicy {
         mut mine: Vec<Plan>,
         mut theirs: Vec<Vec<Plan>>,
         leaf_net: Option<&ValueNet>,
+        chance_n: usize,
         t0: Instant,
     ) -> Plan {
         let mut payoffs = fill_payoffs(&worlds, db, me, &mine, &theirs, &self.weights, leaf_net);
         let cmp_rows = match self.solve {
             Solve::Pooled => pool_payoffs(&payoffs),
             Solve::PerWorld => concat_world_rows(&payoffs),
+            Solve::PerHand => concat_world_rows(&average_chance_payoffs(&payoffs, chance_n)),
         };
         let mana: Vec<i32> = mine.iter().map(|p| mana_spent(st, db, me, p)).collect();
         let kept = keep_shorter_tied_rows(&mine, &cmp_rows, &mana);
@@ -377,7 +439,14 @@ impl MatrixPolicy {
             return Vec::new();
         }
 
-        let mut solved = solve_payoffs(&payoffs, &theirs, self.solve, self.iters, self.rm_plus);
+        let mut solved = solve_payoffs(
+            &payoffs,
+            &theirs,
+            self.solve,
+            chance_n,
+            self.iters,
+            self.rm_plus,
+        );
         let value_before = solved.value;
         let mut oracle_used = 0usize;
         for _ in 0..self.oracle_iters {
@@ -390,12 +459,20 @@ impl MatrixPolicy {
                 &mut payoffs,
                 leaf_net,
                 &solved,
+                chance_n,
             );
             if !added {
                 break;
             }
             oracle_used += 1;
-            solved = solve_payoffs(&payoffs, &theirs, self.solve, self.iters, self.rm_plus);
+            solved = solve_payoffs(
+                &payoffs,
+                &theirs,
+                self.solve,
+                chance_n,
+                self.iters,
+                self.rm_plus,
+            );
         }
         let value_after = solved.value;
         let cols_log = theirs.iter().map(|c| c.len()).max().unwrap_or(0);
@@ -413,8 +490,17 @@ impl MatrixPolicy {
         let chosen = mine[idx.min(mine.len() - 1)].clone();
         let q = solved.q;
         match self.solve {
-            Solve::PerWorld => prune_plan(st, db, me, chosen, |pl| {
-                expected_vs_q_per_world(&worlds, db, me, pl, &theirs, &q, &self.weights, leaf_net)
+            Solve::PerWorld | Solve::PerHand => prune_plan(st, db, me, chosen, |pl| {
+                expected_vs_q_per_world(
+                    &worlds,
+                    db,
+                    me,
+                    pl,
+                    &theirs,
+                    &expand_q(&q, worlds.len(), chance_n),
+                    &self.weights,
+                    leaf_net,
+                )
             }),
             Solve::Pooled => {
                 let cols = theirs.iter().map(|c| c.len()).max().unwrap_or(1);
@@ -444,11 +530,13 @@ impl MatrixPolicy {
         payoffs: &mut [Vec<Vec<f32>>],
         leaf_net: Option<&ValueNet>,
         solved: &Solved,
+        chance_n: usize,
     ) -> bool {
         let mut added = false;
         let n_oracle_w = self.oracle_worlds.min(worlds.len()).max(1);
         let world_ids: Vec<usize> = (0..n_oracle_w).collect();
         let support = self.oracle_support.max(1);
+        let chance_n = chance_n.max(1);
 
         let us_topk: Vec<Vec<(usize, f32)>> = match self.solve {
             Solve::Pooled => {
@@ -460,6 +548,13 @@ impl MatrixPolicy {
                     .collect()
             }
             Solve::PerWorld => solved.q.iter().map(|qw| top_support(qw, support)).collect(),
+            Solve::PerHand => {
+                let mixes: Vec<Vec<(usize, f32)>> =
+                    solved.q.iter().map(|qw| top_support(qw, support)).collect();
+                (0..worlds.len())
+                    .map(|w| mixes[w / chance_n].clone())
+                    .collect()
+            }
         };
         let weights = &self.weights;
         let br_us = {
@@ -476,13 +571,17 @@ impl MatrixPolicy {
         let br_us = prune_plan(&worlds[0], db, me, br_us, |pl| {
             score_vs_pass(&worlds[0], db, me, pl, weights, leaf_net)
         });
+        let q_for_score = match self.solve {
+            Solve::Pooled => solved.q_aligned(theirs),
+            _ => expand_q(&solved.q, worlds.len(), chance_n),
+        };
         let br_us_v = expected_vs_q_per_world(
             worlds,
             db,
             me,
             &br_us,
             theirs,
-            &solved.q_aligned(theirs),
+            &q_for_score,
             weights,
             leaf_net,
         );
@@ -495,6 +594,54 @@ impl MatrixPolicy {
 
         let our_topk = top_support(&solved.p, support);
         match self.solve {
+            Solve::PerHand => {
+                let n_hands = worlds.len() / chance_n;
+                for h in 0..n_hands {
+                    let base = h * chance_n;
+                    let slice = &worlds[base..base + chance_n];
+                    let mut world_val = 0.0f32;
+                    for c in 0..chance_n {
+                        world_val += world_value(&payoffs[base + c], &solved.p, &solved.q[h]);
+                    }
+                    world_val /= chance_n as f32;
+                    let opp_v = 1.0 - world_val;
+                    let br = {
+                        let mine_r = &*mine;
+                        let mix_r = &our_topk;
+                        climb_scored(&worlds[base], db, 1 - me, &mut self.rng, None, |pl| {
+                            score_opp_vs_mix_avg(
+                                slice, db, me, pl, mine_r, mix_r, weights, leaf_net,
+                            )
+                        })
+                    };
+                    let br_v = score_opp_vs_mix_avg(
+                        slice, db, me, &br, mine, &our_topk, weights, leaf_net,
+                    );
+                    if br_v - opp_v > 1e-3
+                        && !theirs[base].iter().any(|p| p == &br)
+                        && validate(&worlds[base], db, 1 - me, &br).is_ok()
+                    {
+                        for c in 0..chance_n {
+                            if validate(&worlds[base + c], db, 1 - me, &br).is_ok()
+                                && !theirs[base + c].iter().any(|p| p == &br)
+                            {
+                                add_col(
+                                    &worlds[base + c],
+                                    db,
+                                    me,
+                                    mine,
+                                    &mut theirs[base + c],
+                                    &mut payoffs[base + c],
+                                    br.clone(),
+                                    weights,
+                                    leaf_net,
+                                );
+                            }
+                        }
+                        added = true;
+                    }
+                }
+            }
             Solve::PerWorld => {
                 for w in 0..worlds.len() {
                     let world_val = world_value(&payoffs[w], &solved.p, &solved.q[w]);
@@ -601,9 +748,11 @@ fn solve_payoffs(
     payoffs: &[Vec<Vec<f32>>],
     theirs: &[Vec<Plan>],
     solve: Solve,
+    chance_n: usize,
     iters: usize,
     rm_plus: bool,
 ) -> Solved {
+    let _ = theirs;
     match solve {
         Solve::Pooled => {
             let a = pool_payoffs(payoffs);
@@ -626,10 +775,75 @@ fn solve_payoffs(
                 regret_matching_per_world(payoffs, iters)
             };
             let value = mix_value_per_world(payoffs, &p, &q);
-            let _ = theirs;
+            Solved { p, q, value }
+        }
+        Solve::PerHand => {
+            let avg = average_chance_payoffs(payoffs, chance_n);
+            let (p, q) = if rm_plus {
+                regret_matching_per_world_plus(&avg, iters)
+            } else {
+                regret_matching_per_world(&avg, iters)
+            };
+            let value = mix_value_per_world(&avg, &p, &q);
             Solved { p, q, value }
         }
     }
+}
+
+fn average_chance_payoffs(payoffs: &[Vec<Vec<f32>>], chance: usize) -> Vec<Vec<Vec<f32>>> {
+    let chance = chance.max(1);
+    if chance == 1 || payoffs.is_empty() {
+        return payoffs.to_vec();
+    }
+    let hands = payoffs.len() / chance;
+    let rows = payoffs[0].len();
+    let mut out = Vec::with_capacity(hands);
+    for h in 0..hands {
+        let cols = payoffs[h * chance].first().map(|r| r.len()).unwrap_or(0);
+        let mut mat = vec![vec![0.0f32; cols]; rows];
+        let inv = 1.0 / chance as f32;
+        for c in 0..chance {
+            let w = &payoffs[h * chance + c];
+            for i in 0..rows {
+                for j in 0..cols.min(w[i].len()) {
+                    mat[i][j] += w[i][j] * inv;
+                }
+            }
+        }
+        out.push(mat);
+    }
+    out
+}
+
+fn expand_q(q: &[Vec<f32>], n_worlds: usize, chance: usize) -> Vec<Vec<f32>> {
+    let chance = chance.max(1);
+    if q.len() == n_worlds {
+        return q.to_vec();
+    }
+    if chance > 1 && q.len() * chance == n_worlds {
+        return (0..n_worlds).map(|w| q[w / chance].clone()).collect();
+    }
+    q.to_vec()
+}
+
+fn score_opp_vs_mix_avg(
+    worlds: &[State],
+    db: &CardDb,
+    me: usize,
+    opp_plan: &Plan,
+    mine: &[Plan],
+    mix: &[(usize, f32)],
+    weights: &EvalWeights,
+    leaf_net: Option<&ValueNet>,
+) -> f32 {
+    if worlds.is_empty() {
+        return 0.0;
+    }
+    let mut sum = 0.0f32;
+    for world in worlds {
+        sum += score_opp_vs_mix(world, db, me, opp_plan, mine, mix, weights, leaf_net);
+    }
+    sum / worlds.len() as f32
 }
 
 fn fill_payoffs(
@@ -1334,6 +1548,68 @@ mod tests {
         assert_eq!(
             MatrixOptions::parse("solve=world").unwrap().solve,
             Solve::PerWorld
+        );
+        let hand = MatrixOptions::parse("solve=hand").unwrap();
+        assert_eq!(hand.solve, Solve::PerHand);
+        assert_eq!(hand.hands, 4);
+        assert_eq!(hand.chance, 2);
+        assert_eq!(hand.to_string(), "solve=hand");
+        let hc = MatrixOptions::parse("solve=hand,hands=8,chance=1").unwrap();
+        assert_eq!(hc.to_string(), "solve=hand,hands=8,chance=1");
+        assert_eq!(MatrixOptions::parse(&hc.to_string()).unwrap(), hc);
+    }
+
+    #[test]
+    fn per_hand_chance_one_equals_per_world() {
+        let a = vec![
+            vec![
+                vec![0.2, 0.8, 0.4],
+                vec![0.7, 0.1, 0.6],
+                vec![0.3, 0.5, 0.9],
+            ],
+            vec![
+                vec![0.9, 0.1, 0.4],
+                vec![0.2, 0.6, 0.5],
+                vec![0.4, 0.4, 0.8],
+            ],
+        ];
+        let (p1, q1) = regret_matching_per_world(&a, 2000);
+        let avg = average_chance_payoffs(&a, 1);
+        assert_eq!(avg, a);
+        let (p2, q2) = regret_matching_per_world(&avg, 2000);
+        assert_eq!(q1.len(), q2.len());
+        for i in 0..p1.len() {
+            assert!((p1[i] - p2[i]).abs() < 1e-5, "p {p1:?} vs {p2:?}");
+        }
+        for h in 0..q1.len() {
+            for j in 0..q1[h].len() {
+                assert!((q1[h][j] - q2[h][j]).abs() < 1e-5, "q {q1:?} vs {q2:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn per_hand_cannot_exploit_chance_outcome() {
+        // Same crushing-column game as per_world_solve_uses_world_specific_columns,
+        // but the two matrices are chance samples of one hand. Per-world can pick
+        // a different column in each sample (value 0). Per-hand must share one mix
+        // (value 0.5).
+        let a = vec![
+            vec![vec![0.0, 1.0], vec![0.0, 1.0]],
+            vec![vec![1.0, 0.0], vec![1.0, 0.0]],
+        ];
+        let (p_w, q_w) = regret_matching_per_world(&a, 4000);
+        let v_w = mix_value_per_world(&a, &p_w, &q_w);
+        assert!(v_w < 0.05, "per-world value {v_w}");
+        assert!(q_w[0][0] > 0.9 && q_w[1][1] > 0.9);
+
+        let avg = average_chance_payoffs(&a, 2);
+        assert_eq!(avg.len(), 1);
+        let (p_h, q_h) = regret_matching_per_world(&avg, 4000);
+        let v_h = mix_value_per_world(&avg, &p_h, &q_h);
+        assert!(
+            (v_h - 0.5).abs() < 0.05,
+            "per-hand value {v_h} p={p_h:?} q={q_h:?}"
         );
     }
 }

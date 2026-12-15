@@ -5,8 +5,9 @@ use std::sync::atomic::Ordering;
 
 use kestrel_engine::bot::{
     determinize, evaluate, pad_from_decklist, play_game, prune_plan, regret_matching,
-    sample_opponent_cards, seen_cards, DeckInfo, GreedyPolicy, MatrixPolicy, OppPrior, Policy,
-    RandomPolicy, SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
+    resample_chance, sample_hidden_hand, sample_opponent_cards, seen_cards, DeckInfo, GreedyPolicy,
+    MatrixPolicy, OppPrior, Policy, RandomPolicy, Solve, SAMPLE_OPPONENT_CALLS,
+    SAMPLE_OPPONENT_PAD_EVENTS,
 };
 use kestrel_engine::card::{Effect, Of, Pick, Side};
 use kestrel_engine::db::{CardDb, CardId, LocId};
@@ -123,6 +124,22 @@ fn determinize_preserves_visible_fields() {
             assert_eq!(det.locations[l], st.locations[l]);
         } else {
             assert!(!det.locations[l].revealed);
+        }
+    }
+}
+
+#[test]
+fn determinize_equals_hand_then_chance() {
+    let (db, decks, pool) = load();
+    for seed in 1u64..21 {
+        let st = opening(&db, decks.clone(), pool.clone(), seed);
+        for info in [DeckInfo::Closed, DeckInfo::Open] {
+            let mut a = Rng::new(seed.wrapping_mul(17) + 3);
+            let mut b = Rng::new(seed.wrapping_mul(17) + 3);
+            let det = determinize(&st, &db, 0, &pool, &mut a, info, None);
+            let hand = sample_hidden_hand(&st, &db, 0, &mut b, info, None);
+            let chance = resample_chance(&hand, &pool, &mut b);
+            assert_eq!(det, chance, "seed {seed} {info:?}");
         }
     }
 }
@@ -271,6 +288,28 @@ fn default_matrix_plans_match_main() {
         m.deterministic = true;
         let got = m.plan(&st, &db, me, &pool);
         assert_eq!(got, *want, "seed={seed} me={me}");
+    }
+}
+
+/// With one chance sample per hand, `solve=hand` is the same game as `solve=world`.
+#[test]
+fn solve_hand_chance_one_matches_solve_world() {
+    let (db, decks, pool) = load();
+    let me = 0;
+    for seed in 1u64..9 {
+        let st = opening(&db, decks.clone(), pool.clone(), seed);
+        let mut world = test_matrix(1000 + seed);
+        world.solve = Solve::PerWorld;
+        let mut hand = test_matrix(1000 + seed);
+        hand.solve = Solve::PerHand;
+        hand.hands = world.worlds;
+        hand.chance = 1;
+        let pa = world.plan(&st, &db, me, &pool);
+        let pb = hand.plan(&st, &db, me, &pool);
+        assert_eq!(
+            pa, pb,
+            "seed {seed}: C=1 hand must match world; {pa:?} vs {pb:?}"
+        );
     }
 }
 
