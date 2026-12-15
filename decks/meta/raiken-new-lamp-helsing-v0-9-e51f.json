@@ -1,0 +1,20 @@
+{
+  "name": "[RAIKEN] New Lamp Helsing v0.9",
+  "source": "https://originsmeta.com/en/decks/community/raiken-new-lamp-helsing-v0-9-e51f",
+  "patch": "0.9",
+  "legendary": "van-helsing",
+  "cards": [
+    "boitata",
+    "burning-oil",
+    "eeyores-tail",
+    "forbidden-knowledge",
+    "jill",
+    "magic-lamp",
+    "puck",
+    "roo",
+    "searing-light",
+    "shahrazad",
+    "tin-woodman",
+    "wicked-witch-of-the-west"
+  ]
+}

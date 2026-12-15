@@ -33,6 +33,10 @@ pub struct CardDb {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Deck {
     pub name: String,
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub patch: Option<String>,
     pub legendary: String,
     pub cards: Vec<String>,
 }

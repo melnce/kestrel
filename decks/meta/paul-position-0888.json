@@ -1,0 +1,20 @@
+{
+  "name": "Paul Position",
+  "source": "https://originsmeta.com/en/decks/community/paul-position-0888",
+  "patch": "0.9",
+  "legendary": "wicked-stepmother",
+  "cards": [
+    "ali-baba",
+    "baba-yaga",
+    "bell-witch",
+    "count-orlok",
+    "dragons-breath",
+    "en-passant",
+    "grendel",
+    "obliterate",
+    "paul-bunyan",
+    "roo",
+    "rumple",
+    "slime"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "Van Helsing Control",
+  "source": "https://originsmeta.com/en/decks/community/van-helsing-control-b48c",
+  "patch": "0.7",
+  "legendary": "van-helsing",
+  "cards": [
+    "ali-baba",
+    "baby-bear",
+    "basilisk",
+    "dark-omen",
+    "ellen-trechend",
+    "impundulu",
+    "mind-palace",
+    "morgiana",
+    "puck",
+    "searing-light",
+    "shahrazad",
+    "spellbook"
+  ]
+}

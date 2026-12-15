@@ -1,0 +1,20 @@
+{
+  "name": "Heal!",
+  "source": "https://originsmeta.com/en/decks/community/heal-0ac0",
+  "patch": "0.7",
+  "legendary": "van-helsing",
+  "cards": [
+    "basilisk",
+    "dark-omen",
+    "forbidden-knowledge",
+    "impundulu",
+    "jekyll",
+    "jill",
+    "mind-palace",
+    "scarecrow",
+    "searing-light",
+    "shahrazad",
+    "spellbook",
+    "tin-woodman"
+  ]
+}

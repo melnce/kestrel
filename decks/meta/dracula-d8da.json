@@ -1,0 +1,20 @@
+{
+  "name": "Dracula with Spell",
+  "source": "https://originsmeta.com/en/decks/community/dracula-d8da",
+  "patch": "0.7",
+  "legendary": "dracula",
+  "cards": [
+    "asanbosam",
+    "bullseye",
+    "captain-ahab",
+    "defense-matrix",
+    "king-shahryar",
+    "koschei",
+    "old-macdonald",
+    "sandman",
+    "shahrazad",
+    "spellbook",
+    "ugly-duckling",
+    "underworld-flare"
+  ]
+}

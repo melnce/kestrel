@@ -1,0 +1,20 @@
+{
+  "name": "Glinda & Pigs",
+  "source": "https://originsmeta.com/en/decks/community/glinda-pigs-fa03",
+  "patch": "0.7",
+  "legendary": "three-not-so-little-pigs",
+  "cards": [
+    "axe-throw",
+    "defense-matrix",
+    "glinda",
+    "mind-palace",
+    "mummy",
+    "obliterate",
+    "reinforcements",
+    "roo",
+    "sandman",
+    "stroke-of-midnight",
+    "three-blind-mice",
+    "trash-for-treasure"
+  ]
+}

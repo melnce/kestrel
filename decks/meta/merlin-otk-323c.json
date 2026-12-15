@@ -1,0 +1,20 @@
+{
+  "name": "Merlin OTK",
+  "source": "https://originsmeta.com/en/decks/community/merlin-otk-323c",
+  "patch": "EA · 23 Nov",
+  "legendary": "merlin",
+  "cards": [
+    "bell-witch",
+    "bridge-troll",
+    "count-orlok",
+    "cowardly-lion",
+    "dark-omen",
+    "first-aid",
+    "forbidden-knowledge",
+    "mind-palace",
+    "obliterate",
+    "sandman",
+    "scarecrow",
+    "tin-woodman"
+  ]
+}

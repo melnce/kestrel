@@ -1,0 +1,20 @@
+{
+  "name": "Move/Combo",
+  "source": "https://originsmeta.com/en/decks/community/move-combo-075a",
+  "patch": "0.7",
+  "legendary": "dorothy",
+  "cards": [
+    "baby-bear",
+    "card-soldier",
+    "en-passant",
+    "flying-monkey",
+    "glinda",
+    "kanga",
+    "magic-carpet",
+    "pegasus",
+    "roo",
+    "spellbook",
+    "twister-toss",
+    "wicked-witch-of-the-west"
+  ]
+}

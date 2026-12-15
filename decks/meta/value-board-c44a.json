@@ -1,0 +1,20 @@
+{
+  "name": "Value Board",
+  "source": "https://originsmeta.com/en/decks/community/value-board-c44a",
+  "patch": "0.7",
+  "legendary": "three-not-so-little-pigs",
+  "cards": [
+    "baby-bear",
+    "basilisk",
+    "beast",
+    "big-bad-wolf",
+    "blow-the-house-down",
+    "cockatrice",
+    "ellen-trechend",
+    "en-passant",
+    "huntsman",
+    "mind-palace",
+    "roo",
+    "rumple"
+  ]
+}

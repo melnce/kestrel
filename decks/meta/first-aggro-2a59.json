@@ -1,0 +1,20 @@
+{
+  "name": "Minion Overload",
+  "source": "https://originsmeta.com/en/decks/community/first-aggro-2a59",
+  "patch": "0.7",
+  "legendary": "three-not-so-little-pigs",
+  "cards": [
+    "bagheera",
+    "big-bad-wolf",
+    "blow-the-house-down",
+    "bullseye",
+    "dark-omen",
+    "galahad",
+    "golden-egg",
+    "mind-palace",
+    "mowgli",
+    "reinforcements",
+    "scarecrow",
+    "three-musketeers"
+  ]
+}

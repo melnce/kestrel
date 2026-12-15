@@ -98,7 +98,7 @@ meta: { training data, metrics, … }
 
 `ValueNet` loads **v1 and v2**. It refuses only a layout it does not know, or dense/ids lengths that do not match that layout. v2 with `W_f` needs a card db so features can be folded.
 
-Shards (~200k rows) under `--out/NNNNNN/`: `dense.npy`, `ids.npy`, `game_id.npy`, `round.npy`, `seat.npy`, `label.npy`, `hand_eval.npy`, `truncated.npy`, `shard.json`, and for v2 `card_features.npy` `[vocab, F_card]`, `loc_features.npy` `[vocab, F_loc]` (rows for non-locations / non-cards are zero) plus feature names in `shard.json`.
+Shards (~200k rows) under `--out/NNNNNN/`: `dense.npy`, `ids.npy`, `game_id.npy`, `round.npy`, `seat.npy`, `label.npy`, `hand_eval.npy`, `truncated.npy`, `deck_origin.npy`, `opp_origin.npy`, `package_assembled.npy`, `shard.json`, and for v2 `card_features.npy` `[vocab, F_card]`, `loc_features.npy` `[vocab, F_loc]` (rows for non-locations / non-cards are zero) plus feature names in `shard.json`. Origin codes: 0 starter, 1 meta, 2 themed, 3 random (own seat / opponent). `package_assembled` is 1 when a themed seat has seen ≥2 theme-payoff and ≥2 theme-enabler cards in its hand, board, or graveyard at that Plan snapshot.
 
 ## Commands
 
@@ -113,9 +113,41 @@ cargo run --release --bin matchup -- --a matrix-net:nets/smoke.json --b matrix -
 
 `matchup` / `datagen` accept `--a`/`--b` `random|greedy|matrix|matrix-net:<path>` and `--threads N` (default: available parallelism). Games are seeded by index; outcomes are identical for any thread count.
 
-`datagen` also: `--decks starter|random|mix` (default mix), `--deck-info closed|open`, `--max-rounds R`, `--worlds/--cands` (defaults 8×12). Truncated games (hit `--max-rounds` with no outcome) get label 0.5 and `truncated=1`.
+`datagen` also: `--decks starter|random|mix` (default mix), `--deck-mix meta=W,themed=W,random=W[,starter=W]` (overrides `--decks`), `--same-category P` (default 0.8: both seats share a mix category; otherwise independent), `--deck-pool DIR` (default `decks/meta`), `--coverage FILE` (previous `report.json`; weights random/themed cards by `1/sqrt(1+seen)`), `--min-card-count N` (default 500; list cards below that many hand/board positions), `--print-tags`, `--deck-info closed|open`, `--max-rounds R`, `--layout 1|2` (default 2), `--worlds/--cands` (defaults 8×12). Truncated games (hit `--max-rounds` with no outcome) get label 0.5 and `truncated=1`.
 
-Old (v1) shards still train a v1 net. Mixed v1/v2 shard dirs are refused.
+`--layout 1|2` (default **2**) selects the encoder. Layout 1 writes v1 dense (406) and skips feature matrices so `--decks mix --layout 1` stays byte-identical to main's `.npy`. Layout 2 writes v2 dense (460) plus `card_features.npy` / `loc_features.npy`. Old (v1) shards still train a v1 net. Mixed v1/v2 shard dirs are refused.
+
+`--decks mix` is still 50% both-starter / 50% both-random (legacy, byte-identical `.npy` with `--layout 1`). `--deck-mix` is the training mix: community lists, themed random, and fully random. Per game the first seat is drawn from the mix weights; with probability `--same-category` the second seat uses the same category.
+
+`matchup --deck-pool DIR` deals both seats independently from that pool; seat-swapped pairs share the two lists (`g` and `g^1`). Closed `OppPrior.known_decks` is then the pool plus the two starter decks.
+
+### Themed random decks
+
+`themed_deck` tags every collectible card from the data (not a hand list): own alignment (`good`/`evil`/`neutral`); every trigger event (`reveal`, `death`, `discard`, `damaged`, `moved`, `barrierDamaged`, `entersHand`, …); every effect op (`discard`, `summon`, `draw`, `move`, `heal`, `buff`, `destroy`, …); keyword traits (`trample`, `defender`, `snipe`, …); and any alignment a selector filter refers to. `datagen --print-tags` prints tag → card-count and the payoff↔enabler table.
+
+**Payoff** = a triggered ability *on* event X. **Enabler** = an op that *causes* X. Mapping (`EVENT_ENABLERS` in `engine/src/bot/decks.rs`):
+
+| payoff event | enabler ops |
+|---|---|
+| discard, discarded, firstDiscardEachRound | discard |
+| death | destroy, damage |
+| deathOrDiscarded | destroy, damage, discard |
+| moved | move |
+| damaged, survivedDamage, barrierDamaged, damagesBarrier | damage |
+| healed | heal |
+| kill | destroy, damage |
+| entersHand | addToHand, draw, returnToHand |
+| entersPlay, filled, enterFromGraveyard | summon |
+| wouldBeDrawn | draw |
+
+`damage` counts as a death enabler because lethal damage is how most units die. Reveal / played / combat / round-start are not in this table: they are not caused by another card's op.
+
+A themed deck: pick a random Legendary. Theme = that card's mechanic tags plus its alignment; if it has no mechanic tags, a random mechanic tag that at least 6 deck cards share. Draw 8 cards by weighted sampling without replacement (weight = `(1 + shared theme tags) / sqrt(1 + seen)` when `--coverage` is set; zero-overlap cards skipped), then 4 fillers from the rest (coverage-weighted). Then repair:
+
+- For each payoff event in the 25-card list, require at least `max(3, payoff copies)` enabler copies (legendary = 1 copy, others = 2). Swap fillers for enablers, or drop a non-legendary payoff, until it holds (legendary-only payoffs with an empty enabler pool are left as-is).
+- Mana curve on the 12: at least 4 cost ≤ 2, at most 3 cost ≥ 7, by resampling fillers. The `--deck-mix` random bucket uses the same curve (`playable_random_deck`); legacy `--decks mix` still uses unconstrained `random_legal_deck`.
+
+Always a legal 1+12 list. The theme is stored on the shard's per-game deck object (`p0_theme` / `p1_theme`). Review origin labels: `meta:<file>`, `themed:<legendary>`, `random`, `starter:<name>`. `train_value.py` reports val logloss/AUC/Brier and a 10-bucket calibration table per own-origin, per (own, opponent) pair, and themed split by `package_assembled`.
 
 Later generations:
 
@@ -123,7 +155,9 @@ Later generations:
 python py/loop.py --gen K --games N --threads T
 ```
 
-Gen 0 is matrix vs matrix; gen K>0 is `matrix-net:nets/gen{K-1}.json` on both seats. Trains on the last `W=3` generations, gates 400 games vs matrix and vs greedy (`--seed 1`), appends `nets/ladder.csv`.
+Gen 0 is matrix vs matrix; gen K>0 is `matrix-net:nets/gen{K-1}.json` on both seats. Trains on the last `W=3` generations. Datagen uses `--deck-mix meta=0.5,themed=0.33,random=0.17`, `--same-category 0.8`, `--deck-pool decks/meta`, and `--layout 2` unless overridden. `--id-dropout` (default `0.2`) is passed to `train_value.py`. A v1 `--init` net into a v2 run is refused (retrain from scratch). Gen K>0 passes `--coverage data/gen{K-1}/report.json` when that file exists. Fine-tunes (`--init`) use `--finetune-lr` (default `3e-4`); gen 0 uses `--lr` (default `1e-3`). `--emb` / `--hidden` / `--weight-decay` default to `train_value.py`'s values, or to the init net when `--init` is set and they are omitted.
+
+Gates (400 games, `--seed 1`): vs matrix and vs greedy on the starter decks (ladder-comparable), plus vs matrix on `--deck-pool`. Appends `nets/ladder.csv` including `vs_matrix_meta_wr,lo,hi`.
 
 Windows PowerShell: see `py/README.md`.
 

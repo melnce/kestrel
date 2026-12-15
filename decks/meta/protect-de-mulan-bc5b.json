@@ -1,0 +1,20 @@
+{
+  "name": "Protect the Mulan",
+  "source": "https://originsmeta.com/en/decks/community/protect-de-mulan-bc5b",
+  "patch": "0.9",
+  "legendary": "mulan",
+  "cards": [
+    "ali-baba",
+    "bagheera",
+    "dark-omen",
+    "defense-matrix",
+    "fairy-godmother",
+    "frog-prince",
+    "galahad",
+    "mary",
+    "mowgli",
+    "scarecrow",
+    "stroke-of-midnight",
+    "white-queen"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "Queen of Hearts Combo",
+  "source": "https://originsmeta.com/en/decks/community/queen-of-hearts-combo-415f",
+  "patch": "0.7",
+  "legendary": "queen-of-hearts",
+  "cards": [
+    "baby-bear",
+    "boogeyman",
+    "bullseye",
+    "cockatrice",
+    "en-passant",
+    "golden-egg",
+    "guy-of-gisborne",
+    "humpty",
+    "mary",
+    "stroke-of-midnight",
+    "three-blind-mice",
+    "trash-for-treasure"
+  ]
+}

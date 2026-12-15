@@ -1,0 +1,20 @@
+{
+  "name": "Ladder Pigs",
+  "source": "https://originsmeta.com/en/decks/community/ladder-pigs-2ccd",
+  "patch": "0.7",
+  "legendary": "three-not-so-little-pigs",
+  "cards": [
+    "ali-baba",
+    "axe-throw",
+    "baby-bear",
+    "glinda",
+    "golden-egg",
+    "guy-of-gisborne",
+    "mind-palace",
+    "obliterate",
+    "reinforcements",
+    "sandman",
+    "stroke-of-midnight",
+    "trash-for-treasure"
+  ]
+}

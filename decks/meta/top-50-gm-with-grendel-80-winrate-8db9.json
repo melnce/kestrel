@@ -1,0 +1,20 @@
+{
+  "name": "Top 50 GM With Grendel (80% Winrate)",
+  "source": "https://originsmeta.com/en/decks/community/top-50-gm-with-grendel-80-winrate-8db9",
+  "patch": "0.9",
+  "legendary": "legion-of-the-dead",
+  "cards": [
+    "boogeyman",
+    "bridge-troll",
+    "forbidden-knowledge",
+    "franks-monster",
+    "golden-egg",
+    "grendel",
+    "imhotep",
+    "morgiana",
+    "obliterate",
+    "poison-apple",
+    "roo",
+    "rumple"
+  ]
+}

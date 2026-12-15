@@ -1,0 +1,20 @@
+{
+  "name": "Hikkimori's Deck - Van Hel",
+  "source": "https://originsmeta.com/en/decks/community/hikkimori-s-deck-van-hel-cd6b",
+  "patch": "0.9",
+  "legendary": "van-helsing",
+  "cards": [
+    "animate-object",
+    "boitata",
+    "bullseye",
+    "forbidden-knowledge",
+    "merlins-prophecy",
+    "mind-palace",
+    "rain-of-arrows",
+    "roo",
+    "sandman",
+    "searing-light",
+    "sorcerers-apprentice",
+    "spellbook"
+  ]
+}

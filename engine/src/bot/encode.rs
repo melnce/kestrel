@@ -454,9 +454,18 @@ fn fill_sorted_multiset(cards: &[CardId], db: &CardDb, vocab: &Vocab, dest: &mut
 
 /// JSON object describing this compiled layout (stored in shards and nets).
 pub fn layout_json() -> serde_json::Value {
+    layout_json_for(LAYOUT_VERSION)
+}
+
+/// Encoding metadata for layout v1 (406 dense) or v2 (460 dense).
+pub fn layout_json_for(layout: u32) -> serde_json::Value {
+    let (dense_len, global_dense) = match layout {
+        LAYOUT_VERSION_V1 => (DENSE_LEN_V1, GLOBAL_DENSE_V1),
+        _ => (DENSE_LEN, GLOBAL_DENSE),
+    };
     serde_json::json!({
-        "layout_version": LAYOUT_VERSION,
-        "dense_len": DENSE_LEN,
+        "layout_version": layout,
+        "dense_len": dense_len,
         "ids_len": IDS_LEN,
         "n_board": N_BOARD,
         "n_loc": N_LOC,
@@ -469,7 +478,7 @@ pub fn layout_json() -> serde_json::Value {
         "slot_dense": SLOT_DENSE,
         "loc_dense": LOC_DENSE,
         "hand_dense": HAND_DENSE,
-        "global_dense": GLOBAL_DENSE,
+        "global_dense": global_dense,
         "id_board": ID_BOARD,
         "id_loc": ID_LOC,
         "id_hand": ID_HAND,

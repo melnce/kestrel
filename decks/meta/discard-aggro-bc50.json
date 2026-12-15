@@ -1,0 +1,20 @@
+{
+  "name": "Discard Midrange",
+  "source": "https://originsmeta.com/en/decks/community/discard-aggro-bc50",
+  "patch": "0.7",
+  "legendary": "dracula",
+  "cards": [
+    "asanbosam",
+    "beast",
+    "king-shahryar",
+    "morgiana",
+    "obliterate",
+    "quasimodo",
+    "sandman",
+    "shahrazad",
+    "spellbook",
+    "thumbelina",
+    "ugly-duckling",
+    "underworld-flare"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "Van Helsing Broom Broom",
+  "source": "https://originsmeta.com/en/decks/community/van-helsing-broom-broom-70c3",
+  "patch": "0.7",
+  "legendary": "van-helsing",
+  "cards": [
+    "ali-baba",
+    "dark-omen",
+    "defense-matrix",
+    "glinda",
+    "impundulu",
+    "merlins-prophecy",
+    "mummy",
+    "queen-of-the-night",
+    "reinforcements",
+    "sandman",
+    "sorcerers-apprentice",
+    "spellbook"
+  ]
+}

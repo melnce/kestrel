@@ -1,0 +1,20 @@
+{
+  "name": "Arthurian Midrange",
+  "source": "https://originsmeta.com/en/decks/community/arthurian-midrange-c0f4",
+  "patch": "EA · 4 Nov",
+  "legendary": "king-arthur",
+  "cards": [
+    "ali-baba",
+    "dark-omen",
+    "glinda",
+    "lancelot",
+    "lightning-strike",
+    "musketeer",
+    "piglet",
+    "rain-of-arrows",
+    "roo",
+    "shield-maiden",
+    "spellbook",
+    "three-musketeers"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "LegionHardControl",
+  "source": "https://originsmeta.com/en/decks/community/legionhardcontrol-202d",
+  "patch": "0.7",
+  "legendary": "legion-of-the-dead",
+  "cards": [
+    "baby-bear",
+    "dark-omen",
+    "first-aid",
+    "forbidden-knowledge",
+    "golden-egg",
+    "humpty",
+    "jill",
+    "obliterate",
+    "phuong-hoang",
+    "shahrazad",
+    "spellbook",
+    "tin-woodman"
+  ]
+}

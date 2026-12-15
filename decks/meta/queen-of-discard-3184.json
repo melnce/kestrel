@@ -1,0 +1,20 @@
+{
+  "name": "Queen of Discard",
+  "source": "https://originsmeta.com/en/decks/community/queen-of-discard-3184",
+  "patch": "0.7",
+  "legendary": "queen-of-hearts",
+  "cards": [
+    "aladdin",
+    "asanbosam",
+    "captain-ahab",
+    "genie",
+    "impundulu",
+    "king-shahryar",
+    "koschei",
+    "old-macdonald",
+    "quasimodo",
+    "shahrazad",
+    "ugly-duckling",
+    "underworld-flare"
+  ]
+}

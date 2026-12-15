@@ -1,0 +1,20 @@
+{
+  "name": "VH Control Origins 2.0",
+  "source": "https://originsmeta.com/en/decks/community/vh-control-origins-2-0-e7e7",
+  "patch": "0.9",
+  "legendary": "van-helsing",
+  "cards": [
+    "ali-baba",
+    "boitata",
+    "bullseye",
+    "forbidden-knowledge",
+    "jack",
+    "jekyll",
+    "phuong-hoang",
+    "roo",
+    "searing-light",
+    "shahrazad",
+    "spellbook",
+    "tin-woodman"
+  ]
+}

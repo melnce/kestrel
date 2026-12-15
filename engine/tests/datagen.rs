@@ -83,6 +83,11 @@ fn datagen_npy_byte_identical_across_thread_counts() {
         worlds: 2,
         cands: 2,
         decks: DeckMode::Starter,
+        deck_mix: None,
+        deck_pool: PathBuf::from("decks/meta"),
+        same_category: 0.8,
+        coverage: None,
+        min_card_count: 500,
         deck_info: DeckInfo::Closed,
         max_rounds: 200,
         cards: cards_dir(),
@@ -90,6 +95,7 @@ fn datagen_npy_byte_identical_across_thread_counts() {
         batch_games: GAME_BATCH,
         only_game: None,
         records: 0,
+        layout: 2,
     };
     datagen::run(&mk(d1.clone(), 1)).unwrap();
     datagen::run(&mk(d4.clone(), 2)).unwrap();
@@ -102,6 +108,9 @@ fn datagen_npy_byte_identical_across_thread_counts() {
         "label.npy",
         "hand_eval.npy",
         "truncated.npy",
+        "deck_origin.npy",
+        "opp_origin.npy",
+        "package_assembled.npy",
         "card_features.npy",
         "loc_features.npy",
     ] {
@@ -128,6 +137,11 @@ fn datagen_npy_byte_identical_across_batch_sizes() {
         worlds: 2,
         cands: 2,
         decks: DeckMode::Starter,
+        deck_mix: None,
+        deck_pool: PathBuf::from("decks/meta"),
+        same_category: 0.8,
+        coverage: None,
+        min_card_count: 500,
         deck_info: DeckInfo::Closed,
         max_rounds: 200,
         cards: cards_dir(),
@@ -135,6 +149,7 @@ fn datagen_npy_byte_identical_across_batch_sizes() {
         batch_games,
         only_game: None,
         records: 0,
+        layout: 2,
     };
     datagen::run(&mk(d_big.clone(), GAME_BATCH)).unwrap();
     datagen::run(&mk(d_one.clone(), 1)).unwrap();
@@ -147,6 +162,9 @@ fn datagen_npy_byte_identical_across_batch_sizes() {
         "label.npy",
         "hand_eval.npy",
         "truncated.npy",
+        "deck_origin.npy",
+        "opp_origin.npy",
+        "package_assembled.npy",
         "card_features.npy",
         "loc_features.npy",
     ] {
@@ -157,7 +175,7 @@ fn datagen_npy_byte_identical_across_batch_sizes() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-const NPY: [&str; 10] = [
+const NPY: [&str; 13] = [
     "dense.npy",
     "ids.npy",
     "game_id.npy",
@@ -166,6 +184,9 @@ const NPY: [&str; 10] = [
     "label.npy",
     "hand_eval.npy",
     "truncated.npy",
+    "deck_origin.npy",
+    "opp_origin.npy",
+    "package_assembled.npy",
     "card_features.npy",
     "loc_features.npy",
 ];
@@ -181,6 +202,11 @@ fn cfg(out: PathBuf, threads: usize, games: u64, records: u64) -> DatagenConfig 
         worlds: 2,
         cands: 2,
         decks: DeckMode::Starter,
+        deck_mix: None,
+        deck_pool: PathBuf::from("decks/meta"),
+        same_category: 0.8,
+        coverage: None,
+        min_card_count: 500,
         deck_info: DeckInfo::Closed,
         max_rounds: 200,
         cards: cards_dir(),
@@ -188,6 +214,7 @@ fn cfg(out: PathBuf, threads: usize, games: u64, records: u64) -> DatagenConfig 
         batch_games: GAME_BATCH,
         only_game: None,
         records,
+        layout: 2,
     }
 }
 
@@ -260,6 +287,33 @@ fn datagen_saved_records_replay_to_recorded_outcome() {
         assert_eq!(rec.rounds.len(), rounds, "game {idx} rounds meta");
         let _ = st.round;
     }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn datagen_layout_v1_skips_feature_matrices() {
+    let tmp = std::env::temp_dir().join(format!("kestrel-datagen-v1-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let mut c = cfg(tmp.clone(), 1, 2, 0);
+    c.layout = 1;
+    c.decks = DeckMode::Mix;
+    datagen::run(&c).unwrap();
+    let shard = tmp.join("000000");
+    assert!(
+        !shard.join("card_features.npy").exists(),
+        "v1 shards must not write card_features.npy"
+    );
+    assert!(
+        !shard.join("loc_features.npy").exists(),
+        "v1 shards must not write loc_features.npy"
+    );
+    assert!(shard.join("deck_origin.npy").is_file());
+    assert!(shard.join("opp_origin.npy").is_file());
+    assert!(shard.join("package_assembled.npy").is_file());
+    let meta: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(shard.join("shard.json")).unwrap()).unwrap();
+    assert_eq!(meta["encoding"]["layout_version"], 1);
+    assert_eq!(meta["encoding"]["dense_len"], 406);
     let _ = std::fs::remove_dir_all(&tmp);
 }
 

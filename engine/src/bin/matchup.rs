@@ -1,7 +1,7 @@
 //! Head-to-head policies with Wilson intervals and plan-call timings.
 //!
 //! cargo run --release --bin matchup -- --a matrix --b greedy --games 400 --seed 1
-//!     [--cards DIR] [--decks A.json,B.json]
+//!     [--cards DIR] [--decks A.json,B.json] [--deck-pool DIR]
 //!     [--deck-info open|closed] [--known-decks on|off]
 //!     [--threads N] [--a matrix-net:PATH]
 
@@ -9,6 +9,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use kestrel_engine::bot::decks::{
+    load_deck_pool, load_starter_decks, matchup_pool_pair, resolve_pool_dir,
+};
 use kestrel_engine::bot::{
     build_policy, parallel_map, play_game, DeckInfo, OppPrior, Policy, PolicySpec, ValueNet,
 };
@@ -26,6 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         PathBuf::from("decks/three-pigs.json"),
         PathBuf::from("decks/king-arthur.json"),
     ];
+    let mut deck_pool: Option<PathBuf> = None;
     let mut deck_info = DeckInfo::Closed;
     let mut known_decks = true;
     let mut threads = default_threads();
@@ -40,6 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--b" => b_name = v,
             "--cards" => cards = v.into(),
             "--decks" => decks = v.split(',').map(PathBuf::from).collect(),
+            "--deck-pool" => deck_pool = Some(PathBuf::from(&v)),
             "--deck-info" => {
                 deck_info = match v.as_str() {
                     "open" => DeckInfo::Open,
@@ -62,19 +67,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let a_spec = PolicySpec::parse(&a_name)?;
     let b_spec = PolicySpec::parse(&b_name)?;
     let db = Arc::new(CardDb::load_dir(&cards)?);
-    if decks.len() < 2 {
-        return Err("need two deck files".into());
-    }
-    let load = |p: &PathBuf| -> Result<Vec<u16>, Box<dyn std::error::Error>> {
-        let d: kestrel_engine::db::Deck = serde_json::from_str(&std::fs::read_to_string(p)?)?;
-        Ok(db.deck(&d)?)
+    let loc_pool = Arc::new(db.supported_locations());
+    let pool_decks: Option<Arc<Vec<Vec<u16>>>> = if let Some(dir) = deck_pool {
+        let dir = resolve_pool_dir(&dir);
+        let loaded = load_deck_pool(&db, &dir)?;
+        Some(Arc::new(loaded.into_iter().map(|d| d.cards).collect()))
+    } else {
+        None
     };
-    let (deck0, deck1) = (load(&decks[0])?, load(&decks[1])?);
-    let pool = Arc::new(db.supported_locations());
+    let (deck0, deck1) = if pool_decks.is_some() {
+        (Vec::new(), Vec::new())
+    } else {
+        if decks.len() < 2 {
+            return Err("need two deck files".into());
+        }
+        let load = |p: &PathBuf| -> Result<Vec<u16>, Box<dyn std::error::Error>> {
+            let d: kestrel_engine::db::Deck = serde_json::from_str(&std::fs::read_to_string(p)?)?;
+            Ok(db.deck(&d)?)
+        };
+        (load(&decks[0])?, load(&decks[1])?)
+    };
     let prior = if deck_info == DeckInfo::Closed {
         let mut p = OppPrior::from_db(&db);
         if known_decks {
-            p.known_decks = vec![deck0.clone(), deck1.clone()];
+            if let Some(pool) = pool_decks.as_ref() {
+                p.known_decks = pool.as_ref().clone();
+                for s in load_starter_decks(&db)? {
+                    if !p.known_decks.iter().any(|d| d == &s.cards) {
+                        p.known_decks.push(s.cards);
+                    }
+                }
+            } else {
+                p.known_decks = vec![deck0.clone(), deck1.clone()];
+            }
         }
         Some(p)
     } else {
@@ -86,9 +111,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let n = games as usize;
     let results = parallel_map(n, threads, {
         let db = db.clone();
-        let pool = pool.clone();
+        let loc_pool = loc_pool.clone();
         let deck0 = deck0.clone();
         let deck1 = deck1.clone();
+        let pool_decks = pool_decks.clone();
         let prior = prior.clone();
         let net_a = net_a.clone();
         let net_b = net_b.clone();
@@ -96,6 +122,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let b_spec = b_spec.clone();
         move |g| {
             let g = g as u64;
+            let (d0, d1) = if let Some(pool) = pool_decks.as_ref() {
+                let (i0, i1) = matchup_pool_pair(seed, g, pool.len());
+                (pool[i0].clone(), pool[i1].clone())
+            } else {
+                (deck0.clone(), deck1.clone())
+            };
             run_one(
                 g,
                 seed,
@@ -106,9 +138,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 net_a.clone(),
                 net_b.clone(),
                 &db,
-                &deck0,
-                &deck1,
-                &pool,
+                &d0,
+                &d1,
+                &loc_pool,
             )
         }
     });

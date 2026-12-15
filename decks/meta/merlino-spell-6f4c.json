@@ -1,0 +1,20 @@
+{
+  "name": "Merlino spell",
+  "source": "https://originsmeta.com/en/decks/community/merlino-spell-6f4c",
+  "patch": "EA · 4 Nov",
+  "legendary": "merlin",
+  "cards": [
+    "animate-object",
+    "axe-throw",
+    "bullseye",
+    "en-passant",
+    "first-aid",
+    "queen-of-the-night",
+    "rain-of-arrows",
+    "reinforcements",
+    "sandman",
+    "searing-light",
+    "sorcerers-apprentice",
+    "spellbook"
+  ]
+}

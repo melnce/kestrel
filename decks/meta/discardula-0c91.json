@@ -1,0 +1,20 @@
+{
+  "name": "Discardula",
+  "source": "https://originsmeta.com/en/decks/community/discardula-0c91",
+  "patch": "0.7",
+  "legendary": "dracula",
+  "cards": [
+    "aladdin",
+    "asanbosam",
+    "captain-ahab",
+    "genie",
+    "king-shahryar",
+    "koschei",
+    "old-macdonald",
+    "quasimodo",
+    "shahrazad",
+    "spellbook",
+    "ugly-duckling",
+    "underworld-flare"
+  ]
+}

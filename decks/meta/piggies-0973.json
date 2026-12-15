@@ -1,0 +1,20 @@
+{
+  "name": "Piggies",
+  "source": "https://originsmeta.com/en/decks/community/piggies-0973",
+  "patch": "EA · 23 Nov",
+  "legendary": "three-not-so-little-pigs",
+  "cards": [
+    "animate-object",
+    "bullseye",
+    "defense-matrix",
+    "glinda",
+    "mind-palace",
+    "reinforcements",
+    "rumple",
+    "sandman",
+    "sorcerers-apprentice",
+    "spellbook",
+    "stroke-of-midnight",
+    "trash-for-treasure"
+  ]
+}
