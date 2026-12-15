@@ -124,7 +124,7 @@ python py/train_value.py --data data/smoke --out nets/lam.json --target lambda -
 python py/train_value.py --data data/smoke --out nets/res.json --target lambda --lambda 0.75 --residual --device cpu
 ```
 
-`py/loop.py` passes `--target`, `--mix`, `--lambda`, `--residual` through to training. Defaults are unchanged (`outcome`, no residual). `--residual --init` of a non-residual net is refused (retrain from scratch, like a v1 net into v2).
+`py/loop.py` passes `--target`, `--mix`, `--lambda`, `--residual` through to training. Defaults are unchanged (`outcome`, no residual). `--residual --init` of a non-residual net is refused (retrain from scratch, like a v1 net into v2). The first residual generation in the loop needs `--no-init` so training does not load the prior non-residual checkpoint.
 
 ## Commands
 

@@ -250,6 +250,112 @@ def arch_from_net(path: Path) -> tuple[int, str, float | None]:
     return int(arch["emb"]), hidden, wd_f
 
 
+def build_train_cmd(
+    *,
+    root: Path,
+    gen: int,
+    train_dirs: list[str],
+    net_path: Path,
+    python: str,
+    epochs: int,
+    device: str,
+    lr: float,
+    id_dropout: float,
+    target: str,
+    mix: float,
+    td_lambda: float,
+    residual: bool,
+    layout: int,
+    no_init: bool,
+    finetune_lr: float,
+    emb: int | None,
+    hidden: str | None,
+    weight_decay: float | None,
+) -> tuple[list[str], str]:
+    """Assemble train_value.py argv and a one-line init summary (for logging)."""
+    train_cmd = [
+        python,
+        str(root / "py" / "train_value.py"),
+        "--data",
+        *train_dirs,
+        "--out",
+        str(net_path),
+        "--epochs",
+        str(epochs),
+        "--device",
+        device,
+        "--lr",
+        str(lr),
+        "--id-dropout",
+        str(id_dropout),
+        "--target",
+        target,
+        "--mix",
+        str(mix),
+        "--lambda",
+        str(td_lambda),
+    ]
+    if residual:
+        train_cmd += ["--residual"]
+
+    prev_net: Path | None = None
+    if gen > 0:
+        prev_net = root / "nets" / f"gen{gen - 1}.json"
+
+    use_init = gen > 0 and not no_init
+    if use_init:
+        assert prev_net is not None
+        prev_obj = json.loads(prev_net.read_text(encoding="utf-8"))
+        prev_layout = int(prev_obj.get("encoding", {}).get("layout_version", 1))
+        if prev_layout != layout:
+            raise SystemExit(
+                f"--init {prev_net} is layout v{prev_layout} but this run is layout v{layout}; "
+                "retrain from scratch when switching to v2 (no --init from a v1 net)"
+            )
+        prev_residual = bool(prev_obj.get("residual"))
+        if residual and not prev_residual:
+            raise SystemExit(
+                f"--init {prev_net} is not a residual net; "
+                "retrain from scratch when switching to residual (no --init from a non-residual net)"
+            )
+        train_cmd += ["--init", str(prev_net), "--finetune-lr", str(finetune_lr)]
+        if emb is None or hidden is None or weight_decay is None:
+            n_emb, n_hidden, n_wd = arch_from_net(prev_net)
+            if emb is None:
+                emb = n_emb
+            if hidden is None:
+                hidden = n_hidden
+            if weight_decay is None and n_wd is not None:
+                weight_decay = n_wd
+        init_line = f"training: initializing weights from {prev_net}"
+    else:
+        if (
+            no_init
+            and prev_net is not None
+            and prev_net.is_file()
+            and (emb is None or hidden is None or weight_decay is None)
+        ):
+            n_emb, n_hidden, n_wd = arch_from_net(prev_net)
+            if emb is None:
+                emb = n_emb
+            if hidden is None:
+                hidden = n_hidden
+            if weight_decay is None and n_wd is not None:
+                weight_decay = n_wd
+        if no_init:
+            init_line = "training: random initialization (--no-init)"
+        else:
+            init_line = "training: random initialization (gen 0)"
+
+    if emb is not None:
+        train_cmd += ["--emb", str(emb)]
+    if hidden is not None:
+        train_cmd += ["--hidden", str(hidden)]
+    if weight_decay is not None:
+        train_cmd += ["--weight-decay", str(weight_decay)]
+    return train_cmd, init_line
+
+
 def append_ladder(path: Path, header: list[str], row: list) -> None:
     if not path.is_file() or path.stat().st_size == 0:
         with path.open("w", newline="", encoding="utf-8") as f:
@@ -365,6 +471,11 @@ def main() -> None:
         action="store_true",
         help="passed to train_value.py: residual on hand_eval",
     )
+    ap.add_argument(
+        "--no-init",
+        action="store_true",
+        help="train from scratch (no --init/--finetune-lr); skip layout/residual init checks",
+    )
     args = ap.parse_args()
 
     gen = args.gen
@@ -458,60 +569,28 @@ def main() -> None:
     if not train_dirs:
         raise SystemExit("no training data dirs")
 
-    train_cmd = [
-        sys.executable,
-        str(ROOT / "py" / "train_value.py"),
-        "--data",
-        *train_dirs,
-        "--out",
-        str(net_path),
-        "--epochs",
-        str(args.epochs),
-        "--device",
-        args.device,
-        "--lr",
-        str(args.lr),
-        "--id-dropout",
-        str(args.id_dropout),
-        "--target",
-        args.target,
-        "--mix",
-        str(args.mix),
-        "--lambda",
-        str(args.td_lambda),
-    ]
-    if args.residual:
-        train_cmd += ["--residual"]
-    if gen > 0:
-        prev_net = ROOT / "nets" / f"gen{gen - 1}.json"
-        prev_obj = json.loads(prev_net.read_text(encoding="utf-8"))
-        prev_layout = int(prev_obj.get("encoding", {}).get("layout_version", 1))
-        if prev_layout != args.layout:
-            raise SystemExit(
-                f"--init {prev_net} is layout v{prev_layout} but this run is layout v{args.layout}; "
-                "retrain from scratch when switching to v2 (no --init from a v1 net)"
-            )
-        prev_residual = bool(prev_obj.get("residual"))
-        if args.residual and not prev_residual:
-            raise SystemExit(
-                f"--init {prev_net} is not a residual net; "
-                "retrain from scratch when switching to residual (no --init from a non-residual net)"
-            )
-        train_cmd += ["--init", str(prev_net), "--finetune-lr", str(args.finetune_lr)]
-        if args.emb is None or args.hidden is None or args.weight_decay is None:
-            n_emb, n_hidden, n_wd = arch_from_net(prev_net)
-            if args.emb is None:
-                args.emb = n_emb
-            if args.hidden is None:
-                args.hidden = n_hidden
-            if args.weight_decay is None and n_wd is not None:
-                args.weight_decay = n_wd
-    if args.emb is not None:
-        train_cmd += ["--emb", str(args.emb)]
-    if args.hidden is not None:
-        train_cmd += ["--hidden", str(args.hidden)]
-    if args.weight_decay is not None:
-        train_cmd += ["--weight-decay", str(args.weight_decay)]
+    train_cmd, init_line = build_train_cmd(
+        root=ROOT,
+        gen=gen,
+        train_dirs=train_dirs,
+        net_path=net_path,
+        python=sys.executable,
+        epochs=args.epochs,
+        device=args.device,
+        lr=args.lr,
+        id_dropout=args.id_dropout,
+        target=args.target,
+        mix=args.mix,
+        td_lambda=args.td_lambda,
+        residual=args.residual,
+        layout=args.layout,
+        no_init=args.no_init,
+        finetune_lr=args.finetune_lr,
+        emb=args.emb,
+        hidden=args.hidden,
+        weight_decay=args.weight_decay,
+    )
+    print(init_line, flush=True)
     run(train_cmd)
 
     results_csv = ROOT / "nets" / "results.csv"
