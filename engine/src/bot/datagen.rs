@@ -119,6 +119,7 @@ struct Sample {
     round: u16,
     seat: u8,
     hand_eval: f32,
+    search_value: f32,
     label: f32,
     truncated: u8,
     origin: u8,
@@ -283,7 +284,15 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
                 truncated += 1;
             }
             if buf.samples.len() + g.samples.len() > shard_rows && !buf.samples.is_empty() {
-                write_shard(&cfg.out, shard_idx, &buf.samples, &buf.games, &vocab, cfg, &db)?;
+                write_shard(
+                    &cfg.out,
+                    shard_idx,
+                    &buf.samples,
+                    &buf.games,
+                    &vocab,
+                    cfg,
+                    &db,
+                )?;
                 written += 1;
                 shard_idx += 1;
                 buf.samples.clear();
@@ -317,7 +326,15 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
         );
     }
     if !buf.samples.is_empty() {
-        write_shard(&cfg.out, shard_idx, &buf.samples, &buf.games, &vocab, cfg, &db)?;
+        write_shard(
+            &cfg.out,
+            shard_idx,
+            &buf.samples,
+            &buf.games,
+            &vocab,
+            cfg,
+            &db,
+        )?;
         written += 1;
     }
 
@@ -454,13 +471,14 @@ fn play_one(
         mulligans[p] = mask;
         crate::game::mulligan(db, &mut st, p, mask);
     }
-    let mut samples_raw: Vec<(Obs, u16, u8, f32, u8)> = Vec::new();
+    let mut samples_raw: Vec<(Obs, u16, u8, f32, u8, f32)> = Vec::new();
     let mut rec_rounds: Vec<[crate::plan::Plan; 2]> = Vec::new();
     let mut plays = Vec::new();
     let mut unspent_mana = Vec::new();
     let mut positions: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
     while st.phase == Phase::Plan && st.round <= cfg.max_rounds {
         count_positions(db, &st, &mut positions);
+        let mut pending: Vec<(Obs, u16, u8, f32, u8)> = Vec::with_capacity(2);
         for me in 0..2 {
             let mut obs = Obs::default();
             if cfg.layout == LAYOUT_VERSION_V1 {
@@ -469,10 +487,16 @@ fn play_one(
                 encode(&st, db, me, vocab, &mut obs);
             }
             let pkg = package_assembled(&st, me, &theme_events[me], roles);
-            samples_raw.push((obs, st.round as u16, me as u8, evaluate(&st, db, me), pkg));
+            pending.push((obs, st.round as u16, me as u8, evaluate(&st, db, me), pkg));
         }
         let a = pa.plan(&st, db, 0, loc_pool);
+        let va = pa.last_value();
         let b = pb.plan(&st, db, 1, loc_pool);
+        let vb = pb.last_value();
+        let sv = [va.unwrap_or(f32::NAN), vb.unwrap_or(f32::NAN)];
+        for (i, (obs, round, seat, hand_eval, pkg)) in pending.into_iter().enumerate() {
+            samples_raw.push((obs, round, seat, hand_eval, pkg, sv[i]));
+        }
         rec_rounds.push([a.clone(), b.clone()]);
         let pre_mana = [st.players[0].mana, st.players[1].mana];
         let mut round_plays = [
@@ -496,7 +520,7 @@ fn play_one(
     let rounds_played = rec_rounds.len() as u32;
     let samples = samples_raw
         .into_iter()
-        .map(|(obs, round, seat, hand_eval, package)| {
+        .map(|(obs, round, seat, hand_eval, package, search_value)| {
             let label = label_for(st.outcome, seat, truncated);
             let origin = codes[seat as usize];
             let opp_origin = codes[1 - seat as usize];
@@ -507,6 +531,7 @@ fn play_one(
                 round,
                 seat,
                 hand_eval,
+                search_value,
                 label,
                 truncated: u8::from(truncated),
                 origin,
@@ -733,6 +758,7 @@ fn write_shard(
     let mut seat = Vec::with_capacity(n);
     let mut label = Vec::with_capacity(n);
     let mut hand_eval = Vec::with_capacity(n);
+    let mut search_value = Vec::with_capacity(n);
     let mut truncated = Vec::with_capacity(n);
     let mut origin = Vec::with_capacity(n);
     let mut opp_origin = Vec::with_capacity(n);
@@ -745,6 +771,7 @@ fn write_shard(
         seat.push(s.seat);
         label.push(s.label);
         hand_eval.push(s.hand_eval);
+        search_value.push(s.search_value);
         truncated.push(s.truncated);
         origin.push(s.origin);
         opp_origin.push(s.opp_origin);
@@ -780,6 +807,7 @@ fn write_shard(
     npy::write_u8_1d(shard.join("seat.npy"), &seat)?;
     npy::write_f32_1d(shard.join("label.npy"), &label)?;
     npy::write_f32_1d(shard.join("hand_eval.npy"), &hand_eval)?;
+    npy::write_f32_1d(shard.join("search_value.npy"), &search_value)?;
     npy::write_u8_1d(shard.join("truncated.npy"), &truncated)?;
     npy::write_u8_1d(shard.join("deck_origin.npy"), &origin)?;
     npy::write_u8_1d(shard.join("opp_origin.npy"), &opp_origin)?;

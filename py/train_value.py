@@ -28,6 +28,7 @@ from value_arch import (
     export_json,
     load_init,
     log_loss,
+    logit_prob_t,
     roc_auc,
 )
 
@@ -51,7 +52,7 @@ ORIGIN_FILES = ("deck_origin.npy", "opp_origin.npy", "package_assembled.npy")
 
 
 def load_shards(paths: list[Path]):
-    dense, ids, gid, rnd, seat, label, hand, trunc = [], [], [], [], [], [], [], []
+    dense, ids, gid, rnd, seat, label, hand, search, trunc = [], [], [], [], [], [], [], [], []
     own_o, opp_o, pkg = [], [], []
     has_origin = True
     vocab = None
@@ -87,6 +88,11 @@ def load_shards(paths: list[Path]):
         seat.append(np.load(p / "seat.npy", mmap_mode="r"))
         label.append(np.load(p / "label.npy", mmap_mode="r"))
         hand.append(np.load(p / "hand_eval.npy", mmap_mode="r"))
+        sv_path = p / "search_value.npy"
+        if sv_path.is_file():
+            search.append(np.load(sv_path, mmap_mode="r"))
+        else:
+            search.append(np.full((dense[-1].shape[0],), np.nan, dtype=np.float32))
         trunc.append(np.load(p / "truncated.npy", mmap_mode="r"))
         if layout == LAYOUT_VERSION:
             cf = p / "card_features.npy"
@@ -116,6 +122,7 @@ def load_shards(paths: list[Path]):
         "seat": seat,
         "label": label,
         "hand_eval": hand,
+        "search_value": search,
         "truncated": trunc,
         "vocab": vocab,
         "layout_version": layout,
@@ -146,8 +153,14 @@ class RowSet(Dataset):
         s, r = int(self.pairs[i, 0]), int(self.pairs[i, 1])
         dense = np.array(self.data["dense"][s][r], dtype=np.float32, copy=True)
         ids = np.array(self.data["ids"][s][r], dtype=np.int64, copy=True)
-        y = float(self.data["label"][s][r])
-        return torch.from_numpy(dense), torch.from_numpy(ids), torch.tensor(y, dtype=torch.float32)
+        y = float(self.data["target"][s][r])
+        hand = float(self.data["hand_eval"][s][r])
+        return (
+            torch.from_numpy(dense),
+            torch.from_numpy(ids),
+            torch.tensor(y, dtype=torch.float32),
+            torch.tensor(hand, dtype=torch.float32),
+        )
 
 
 def split_by_game(data: dict, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
@@ -182,6 +195,79 @@ def collect(data: dict, pairs: np.ndarray, key: str) -> np.ndarray:
     for s, r in pairs:
         out.append(data[key][int(s)][int(r)])
     return np.asarray(out)
+
+
+def mix_targets(label: np.ndarray, search: np.ndarray, w: float) -> np.ndarray:
+    y = np.asarray(label, dtype=np.float64)
+    sv = np.asarray(search, dtype=np.float64)
+    t = y.copy()
+    m = np.isfinite(sv)
+    t[m] = w * sv[m] + (1.0 - w) * y[m]
+    return t.astype(np.float32)
+
+
+def lambda_targets(
+    gid: np.ndarray,
+    rnd: np.ndarray,
+    seat: np.ndarray,
+    label: np.ndarray,
+    search: np.ndarray,
+    lam: float,
+) -> np.ndarray:
+    """Per seat and game, G_T = label, G_t = (1-L)·v_{t+1} + L·G_{t+1}."""
+    gid = np.asarray(gid)
+    rnd = np.asarray(rnd)
+    seat = np.asarray(seat)
+    label = np.asarray(label, dtype=np.float64)
+    search = np.asarray(search, dtype=np.float64)
+    n = int(label.shape[0])
+    target = label.copy()
+    groups: dict[tuple[int, int], list[int]] = {}
+    for i in range(n):
+        key = (int(gid[i]), int(seat[i]))
+        groups.setdefault(key, []).append(i)
+    for idxs in groups.values():
+        idxs.sort(key=lambda i: (int(rnd[i]), i))
+        if not idxs:
+            continue
+        g = float(label[idxs[-1]])
+        target[idxs[-1]] = g
+        for k in range(len(idxs) - 2, -1, -1):
+            i = idxs[k]
+            v_next = search[idxs[k + 1]]
+            if not np.isfinite(v_next):
+                g = float(label[i])
+                target[i] = g
+            else:
+                g = (1.0 - lam) * float(v_next) + lam * g
+                target[i] = g
+    return target.astype(np.float32)
+
+
+def make_targets(data: dict, mode: str, mix_w: float, lam: float) -> list[np.ndarray]:
+    out = []
+    for s, label in enumerate(data["label"]):
+        label = np.asarray(label)
+        if mode == "outcome":
+            out.append(np.asarray(label, dtype=np.float32))
+            continue
+        search = np.asarray(data["search_value"][s])
+        if mode == "mix":
+            out.append(mix_targets(label, search, mix_w))
+        elif mode == "lambda":
+            out.append(
+                lambda_targets(
+                    data["game_id"][s],
+                    data["round"][s],
+                    data["seat"][s],
+                    label,
+                    search,
+                    lam,
+                )
+            )
+        else:
+            raise SystemExit(f"unknown --target {mode}")
+    return out
 
 
 def metrics(y: np.ndarray, p: np.ndarray) -> dict:
@@ -235,10 +321,11 @@ def predict_all(model: ValueNet, loader: DataLoader, device: torch.device) -> np
     model.eval()
     ps = []
     with torch.no_grad():
-        for dense, ids, _ in loader:
+        for dense, ids, _y, hand in loader:
             dense = dense.to(device)
             ids = ids.to(device)
-            ps.append(model.predict_proba(dense, ids).cpu().numpy())
+            hand = hand.to(device)
+            ps.append(model.predict_proba(dense, ids, hand_eval=hand).cpu().numpy())
     return np.concatenate(ps, axis=0) if ps else np.zeros((0,), dtype=np.float32)
 
 
@@ -303,24 +390,66 @@ def selftest() -> None:
     with torch.no_grad():
         py3 = model.predict_proba(torch.from_numpy(dense), torch.from_numpy(ids)).cpu().numpy()
     check_parity_ok(py3, rs)
-    print(f"selftest ok  unperturbed diff {d1:.3e}  perturbed-bias diff {d2:.3e}")
+
+    y = np.array([1.0, 1.0, 1.0], dtype=np.float64)
+    sv = np.array([0.4, 0.6, 0.8], dtype=np.float64)
+    gid = np.array([7, 7, 7])
+    rnd = np.array([1, 2, 3])
+    seat = np.array([0, 0, 0])
+    mix = mix_targets(y, sv, 0.5)
+    if not np.allclose(mix, [0.7, 0.8, 0.9], atol=1e-6):
+        raise ParityError(f"selftest mix_targets {mix}")
+    nan_sv = np.array([np.nan, 0.6, np.nan], dtype=np.float64)
+    mix_nan = mix_targets(y, nan_sv, 0.5)
+    if not np.allclose(mix_nan, [1.0, 0.8, 1.0], atol=1e-6):
+        raise ParityError(f"selftest mix nan fallback {mix_nan}")
+    lam = lambda_targets(gid, rnd, seat, y, sv, 0.75)
+    # G_2 = 1; G_1 = 0.25*0.8 + 0.75*1 = 0.95; G_0 = 0.25*0.6 + 0.75*0.95 = 0.8625
+    if not np.allclose(lam, [0.8625, 0.95, 1.0], atol=1e-6):
+        raise ParityError(f"selftest lambda_targets {lam}")
+    hand = np.full((16,), 0.5, dtype=np.float32)
+    model.residual = True
+    model.zero_last_layer()
+    with torch.no_grad():
+        z = model.forward(torch.from_numpy(dense), torch.from_numpy(ids)).cpu().numpy()
+        pr = model.predict_proba(
+            torch.from_numpy(dense),
+            torch.from_numpy(ids),
+            hand_eval=torch.from_numpy(hand),
+        ).cpu().numpy()
+    if float(np.max(np.abs(z))) > 1e-5:
+        raise ParityError(f"selftest residual zero last layer logit {float(np.max(np.abs(z)))}")
+    if float(np.max(np.abs(pr - 0.5))) > 1e-5:
+        raise ParityError(f"selftest residual equals hand_eval {pr[:3]}")
+    model.residual = False
+    print(
+        f"selftest ok  unperturbed diff {d1:.3e}  perturbed-bias diff {d2:.3e}  "
+        "mix/lambda/residual ok"
+    )
 
 
 def first_rows(data_dir: Path, n: int):
     shards = find_shards([data_dir])
     dense = []
     ids = []
+    hand = []
     got = 0
     for sh in shards:
         d = np.load(sh / "dense.npy", mmap_mode="r")
         i = np.load(sh / "ids.npy", mmap_mode="r")
+        h = np.load(sh / "hand_eval.npy", mmap_mode="r")
         take = min(n - got, d.shape[0])
         dense.append(np.asarray(d[:take]))
         ids.append(np.asarray(i[:take]))
+        hand.append(np.asarray(h[:take]))
         got += take
         if got >= n:
             break
-    return np.concatenate(dense, axis=0), np.concatenate(ids, axis=0)
+    return (
+        np.concatenate(dense, axis=0),
+        np.concatenate(ids, axis=0),
+        np.concatenate(hand, axis=0),
+    )
 
 
 def parity_check(net_path: Path, data_dir: Path, model: ValueNet, device: torch.device, rows: int = 2000) -> None:
@@ -328,12 +457,13 @@ def parity_check(net_path: Path, data_dir: Path, model: ValueNet, device: torch.
     if cargo is None:
         print("cargo not on PATH; skipping Rust/Python parity check")
         return
-    dense, ids = first_rows(data_dir, rows)
+    dense, ids, hand = first_rows(data_dir, rows)
     model.eval()
     with torch.no_grad():
         py = model.predict_proba(
             torch.from_numpy(dense).to(device),
             torch.from_numpy(ids.astype(np.int64)).to(device),
+            hand_eval=torch.from_numpy(hand.astype(np.float32)).to(device),
         ).cpu().numpy()
     cmd = [
         cargo,
@@ -368,6 +498,7 @@ def parity_check(net_path: Path, data_dir: Path, model: ValueNet, device: torch.
         py2 = model.predict_proba(
             torch.from_numpy(dense).to(device),
             torch.from_numpy(ids.astype(np.int64)).to(device),
+            hand_eval=torch.from_numpy(hand.astype(np.float32)).to(device),
         ).cpu().numpy()
     perturb_output_bias(model, -0.5)
     try:
@@ -486,6 +617,32 @@ def main() -> None:
         default=0.2,
         help="replace slot ids with <unknown> this often (v2 only; features still applied)",
     )
+    ap.add_argument(
+        "--target",
+        choices=("outcome", "mix", "lambda"),
+        default="outcome",
+        help="training label: game outcome, mix with search_value, or TD-lambda (default outcome)",
+    )
+    ap.add_argument(
+        "--mix",
+        type=float,
+        default=0.5,
+        metavar="W",
+        help="mix target W·search_value + (1-W)·label (default 0.5)",
+    )
+    ap.add_argument(
+        "--lambda",
+        dest="td_lambda",
+        type=float,
+        default=0.75,
+        metavar="L",
+        help="TD-lambda: G_t = (1-L)·v_{t+1} + L·G_{t+1} (default 0.75)",
+    )
+    ap.add_argument(
+        "--residual",
+        action="store_true",
+        help="train a residual on logit(hand_eval); last layer starts at 0",
+    )
     args = ap.parse_args()
     if args.selftest:
         try:
@@ -508,6 +665,7 @@ def main() -> None:
     data_dirs = [Path(d) for d in args.data]
     shards = find_shards(data_dirs)
     data = load_shards(shards)
+    data["target"] = make_targets(data, args.target, args.mix, args.td_lambda)
     vocab = data["vocab"]
     layout = int(data["layout_version"])
     train_pairs, val_pairs = split_by_game(data, seed=args.seed)
@@ -519,10 +677,16 @@ def main() -> None:
         f"layout v{layout}  F_card {f_card}  F_loc {f_loc}  "
         f"train {len(train_pairs)}  val {len(val_pairs)}  device {device}  lr {lr}"
         + ("  (finetune)" if args.init is not None else "")
+        + f"  target {args.target}"
+        + (f" mix={args.mix}" if args.target == "mix" else "")
+        + (f" lambda={args.td_lambda}" if args.target == "lambda" else "")
+        + ("  residual" if args.residual else "")
     )
 
+    init_residual = False
     if args.init:
         model = load_init(Path(args.init), len(vocab), args.emb, hidden, device, layout)
+        init_residual = bool(model.residual)
     else:
         model = ValueNet(
             len(vocab),
@@ -532,6 +696,10 @@ def main() -> None:
             f_card=f_card,
             f_loc=f_loc,
         ).to(device)
+    residual = bool(args.residual or init_residual)
+    model.residual = residual
+    if residual and not init_residual:
+        model.zero_last_layer()
     if layout == LAYOUT_VERSION:
         model.set_feature_tables(
             data["card_features"],
@@ -563,12 +731,15 @@ def main() -> None:
         model.train()
         total = 0.0
         n = 0
-        for dense, ids, y in train_loader:
+        for dense, ids, y, hand in train_loader:
             dense = dense.to(device)
             ids = ids.to(device)
             y = y.to(device)
+            hand = hand.to(device)
             opt.zero_grad(set_to_none=True)
             logit = model(dense, ids, id_dropout=id_dropout)
+            if residual:
+                logit = logit + logit_prob_t(hand)
             loss = torch.nn.functional.binary_cross_entropy_with_logits(logit, y)
             loss.backward()
             opt.step()
@@ -626,6 +797,10 @@ def main() -> None:
         "hidden": hidden,
         "id_dropout": id_dropout,
         "layout_version": layout,
+        "target": args.target,
+        "mix": args.mix,
+        "lambda": args.td_lambda,
+        "residual": residual,
         "init": str(args.init) if args.init else None,
         "finetune_lr": args.finetune_lr,
         "val": {"net": net_m, "hand_eval": hand_m},

@@ -11,8 +11,8 @@ use serde_json::Value as Json;
 use crate::bot::encode::{
     encode, encode_v1, in_dim_globals, layout_json, x_col_bag, x_col_for_dense_globals,
     x_col_slot_emb, Obs, Vocab, DENSE_LEN, DENSE_LEN_V1, GLOBAL_DENSE, GLOBAL_DENSE_V1, IDS_LEN,
-    ID_DECK, ID_LEG, ID_OPP_GY, ID_OWN_GY, LAYOUT_VERSION, LAYOUT_VERSION_V1, N_BAGS, N_DECK,
-    N_GY, N_LEG, N_SLOTS, VOCAB_EMPTY, VOCAB_EMPTY_STR, VOCAB_UNKNOWN_STR, VOCAB_UNREVEALED_STR,
+    ID_DECK, ID_LEG, ID_OPP_GY, ID_OWN_GY, LAYOUT_VERSION, LAYOUT_VERSION_V1, N_BAGS, N_DECK, N_GY,
+    N_LEG, N_SLOTS, VOCAB_EMPTY, VOCAB_EMPTY_STR, VOCAB_UNKNOWN_STR, VOCAB_UNREVEALED_STR,
 };
 use crate::bot::features::{map_features_by_name, FeatureLayout};
 use crate::db::CardDb;
@@ -49,6 +49,8 @@ pub struct ValueNet {
     pub emb: usize,
     pub hidden: Vec<usize>,
     pub layout_version: u32,
+    /// When true, inference logit is `net(x) + logit(hand_eval)`.
+    pub residual: bool,
     /// Folded first-layer contribution of each vocab id at each board/loc/hand slot.
     /// Index: `(slot * V + vid) * H1 + h`.
     slot_table: Vec<f32>,
@@ -74,6 +76,7 @@ impl std::fmt::Debug for ValueNet {
             .field("emb", &self.emb)
             .field("hidden", &self.hidden)
             .field("vocab_n", &self.vocab_n)
+            .field("residual", &self.residual)
             .finish()
     }
 }
@@ -196,6 +199,11 @@ impl ValueNet {
         if hidden.is_empty() {
             return Err("arch.hidden must have at least one layer".into());
         }
+        let residual = v
+            .get("residual")
+            .and_then(|x| x.as_bool())
+            .or_else(|| arch.get("residual").and_then(|x| x.as_bool()))
+            .unwrap_or(false);
 
         let weights = v
             .get("weights")
@@ -211,7 +219,12 @@ impl ValueNet {
         ];
         let mut emb_tables: Vec<Vec<f32>> = Vec::with_capacity(embs.len());
         for name in embs {
-            let t = matrix(weights.get(name), &format!("weights.{name}"), trained_n, emb)?;
+            let t = matrix(
+                weights.get(name),
+                &format!("weights.{name}"),
+                trained_n,
+                emb,
+            )?;
             emb_tables.push(t);
         }
 
@@ -324,6 +337,7 @@ impl ValueNet {
             emb,
             hidden,
             layout_version: layout,
+            residual,
             slot_table,
             bag_table,
             dense_w,
@@ -354,8 +368,20 @@ impl ValueNet {
     }
 
     /// Forward on an already-encoded observation. Public for parity tests.
+    /// Does **not** add the residual hand-eval term; see `value_residual`.
     pub fn forward(&self, obs: &Obs) -> f32 {
         sigmoid(self.logit(obs))
+    }
+
+    /// Residual net: `sigmoid(net_logit + logit(clamp(hand_eval)))`.
+    pub fn value_residual(&self, st: &State, db: &CardDb, me: usize, hand_eval: f32) -> f32 {
+        let mut obs = Obs::default();
+        if self.layout_version == LAYOUT_VERSION_V1 {
+            encode_v1(st, db, me, &self.vocab, &mut obs);
+        } else {
+            encode(st, db, me, &self.vocab, &mut obs);
+        }
+        sigmoid(self.logit(&obs) + logit_prob(hand_eval))
     }
 
     pub fn dense_len(&self) -> usize {
@@ -446,8 +472,15 @@ fn parse_feature_proj(
     weights: &Json,
     root: &Json,
     emb: usize,
-) -> Result<(Option<Vec<f32>>, Option<Vec<String>>, Option<Vec<f32>>, Option<Vec<String>>), NetError>
-{
+) -> Result<
+    (
+        Option<Vec<f32>>,
+        Option<Vec<String>>,
+        Option<Vec<f32>>,
+        Option<Vec<String>>,
+    ),
+    NetError,
+> {
     let feat = root.get("features");
     let card_names = feat
         .and_then(|f| f.get("card"))
@@ -461,18 +494,18 @@ fn parse_feature_proj(
         .transpose()?;
     let wf_card = match weights.get("W_f_card") {
         Some(v) => {
-            let names = card_names
-                .as_ref()
-                .ok_or_else(|| NetError("weights.W_f_card present but features.card missing".into()))?;
+            let names = card_names.as_ref().ok_or_else(|| {
+                NetError("weights.W_f_card present but features.card missing".into())
+            })?;
             Some(matrix(Some(v), "weights.W_f_card", emb, names.len())?)
         }
         None => None,
     };
     let wf_loc = match weights.get("W_f_loc") {
         Some(v) => {
-            let names = loc_names
-                .as_ref()
-                .ok_or_else(|| NetError("weights.W_f_loc present but features.loc missing".into()))?;
+            let names = loc_names.as_ref().ok_or_else(|| {
+                NetError("weights.W_f_loc present but features.loc missing".into())
+            })?;
             Some(matrix(Some(v), "weights.W_f_loc", emb, names.len())?)
         }
         None => None,
@@ -523,7 +556,9 @@ fn fold_features(
                     continue;
                 }
                 let Some(db) = db else { continue };
-                let Some(layout) = layout.as_ref() else { continue };
+                let Some(layout) = layout.as_ref() else {
+                    continue;
+                };
                 if loc_table {
                     let Some(w) = wf_loc else { continue };
                     if loc_names.is_empty() {
@@ -538,7 +573,13 @@ fn fold_features(
                     } else {
                         vec![0.0; loc_names.len()]
                     };
-                    add_proj(&mut out[vid * e..(vid + 1) * e], w, e, loc_names.len(), &feat);
+                    add_proj(
+                        &mut out[vid * e..(vid + 1) * e],
+                        w,
+                        e,
+                        loc_names.len(),
+                        &feat,
+                    );
                 } else {
                     let Some(w) = wf_card else { continue };
                     if card_names.is_empty() {
@@ -553,7 +594,13 @@ fn fold_features(
                     } else {
                         vec![0.0; card_names.len()]
                     };
-                    add_proj(&mut out[vid * e..(vid + 1) * e], w, e, card_names.len(), &feat);
+                    add_proj(
+                        &mut out[vid * e..(vid + 1) * e],
+                        w,
+                        e,
+                        card_names.len(),
+                        &feat,
+                    );
                 }
             }
             out
@@ -614,6 +661,12 @@ pub fn sigmoid(x: f32) -> f32 {
     } else {
         1.0 / (1.0 + (-x).exp())
     }
+}
+
+/// `logit(clamp(p, 1e-4, 1-1e-4))`. Matches `py/value_arch.py`.
+pub fn logit_prob(p: f32) -> f32 {
+    let p = p.clamp(1e-4, 1.0 - 1e-4);
+    (p / (1.0 - p)).ln()
 }
 
 fn as_u32(v: Option<&Json>, name: &str) -> Result<u32, NetError> {

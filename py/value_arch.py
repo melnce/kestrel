@@ -141,6 +141,13 @@ class ValueNet(nn.Module):
             self.register_buffer("loc_feat_table", torch.zeros(vocab_n, 1))
         self.card_feat_names: list[str] = []
         self.loc_feat_names: list[str] = []
+        self.residual = False
+
+    def zero_last_layer(self) -> None:
+        """Untrained residual net equals the hand eval (logit 0 + logit(hand))."""
+        last = self.layers[-1]
+        nn.init.zeros_(last.weight)
+        nn.init.zeros_(last.bias)
 
     def set_feature_tables(
         self,
@@ -284,8 +291,18 @@ class ValueNet(nn.Module):
                 x = F.relu(x)
         return x.squeeze(-1)
 
-    def predict_proba(self, dense: torch.Tensor, ids: torch.Tensor) -> torch.Tensor:
-        return torch.sigmoid(self.forward(dense, ids, id_dropout=0.0))
+    def predict_proba(
+        self,
+        dense: torch.Tensor,
+        ids: torch.Tensor,
+        hand_eval: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        z = self.forward(dense, ids, id_dropout=0.0)
+        if self.residual:
+            if hand_eval is None:
+                raise ValueError("residual net requires hand_eval")
+            z = z + logit_prob_t(hand_eval.to(z.device, dtype=z.dtype))
+        return torch.sigmoid(z)
 
 
 def layout_dict(layout_version: int = LAYOUT_VERSION) -> dict:
@@ -355,6 +372,8 @@ def export_json(model: ValueNet, vocab: list[str], meta: dict, path: Path) -> No
         "weights": weights,
         "meta": meta,
     }
+    if model.residual:
+        obj["residual"] = True
     if model.card_feat_names or model.loc_feat_names:
         obj["features"] = {"card": model.card_feat_names, "loc": model.loc_feat_names}
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -401,7 +420,22 @@ def load_init(path: Path, vocab_n: int, emb: int, hidden: list[int], device: tor
     feat = obj.get("features") or {}
     model.card_feat_names = list(feat.get("card") or [])
     model.loc_feat_names = list(feat.get("loc") or [])
+    model.residual = bool(obj.get("residual") or arch.get("residual"))
     return model.to(device)
+
+
+def logit_prob(p: np.ndarray | float) -> np.ndarray | float:
+    """logit(clamp(p, 1e-4, 1-1e-4)). Matches engine/src/bot/net.rs."""
+    p = np.clip(np.asarray(p, dtype=np.float64), 1e-4, 1.0 - 1e-4)
+    out = np.log(p / (1.0 - p))
+    if out.ndim == 0:
+        return float(out)
+    return out
+
+
+def logit_prob_t(p: torch.Tensor) -> torch.Tensor:
+    p = p.clamp(1e-4, 1.0 - 1e-4)
+    return torch.log(p / (1.0 - p))
 
 
 def roc_auc(y: np.ndarray, p: np.ndarray) -> float:

@@ -43,6 +43,11 @@ pub trait Policy {
     fn mulligan(&mut self, st: &State, db: &CardDb, me: usize) -> u8;
     /// The plan for this round. `loc_pool` = the location pool the game drew from.
     fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Plan;
+    /// Game value of the last `plan`, from `me`'s view, in `[0, 1]`.
+    /// `None` when the policy has no search value (greedy / random).
+    fn last_value(&self) -> Option<f32> {
+        None
+    }
 }
 
 /// Uniform random legal plays, matching `sim::random_plan` / a random 4-bit mulligan.
@@ -190,6 +195,10 @@ pub(crate) fn leaf_value(
         return 1.0;
     }
     if let Some(n) = net {
+        if n.residual {
+            let h = eval::evaluate_weighted(st, db, me, weights);
+            return n.value_residual(st, db, me, h);
+        }
         return n.value(st, db, me);
     }
     eval::evaluate_weighted(st, db, me, weights)

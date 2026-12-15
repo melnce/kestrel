@@ -275,6 +275,32 @@ def main() -> None:
         default=0.2,
         help="passed to train_value.py (v2 only; default 0.2)",
     )
+    ap.add_argument(
+        "--target",
+        choices=("outcome", "mix", "lambda"),
+        default="outcome",
+        help="passed to train_value.py (default outcome)",
+    )
+    ap.add_argument(
+        "--mix",
+        type=float,
+        default=0.5,
+        metavar="W",
+        help="passed to train_value.py mix weight (default 0.5)",
+    )
+    ap.add_argument(
+        "--lambda",
+        dest="td_lambda",
+        type=float,
+        default=0.75,
+        metavar="L",
+        help="passed to train_value.py TD-lambda (default 0.75)",
+    )
+    ap.add_argument(
+        "--residual",
+        action="store_true",
+        help="passed to train_value.py: residual on hand_eval",
+    )
     args = ap.parse_args()
 
     gen = args.gen
@@ -360,7 +386,15 @@ def main() -> None:
         str(args.lr),
         "--id-dropout",
         str(args.id_dropout),
+        "--target",
+        args.target,
+        "--mix",
+        str(args.mix),
+        "--lambda",
+        str(args.td_lambda),
     ]
+    if args.residual:
+        train_cmd += ["--residual"]
     if gen > 0:
         prev_net = ROOT / "nets" / f"gen{gen - 1}.json"
         prev_obj = json.loads(prev_net.read_text(encoding="utf-8"))
