@@ -1,6 +1,9 @@
 //! Order-preserving parallel map. Sequential when `threads == 1` or `n <= 1`.
 //! Game `i` is always `f(i)` with no shared RNG, so results do not depend on
 //! the thread count.
+//!
+//! Workers steal the next index from an `AtomicUsize` so a long tail game does
+//! not leave other threads idle (static contiguous chunks used to).
 
 pub fn parallel_map<T: Send + 'static>(
     n: usize,
@@ -21,25 +24,34 @@ pub fn parallel_map<T: Send + 'static>(
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
+        use std::sync::atomic::{AtomicUsize, Ordering};
         let f = std::sync::Arc::new(f);
-        let chunk = (n + n_threads - 1) / n_threads;
+        let next = std::sync::Arc::new(AtomicUsize::new(0));
         let mut handles = Vec::with_capacity(n_threads);
-        for t in 0..n_threads {
+        for _ in 0..n_threads {
             let f = f.clone();
-            let start = t * chunk;
-            let end = ((t + 1) * chunk).min(n);
+            let next = next.clone();
             handles.push(std::thread::spawn(move || {
-                let mut part = Vec::with_capacity(end.saturating_sub(start));
-                for i in start..end {
-                    part.push(f(i));
+                let mut part = Vec::new();
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= n {
+                        break;
+                    }
+                    part.push((i, f(i)));
                 }
                 part
             }));
         }
-        let mut out = Vec::with_capacity(n);
+        let mut slots: Vec<Option<T>> = (0..n).map(|_| None).collect();
         for h in handles {
-            out.extend(h.join().expect("worker panicked"));
+            for (i, v) in h.join().expect("worker panicked") {
+                slots[i] = Some(v);
+            }
         }
-        out
+        slots
+            .into_iter()
+            .map(|v| v.expect("missing result"))
+            .collect()
     }
 }
