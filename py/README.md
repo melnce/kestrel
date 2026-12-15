@@ -28,14 +28,16 @@ python py\loop.py --gen 1 --games 4000 --threads 12 --device cuda
 ```powershell
 cargo run --release --bin datagen -- --games 300 --threads 12 --seed 1 --out data\smoke --worlds 4 --cands 8
 
-python py\train_value.py --data data\smoke --out nets\smoke.json --epochs 5 --device cuda
+python py\train_value.py --data data\smoke --out nets\smoke.json --epochs 5 --device cuda --id-dropout 0.2
 
 cargo run --release --bin matchup -- --a matrix-net:nets\smoke.json --b matrix --games 50 --seed 1 --threads 12
 ```
 
 `train_value.py` exports `net.json` then runs `netcheck` (if `cargo` is on PATH) and fails if Rust and Python disagree by more than `1e-4`.
 
-Init from a previous net:
+Layout v2 shards include `card_features.npy` / `loc_features.npy`. Retrain from scratch when switching to v2 (do not `--init` a v1 net). `--id-dropout` (default 0.2) replaces slot ids with `<unknown>` while still applying `W_f · feat`.
+
+Init from a previous net (same layout only):
 
 ```powershell
 python py\train_value.py --data data\gen1 data\gen0 --out nets\gen1.json --init nets\gen0.json --device cuda

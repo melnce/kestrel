@@ -102,6 +102,8 @@ fn datagen_npy_byte_identical_across_thread_counts() {
         "label.npy",
         "hand_eval.npy",
         "truncated.npy",
+        "card_features.npy",
+        "loc_features.npy",
     ] {
         let a = std::fs::read(d1.join("000000").join(name)).unwrap();
         let b = std::fs::read(d4.join("000000").join(name)).unwrap();
@@ -145,6 +147,8 @@ fn datagen_npy_byte_identical_across_batch_sizes() {
         "label.npy",
         "hand_eval.npy",
         "truncated.npy",
+        "card_features.npy",
+        "loc_features.npy",
     ] {
         let a = std::fs::read(d_big.join("000000").join(name)).unwrap();
         let b = std::fs::read(d_one.join("000000").join(name)).unwrap();
@@ -153,7 +157,7 @@ fn datagen_npy_byte_identical_across_batch_sizes() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-const NPY: [&str; 8] = [
+const NPY: [&str; 10] = [
     "dense.npy",
     "ids.npy",
     "game_id.npy",
@@ -162,6 +166,8 @@ const NPY: [&str; 8] = [
     "label.npy",
     "hand_eval.npy",
     "truncated.npy",
+    "card_features.npy",
+    "loc_features.npy",
 ];
 
 fn cfg(out: PathBuf, threads: usize, games: u64, records: u64) -> DatagenConfig {

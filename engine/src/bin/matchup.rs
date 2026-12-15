@@ -80,8 +80,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
-    let net_a = load_spec_net(&a_spec)?;
-    let net_b = load_spec_net(&b_spec)?;
+    let net_a = load_spec_net(&a_spec, &db)?;
+    let net_b = load_spec_net(&b_spec, &db)?;
 
     let n = games as usize;
     let results = parallel_map(n, threads, {
@@ -227,9 +227,12 @@ fn run_one(
     }
 }
 
-fn load_spec_net(spec: &PolicySpec) -> Result<Option<Arc<ValueNet>>, Box<dyn std::error::Error>> {
+fn load_spec_net(
+    spec: &PolicySpec,
+    db: &CardDb,
+) -> Result<Option<Arc<ValueNet>>, Box<dyn std::error::Error>> {
     match spec {
-        PolicySpec::MatrixNet(p) => Ok(Some(Arc::new(ValueNet::load(p)?))),
+        PolicySpec::MatrixNet(p) => Ok(Some(Arc::new(ValueNet::load_with_db(p, Some(db))?))),
         _ => Ok(None),
     }
 }

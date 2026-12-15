@@ -20,10 +20,28 @@ N_BAGS = 4
 SLOT_DENSE = 18
 LOC_DENSE = 8
 HAND_DENSE = 4
-GLOBAL_DENSE = 18
+GLOBAL_DENSE_V1 = 18
+N_ALIGN = 3
+N_BOARD_TRIG = 5
+N_ENABLER = 3
+N_TRIG = 30
+N_KIND = 2
+SYNERGY_DENSE = (
+    N_ALIGN
+    + N_BOARD_TRIG
+    + N_ALIGN
+    + N_BOARD_TRIG
+    + N_ENABLER
+    + N_TRIG
+    + N_ALIGN
+    + N_KIND
+)
+GLOBAL_DENSE = GLOBAL_DENSE_V1 + SYNERGY_DENSE
+DENSE_LEN_V1 = N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE + GLOBAL_DENSE_V1
 DENSE_LEN = N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE + GLOBAL_DENSE
 IDS_LEN = N_BOARD + N_LOC + N_HAND + N_DECK + N_GY + N_GY + N_LEG
-LAYOUT_VERSION = 1
+LAYOUT_VERSION = 2
+LAYOUT_VERSION_V1 = 1
 FORMAT_VERSION = 1
 
 ID_BOARD = 0
@@ -35,13 +53,30 @@ ID_OPP_GY = ID_OWN_GY + N_GY
 ID_LEG = ID_OPP_GY + N_GY
 
 
-def in_dim(e: int) -> int:
+def dense_len_for(layout: int) -> int:
+    if layout == LAYOUT_VERSION_V1:
+        return DENSE_LEN_V1
+    if layout == LAYOUT_VERSION:
+        return DENSE_LEN
+    raise ValueError(f"unknown layout_version {layout}")
+
+
+def global_dense_for(layout: int) -> int:
+    if layout == LAYOUT_VERSION_V1:
+        return GLOBAL_DENSE_V1
+    if layout == LAYOUT_VERSION:
+        return GLOBAL_DENSE
+    raise ValueError(f"unknown layout_version {layout}")
+
+
+def in_dim(e: int, layout: int = LAYOUT_VERSION) -> int:
+    g = global_dense_for(layout)
     return (
         N_BOARD * (e + SLOT_DENSE)
         + N_LOC * (e + LOC_DENSE)
         + N_HAND * (e + HAND_DENSE)
         + N_BAGS * e
-        + GLOBAL_DENSE
+        + g
     )
 
 
@@ -50,14 +85,41 @@ def _map_ids(ids: torch.Tensor, v: int) -> torch.Tensor:
     return torch.where((ids < 0) | (ids >= v), torch.ones_like(ids), ids)
 
 
+def _apply_id_dropout(ids: torch.Tensor, p: float, training: bool) -> torch.Tensor:
+    if not training or p <= 0:
+        return ids
+    drop = (torch.rand(ids.shape, device=ids.device) < p) & (ids != 0)
+    return torch.where(drop, torch.ones_like(ids), ids)
+
+
+def _feat_rows(table: torch.Tensor, orig_ids: torch.Tensor) -> torch.Tensor:
+    v = table.shape[0]
+    idx = orig_ids.long()
+    valid = (idx > 0) & (idx < v)
+    idx = torch.where(valid, idx, torch.zeros_like(idx))
+    feat = table[idx]
+    return feat * valid.unsqueeze(-1).to(feat.dtype)
+
+
 class ValueNet(nn.Module):
-    def __init__(self, vocab_n: int, emb: int, hidden: list[int]):
+    def __init__(
+        self,
+        vocab_n: int,
+        emb: int,
+        hidden: list[int],
+        layout_version: int = LAYOUT_VERSION,
+        f_card: int = 0,
+        f_loc: int = 0,
+    ):
         super().__init__()
         if not hidden:
             raise ValueError("hidden must be non-empty")
         self.vocab_n = vocab_n
         self.emb = emb
         self.hidden = list(hidden)
+        self.layout_version = int(layout_version)
+        self.f_card = int(f_card)
+        self.f_loc = int(f_loc)
         self.emb_board = nn.Embedding(vocab_n, emb)
         self.emb_loc = nn.Embedding(vocab_n, emb)
         self.emb_hand = nn.Embedding(vocab_n, emb)
@@ -65,44 +127,157 @@ class ValueNet(nn.Module):
         self.emb_own_gy = nn.Embedding(vocab_n, emb)
         self.emb_opp_gy = nn.Embedding(vocab_n, emb)
         self.emb_leg = nn.Embedding(vocab_n, emb)
-        dims = [in_dim(emb)] + list(hidden) + [1]
+        self.W_f_card = nn.Linear(f_card, emb, bias=False) if f_card > 0 else None
+        self.W_f_loc = nn.Linear(f_loc, emb, bias=False) if f_loc > 0 else None
+        dims = [in_dim(emb, self.layout_version)] + list(hidden) + [1]
         self.layers = nn.ModuleList(nn.Linear(a, b) for a, b in zip(dims, dims[1:]))
+        if f_card > 0:
+            self.register_buffer("card_feat_table", torch.zeros(vocab_n, f_card))
+        else:
+            self.register_buffer("card_feat_table", torch.zeros(vocab_n, 1))
+        if f_loc > 0:
+            self.register_buffer("loc_feat_table", torch.zeros(vocab_n, f_loc))
+        else:
+            self.register_buffer("loc_feat_table", torch.zeros(vocab_n, 1))
+        self.card_feat_names: list[str] = []
+        self.loc_feat_names: list[str] = []
 
-    def _bag(self, table: nn.Embedding, ids: torch.Tensor, sl: slice) -> torch.Tensor:
+    def set_feature_tables(
+        self,
+        card: np.ndarray | None,
+        loc: np.ndarray | None,
+        card_names: list[str] | None = None,
+        loc_names: list[str] | None = None,
+    ) -> None:
+        if card is not None and self.f_card > 0:
+            t = torch.as_tensor(np.asarray(card, dtype=np.float32))
+            if t.shape != (self.vocab_n, self.f_card):
+                raise ValueError(
+                    f"card_features shape {tuple(t.shape)} != {(self.vocab_n, self.f_card)}"
+                )
+            self.register_buffer("card_feat_table", t)
+        if loc is not None and self.f_loc > 0:
+            t = torch.as_tensor(np.asarray(loc, dtype=np.float32))
+            if t.shape != (self.vocab_n, self.f_loc):
+                raise ValueError(
+                    f"loc_features shape {tuple(t.shape)} != {(self.vocab_n, self.f_loc)}"
+                )
+            self.register_buffer("loc_feat_table", t)
+        if card_names is not None:
+            self.card_feat_names = list(card_names)
+        if loc_names is not None:
+            self.loc_feat_names = list(loc_names)
+
+    def _slot(self, table: nn.Embedding, ids: torch.Tensor, feats: torch.Tensor, wf: nn.Linear | None) -> torch.Tensor:
+        e = table(ids)
+        if wf is not None:
+            e = e + wf(feats)
+        return e
+
+    def _bag(
+        self,
+        table: nn.Embedding,
+        ids: torch.Tensor,
+        orig: torch.Tensor,
+        feats_table: torch.Tensor,
+        wf: nn.Linear | None,
+        sl: slice,
+    ) -> torch.Tensor:
         tok = _map_ids(ids[:, sl], self.vocab_n)
         e = table(tok)
+        if wf is not None:
+            feat = _feat_rows(feats_table, orig[:, sl])
+            e = e + wf(feat)
         mask = (tok != 0).unsqueeze(-1).to(e.dtype)
         return (e * mask).sum(dim=1)
 
-    def concat_x(self, dense: torch.Tensor, ids: torch.Tensor) -> torch.Tensor:
-        ids = _map_ids(ids, self.vocab_n)
+    def concat_x(self, dense: torch.Tensor, ids: torch.Tensor, id_dropout: float = 0.0) -> torch.Tensor:
+        orig = _map_ids(ids, self.vocab_n)
+        dropped = _apply_id_dropout(orig, id_dropout, self.training)
+        dropped = _map_ids(dropped, self.vocab_n)
         dense = dense.float()
+        use_card = self.W_f_card is not None and self.f_card > 0
+        use_loc = self.W_f_loc is not None and self.f_loc > 0
         parts: list[torch.Tensor] = []
         d = 0
         for s in range(N_BOARD):
-            e = self.emb_board(ids[:, ID_BOARD + s])
-            feat = dense[:, d : d + SLOT_DENSE]
+            feat = _feat_rows(self.card_feat_table, orig[:, ID_BOARD + s]) if use_card else None
+            e = self._slot(
+                self.emb_board,
+                dropped[:, ID_BOARD + s],
+                feat if feat is not None else dropped.new_zeros(dropped.size(0), 1),
+                self.W_f_card if use_card else None,
+            )
+            feat_d = dense[:, d : d + SLOT_DENSE]
             d += SLOT_DENSE
-            parts.append(torch.cat([e, feat], dim=1))
+            parts.append(torch.cat([e, feat_d], dim=1))
         for s in range(N_LOC):
-            e = self.emb_loc(ids[:, ID_LOC + s])
-            feat = dense[:, d : d + LOC_DENSE]
+            feat = _feat_rows(self.loc_feat_table, orig[:, ID_LOC + s]) if use_loc else None
+            e = self._slot(
+                self.emb_loc,
+                dropped[:, ID_LOC + s],
+                feat if feat is not None else dropped.new_zeros(dropped.size(0), 1),
+                self.W_f_loc if use_loc else None,
+            )
+            feat_d = dense[:, d : d + LOC_DENSE]
             d += LOC_DENSE
-            parts.append(torch.cat([e, feat], dim=1))
+            parts.append(torch.cat([e, feat_d], dim=1))
         for s in range(N_HAND):
-            e = self.emb_hand(ids[:, ID_HAND + s])
-            feat = dense[:, d : d + HAND_DENSE]
+            feat = _feat_rows(self.card_feat_table, orig[:, ID_HAND + s]) if use_card else None
+            e = self._slot(
+                self.emb_hand,
+                dropped[:, ID_HAND + s],
+                feat if feat is not None else dropped.new_zeros(dropped.size(0), 1),
+                self.W_f_card if use_card else None,
+            )
+            feat_d = dense[:, d : d + HAND_DENSE]
             d += HAND_DENSE
-            parts.append(torch.cat([e, feat], dim=1))
-        parts.append(self._bag(self.emb_deck, ids, slice(ID_DECK, ID_DECK + N_DECK)))
-        parts.append(self._bag(self.emb_own_gy, ids, slice(ID_OWN_GY, ID_OWN_GY + N_GY)))
-        parts.append(self._bag(self.emb_opp_gy, ids, slice(ID_OPP_GY, ID_OPP_GY + N_GY)))
-        parts.append(self._bag(self.emb_leg, ids, slice(ID_LEG, ID_LEG + N_LEG)))
+            parts.append(torch.cat([e, feat_d], dim=1))
+        parts.append(
+            self._bag(
+                self.emb_deck,
+                dropped,
+                orig,
+                self.card_feat_table,
+                self.W_f_card if use_card else None,
+                slice(ID_DECK, ID_DECK + N_DECK),
+            )
+        )
+        parts.append(
+            self._bag(
+                self.emb_own_gy,
+                dropped,
+                orig,
+                self.card_feat_table,
+                self.W_f_card if use_card else None,
+                slice(ID_OWN_GY, ID_OWN_GY + N_GY),
+            )
+        )
+        parts.append(
+            self._bag(
+                self.emb_opp_gy,
+                dropped,
+                orig,
+                self.card_feat_table,
+                self.W_f_card if use_card else None,
+                slice(ID_OPP_GY, ID_OPP_GY + N_GY),
+            )
+        )
+        parts.append(
+            self._bag(
+                self.emb_leg,
+                dropped,
+                orig,
+                self.card_feat_table,
+                self.W_f_card if use_card else None,
+                slice(ID_LEG, ID_LEG + N_LEG),
+            )
+        )
         parts.append(dense[:, d:])
         return torch.cat(parts, dim=1)
 
-    def forward(self, dense: torch.Tensor, ids: torch.Tensor) -> torch.Tensor:
-        x = self.concat_x(dense, ids)
+    def forward(self, dense: torch.Tensor, ids: torch.Tensor, id_dropout: float = 0.0) -> torch.Tensor:
+        x = self.concat_x(dense, ids, id_dropout=id_dropout)
         for i, layer in enumerate(self.layers):
             x = layer(x)
             if i + 1 < len(self.layers):
@@ -110,13 +285,15 @@ class ValueNet(nn.Module):
         return x.squeeze(-1)
 
     def predict_proba(self, dense: torch.Tensor, ids: torch.Tensor) -> torch.Tensor:
-        return torch.sigmoid(self.forward(dense, ids))
+        return torch.sigmoid(self.forward(dense, ids, id_dropout=0.0))
 
 
-def layout_dict() -> dict:
+def layout_dict(layout_version: int = LAYOUT_VERSION) -> dict:
+    g = global_dense_for(layout_version)
+    dlen = dense_len_for(layout_version)
     return {
-        "layout_version": LAYOUT_VERSION,
-        "dense_len": DENSE_LEN,
+        "layout_version": layout_version,
+        "dense_len": dlen,
         "ids_len": IDS_LEN,
         "n_board": N_BOARD,
         "n_loc": N_LOC,
@@ -129,7 +306,7 @@ def layout_dict() -> dict:
         "slot_dense": SLOT_DENSE,
         "loc_dense": LOC_DENSE,
         "hand_dense": HAND_DENSE,
-        "global_dense": GLOBAL_DENSE,
+        "global_dense": g,
         "id_board": ID_BOARD,
         "id_loc": ID_LOC,
         "id_hand": ID_HAND,
@@ -161,20 +338,37 @@ def export_json(model: ValueNet, vocab: list[str], meta: dict, path: Path) -> No
             for layer in model.layers
         ],
     }
+    if model.W_f_card is not None:
+        weights["W_f_card"] = model.W_f_card.weight.detach().cpu().tolist()
+    if model.W_f_loc is not None:
+        weights["W_f_loc"] = model.W_f_loc.weight.detach().cpu().tolist()
+    arch = {"emb": model.emb, "hidden": model.hidden}
+    if model.f_card:
+        arch["f_card"] = model.f_card
+    if model.f_loc:
+        arch["f_loc"] = model.f_loc
     obj = {
         "format_version": FORMAT_VERSION,
-        "encoding": layout_dict(),
+        "encoding": layout_dict(model.layout_version),
         "vocab": vocab,
-        "arch": {"emb": model.emb, "hidden": model.hidden},
+        "arch": arch,
         "weights": weights,
         "meta": meta,
     }
+    if model.card_feat_names or model.loc_feat_names:
+        obj["features"] = {"card": model.card_feat_names, "loc": model.loc_feat_names}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj), encoding="utf-8")
 
 
-def load_init(path: Path, vocab_n: int, emb: int, hidden: list[int], device: torch.device) -> ValueNet:
+def load_init(path: Path, vocab_n: int, emb: int, hidden: list[int], device: torch.device, layout_version: int) -> ValueNet:
     obj = json.loads(path.read_text(encoding="utf-8"))
+    init_layout = int(obj.get("encoding", {}).get("layout_version", LAYOUT_VERSION_V1))
+    if init_layout != layout_version:
+        raise SystemExit(
+            f"--init is layout v{init_layout} but the shards are layout v{layout_version}; "
+            "retrain from scratch when switching to v2 (no --init from a v1 net)"
+        )
     arch = obj["arch"]
     if arch["emb"] != emb or list(arch["hidden"]) != list(hidden):
         raise SystemExit(
@@ -185,7 +379,9 @@ def load_init(path: Path, vocab_n: int, emb: int, hidden: list[int], device: tor
         raise SystemExit(
             f"--init vocab {len(obj['vocab'])} != data vocab {vocab_n}"
         )
-    model = ValueNet(vocab_n, emb, hidden)
+    f_card = int(arch.get("f_card", 0))
+    f_loc = int(arch.get("f_loc", 0))
+    model = ValueNet(vocab_n, emb, hidden, layout_version=layout_version, f_card=f_card, f_loc=f_loc)
     w = obj["weights"]
     with torch.no_grad():
         model.emb_board.weight.copy_(torch.tensor(w["emb_board"]))
@@ -195,9 +391,16 @@ def load_init(path: Path, vocab_n: int, emb: int, hidden: list[int], device: tor
         model.emb_own_gy.weight.copy_(torch.tensor(w["emb_own_gy"]))
         model.emb_opp_gy.weight.copy_(torch.tensor(w["emb_opp_gy"]))
         model.emb_leg.weight.copy_(torch.tensor(w["emb_leg"]))
+        if model.W_f_card is not None and "W_f_card" in w:
+            model.W_f_card.weight.copy_(torch.tensor(w["W_f_card"]))
+        if model.W_f_loc is not None and "W_f_loc" in w:
+            model.W_f_loc.weight.copy_(torch.tensor(w["W_f_loc"]))
         for layer, spec in zip(model.layers, w["layers"]):
             layer.weight.copy_(torch.tensor(spec["w"]))
             layer.bias.copy_(torch.tensor(spec["b"]))
+    feat = obj.get("features") or {}
+    model.card_feat_names = list(feat.get("card") or [])
+    model.loc_feat_names = list(feat.get("loc") or [])
     return model.to(device)
 
 

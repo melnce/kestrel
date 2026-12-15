@@ -20,9 +20,11 @@ from value_arch import (
     DENSE_LEN,
     IDS_LEN,
     LAYOUT_VERSION,
+    LAYOUT_VERSION_V1,
     ValueNet,
     accuracy,
     brier,
+    dense_len_for,
     export_json,
     load_init,
     log_loss,
@@ -47,13 +49,26 @@ def find_shards(dirs: list[Path]) -> list[Path]:
 def load_shards(paths: list[Path]):
     dense, ids, gid, rnd, seat, label, hand, trunc = [], [], [], [], [], [], [], []
     vocab = None
+    layout = None
+    card_feat = loc_feat = None
+    card_names = loc_names = None
     for p in paths:
         meta = json.loads((p / "shard.json").read_text(encoding="utf-8"))
         enc = meta["encoding"]
-        if enc.get("layout_version") != LAYOUT_VERSION:
-            raise SystemExit(f"{p}: layout_version {enc.get('layout_version')} != {LAYOUT_VERSION}")
-        if enc.get("dense_len") != DENSE_LEN or enc.get("ids_len") != IDS_LEN:
-            raise SystemExit(f"{p}: encoding lengths do not match the compiled layout")
+        lv = int(enc.get("layout_version", LAYOUT_VERSION_V1))
+        if layout is None:
+            layout = lv
+        elif lv != layout:
+            raise SystemExit(
+                f"{p}: layout_version {lv} != {layout} of the first shard "
+                "(a v2 net refuses v1 shards and vice versa)"
+            )
+        want_dense = dense_len_for(layout)
+        if enc.get("dense_len") != want_dense or enc.get("ids_len") != IDS_LEN:
+            raise SystemExit(
+                f"{p}: encoding lengths dense={enc.get('dense_len')} ids={enc.get('ids_len')} "
+                f"do not match layout v{layout} (dense {want_dense}, ids {IDS_LEN})"
+            )
         v = meta["vocab"]
         if vocab is None:
             vocab = v
@@ -67,6 +82,20 @@ def load_shards(paths: list[Path]):
         label.append(np.load(p / "label.npy", mmap_mode="r"))
         hand.append(np.load(p / "hand_eval.npy", mmap_mode="r"))
         trunc.append(np.load(p / "truncated.npy", mmap_mode="r"))
+        if layout == LAYOUT_VERSION:
+            cf = p / "card_features.npy"
+            lf = p / "loc_features.npy"
+            if not cf.is_file() or not lf.is_file():
+                raise SystemExit(f"{p}: v2 shard missing card_features.npy / loc_features.npy")
+            names = meta.get("features") or {}
+            if card_feat is None:
+                card_feat = np.load(cf)
+                loc_feat = np.load(lf)
+                card_names = list(names.get("card") or [])
+                loc_names = list(names.get("loc") or [])
+            else:
+                if not np.array_equal(card_feat, np.load(cf)) or not np.array_equal(loc_feat, np.load(lf)):
+                    raise SystemExit(f"{p}: feature matrices do not match the first shard")
     return {
         "dense": dense,
         "ids": ids,
@@ -77,6 +106,11 @@ def load_shards(paths: list[Path]):
         "hand_eval": hand,
         "truncated": trunc,
         "vocab": vocab,
+        "layout_version": layout,
+        "card_features": card_feat,
+        "loc_features": loc_feat,
+        "card_feat_names": card_names or [],
+        "loc_feat_names": loc_names or [],
         "n_shards": len(paths),
         "n": int(sum(a.shape[0] for a in dense)),
     }
@@ -349,6 +383,12 @@ def main() -> None:
     ap.add_argument("--weight-decay", type=float, default=1e-4)
     ap.add_argument("--patience", type=int, default=3)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument(
+        "--id-dropout",
+        type=float,
+        default=0.2,
+        help="replace slot ids with <unknown> this often (v2 only; features still applied)",
+    )
     args = ap.parse_args()
     if args.selftest:
         try:
@@ -369,16 +409,36 @@ def main() -> None:
     shards = find_shards(data_dirs)
     data = load_shards(shards)
     vocab = data["vocab"]
+    layout = int(data["layout_version"])
     train_pairs, val_pairs = split_by_game(data, seed=args.seed)
+    f_card = int(data["card_features"].shape[1]) if data["card_features"] is not None else 0
+    f_loc = int(data["loc_features"].shape[1]) if data["loc_features"] is not None else 0
+    id_dropout = float(args.id_dropout) if layout == LAYOUT_VERSION else 0.0
     print(
         f"rows {data['n']}  shards {data['n_shards']}  vocab {len(vocab)}  "
+        f"layout v{layout}  F_card {f_card}  F_loc {f_loc}  "
         f"train {len(train_pairs)}  val {len(val_pairs)}  device {device}"
     )
 
     if args.init:
-        model = load_init(Path(args.init), len(vocab), args.emb, hidden, device)
+        model = load_init(Path(args.init), len(vocab), args.emb, hidden, device, layout)
     else:
-        model = ValueNet(len(vocab), args.emb, hidden).to(device)
+        model = ValueNet(
+            len(vocab),
+            args.emb,
+            hidden,
+            layout_version=layout,
+            f_card=f_card,
+            f_loc=f_loc,
+        ).to(device)
+    if layout == LAYOUT_VERSION:
+        model.set_feature_tables(
+            data["card_features"],
+            data["loc_features"],
+            data["card_feat_names"],
+            data["loc_feat_names"],
+        )
+        model.to(device)
 
     train_loader = DataLoader(
         RowSet(data, train_pairs),
@@ -407,7 +467,7 @@ def main() -> None:
             ids = ids.to(device)
             y = y.to(device)
             opt.zero_grad(set_to_none=True)
-            logit = model(dense, ids)
+            logit = model(dense, ids, id_dropout=id_dropout)
             loss = torch.nn.functional.binary_cross_entropy_with_logits(logit, y)
             loss.backward()
             opt.step()
@@ -460,6 +520,8 @@ def main() -> None:
         "lr": args.lr,
         "emb": args.emb,
         "hidden": hidden,
+        "id_dropout": id_dropout,
+        "layout_version": layout,
         "val": {"net": net_m, "hand_eval": hand_m},
         "calibration": cal,
         "by_round": rnd,

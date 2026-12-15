@@ -5,6 +5,7 @@ pub mod datagen;
 pub mod determinize;
 pub mod encode;
 pub mod eval;
+pub mod features;
 pub mod hidden;
 pub mod matrix;
 pub mod net;

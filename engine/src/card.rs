@@ -561,6 +561,9 @@ pub struct CardDef {
 pub struct LocationDef {
     pub id: String,
     pub name: String,
+    /// Printed rules text from the location JSON (`text`). Empty in hand-built test locations.
+    #[serde(default)]
+    pub text: String,
     pub abilities: Vec<Ability>,
     #[serde(skip)]
     pub unhandled: Option<String>,

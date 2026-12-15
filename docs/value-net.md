@@ -4,14 +4,17 @@ The matrix bot’s one-round lookahead scores each leaf with a hand-written logi
 
 ## Encoding (`engine/src/bot/encode.rs`)
 
-Layout version **1**. Perspective-masked: only what `me` can see at `Phase::Plan`. Terminal positions are not used as net inputs in the bot (they are scored exactly).
+Layout version **2** (v1 nets still load and play). Perspective-masked: only what `me` can see at `Phase::Plan`. Terminal positions are not used as net inputs in the bot (they are scored exactly).
+
+**Retrain from scratch when switching to v2** (`train_value.py` refuses `--init` from a v1 net). A v2 net refuses v1 shards and vice versa.
 
 | const | value |
 |---|---|
-| `DENSE_LEN` | **406** |
+| `DENSE_LEN` / `DENSE_LEN_V1` | **460** / 406 |
 | `IDS_LEN` | **143** |
 | `N_BOARD` / `N_LOC` / `N_HAND` / `N_DECK` / `N_GY` / `N_LEG` | 18 / 3 / 10 / 30 / 40 / 2 |
-| `SLOT_DENSE` / `LOC_DENSE` / `HAND_DENSE` / `GLOBAL_DENSE` | 18 / 8 / 4 / 18 |
+| `SLOT_DENSE` / `LOC_DENSE` / `HAND_DENSE` / `GLOBAL_DENSE` | 18 / 8 / 4 / **72** (v1: 18) |
+| `SYNERGY_DENSE` | **54** |
 
 **Ids** (u16 vocab indices, 0 = empty):
 
@@ -28,7 +31,8 @@ Layout version **1**. Perspective-masked: only what `me` can see at `Phase::Plan
 - Board, 18 slots × 18: present, power/10, remaining/10, damage/10, doomed, muted, stun, defender, trample, first_strike, double_attack, deathtouch, shield, rebirth, movable, snipe/5, moved_this_round, temporary. Power / remaining / traits are **effective** (`game::unit_power`, `unit_remaining`, `unit_traits`).
 - Locations, 3 × 8: revealed, ruined, my barrier hp/max/respawned, opp hp/max/respawned (hp scaled by 40).
 - Own hand, 10 × 4: present, effective cost/10, cost_delta/5, temporary.
-- Globals, 18, **me then opponent**: round/20, priority==me, mana/10, max_mana/10, bonus_next_round/5, hand sizes/10, deck sizes/25, fatigue/10, destroyed/2, emblem counts/4.
+- Globals, first 18 as in v1, **me then opponent**: round/20, priority==me, mana/10, max_mana/10, bonus_next_round/5, hand sizes/10, deck sizes/25, fatigue/10, destroyed/2, emblem counts/4.
+- Layout v2 appends **synergy counts** (54): own board units by alignment (3, /9) and with death/reveal/moved/damaged/barrierDamaged triggers (5, /9); opponent board the same (public); own hand discard/destroy/move enablers (3, /10) and every trigger event including spell/game-start (30, /10); own remaining deck by alignment (3, /25) and kind unit/spell (2, /25). Own side may use own hand/deck; opponent hand/deck contents are not used.
 
 **Not encoded:** opponent hand contents, opponent deck contents/order, unrevealed location ids, `st.rng`. Opponent hand **size** and deck **size** are globals.
 
@@ -36,36 +40,65 @@ Layout version **1**. Perspective-masked: only what `me` can see at `Phase::Plan
 
 **Seat-swap symmetry:** skipped. `State` has many player-indexed fields; a faithful swap is not a one-liner. Perspective-masking tests cover hidden opponent cards, rng, and unrevealed location ids.
 
+## Static features (`engine/src/bot/features.rs`)
+
+`card_features(db, card)` / `location_features(db, loc)` are derived only from card/location data (never hand-written per id). Names are stable; loading a net maps `W_f` **by name** (a feature missing in the current build contributes 0; extra current features are ignored).
+
+**Cards** (`F_card` = structured + text tokens):
+
+- kind (unit/spell), legendary, token, uncastable, cost/10, printed power/health /10, alignment one-hot
+- every printed trait (stun, defender, trample, snipe/5, shield, rebirth, first strike, double attack, deathtouch, movable, temporary)
+- every ability (incl. spell body and game-start body): trigger multi-hot (`trig_reveal`, `trig_death`, `trig_discard`, `trig_damaged`, `trig_survived_damage`, `trig_moved`, `trig_attack`, `trig_barrier_damaged`, `trig_damages_barrier`, `trig_enters_play`, `trig_enters_hand`, `trig_filled`, `trig_round_start`, `trig_after_combat`, `trig_spell`, `trig_game_start`, … plus schema events the engine still parses as unknown), `abil_cond` / `abil_once_per_round` / `abil_first_only`, condition multi-hot
+- op multi-hot (damage, heal, buff, destroy, summon, draw, discard, move, return, stun, grant trait, emblem, transform, …) with summed constant amounts; count/stat/counter/event amount flags; target side (self/ally/enemy/any/owner) and scope (here/all/adjacent/random/chosen/everywhere); alignment filters in selectors
+- statics/modifiers (cost, heal→damage, redirect, damage multiplier, respawn health, keep mana, …)
+- **text**: bag of lowercase `[a-z0-9]+` tokens from printed text (and ability `printed`), over the vocabulary of words appearing in ≥2 cards/locations (multi-hot, `text_<word>`)
+
+**Locations** (`F_loc`): the same ability/static/op/trigger block plus text tokens (no kind/cost/stats).
+
+On the current `cards/sets` db: **`F_card` = 308**, **`F_loc` = 286** (161 text tokens that appear in ≥2 cards/locations). Structured names (`features.rs`):
+
+Card-only: `kind_unit`, `kind_spell`, `legendary`, `token`, `uncastable`, `cost`, `power`, `health`, `align_good`, `align_evil`, `align_neutral`, `trait_first_strike`, `trait_double_attack`, `trait_trample`, `trait_deathtouch`, `trait_defender`, `trait_shield`, `trait_rebirth`, `trait_movable`, `trait_stun`, `trait_temporary`, `trait_snipe`.
+
+Shared (cards and locations): `trig_reveal`, `trig_cast`, `trig_death`, `trig_discarded`, `trig_survived_damage`, `trig_damaged`, `trig_kill`, `trig_attack`, `trig_damages_barrier`, `trig_before_combat`, `trig_after_combat`, `trig_round_start`, `trig_enter_from_graveyard`, `trig_moved`, `trig_death_or_discarded`, `trig_would_be_drawn`, `trig_played`, `trig_spell_played`, `trig_discard`, `trig_enters_hand`, `trig_enters_play`, `trig_barrier_damaged`, `trig_healed`, `trig_ally_ability`, `trig_first_discard_each_round`, `trig_filled`, `trig_at_round`, `trig_unknown`, `trig_spell`, `trig_game_start`; `abil_cond`, `abil_once_per_round`, `abil_first_only`; `cond_on_middle_space`, `cond_target_survived`, `cond_exists`, `cond_winning_here`, `cond_enemy_played_here`, `cond_bound_matches`, `cond_not_in_hand`, `cond_in_hand`, `cond_unknown`; `op_damage`, `op_damage_amt`, `op_heal`, `op_heal_amt`, `op_heal_all`, `op_buff`, `op_buff_power`, `op_buff_health`, `op_buff_multiply_power`, `op_destroy`, `op_summon`, `op_summon_count`, `op_add_to_hand`, `op_draw`, `op_draw_count`, `op_discard`, `op_move`, `op_return`, `op_mana`, `op_mana_amt`, `op_grant`, `op_stun`, `op_emblem`, `op_transform`, `op_choose`, `op_if`, `op_delayed`, `op_chance`, `op_destroy_deck`, `op_ruin_location`, `op_remove_abilities`, `op_repeat`, `op_shuffle`, `op_cast`, `op_unknown`; `grant_*` for each trait; `tgt_self`, `tgt_ally`, `tgt_enemy`, `tgt_any`, `tgt_owner`, `tgt_here`, `tgt_all`, `tgt_adjacent`, `tgt_random`, `tgt_chosen`, `tgt_everywhere`, `tgt_other_locations`; `amt_count`, `amt_stat`, `amt_counter`, `amt_event`; `filter_align_good`, `filter_align_evil`, `filter_align_neutral`; `mod_redirect`, `mod_keep_mana`, `mod_barrier_respawn`, `mod_barrier_respawn_hp`, `mod_damage_mult`, `mod_damage_mult_factor`, `mod_cost`, `mod_cost_delta`, `mod_cost_set`, `mod_traits`, `mod_stats`, `mod_suppress`, `mod_repeat_abilities`, `mod_heal_becomes_damage`, `mod_remove_abilities`, `mod_across_has_traits`, `mod_repeat_first_spell`, `mod_unknown`. Then `text_<word>` for each vocab token.
+
+Top 30 card features by how many cards are nonzero: `cost`, `health`, `kind_unit`, `power`, `align_neutral`, `text_on`, `text_to`, `text_a`, `tgt_ally`, `align_good`, `tgt_everywhere`, `align_evil`, `text_damage`, `text_your`, `kind_spell`, `text_reveal`, `trig_spell`, `text_1`, `text_when`, `text_i`, `trig_reveal`, `tgt_chosen`, `text_hand`, `tgt_all`, `tgt_self`, `op_buff`, `op_damage`, `text_character`, `text_deal`, `text_here`.
+
 ## Architecture
 
 Shared embedding dim `E` (default 16). **Separate embedding tables** for board, location, hand, own-deck bag, own-gy bag, opp-gy bag, legendaries bag.
 
-Concatenated vector `x` (length `in_dim(E) = 35E + 406`, so **966** at `E=16`):
+**v2:** every id slot/bag is `emb(id) + W_f · feat(id)` (one `W_f` for cards, one for locations; same `E`). Empty id 0 has zero features. Training uses **id dropout** (`--id-dropout`, default **0.2**): replace the slot id by `<unknown>` but still add `W_f · feat(original id)` so the net cannot rely on memorizing ids.
+
+Concatenated vector `x` (length `in_dim(E) = 35E + 460`, so **1020** at `E=16`; v1 was `35E + 406` = 966):
 
 1. For each of 18 board slots: `emb_board[id] ∥ slot_dense` (E+18)
 2. For each of 3 locations: `emb_loc[id] ∥ loc_dense` (E+8)
 3. For each of 10 hand slots: `emb_hand[id] ∥ hand_dense` (E+4)
 4. Four bags of dim E: sum of embeddings with **id 0 skipped** (own deck, own gy, opp gy, legendaries)
-5. Global dense (18)
+5. Global dense (72; v1: 18)
 
 Then MLP: `ReLU` hidden layers (default **256, 128**) → 1 logit → **sigmoid** = `P(me wins)`. Draw labels are 0.5.
 
-Python (`py/value_arch.py`) and Rust (`engine/src/bot/net.rs`) implement this function. At Rust load time, each embedding row is multiplied by the matching `W1` slice so eval is **row lookups + `dense × W1_dense` + the remaining layers**.
+Python (`py/value_arch.py`) and Rust (`engine/src/bot/net.rs`) implement this function. At Rust load time, features are folded into the embedding tables **indexed by the current db vocabulary**: a card the net was trained on gets `emb[its trained index] + W_f·feat`; a card the net never saw gets `emb[<unknown>] + W_f·feat(card)`. Then each embedding row is multiplied by the matching `W1` slice so eval is still **row lookups + `dense × W1_dense` + the remaining layers** (inference cost stays ~the same as v1). v1 nets skip `W_f` and encode with the v1 dense layout.
 
 ## `net.json`
 
 ```
 format_version: 1
-encoding: { layout_version, dense_len, ids_len, n_board, … }   # must match the compiled encoder
+encoding: { layout_version, dense_len, ids_len, n_board, … }
 vocab: [string]
-arch: { emb, hidden: [256, 128] }
+arch: { emb, hidden: [256, 128], f_card, f_loc }   # f_* only on v2
+features: { card: [names], loc: [names] }         # v2; W_f mapped by name at load
 weights:
   emb_board, emb_loc, emb_hand, emb_deck, emb_own_gy, emb_opp_gy, emb_leg   # [V, E]
-  layers: [ { w: [out, in], b: [out] }, … ]   # hidden layers then a 1-unit output
+  W_f_card, W_f_loc   # v2, [E, F]
+  layers: [ { w: [out, in], b: [out] }, … ]
 meta: { training data, metrics, … }
 ```
 
-`ValueNet::from_json` **refuses** a net whose `layout_version` or lengths differ from the compiled encoder.
+`ValueNet` loads **v1 and v2**. It refuses only a layout it does not know, or dense/ids lengths that do not match that layout. v2 with `W_f` needs a card db so features can be folded.
+
+Shards (~200k rows) under `--out/NNNNNN/`: `dense.npy`, `ids.npy`, `game_id.npy`, `round.npy`, `seat.npy`, `label.npy`, `hand_eval.npy`, `truncated.npy`, `shard.json`, and for v2 `card_features.npy` `[vocab, F_card]`, `loc_features.npy` `[vocab, F_loc]` (rows for non-locations / non-cards are zero) plus feature names in `shard.json`.
 
 ## Commands
 
@@ -74,7 +107,7 @@ cargo test --release --workspace
 cargo check -p kestrel-wasm --target wasm32-unknown-unknown
 
 cargo run --release --bin datagen -- --games 300 --threads 4 --seed 1 --out data/smoke --worlds 4 --cands 8
-python py/train_value.py --data data/smoke --out nets/smoke.json --epochs 5 --device cpu
+python py/train_value.py --data data/smoke --out nets/smoke.json --epochs 5 --device cpu --id-dropout 0.2
 cargo run --release --bin matchup -- --a matrix-net:nets/smoke.json --b matrix --games 50 --seed 1 --threads 1
 ```
 
@@ -82,7 +115,7 @@ cargo run --release --bin matchup -- --a matrix-net:nets/smoke.json --b matrix -
 
 `datagen` also: `--decks starter|random|mix` (default mix), `--deck-info closed|open`, `--max-rounds R`, `--worlds/--cands` (defaults 8×12). Truncated games (hit `--max-rounds` with no outcome) get label 0.5 and `truncated=1`.
 
-Shards (~200k rows) under `--out/NNNNNN/`: `dense.npy`, `ids.npy`, `game_id.npy`, `round.npy`, `seat.npy`, `label.npy`, `hand_eval.npy`, `truncated.npy`, `shard.json`.
+Old (v1) shards still train a v1 net. Mixed v1/v2 shard dirs are refused.
 
 Later generations:
 
@@ -106,15 +139,15 @@ Datagen plays games in batches of 2,000 (RAM-bounded), writes shards as they fil
 
 ## Measured in this PR (smoke only)
 
-Commands and numbers are from this workspace (`--release`, one core unless noted). The smoke net was trained on 300 games / 5 CPU epochs; **do not treat it as a strength gain**.
+Commands and numbers are from this workspace (`--release`). The smoke net was trained on 300 games / 5 CPU epochs with `--id-dropout 0.2`; **do not treat it as a strength gain**.
 
 | check | result |
 |---|---|
 | `cargo test --release --workspace` | all pass; `statics_exactness` hashes unchanged |
 | `cargo check -p kestrel-wasm --target wasm32-unknown-unknown` | ok |
-| datagen 300 games, worlds 4 × cands 8, seed 1 | 5672 samples, 0 truncated; **1 thread 2.70 games/s, 51.1 samples/s**; **4 threads 10.32 games/s, 195.0 samples/s**; `.npy` byte-identical to each other and to the pre-batch output |
-| `train_value.py --epochs 5 --device cpu` | val net logloss **0.6465** AUC **0.6766** vs hand_eval **0.4913 / 0.8254**; parity max abs diff **1.8e-7**; output-bias perturb raised the gap to **0.12** |
+| datagen 300 games, worlds 4 × cands 8, seed 1, 4 threads | **5838** samples, 0 truncated, **9.67 games/s**, 188.1 samples/s; shards include `card_features.npy` / `loc_features.npy` |
+| `train_value.py --epochs 5 --device cpu --id-dropout 0.2` | val net logloss **0.6877** AUC **0.5556** vs hand_eval **0.7402 / 0.6904**; parity max abs diff **1.2e-7**; output-bias perturb raised the gap to **0.12** |
 | `python py/train_value.py --selftest` | unperturbed diff 0; bias perturb ~0.12 |
-| `matchup --a matrix-net:nets/smoke.json --b matrix --games 50 --seed 1` | A **12** / B **38**; A win rate **0.2400** Wilson [0.1430, 0.3741]; median **74.11 ms** (net) vs **47.06 ms** (matrix) |
-| `--threads 1` vs `2` on 20 random vs random games | identical 12–8 |
-| `ValueNet::value` (encode + folded, one core) | **~25 µs/eval**; folded `forward` **~23 µs/eval** |
+| `matchup --a matrix-net:<v2 smoke> --b matrix --games 50 --seed 1` | A **13** / B **36** / draws 1; A win rate **0.2600** Wilson [0.1587, 0.3955]; median **81.40 ms** (net) vs **53.20 ms** (matrix) |
+| v1 dummy net `matchup` 10 games | loads and plays (A 1 / B 9) |
+| `ValueNet::value` encode+folded | v1 **~24.8 µs/eval**, v2 **~26.7 µs/eval**; folded `forward` v1 **~22.0 µs**, v2 **~24.0 µs** |

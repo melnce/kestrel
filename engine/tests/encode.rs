@@ -3,8 +3,10 @@
 mod common;
 
 use kestrel_engine::bot::encode::{
-    encode, Obs, Vocab, DENSE_LEN, IDS_LEN, ID_HAND, ID_LOC, LAYOUT_VERSION, VOCAB_UNREVEALED,
+    encode, Obs, Vocab, DENSE_GLOBAL, DENSE_LEN, DENSE_LEN_V1, IDS_LEN, ID_HAND, ID_LOC,
+    LAYOUT_VERSION, VOCAB_UNREVEALED,
 };
+use kestrel_engine::bot::features::{SYNERGY_DENSE, N_ALIGN, N_BOARD_TRIG, N_ENABLER, N_TRIG};
 use kestrel_engine::db::{CardDb, CardId, LocId};
 use kestrel_engine::game::{self, Setup};
 use kestrel_engine::rng::Rng;
@@ -82,8 +84,9 @@ fn replace_opp_remaining(st: &mut State, db: &CardDb, opp: usize) {
 
 #[test]
 fn layout_lengths_are_fixed() {
-    assert_eq!(LAYOUT_VERSION, 1);
-    assert_eq!(DENSE_LEN, 406);
+    assert_eq!(LAYOUT_VERSION, 2);
+    assert_eq!(DENSE_LEN_V1, 406);
+    assert_eq!(DENSE_LEN, DENSE_LEN_V1 + SYNERGY_DENSE);
     assert_eq!(IDS_LEN, 143);
 }
 
@@ -135,6 +138,11 @@ fn hidden_opponent_cards_and_rng_do_not_leak() {
                 assert_eq!(a.ids[ID_LOC + l], VOCAB_UNREVEALED);
             }
         }
+        assert_eq!(
+            &a.dense[DENSE_GLOBAL..DENSE_GLOBAL + SYNERGY_DENSE],
+            &b.dense[DENSE_GLOBAL..DENSE_GLOBAL + SYNERGY_DENSE],
+            "seed {seed}: synergy globals leaked hidden opponent cards"
+        );
     }
 }
 
@@ -156,6 +164,34 @@ fn own_hand_change_changes_encoding() {
     let after = enc(&st, &db, me, &vocab);
     assert_ne!(before, after);
     assert_ne!(before.ids[ID_HAND], after.ids[ID_HAND]);
+}
+
+#[test]
+fn synergy_uses_own_hand_not_opponent_hand() {
+    let (db, decks, pool) = load();
+    let vocab = Vocab::from_db(&db);
+    let mut st = opening(&db, decks, pool, 4);
+    let me = 0;
+    let opp = 1;
+    let death = db.id("baby-bear").unwrap();
+    assert!(st.players[me].hand.len() >= 1);
+    assert!(st.players[opp].hand.len() >= 1);
+    st.players[me].hand[0].card = death;
+    let with_mine = enc(&st, &db, me, &vocab);
+    st.players[me].hand[0].card = db.id("musketeer").unwrap();
+    let without_mine = enc(&st, &db, me, &vocab);
+    assert_ne!(
+        &with_mine.dense[DENSE_GLOBAL..],
+        &without_mine.dense[DENSE_GLOBAL..],
+        "own hand death trigger must show up in synergy globals"
+    );
+    st.players[opp].hand[0].card = death;
+    let with_opp = enc(&st, &db, me, &vocab);
+    assert_eq!(
+        without_mine, with_opp,
+        "opponent hand death trigger must not leak into synergy globals"
+    );
+    let _ = (N_ALIGN, N_BOARD_TRIG, N_ENABLER, N_TRIG);
 }
 
 #[test]

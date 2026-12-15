@@ -9,10 +9,12 @@ use std::sync::Arc;
 use serde_json::Value as Json;
 
 use crate::bot::encode::{
-    encode, in_dim, layout_json, x_col_bag, x_col_for_dense, x_col_slot_emb, Obs, Vocab, DENSE_LEN,
-    IDS_LEN, ID_DECK, ID_LEG, ID_OPP_GY, ID_OWN_GY, LAYOUT_VERSION, N_BAGS, N_DECK, N_GY, N_LEG,
-    N_SLOTS, VOCAB_EMPTY,
+    encode, encode_v1, in_dim_globals, layout_json, x_col_bag, x_col_for_dense_globals,
+    x_col_slot_emb, Obs, Vocab, DENSE_LEN, DENSE_LEN_V1, GLOBAL_DENSE, GLOBAL_DENSE_V1, IDS_LEN,
+    ID_DECK, ID_LEG, ID_OPP_GY, ID_OWN_GY, LAYOUT_VERSION, LAYOUT_VERSION_V1, N_BAGS, N_DECK,
+    N_GY, N_LEG, N_SLOTS, VOCAB_EMPTY, VOCAB_EMPTY_STR, VOCAB_UNKNOWN_STR, VOCAB_UNREVEALED_STR,
 };
+use crate::bot::features::{map_features_by_name, FeatureLayout};
 use crate::db::CardDb;
 use crate::state::State;
 
@@ -46,13 +48,14 @@ pub struct ValueNet {
     pub vocab: Vocab,
     pub emb: usize,
     pub hidden: Vec<usize>,
+    pub layout_version: u32,
     /// Folded first-layer contribution of each vocab id at each board/loc/hand slot.
     /// Index: `(slot * V + vid) * H1 + h`.
     slot_table: Vec<f32>,
     /// Folded first-layer contribution of each vocab id in each bag zone.
     /// Index: `(zone * V + vid) * H1 + h`. Id 0 is skipped at eval (padding).
     bag_table: Vec<f32>,
-    /// `H1 × DENSE_LEN`, row-major.
+    /// Feature-major: `dense_w[j * h1 + h]` for `j` in `0..dense_len`.
     dense_w: Vec<f32>,
     b1: Vec<f32>,
     /// Remaining layers after the folded first: each `(w, b)` with `w` as `[out, in]` row-major.
@@ -62,6 +65,7 @@ pub struct ValueNet {
     pub meta: Json,
     vocab_n: usize,
     h1: usize,
+    dense_len: usize,
 }
 
 impl std::fmt::Debug for ValueNet {
@@ -76,22 +80,37 @@ impl std::fmt::Debug for ValueNet {
 
 impl ValueNet {
     pub fn from_json(text: &str) -> Result<Self, NetError> {
+        Self::from_json_with_db(text, None)
+    }
+
+    pub fn from_json_with_db(text: &str, db: Option<&CardDb>) -> Result<Self, NetError> {
         let v: Json = serde_json::from_str(text).map_err(|e| format!("net.json: {e}"))?;
-        Self::from_value(&v)
+        Self::from_value(&v, db)
     }
 
     pub fn load(path: impl AsRef<Path>) -> Result<Self, NetError> {
+        Self::load_with_db(path, None)
+    }
+
+    pub fn load_with_db(path: impl AsRef<Path>, db: Option<&CardDb>) -> Result<Self, NetError> {
         let path = path.as_ref();
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("reading {}: {e}", path.display()))?;
-        Self::from_json(&text)
+        Self::from_json_with_db(&text, db)
     }
 
     pub fn from_arc_load(path: impl AsRef<Path>) -> Result<Arc<Self>, NetError> {
         Ok(Arc::new(Self::load(path)?))
     }
 
-    fn from_value(v: &Json) -> Result<Self, NetError> {
+    pub fn from_arc_load_db(
+        path: impl AsRef<Path>,
+        db: Option<&CardDb>,
+    ) -> Result<Arc<Self>, NetError> {
+        Ok(Arc::new(Self::load_with_db(path, db)?))
+    }
+
+    fn from_value(v: &Json, db: Option<&CardDb>) -> Result<Self, NetError> {
         let format = as_u32(v.get("format_version"), "format_version")?;
         if format != FORMAT_VERSION {
             return Err(format!("net format_version {format}, compiled {FORMAT_VERSION}").into());
@@ -100,16 +119,21 @@ impl ValueNet {
             .get("encoding")
             .ok_or_else(|| NetError("net.json missing encoding".into()))?;
         let layout = as_u32(enc.get("layout_version"), "encoding.layout_version")?;
-        if layout != LAYOUT_VERSION {
-            return Err(
-                format!("net encoding layout_version {layout}, compiled {LAYOUT_VERSION}").into(),
-            );
-        }
+        let (expect_dense, global_dense) = match layout {
+            LAYOUT_VERSION_V1 => (DENSE_LEN_V1, GLOBAL_DENSE_V1),
+            LAYOUT_VERSION => (DENSE_LEN, GLOBAL_DENSE),
+            other => {
+                return Err(format!(
+                    "net encoding layout_version {other}, compiled {LAYOUT_VERSION} (v1 nets still load)"
+                )
+                .into());
+            }
+        };
         let dense_len = as_usize(enc.get("dense_len"), "encoding.dense_len")?;
         let ids_len = as_usize(enc.get("ids_len"), "encoding.ids_len")?;
-        if dense_len != DENSE_LEN || ids_len != IDS_LEN {
+        if dense_len != expect_dense || ids_len != IDS_LEN {
             return Err(format!(
-                "net encoding lengths dense={dense_len} ids={ids_len}, compiled dense={DENSE_LEN} ids={IDS_LEN}"
+                "net encoding lengths dense={dense_len} ids={ids_len}, compiled dense={expect_dense} ids={IDS_LEN} for layout {layout}"
             )
             .into());
         }
@@ -123,7 +147,6 @@ impl ValueNet {
             "slot_dense",
             "loc_dense",
             "hand_dense",
-            "global_dense",
         ] {
             if let (Some(a), Some(b)) = (enc.get(key), compiled.get(key)) {
                 if a != b {
@@ -149,8 +172,8 @@ impl ValueNet {
         if strings.len() < 3 {
             return Err("vocab must have at least empty/unknown/unrevealed".into());
         }
-        let vocab = Vocab::from_strings(strings);
-        let vn = vocab.len();
+        let trained_vocab = Vocab::from_strings(strings);
+        let trained_n = trained_vocab.len();
 
         let arch = v
             .get("arch")
@@ -188,9 +211,39 @@ impl ValueNet {
         ];
         let mut emb_tables: Vec<Vec<f32>> = Vec::with_capacity(embs.len());
         for name in embs {
-            let t = matrix(weights.get(name), &format!("weights.{name}"), vn, emb)?;
+            let t = matrix(weights.get(name), &format!("weights.{name}"), trained_n, emb)?;
             emb_tables.push(t);
         }
+
+        let (wf_card, card_feat_names, wf_loc, loc_feat_names) =
+            parse_feature_proj(weights, v, emb)?;
+        if (wf_card.is_some() || wf_loc.is_some()) && db.is_none() && layout == LAYOUT_VERSION {
+            return Err(
+                "v2 net with W_f requires a card db to fold features (pass cards/sets)".into(),
+            );
+        }
+        let play_vocab = if layout == LAYOUT_VERSION {
+            if let Some(db) = db {
+                Vocab::from_db(db)
+            } else {
+                trained_vocab.clone()
+            }
+        } else {
+            trained_vocab.clone()
+        };
+        let emb_tables = fold_features(
+            &trained_vocab,
+            &play_vocab,
+            emb_tables,
+            emb,
+            db,
+            wf_card.as_deref(),
+            card_feat_names.as_deref().unwrap_or(&[]),
+            wf_loc.as_deref(),
+            loc_feat_names.as_deref().unwrap_or(&[]),
+        );
+        let vn = play_vocab.len();
+        let vocab = play_vocab;
 
         let layers = weights
             .get("layers")
@@ -206,7 +259,7 @@ impl ValueNet {
             .into());
         }
 
-        let inn = in_dim(emb);
+        let inn = in_dim_globals(emb, global_dense);
         let mut dims = vec![inn];
         dims.extend_from_slice(&hidden);
         dims.push(1);
@@ -235,8 +288,8 @@ impl ValueNet {
             for vid in 0..vn {
                 for h in 0..h1 {
                     let mut s = 0.0f32;
-                    for e in 0..emb {
-                        s += w1[h * inn + col0 + e] * table[vid * emb + e];
+                    for ee in 0..emb {
+                        s += w1[h * inn + col0 + ee] * table[vid * emb + ee];
                     }
                     slot_table[(slot * vn + vid) * h1 + h] = s;
                 }
@@ -250,17 +303,17 @@ impl ValueNet {
             for vid in 0..vn {
                 for h in 0..h1 {
                     let mut s = 0.0f32;
-                    for e in 0..emb {
-                        s += w1[h * inn + col0 + e] * table[vid * emb + e];
+                    for ee in 0..emb {
+                        s += w1[h * inn + col0 + ee] * table[vid * emb + ee];
                     }
                     bag_table[(z * vn + vid) * h1 + h] = s;
                 }
             }
         }
         // Feature-major: dense_w[j * h1 + h] so a skip-zero dense feature is one SAXPY.
-        let mut dense_w = vec![0.0f32; h1 * DENSE_LEN];
-        for j in 0..DENSE_LEN {
-            let col = x_col_for_dense(j, emb);
+        let mut dense_w = vec![0.0f32; h1 * dense_len];
+        for j in 0..dense_len {
+            let col = x_col_for_dense_globals(j, emb, global_dense);
             for h in 0..h1 {
                 dense_w[j * h1 + h] = w1[h * inn + col];
             }
@@ -270,6 +323,7 @@ impl ValueNet {
             vocab,
             emb,
             hidden,
+            layout_version: layout,
             slot_table,
             bag_table,
             dense_w,
@@ -283,6 +337,7 @@ impl ValueNet {
                 .unwrap_or(Json::Object(Default::default())),
             vocab_n: vn,
             h1,
+            dense_len,
         })
     }
 
@@ -290,7 +345,11 @@ impl ValueNet {
     /// callers must score terminals exactly.
     pub fn value(&self, st: &State, db: &CardDb, me: usize) -> f32 {
         let mut obs = Obs::default();
-        encode(st, db, me, &self.vocab, &mut obs);
+        if self.layout_version == LAYOUT_VERSION_V1 {
+            encode_v1(st, db, me, &self.vocab, &mut obs);
+        } else {
+            encode(st, db, me, &self.vocab, &mut obs);
+        }
         self.forward(&obs)
     }
 
@@ -299,11 +358,15 @@ impl ValueNet {
         sigmoid(self.logit(obs))
     }
 
+    pub fn dense_len(&self) -> usize {
+        self.dense_len
+    }
+
     pub fn logit(&self, obs: &Obs) -> f32 {
         let vn = self.vocab_n;
         let h1 = self.h1;
         let mut acc = self.b1.clone();
-        for j in 0..DENSE_LEN {
+        for j in 0..self.dense_len {
             let x = obs.dense[j];
             if x == 0.0 {
                 continue;
@@ -376,6 +439,138 @@ impl ValueNet {
             cur = nxt;
         }
         cur[0]
+    }
+}
+
+fn parse_feature_proj(
+    weights: &Json,
+    root: &Json,
+    emb: usize,
+) -> Result<(Option<Vec<f32>>, Option<Vec<String>>, Option<Vec<f32>>, Option<Vec<String>>), NetError>
+{
+    let feat = root.get("features");
+    let card_names = feat
+        .and_then(|f| f.get("card"))
+        .and_then(|x| x.as_array())
+        .map(string_list)
+        .transpose()?;
+    let loc_names = feat
+        .and_then(|f| f.get("loc"))
+        .and_then(|x| x.as_array())
+        .map(string_list)
+        .transpose()?;
+    let wf_card = match weights.get("W_f_card") {
+        Some(v) => {
+            let names = card_names
+                .as_ref()
+                .ok_or_else(|| NetError("weights.W_f_card present but features.card missing".into()))?;
+            Some(matrix(Some(v), "weights.W_f_card", emb, names.len())?)
+        }
+        None => None,
+    };
+    let wf_loc = match weights.get("W_f_loc") {
+        Some(v) => {
+            let names = loc_names
+                .as_ref()
+                .ok_or_else(|| NetError("weights.W_f_loc present but features.loc missing".into()))?;
+            Some(matrix(Some(v), "weights.W_f_loc", emb, names.len())?)
+        }
+        None => None,
+    };
+    Ok((wf_card, card_names, wf_loc, loc_names))
+}
+
+fn string_list(arr: &Vec<Json>) -> Result<Vec<String>, NetError> {
+    arr.iter()
+        .map(|x| {
+            x.as_str()
+                .map(|s| s.to_string())
+                .ok_or_else(|| NetError("feature name is not a string".into()))
+        })
+        .collect()
+}
+
+fn fold_features(
+    trained: &Vocab,
+    play: &Vocab,
+    tables: Vec<Vec<f32>>,
+    e: usize,
+    db: Option<&CardDb>,
+    wf_card: Option<&[f32]>,
+    card_names: &[String],
+    wf_loc: Option<&[f32]>,
+    loc_names: &[String],
+) -> Vec<Vec<f32>> {
+    let layout = db.map(FeatureLayout::from_db);
+    let trained_n = trained.len();
+    let play_n = play.len();
+    tables
+        .into_iter()
+        .enumerate()
+        .map(|(ti, table)| {
+            let loc_table = ti == 1;
+            let mut out = vec![0.0f32; play_n * e];
+            for (vid, s) in play.strings.iter().enumerate() {
+                let trained_vid = trained.get(s) as usize;
+                let trained_vid = if trained_vid < trained_n {
+                    trained_vid
+                } else {
+                    1
+                };
+                let src = &table[trained_vid * e..(trained_vid + 1) * e];
+                out[vid * e..(vid + 1) * e].copy_from_slice(src);
+                if s == VOCAB_EMPTY_STR || s == VOCAB_UNKNOWN_STR || s == VOCAB_UNREVEALED_STR {
+                    continue;
+                }
+                let Some(db) = db else { continue };
+                let Some(layout) = layout.as_ref() else { continue };
+                if loc_table {
+                    let Some(w) = wf_loc else { continue };
+                    if loc_names.is_empty() {
+                        continue;
+                    }
+                    let feat = if let Ok(id) = db.loc_id(s) {
+                        map_features_by_name(
+                            &layout.loc_names,
+                            &layout.encode_loc(db.location(id)),
+                            loc_names,
+                        )
+                    } else {
+                        vec![0.0; loc_names.len()]
+                    };
+                    add_proj(&mut out[vid * e..(vid + 1) * e], w, e, loc_names.len(), &feat);
+                } else {
+                    let Some(w) = wf_card else { continue };
+                    if card_names.is_empty() {
+                        continue;
+                    }
+                    let feat = if let Ok(id) = db.id(s) {
+                        map_features_by_name(
+                            &layout.card_names,
+                            &layout.encode_card(db.card(id)),
+                            card_names,
+                        )
+                    } else {
+                        vec![0.0; card_names.len()]
+                    };
+                    add_proj(&mut out[vid * e..(vid + 1) * e], w, e, card_names.len(), &feat);
+                }
+            }
+            out
+        })
+        .collect()
+}
+
+fn add_proj(dest: &mut [f32], w: &[f32], e: usize, f: usize, feat: &[f32]) {
+    for ei in 0..e {
+        let mut s = 0.0f32;
+        let row = ei * f;
+        for fi in 0..f {
+            if fi < feat.len() {
+                s += w[row + fi] * feat[fi];
+            }
+        }
+        dest[ei] += s;
     }
 }
 

@@ -131,8 +131,8 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
     let vocab = Vocab::from_db(&db);
     let pool = db.supported_locations();
     let starter = load_starter_decks(&db)?;
-    let net_a = load_net(&cfg.a)?;
-    let net_b = load_net(&cfg.b)?;
+    let net_a = load_net(&cfg.a, &db)?;
+    let net_b = load_net(&cfg.b, &db)?;
     let prior = if cfg.deck_info == DeckInfo::Closed {
         let mut p = OppPrior::from_db(&db);
         p.known_decks = starter.iter().map(|(_, d)| d.clone()).collect();
@@ -221,7 +221,7 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
                 truncated += 1;
             }
             if buf.samples.len() + g.samples.len() > shard_rows && !buf.samples.is_empty() {
-                write_shard(&cfg.out, shard_idx, &buf.samples, &buf.games, &vocab, cfg)?;
+                write_shard(&cfg.out, shard_idx, &buf.samples, &buf.games, &vocab, cfg, &db)?;
                 written += 1;
                 shard_idx += 1;
                 buf.samples.clear();
@@ -250,7 +250,7 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
         );
     }
     if !buf.samples.is_empty() {
-        write_shard(&cfg.out, shard_idx, &buf.samples, &buf.games, &vocab, cfg)?;
+        write_shard(&cfg.out, shard_idx, &buf.samples, &buf.games, &vocab, cfg, &db)?;
         written += 1;
     }
 
@@ -280,9 +280,12 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
     Ok(stats)
 }
 
-fn load_net(spec: &PolicySpec) -> Result<Option<Arc<ValueNet>>, Box<dyn std::error::Error>> {
+fn load_net(
+    spec: &PolicySpec,
+    db: &CardDb,
+) -> Result<Option<Arc<ValueNet>>, Box<dyn std::error::Error>> {
     match spec {
-        PolicySpec::MatrixNet(p) => Ok(Some(Arc::new(ValueNet::load(p)?))),
+        PolicySpec::MatrixNet(p) => Ok(Some(Arc::new(ValueNet::load_with_db(p, Some(db))?))),
         _ => Ok(None),
     }
 }
@@ -550,6 +553,7 @@ fn write_shard(
     games: &[GameMeta],
     vocab: &Vocab,
     cfg: &DatagenConfig,
+    db: &CardDb,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let shard = dir.join(format!("{idx:06}"));
     std::fs::create_dir_all(&shard)?;
@@ -574,6 +578,20 @@ fn write_shard(
     }
     npy::write_f32_2d(shard.join("dense.npy"), n, DENSE_LEN, &dense)?;
     npy::write_u16_2d(shard.join("ids.npy"), n, IDS_LEN, &ids)?;
+    let (feat_layout, card_feat, loc_feat) =
+        crate::bot::features::vocab_feature_matrices(db, vocab);
+    npy::write_f32_2d(
+        shard.join("card_features.npy"),
+        vocab.len(),
+        feat_layout.f_card(),
+        &card_feat,
+    )?;
+    npy::write_f32_2d(
+        shard.join("loc_features.npy"),
+        vocab.len(),
+        feat_layout.f_loc(),
+        &loc_feat,
+    )?;
     npy::write_u64_1d(shard.join("game_id.npy"), &game_id)?;
     npy::write_u16_1d(shard.join("round.npy"), &round)?;
     npy::write_u8_1d(shard.join("seat.npy"), &seat)?;
@@ -594,6 +612,10 @@ fn write_shard(
     let meta = json!({
         "encoding": layout_json(),
         "vocab": vocab.strings,
+        "features": {
+            "card": feat_layout.card_names,
+            "loc": feat_layout.loc_names,
+        },
         "args": {
             "games": cfg.games,
             "threads": cfg.threads,
