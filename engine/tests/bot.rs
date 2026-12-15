@@ -5,8 +5,9 @@ use std::sync::atomic::Ordering;
 
 use kestrel_engine::bot::{
     determinize, evaluate, pad_from_decklist, play_game, prune_plan, regret_matching,
-    sample_opponent_cards, seen_cards, DeckInfo, GreedyPolicy, MatrixPolicy, OppPrior, Policy,
-    RandomPolicy, SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
+    resample_chance, sample_hidden_hand, sample_opponent_cards, seen_cards, DeckInfo, GreedyPolicy,
+    MatrixPolicy, OppPrior, Policy, RandomPolicy, Solve, SAMPLE_OPPONENT_CALLS,
+    SAMPLE_OPPONENT_PAD_EVENTS,
 };
 use kestrel_engine::card::{Effect, Of, Pick, Side};
 use kestrel_engine::db::{CardDb, CardId, LocId};
@@ -127,6 +128,22 @@ fn determinize_preserves_visible_fields() {
     }
 }
 
+#[test]
+fn determinize_equals_hand_then_chance() {
+    let (db, decks, pool) = load();
+    for seed in 1u64..21 {
+        let st = opening(&db, decks.clone(), pool.clone(), seed);
+        for info in [DeckInfo::Closed, DeckInfo::Open] {
+            let mut a = Rng::new(seed.wrapping_mul(17) + 3);
+            let mut b = Rng::new(seed.wrapping_mul(17) + 3);
+            let det = determinize(&st, &db, 0, &pool, &mut a, info, None);
+            let hand = sample_hidden_hand(&st, &db, 0, &mut b, info, None);
+            let chance = resample_chance(&hand, &pool, &mut b);
+            assert_eq!(det, chance, "seed {seed} {info:?}");
+        }
+    }
+}
+
 /// Two states that differ only in the opponent's hidden remaining cards (same
 /// public zones, Legendaries, and hand/deck sizes) must yield the same Closed
 /// matrix plan. Today the bot pools the true remaining decklist, so this fails.
@@ -225,6 +242,74 @@ fn matrix_does_not_peek() {
         let pa = a.plan(&st, &db, me, &pool);
         let pb = b.plan(&hidden, &db, me, &pool);
         assert_eq!(pa, pb, "seed {seed}: peeked? {pa:?} vs {pb:?}");
+    }
+}
+
+/// Default `MatrixPolicy` (pooled, no oracle) must keep the plans recorded
+/// on `origin/main` for these opening states.
+#[test]
+fn default_matrix_plans_match_main() {
+    let (db, decks, pool) = load();
+    let unit = |hand, l, s| Play::Unit {
+        hand,
+        l,
+        s,
+        targets: vec![],
+        choices: vec![],
+    };
+    let expected: &[(u64, usize, plan::Plan)] = &[
+        (1, 0, vec![unit(3, 0, 0)]),
+        (1, 1, vec![unit(13, 1, 1)]),
+        (2, 0, vec![]),
+        (2, 1, vec![unit(6, 0, 0)]),
+        (3, 0, vec![unit(4, 2, 1)]),
+        (
+            3,
+            1,
+            vec![
+                unit(5, 0, 1),
+                Play::Spell {
+                    hand: 9,
+                    targets: vec![Target::Char { p: 1, l: 0, s: 1 }],
+                    choices: vec![],
+                },
+            ],
+        ),
+        (7, 0, vec![unit(3, 0, 1)]),
+        (7, 1, vec![unit(13, 1, 1)]),
+        (11, 0, vec![unit(1, 0, 1)]),
+        (11, 1, vec![]),
+        (42, 0, vec![]),
+        (42, 1, vec![]),
+    ];
+    for &(seed, me, ref want) in expected {
+        let st = opening(&db, decks.clone(), pool.clone(), seed);
+        let mut m = MatrixPolicy::new(1000 + seed + me as u64);
+        m.deterministic = true;
+        let got = m.plan(&st, &db, me, &pool);
+        assert_eq!(got, *want, "seed={seed} me={me}");
+    }
+}
+
+/// With one chance sample per hand, `solve=hand` is the same game as `solve=world`.
+#[test]
+fn solve_hand_chance_one_matches_solve_world() {
+    let (db, decks, pool) = load();
+    let me = 0;
+    for seed in 1u64..9 {
+        let st = opening(&db, decks.clone(), pool.clone(), seed);
+        let mut world = test_matrix(1000 + seed);
+        world.solve = Solve::PerWorld;
+        let mut hand = test_matrix(1000 + seed);
+        hand.solve = Solve::PerHand;
+        hand.hands = world.worlds;
+        hand.chance = 1;
+        let pa = world.plan(&st, &db, me, &pool);
+        let pb = hand.plan(&st, &db, me, &pool);
+        assert_eq!(
+            pa, pb,
+            "seed {seed}: C=1 hand must match world; {pa:?} vs {pb:?}"
+        );
     }
 }
 

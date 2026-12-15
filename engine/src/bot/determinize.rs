@@ -22,7 +22,22 @@ pub fn determinize(
     deck_info: DeckInfo,
     prior: Option<&OppPrior>,
 ) -> State {
-    let mut out = match deck_info {
+    let hand = sample_hidden_hand(st, db, me, rng, deck_info, prior);
+    resample_chance(&hand, loc_pool, rng)
+}
+
+/// Resample only the opponent's unknown hand and deck. Locations and `st.rng`
+/// are left unchanged. Same card-sampling sequence as the first half of
+/// `determinize`.
+pub fn sample_hidden_hand(
+    st: &State,
+    db: &CardDb,
+    me: usize,
+    rng: &mut Rng,
+    deck_info: DeckInfo,
+    prior: Option<&OppPrior>,
+) -> State {
+    match deck_info {
         DeckInfo::Open => resample_open_split(st, me, rng),
         DeckInfo::Closed => {
             if let Some(p) = prior {
@@ -32,8 +47,14 @@ pub fn determinize(
                 sample_opponent_cards(st, db, me, &p, rng)
             }
         }
-    };
+    }
+}
 
+/// Keep the opponent's cards; redraw unrevealed locations from `loc_pool`
+/// minus revealed ids and reseed `st.rng`. Same chance-sampling sequence as
+/// the second half of `determinize`.
+pub fn resample_chance(st: &State, loc_pool: &[LocId], rng: &mut Rng) -> State {
+    let mut out = st.clone();
     let mut loc_pool = loc_pool.to_vec();
     for loc in &out.locations {
         if loc.revealed {

@@ -475,14 +475,14 @@ fn load_spec_net(
     db: &CardDb,
 ) -> Result<Option<Arc<ValueNet>>, Box<dyn std::error::Error>> {
     match spec {
-        PolicySpec::MatrixNet(p) => Ok(Some(Arc::new(ValueNet::load_with_db(p, Some(db))?))),
+        PolicySpec::MatrixNet(p, _) => Ok(Some(Arc::new(ValueNet::load_with_db(p, Some(db))?))),
         _ => Ok(None),
     }
 }
 
 fn same_net_path(a: &PolicySpec, b: &PolicySpec) -> bool {
     match (a, b) {
-        (PolicySpec::MatrixNet(x), PolicySpec::MatrixNet(y)) => x == y,
+        (PolicySpec::MatrixNet(x, _), PolicySpec::MatrixNet(y, _)) => x == y,
         _ => false,
     }
 }
