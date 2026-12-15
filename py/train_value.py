@@ -343,6 +343,12 @@ def main() -> None:
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--batch", type=int, default=4096)
     ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument(
+        "--finetune-lr",
+        type=float,
+        default=None,
+        help="learning rate when --init is set (overrides --lr)",
+    )
     ap.add_argument("--emb", type=int, default=16)
     ap.add_argument("--hidden", default="256,128")
     ap.add_argument("--device", default="cuda")
@@ -360,6 +366,9 @@ def main() -> None:
         ap.error("--data and --out are required")
 
     hidden = [int(x) for x in args.hidden.split(",") if x.strip()]
+    lr = args.lr
+    if args.init is not None and args.finetune_lr is not None:
+        lr = args.finetune_lr
     device = torch.device(args.device if torch.cuda.is_available() or args.device == "cpu" else "cpu")
     if args.device.startswith("cuda") and device.type != "cuda":
         print("cuda not available; using cpu")
@@ -372,7 +381,8 @@ def main() -> None:
     train_pairs, val_pairs = split_by_game(data, seed=args.seed)
     print(
         f"rows {data['n']}  shards {data['n_shards']}  vocab {len(vocab)}  "
-        f"train {len(train_pairs)}  val {len(val_pairs)}  device {device}"
+        f"train {len(train_pairs)}  val {len(val_pairs)}  device {device}  lr {lr}"
+        + ("  (finetune)" if args.init is not None else "")
     )
 
     if args.init:
@@ -393,7 +403,7 @@ def main() -> None:
         shuffle=False,
         num_workers=0,
     )
-    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=args.weight_decay)
 
     best_state = None
     best_loss = float("inf")
@@ -457,9 +467,12 @@ def main() -> None:
         "val_rows": int(len(val_pairs)),
         "epochs": args.epochs,
         "batch": args.batch,
-        "lr": args.lr,
+        "lr": lr,
+        "weight_decay": args.weight_decay,
         "emb": args.emb,
         "hidden": hidden,
+        "init": str(args.init) if args.init else None,
+        "finetune_lr": args.finetune_lr,
         "val": {"net": net_m, "hand_eval": hand_m},
         "calibration": cal,
         "by_round": rnd,

@@ -13,10 +13,50 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+LADDER_HEADER = [
+    "gen",
+    "games",
+    "samples",
+    "val_logloss",
+    "val_auc",
+    "hand_logloss",
+    "hand_auc",
+    "vs_matrix_wr",
+    "vs_matrix_lo",
+    "vs_matrix_hi",
+    "vs_greedy_wr",
+    "vs_greedy_lo",
+    "vs_greedy_hi",
+    "ms_decision_net",
+    "ms_decision_matrix",
+    "vs_matrix_meta_wr",
+    "vs_matrix_meta_lo",
+    "vs_matrix_meta_hi",
+]
+
+
+def configure_stdio() -> None:
+    """Windows cp1252 consoles crash on report.md (emoji / · in deck names)."""
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
 
 def run(cmd: list[str], cwd: Path | None = None) -> str:
     print("+", " ".join(cmd), flush=True)
-    proc = subprocess.run(cmd, cwd=cwd or ROOT, check=False, text=True, capture_output=False)
+    proc = subprocess.run(
+        cmd,
+        cwd=cwd or ROOT,
+        check=False,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        capture_output=False,
+    )
     if proc.returncode != 0:
         raise SystemExit(proc.returncode)
     return ""
@@ -37,6 +77,8 @@ def run_out(cmd: list[str]) -> str:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         bufsize=1,
     )
     chunks: list[str] = []
@@ -113,7 +155,50 @@ def parse_datagen(text: str) -> dict:
     }
 
 
+def arch_from_net(path: Path) -> tuple[int, str, float | None]:
+    obj = json.loads(path.read_text(encoding="utf-8"))
+    arch = obj["arch"]
+    hidden = ",".join(str(x) for x in arch["hidden"])
+    wd = obj.get("meta", {}).get("weight_decay")
+    try:
+        wd_f = float(wd) if wd is not None else None
+    except (TypeError, ValueError):
+        wd_f = None
+    return int(arch["emb"]), hidden, wd_f
+
+
+def append_ladder(path: Path, header: list[str], row: list) -> None:
+    if not path.is_file() or path.stat().st_size == 0:
+        with path.open("w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(header)
+            w.writerow(row)
+        return
+    with path.open(newline="", encoding="utf-8") as f:
+        rows = list(csv.reader(f))
+    if not rows:
+        with path.open("w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(header)
+            w.writerow(row)
+        return
+    old_header = rows[0]
+    if old_header == header:
+        with path.open("a", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerow(row)
+        return
+    mapped = [header]
+    for r in rows[1:]:
+        d = dict(zip(old_header, r))
+        mapped.append([d.get(c, "") for c in header])
+    mapped.append([str(x) if x is not None else "" for x in row])
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerows(mapped)
+
+
 def main() -> None:
+    configure_stdio()
     ap = argparse.ArgumentParser()
     ap.add_argument("--gen", type=int, required=True)
     ap.add_argument("--games", type=int, required=True)
@@ -125,6 +210,13 @@ def main() -> None:
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--worlds", type=int, default=8)
     ap.add_argument("--cands", type=int, default=12)
+    ap.add_argument("--deck-mix", default="meta=0.5,themed=0.33,random=0.17")
+    ap.add_argument("--deck-pool", default="decks/meta")
+    ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--finetune-lr", type=float, default=3e-4)
+    ap.add_argument("--emb", type=int, default=None)
+    ap.add_argument("--hidden", default=None)
+    ap.add_argument("--weight-decay", type=float, default=None)
     args = ap.parse_args()
 
     gen = args.gen
@@ -165,6 +257,10 @@ def main() -> None:
             str(args.worlds),
             "--cands",
             str(args.cands),
+            "--deck-mix",
+            args.deck_mix,
+            "--deck-pool",
+            args.deck_pool,
         ]
     )
     dg_stats = parse_datagen(dg)
@@ -190,9 +286,26 @@ def main() -> None:
         str(args.epochs),
         "--device",
         args.device,
+        "--lr",
+        str(args.lr),
     ]
     if gen > 0:
-        train_cmd += ["--init", str(ROOT / "nets" / f"gen{gen - 1}.json")]
+        prev_net = ROOT / "nets" / f"gen{gen - 1}.json"
+        train_cmd += ["--init", str(prev_net), "--finetune-lr", str(args.finetune_lr)]
+        if args.emb is None or args.hidden is None or args.weight_decay is None:
+            n_emb, n_hidden, n_wd = arch_from_net(prev_net)
+            if args.emb is None:
+                args.emb = n_emb
+            if args.hidden is None:
+                args.hidden = n_hidden
+            if args.weight_decay is None and n_wd is not None:
+                args.weight_decay = n_wd
+    if args.emb is not None:
+        train_cmd += ["--emb", str(args.emb)]
+    if args.hidden is not None:
+        train_cmd += ["--hidden", str(args.hidden)]
+    if args.weight_decay is not None:
+        train_cmd += ["--weight-decay", str(args.weight_decay)]
     run(train_cmd)
 
     vs_matrix = parse_matchup(
@@ -239,6 +352,30 @@ def main() -> None:
             ]
         )
     )
+    vs_matrix_meta = parse_matchup(
+        run_out(
+            [
+                "cargo",
+                "run",
+                "--release",
+                "--bin",
+                "matchup",
+                "--",
+                "--a",
+                f"matrix-net:{net_path}",
+                "--b",
+                "matrix",
+                "--games",
+                str(args.gate_games),
+                "--seed",
+                "1",
+                "--threads",
+                str(args.threads),
+                "--deck-pool",
+                args.deck_pool,
+            ]
+        )
+    )
 
     meta = {}
     if net_path.is_file():
@@ -248,23 +385,6 @@ def main() -> None:
     hand_m = val.get("hand_eval", {})
 
     ladder = ROOT / "nets" / "ladder.csv"
-    header = [
-        "gen",
-        "games",
-        "samples",
-        "val_logloss",
-        "val_auc",
-        "hand_logloss",
-        "hand_auc",
-        "vs_matrix_wr",
-        "vs_matrix_lo",
-        "vs_matrix_hi",
-        "vs_greedy_wr",
-        "vs_greedy_lo",
-        "vs_greedy_hi",
-        "ms_decision_net",
-        "ms_decision_matrix",
-    ]
     row = [
         gen,
         dg_stats["games"],
@@ -281,15 +401,14 @@ def main() -> None:
         vs_greedy["wilson_hi"],
         next(iter(vs_matrix["ms"].values()), {}).get("median", ""),
         vs_matrix["ms"].get("matrix", {}).get("median", ""),
+        vs_matrix_meta["winrate"],
+        vs_matrix_meta["wilson_lo"],
+        vs_matrix_meta["wilson_hi"],
     ]
-    new_file = not ladder.is_file()
-    with ladder.open("a", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        if new_file:
-            w.writerow(header)
-        w.writerow(row)
+    append_ladder(ladder, LADDER_HEADER, row)
     print(f"appended {ladder}")
 
 
 if __name__ == "__main__":
+    configure_stdio()
     main()

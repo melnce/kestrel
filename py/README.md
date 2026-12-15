@@ -21,7 +21,7 @@ python py\loop.py --gen 0 --games 4000 --threads 12 --device cuda
 python py\loop.py --gen 1 --games 4000 --threads 12 --device cuda
 ```
 
-`loop.py` writes shards under `data\genK\`, the net to `nets\genK.json`, and appends `nets\ladder.csv`. Data is gitignored; commit a net only after it has been gated.
+`loop.py` writes shards under `data\genK\`, the net to `nets\genK.json`, and appends `nets\ladder.csv`. Self-play defaults to `--deck-mix meta=0.5,themed=0.33,random=0.17` from `decks\meta`. Fine-tunes use `--finetune-lr 3e-4`. Data is gitignored; commit a net only after it has been gated.
 
 ## Manual pieces
 
