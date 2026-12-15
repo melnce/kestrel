@@ -9,6 +9,7 @@ import json
 import re
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +42,52 @@ LADDER_HEADER = [
     "vs_matrix_elo_hi",
     "vs_matrix_sprt",
 ]
+
+DATAGEN_SPECS_HEADER = ["gen", "timestamp", "a_spec", "b_spec"]
+
+
+def apply_policy_opts(spec: str, opts: str) -> str:
+    """Append seat policy options as PolicySpec @suffix (comma-extend if @ already present)."""
+    extra = opts.strip()
+    if not extra:
+        return spec
+    if "@" in spec:
+        return f"{spec},{extra}"
+    return f"{spec}@{extra}"
+
+
+def build_datagen_policy_specs(
+    gen: int,
+    root: Path,
+    *,
+    datagen_a_opts: str = "",
+    datagen_b_opts: str = "",
+    require_prev_net: bool = True,
+) -> tuple[str, str]:
+    if gen == 0:
+        base = "matrix"
+        a = b = base
+    else:
+        prev = root / "nets" / f"gen{gen - 1}.json"
+        if require_prev_net and not prev.is_file():
+            raise SystemExit(f"missing previous net {prev}")
+        base = f"matrix-net:{prev}"
+        a = b = base
+    return (
+        apply_policy_opts(a, datagen_a_opts),
+        apply_policy_opts(b, datagen_b_opts),
+    )
+
+
+def append_datagen_specs(path: Path, row: list) -> None:
+    if not path.is_file() or path.stat().st_size == 0:
+        with path.open("w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(DATAGEN_SPECS_HEADER)
+            w.writerow(row)
+        return
+    with path.open("a", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerow(row)
 
 
 def configure_stdio() -> None:
@@ -275,6 +322,23 @@ def main() -> None:
         default=0.2,
         help="passed to train_value.py (v2 only; default 0.2)",
     )
+    ap.add_argument(
+        "--datagen-a-opts",
+        default="",
+        metavar="STR",
+        help="append @STR to seat A policy spec for datagen (e.g. oracle=2)",
+    )
+    ap.add_argument(
+        "--datagen-b-opts",
+        default="",
+        metavar="STR",
+        help="append @STR to seat B policy spec for datagen (e.g. oracle=2)",
+    )
+    ap.add_argument(
+        "--print-datagen-cmd",
+        action="store_true",
+        help="print datagen policy specs and cargo command, then exit",
+    )
     args = ap.parse_args()
 
     gen = args.gen
@@ -283,55 +347,78 @@ def main() -> None:
     data_dir.mkdir(parents=True, exist_ok=True)
     (ROOT / "nets").mkdir(parents=True, exist_ok=True)
 
-    if gen == 0:
-        a = b = "matrix"
-    else:
-        prev = ROOT / "nets" / f"gen{gen - 1}.json"
-        if not prev.is_file():
-            raise SystemExit(f"missing previous net {prev}")
-        a = b = f"matrix-net:{prev}"
+    require_prev = not args.print_datagen_cmd
+    a, b = build_datagen_policy_specs(
+        gen,
+        ROOT,
+        datagen_a_opts=args.datagen_a_opts,
+        datagen_b_opts=args.datagen_b_opts,
+        require_prev_net=require_prev,
+    )
 
-    dg_cmd = [
-        "cargo",
-        "run",
-        "--release",
-        "--bin",
-        "datagen",
-        "--",
-        "--games",
-        str(args.games),
-        "--threads",
-        str(args.threads),
-        "--seed",
-        str(args.seed + gen),
-        "--out",
-        str(data_dir),
-        "--a",
-        a,
-        "--b",
-        b,
-        "--worlds",
-        str(args.worlds),
-        "--cands",
-        str(args.cands),
-        "--deck-mix",
-        args.deck_mix,
-        "--deck-pool",
-        args.deck_pool,
-        "--same-category",
-        str(args.same_category),
-        "--min-card-count",
-        str(args.min_card_count),
-        "--layout",
-        str(args.layout),
-    ]
-    coverage = args.coverage
-    if coverage is None and gen > 0:
-        prev_report = ROOT / "data" / f"gen{gen - 1}" / "report.json"
-        if prev_report.is_file():
-            coverage = str(prev_report)
-    if coverage:
-        dg_cmd += ["--coverage", coverage]
+    def datagen_cmd(a_spec: str, b_spec: str) -> list[str]:
+        cmd = [
+            "cargo",
+            "run",
+            "--release",
+            "--bin",
+            "datagen",
+            "--",
+            "--games",
+            str(args.games),
+            "--threads",
+            str(args.threads),
+            "--seed",
+            str(args.seed + gen),
+            "--out",
+            str(data_dir),
+            "--a",
+            a_spec,
+            "--b",
+            b_spec,
+            "--worlds",
+            str(args.worlds),
+            "--cands",
+            str(args.cands),
+            "--deck-mix",
+            args.deck_mix,
+            "--deck-pool",
+            args.deck_pool,
+            "--same-category",
+            str(args.same_category),
+            "--min-card-count",
+            str(args.min_card_count),
+            "--layout",
+            str(args.layout),
+        ]
+        coverage = args.coverage
+        if coverage is None and gen > 0:
+            prev_report = ROOT / "data" / f"gen{gen - 1}" / "report.json"
+            if prev_report.is_file():
+                coverage = str(prev_report)
+        if coverage:
+            cmd += ["--coverage", coverage]
+        return cmd
+
+    dg_cmd = datagen_cmd(a, b)
+    if args.print_datagen_cmd:
+        print(f"datagen seat A: {a}", flush=True)
+        print(f"datagen seat B: {b}", flush=True)
+        print("+", " ".join(dg_cmd), flush=True)
+        return
+
+    print(f"datagen seat A: {a}", flush=True)
+    print(f"datagen seat B: {b}", flush=True)
+    specs_path = ROOT / "nets" / "datagen_specs.csv"
+    append_datagen_specs(
+        specs_path,
+        [
+            gen,
+            datetime.now(timezone.utc).isoformat(),
+            a,
+            b,
+        ],
+    )
     dg = run_out(dg_cmd)
     dg_stats = parse_datagen(dg)
     print_anomalies(data_dir)
