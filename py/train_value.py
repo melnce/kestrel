@@ -44,8 +44,14 @@ def find_shards(dirs: list[Path]) -> list[Path]:
     return out
 
 
+ORIGIN_NAMES = ("starter", "meta", "themed", "random")
+ORIGIN_FILES = ("deck_origin.npy", "opp_origin.npy", "package_assembled.npy")
+
+
 def load_shards(paths: list[Path]):
     dense, ids, gid, rnd, seat, label, hand, trunc = [], [], [], [], [], [], [], []
+    own_o, opp_o, pkg = [], [], []
+    has_origin = True
     vocab = None
     for p in paths:
         meta = json.loads((p / "shard.json").read_text(encoding="utf-8"))
@@ -67,7 +73,13 @@ def load_shards(paths: list[Path]):
         label.append(np.load(p / "label.npy", mmap_mode="r"))
         hand.append(np.load(p / "hand_eval.npy", mmap_mode="r"))
         trunc.append(np.load(p / "truncated.npy", mmap_mode="r"))
-    return {
+        if all((p / f).is_file() for f in ORIGIN_FILES):
+            own_o.append(np.load(p / "deck_origin.npy", mmap_mode="r"))
+            opp_o.append(np.load(p / "opp_origin.npy", mmap_mode="r"))
+            pkg.append(np.load(p / "package_assembled.npy", mmap_mode="r"))
+        else:
+            has_origin = False
+    out = {
         "dense": dense,
         "ids": ids,
         "game_id": gid,
@@ -79,7 +91,13 @@ def load_shards(paths: list[Path]):
         "vocab": vocab,
         "n_shards": len(paths),
         "n": int(sum(a.shape[0] for a in dense)),
+        "has_origin": has_origin and len(own_o) == len(paths),
     }
+    if out["has_origin"]:
+        out["deck_origin"] = own_o
+        out["opp_origin"] = opp_o
+        out["package_assembled"] = pkg
+    return out
 
 
 class RowSet(Dataset):
@@ -327,11 +345,84 @@ def parity_check(net_path: Path, data_dir: Path, model: ValueNet, device: torch.
 
 def fmt_row(name: str, m: dict) -> str:
     auc = m["auc"]
-    auc_s = f"{auc:.4f}" if auc == auc else "  n/a "
+    if auc is None or (isinstance(auc, float) and auc != auc):
+        auc_s = "  n/a "
+    else:
+        auc_s = f"{auc:.4f}"
     return (
         f"{name:<12}  logloss {m['logloss']:.4f}  auc {auc_s}  "
         f"acc {m['accuracy']:.4f}  brier {m['brier']:.4f}"
     )
+
+
+def fmt_cal(rows: list[dict]) -> str:
+    parts = []
+    for r in rows:
+        if not r["n"]:
+            continue
+        parts.append(
+            f"[{r['lo']:.1f}-{r['hi']:.1f}] n={r['n']} pred={r['mean_pred']:.3f} actual={r['mean_label']:.3f}"
+        )
+    return "  ".join(parts) if parts else "(empty)"
+
+
+def jsonable(obj):
+    """JSON has no NaN/Inf; serde_json refuses them in net.json."""
+    if isinstance(obj, dict):
+        return {k: jsonable(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [jsonable(v) for v in obj]
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, (float, np.floating)):
+        x = float(obj)
+        if x != x or x in (float("inf"), float("-inf")):
+            return None
+        return x
+    return obj
+
+
+def subset_report(y: np.ndarray, p: np.ndarray, mask: np.ndarray, min_n: int = 8) -> dict | None:
+    n = int(mask.sum())
+    if n < min_n:
+        return None
+    m = metrics(y[mask], p[mask])
+    m["n"] = n
+    m["calibration"] = calibration(y[mask], p[mask])
+    return jsonable(m)
+
+
+def origin_reports(data: dict, pairs: np.ndarray, y: np.ndarray, p: np.ndarray) -> dict:
+    if not data.get("has_origin"):
+        return {}
+    own = collect(data, pairs, "deck_origin").astype(np.int64)
+    opp = collect(data, pairs, "opp_origin").astype(np.int64)
+    pkg = collect(data, pairs, "package_assembled").astype(np.int64)
+    by_own = {}
+    for i, name in enumerate(ORIGIN_NAMES):
+        row = subset_report(y, p, own == i)
+        if row:
+            by_own[name] = row
+            print(fmt_row(f"own {name}", row) + f"  n={row['n']}")
+            print(f"  cal {fmt_cal(row['calibration'])}")
+    by_pair = {}
+    for i, a in enumerate(ORIGIN_NAMES):
+        for j, b in enumerate(ORIGIN_NAMES):
+            row = subset_report(y, p, (own == i) & (opp == j))
+            if row:
+                key = f"{a}-{b}"
+                by_pair[key] = row
+                print(fmt_row(f"pair {key}", row) + f"  n={row['n']}")
+                print(f"  cal {fmt_cal(row['calibration'])}")
+    themed = {}
+    is_themed = own == 2
+    for flag, label in ((1, "assembled"), (0, "not_assembled")):
+        row = subset_report(y, p, is_themed & (pkg == flag))
+        if row:
+            themed[label] = row
+            print(fmt_row(f"themed {label}", row) + f"  n={row['n']}")
+            print(f"  cal {fmt_cal(row['calibration'])}")
+    return {"by_origin": by_own, "by_matchup": by_pair, "themed_package": themed}
 
 
 def main() -> None:
@@ -460,6 +551,8 @@ def main() -> None:
                 f"hand {row['hand_eval']['logloss']:.4f}/{row['hand_eval']['auc'] if row['hand_eval']['auc'] == row['hand_eval']['auc'] else float('nan'):.4f}"
             )
 
+    origin = origin_reports(data, val_pairs, y_val, val_p)
+
     meta = {
         "data": [str(d) for d in data_dirs],
         "rows": data["n"],
@@ -476,7 +569,11 @@ def main() -> None:
         "val": {"net": net_m, "hand_eval": hand_m},
         "calibration": cal,
         "by_round": rnd,
+        "by_origin": origin.get("by_origin"),
+        "by_matchup": origin.get("by_matchup"),
+        "themed_package": origin.get("themed_package"),
     }
+    meta = jsonable(meta)
     out = Path(args.out)
     export_json(model, vocab, meta, out)
     print(f"wrote {out}")

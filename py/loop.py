@@ -212,6 +212,9 @@ def main() -> None:
     ap.add_argument("--cands", type=int, default=12)
     ap.add_argument("--deck-mix", default="meta=0.5,themed=0.33,random=0.17")
     ap.add_argument("--deck-pool", default="decks/meta")
+    ap.add_argument("--same-category", type=float, default=0.8)
+    ap.add_argument("--coverage", default=None)
+    ap.add_argument("--min-card-count", type=int, default=500)
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--finetune-lr", type=float, default=3e-4)
     ap.add_argument("--emb", type=int, default=None)
@@ -233,36 +236,46 @@ def main() -> None:
             raise SystemExit(f"missing previous net {prev}")
         a = b = f"matrix-net:{prev}"
 
-    dg = run_out(
-        [
-            "cargo",
-            "run",
-            "--release",
-            "--bin",
-            "datagen",
-            "--",
-            "--games",
-            str(args.games),
-            "--threads",
-            str(args.threads),
-            "--seed",
-            str(args.seed + gen),
-            "--out",
-            str(data_dir),
-            "--a",
-            a,
-            "--b",
-            b,
-            "--worlds",
-            str(args.worlds),
-            "--cands",
-            str(args.cands),
-            "--deck-mix",
-            args.deck_mix,
-            "--deck-pool",
-            args.deck_pool,
-        ]
-    )
+    dg_cmd = [
+        "cargo",
+        "run",
+        "--release",
+        "--bin",
+        "datagen",
+        "--",
+        "--games",
+        str(args.games),
+        "--threads",
+        str(args.threads),
+        "--seed",
+        str(args.seed + gen),
+        "--out",
+        str(data_dir),
+        "--a",
+        a,
+        "--b",
+        b,
+        "--worlds",
+        str(args.worlds),
+        "--cands",
+        str(args.cands),
+        "--deck-mix",
+        args.deck_mix,
+        "--deck-pool",
+        args.deck_pool,
+        "--same-category",
+        str(args.same_category),
+        "--min-card-count",
+        str(args.min_card_count),
+    ]
+    coverage = args.coverage
+    if coverage is None and gen > 0:
+        prev_report = ROOT / "data" / f"gen{gen - 1}" / "report.json"
+        if prev_report.is_file():
+            coverage = str(prev_report)
+    if coverage:
+        dg_cmd += ["--coverage", coverage]
+    dg = run_out(dg_cmd)
     dg_stats = parse_datagen(dg)
     print_anomalies(data_dir)
 
