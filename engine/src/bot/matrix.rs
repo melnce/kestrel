@@ -17,6 +17,16 @@ use crate::plan::{hand_cost, validate, Plan, Play};
 use crate::rng::Rng;
 use crate::state::State;
 
+/// `std::time::Instant::now` panics on `wasm32-unknown-unknown` (rustc 1.100).
+/// Timing is only for `KESTREL_MATRIX_LOG`; skip it in the sandbox wasm build.
+fn matrix_tick() -> Option<Instant> {
+    if cfg!(target_arch = "wasm32") {
+        None
+    } else {
+        Some(Instant::now())
+    }
+}
+
 /// How the payoff tensor is turned into a matrix game.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Solve {
@@ -258,7 +268,7 @@ impl Policy for MatrixPolicy {
     }
 
     fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Plan {
-        let t0 = Instant::now();
+        let t0 = matrix_tick();
         self.ensure_prior(db);
         let cands_n = self.cands.max(1);
         let prior = self.prior.as_ref();
@@ -362,7 +372,7 @@ impl MatrixPolicy {
         mine: Vec<Plan>,
         theirs: Vec<Vec<Plan>>,
         leaf_net: Option<&ValueNet>,
-        t0: Instant,
+        t0: Option<Instant>,
     ) -> Plan {
         let rows = mine.len();
         let cols = theirs.iter().map(|c| c.len()).max().unwrap_or(1);
@@ -420,7 +430,7 @@ impl MatrixPolicy {
         mut theirs: Vec<Vec<Plan>>,
         leaf_net: Option<&ValueNet>,
         chance_n: usize,
-        t0: Instant,
+        t0: Option<Instant>,
     ) -> Plan {
         let mut payoffs = fill_payoffs(&worlds, db, me, &mine, &theirs, &self.weights, leaf_net);
         let cmp_rows = match self.solve {
@@ -1176,12 +1186,14 @@ fn log_decision(
     oracle_max: usize,
     value_before: f32,
     value_after: f32,
-    t0: Instant,
+    t0: Option<Instant>,
 ) {
     if !matrix_log_enabled() {
         return;
     }
-    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let ms = t0
+        .map(|t| t.elapsed().as_secs_f64() * 1000.0)
+        .unwrap_or(0.0);
     eprintln!(
         "[matrix] rows={rows} cols={cols} oracle={oracle_used}/{oracle_max} value {value_before:.4}->{value_after:.4} {ms:.1}ms"
     );
