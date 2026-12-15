@@ -11,5 +11,6 @@ pub mod rng;
 pub mod sim;
 pub mod snapshot;
 pub mod state;
+pub mod stats;
 pub mod support;
 pub mod view;

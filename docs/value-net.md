@@ -111,7 +111,7 @@ python py/train_value.py --data data/smoke --out nets/smoke.json --epochs 5 --de
 cargo run --release --bin matchup -- --a matrix-net:nets/smoke.json --b matrix --games 50 --seed 1 --threads 1
 ```
 
-`matchup` / `datagen` accept `--a`/`--b` `random|greedy|matrix|matrix-net:<path>` and `--threads N` (default: available parallelism). Games are seeded by index; outcomes are identical for any thread count.
+`matchup` / `datagen` accept `--a`/`--b` `random|greedy|matrix|matrix-net:<path>` and `--threads N` (default: available parallelism). `matchup` deal seeds are paired by default (`--pairing on`: games `2k`/`2k+1` share `seed + k` with seats swapped; `--pairing off` is `seed + g`). Policy seeds stay per-game. Outcomes are identical for any thread count. `matchup --sprt ELO0,ELO1` is a pair-score GSPRT (`--alpha`/`--beta` 0.05, `--max-games` 3000, `--chunk` 100 pairs). `--results-csv PATH` appends one row per run for `python py/elo.py`.
 
 `datagen` also: `--decks starter|random|mix` (default mix), `--deck-mix meta=W,themed=W,random=W[,starter=W]` (overrides `--decks`), `--same-category P` (default 0.8: both seats share a mix category; otherwise independent), `--deck-pool DIR` (default `decks/meta`), `--coverage FILE` (previous `report.json`; weights random/themed cards by `1/sqrt(1+seen)`), `--min-card-count N` (default 500; list cards below that many hand/board positions), `--print-tags`, `--deck-info closed|open`, `--max-rounds R`, `--layout 1|2` (default 2), `--worlds/--cands` (defaults 8×12). Truncated games (hit `--max-rounds` with no outcome) get label 0.5 and `truncated=1`.
 
@@ -153,11 +153,15 @@ Later generations:
 
 ```
 python py/loop.py --gen K --games N --threads T
+python py/loop.py --gen K --games N --threads T --gate-sprt 0,20
+python py/elo.py nets/results.csv
 ```
 
 Gen 0 is matrix vs matrix; gen K>0 is `matrix-net:nets/gen{K-1}.json` on both seats. Trains on the last `W=3` generations. Datagen uses `--deck-mix meta=0.5,themed=0.33,random=0.17`, `--same-category 0.8`, `--deck-pool decks/meta`, and `--layout 2` unless overridden. `--id-dropout` (default `0.2`) is passed to `train_value.py`. A v1 `--init` net into a v2 run is refused (retrain from scratch). Gen K>0 passes `--coverage data/gen{K-1}/report.json` when that file exists. Fine-tunes (`--init`) use `--finetune-lr` (default `3e-4`); gen 0 uses `--lr` (default `1e-3`). `--emb` / `--hidden` / `--weight-decay` default to `train_value.py`'s values, or to the init net when `--init` is set and they are omitted.
 
-Gates (400 games, `--seed 1`): vs matrix and vs greedy on the starter decks (ladder-comparable), plus vs matrix on `--deck-pool`. Appends `nets/ladder.csv` including `vs_matrix_meta_wr,lo,hi`.
+Gates (`--seed 1`, paired deals): vs matrix and vs greedy on the starter decks (ladder-comparable), plus vs matrix on `--deck-pool`. Every gate passes `--results-csv nets/results.csv`. `--gate-sprt ELO0,ELO1` runs the vs-matrix (best-so-far baseline) gate as an SPRT instead of a fixed `--gate-games` (default 400) matchup. Appends `nets/ladder.csv` including `vs_matrix_meta_wr,lo,hi` and, at the **end** of the header only, pair-score / rho / Elo / SPRT columns for vs-matrix. Existing ladder files stay readable (`append_ladder` maps by name). Datagen is unchanged.
+
+Measured pairing: `matchup --a matrix --b greedy --games 400 --seed 1` (default pairing) had **ρ = −0.149** and pair score 0.7013 [0.6614, 0.7411] vs unpaired Wilson on the same run of 0.7000 [0.6534, 0.7428]. That rho is weaker than the −0.3 to −0.5 rule of thumb; see [bot.md](bot.md) for the game-count table.
 
 Windows PowerShell: see `py/README.md`.
 

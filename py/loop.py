@@ -32,6 +32,14 @@ LADDER_HEADER = [
     "vs_matrix_meta_wr",
     "vs_matrix_meta_lo",
     "vs_matrix_meta_hi",
+    "vs_matrix_pair_score",
+    "vs_matrix_pair_lo",
+    "vs_matrix_pair_hi",
+    "vs_matrix_rho",
+    "vs_matrix_elo",
+    "vs_matrix_elo_lo",
+    "vs_matrix_elo_hi",
+    "vs_matrix_sprt",
 ]
 
 
@@ -115,9 +123,37 @@ def parse_matchup(text: str) -> dict:
         "wilson_lo": float(wr.group(2)),
         "wilson_hi": float(wr.group(3)),
         "ms": {},
+        "pair_score": None,
+        "pair_lo": None,
+        "pair_hi": None,
+        "rho": None,
+        "elo": None,
+        "elo_lo": None,
+        "elo_hi": None,
+        "sprt": "",
     }
     for name, mean, med, p95 in times:
         out["ms"][name.strip()] = {"mean": float(mean), "median": float(med), "p95": float(p95)}
+    pairs = re.search(
+        r"(\d+) pairs  pair score ([0-9.eE+-]+)  95% \[([0-9.eE+-]+), ([0-9.eE+-]+)\]",
+        text,
+    )
+    if pairs:
+        out["pair_n"] = int(pairs.group(1))
+        out["pair_score"] = float(pairs.group(2))
+        out["pair_lo"] = float(pairs.group(3))
+        out["pair_hi"] = float(pairs.group(4))
+    rho = re.search(r"^rho (\S+)$", text, re.M)
+    if rho:
+        out["rho"] = rho.group(1)
+    elo = re.search(r"^Elo (\S+)  95% \[(\S+), (\S+)\]$", text, re.M)
+    if elo:
+        out["elo"] = elo.group(1)
+        out["elo_lo"] = elo.group(2)
+        out["elo_hi"] = elo.group(3)
+    sprt = re.search(r"^SPRT (accept H1|accept H0|inconclusive \(max games\))$", text, re.M)
+    if sprt:
+        out["sprt"] = sprt.group(1)
     return out
 
 
@@ -206,6 +242,12 @@ def main() -> None:
     ap.add_argument("--window", type=int, default=3)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--gate-games", type=int, default=400)
+    ap.add_argument(
+        "--gate-sprt",
+        default=None,
+        metavar="ELO0,ELO1",
+        help="run the vs-matrix (best-so-far baseline) gate as an SPRT instead of --gate-games",
+    )
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--worlds", type=int, default=8)
@@ -345,72 +387,54 @@ def main() -> None:
         train_cmd += ["--weight-decay", str(args.weight_decay)]
     run(train_cmd)
 
+    results_csv = ROOT / "nets" / "results.csv"
+
+    def matchup_cmd(a: str, b: str, extra: list[str] | None = None, *, sprt: str | None = None) -> list[str]:
+        cmd = [
+            "cargo",
+            "run",
+            "--release",
+            "--bin",
+            "matchup",
+            "--",
+            "--a",
+            a,
+            "--b",
+            b,
+            "--seed",
+            "1",
+            "--threads",
+            str(args.threads),
+            "--results-csv",
+            str(results_csv),
+        ]
+        if sprt:
+            cmd += ["--sprt", sprt]
+        else:
+            cmd += ["--games", str(args.gate_games)]
+        if extra:
+            cmd += extra
+        return cmd
+
     vs_matrix = parse_matchup(
         run_out(
-            [
-                "cargo",
-                "run",
-                "--release",
-                "--bin",
-                "matchup",
-                "--",
-                "--a",
+            matchup_cmd(
                 f"matrix-net:{net_path}",
-                "--b",
                 "matrix",
-                "--games",
-                str(args.gate_games),
-                "--seed",
-                "1",
-                "--threads",
-                str(args.threads),
-            ]
+                sprt=args.gate_sprt,
+            )
         )
     )
     vs_greedy = parse_matchup(
-        run_out(
-            [
-                "cargo",
-                "run",
-                "--release",
-                "--bin",
-                "matchup",
-                "--",
-                "--a",
-                f"matrix-net:{net_path}",
-                "--b",
-                "greedy",
-                "--games",
-                str(args.gate_games),
-                "--seed",
-                "1",
-                "--threads",
-                str(args.threads),
-            ]
-        )
+        run_out(matchup_cmd(f"matrix-net:{net_path}", "greedy"))
     )
     vs_matrix_meta = parse_matchup(
         run_out(
-            [
-                "cargo",
-                "run",
-                "--release",
-                "--bin",
-                "matchup",
-                "--",
-                "--a",
+            matchup_cmd(
                 f"matrix-net:{net_path}",
-                "--b",
                 "matrix",
-                "--games",
-                str(args.gate_games),
-                "--seed",
-                "1",
-                "--threads",
-                str(args.threads),
-                "--deck-pool",
-                args.deck_pool,
-            ]
+                ["--deck-pool", args.deck_pool],
+            )
         )
     )
 
@@ -441,6 +465,14 @@ def main() -> None:
         vs_matrix_meta["winrate"],
         vs_matrix_meta["wilson_lo"],
         vs_matrix_meta["wilson_hi"],
+        vs_matrix["pair_score"] if vs_matrix["pair_score"] is not None else "",
+        vs_matrix["pair_lo"] if vs_matrix["pair_lo"] is not None else "",
+        vs_matrix["pair_hi"] if vs_matrix["pair_hi"] is not None else "",
+        vs_matrix["rho"] if vs_matrix["rho"] is not None else "",
+        vs_matrix["elo"] if vs_matrix["elo"] is not None else "",
+        vs_matrix["elo_lo"] if vs_matrix["elo_lo"] is not None else "",
+        vs_matrix["elo_hi"] if vs_matrix["elo_hi"] is not None else "",
+        vs_matrix.get("sprt") or "",
     ]
     append_ladder(ladder, LADDER_HEADER, row)
     print(f"appended {ladder}")

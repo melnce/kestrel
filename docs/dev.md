@@ -35,3 +35,19 @@ Re-run by hand from the repo root (both scripts are idempotent):
 bash .cursor/base-install.sh
 bash .cursor/install.sh
 ```
+
+## `target-cpu=native`
+
+Measured on this cloud VM (`nproc=4`, `rustc 1.100.1`) with
+
+```
+cargo run --release --bin matchup -- --a matrix --b greedy --games 200 --seed 3 --threads 4 --pairing off
+```
+
+| build | wall | matrix plan median |
+|---|---|---|
+| baseline `parallel_map` (static chunks, generic CPU) | **25.856 s** | 49.04 ms |
+| work-stealing `parallel_map`, generic CPU | **25.024 s** | 49.37 ms |
+| work-stealing + `RUSTFLAGS="-C target-cpu=native"` | **24.749 s** | 48.77 ms |
+
+Native vs the post-work-stealing generic binary is about **1%** wall / **1%** plan ms — below the 10% bar to commit `[target.'cfg(not(target_arch = "wasm32"))'] rustflags = ["-C", "target-cpu=native"]`. Game counts matched the generic run (A 139 / B 61). Matrix-net was not re-timed (no smoke net in this change).
