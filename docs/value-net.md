@@ -79,12 +79,15 @@ Concatenated vector `x` (length `in_dim(E) = 35E + 460`, so **1020** at `E=16`; 
 
 Then MLP: `ReLU` hidden layers (default **256, 128**) → 1 logit → **sigmoid** = `P(me wins)`. Draw labels are 0.5.
 
+**Residual** (`--residual`): the exported logit is `logit(clamp(hand_eval, 1e-4, 1−1e-4)) + net(x)`. The last layer is initialised to zero so an untrained residual net equals the hand-written eval. `net.json` stores `"residual": true`. At Rust inference, `try_resolve_eval` adds `logit(evaluate_weighted(...))` for that same leaf state and seat. A net without the flag behaves as today.
+
 Python (`py/value_arch.py`) and Rust (`engine/src/bot/net.rs`) implement this function. At Rust load time, features are folded into the embedding tables **indexed by the current db vocabulary**: a card the net was trained on gets `emb[its trained index] + W_f·feat`; a card the net never saw gets `emb[<unknown>] + W_f·feat(card)`. Then each embedding row is multiplied by the matching `W1` slice so eval is still **row lookups + `dense × W1_dense` + the remaining layers** (inference cost stays ~the same as v1). v1 nets skip `W_f` and encode with the v1 dense layout.
 
 ## `net.json`
 
 ```
 format_version: 1
+residual: true                                    # omitted unless --residual
 encoding: { layout_version, dense_len, ids_len, n_board, … }
 vocab: [string]
 arch: { emb, hidden: [256, 128], f_card, f_loc }   # f_* only on v2
@@ -98,7 +101,30 @@ meta: { training data, metrics, … }
 
 `ValueNet` loads **v1 and v2**. It refuses only a layout it does not know, or dense/ids lengths that do not match that layout. v2 with `W_f` needs a card db so features can be folded.
 
-Shards (~200k rows) under `--out/NNNNNN/`: `dense.npy`, `ids.npy`, `game_id.npy`, `round.npy`, `seat.npy`, `label.npy`, `hand_eval.npy`, `truncated.npy`, `deck_origin.npy`, `opp_origin.npy`, `package_assembled.npy`, `shard.json`, and for v2 `card_features.npy` `[vocab, F_card]`, `loc_features.npy` `[vocab, F_loc]` (rows for non-locations / non-cards are zero) plus feature names in `shard.json`. Origin codes: 0 starter, 1 meta, 2 themed, 3 random (own seat / opponent). `package_assembled` is 1 when a themed seat has seen ≥2 theme-payoff and ≥2 theme-enabler cards in its hand, board, or graveyard at that Plan snapshot.
+Shards (~200k rows) under `--out/NNNNNN/`: `dense.npy`, `ids.npy`, `game_id.npy`, `round.npy`, `seat.npy`, `label.npy`, `hand_eval.npy`, `search_value.npy`, `truncated.npy`, `deck_origin.npy`, `opp_origin.npy`, `package_assembled.npy`, `shard.json`, and for v2 `card_features.npy` `[vocab, F_card]`, `loc_features.npy` `[vocab, F_loc]` (rows for non-locations / non-cards are zero) plus feature names in `shard.json`. Origin codes: 0 starter, 1 meta, 2 themed, 3 random (own seat / opponent). `package_assembled` is 1 when a themed seat has seen ≥2 theme-payoff and ≥2 theme-enabler cards in its hand, board, or graveyard at that Plan snapshot. `search_value` is the root matrix value (`pᵀ A q` from `me`'s view, in `[0, 1]`) of that seat's `plan` call; NaN when the policy has no search value (greedy/random). Old shards without `search_value.npy` still load (rows fall back to `label`).
+
+### Bootstrapped training targets
+
+`Policy::last_value` is `None` by default. `MatrixPolicy` stores the solved-root game value after each `plan` (pooled `pᵀ A q`, or the per-world / per-hand mix). Datagen records that value on the Plan snapshot taken just before `pa.plan` / `pb.plan`.
+
+`train_value.py --target` (default `outcome` = today's win/loss bit):
+
+| `--target` | training y |
+|---|---|
+| `outcome` | `label.npy` |
+| `mix` | `W · search_value + (1−W) · label` (`--mix W`, default 0.5) |
+| `lambda` | per seat and `game_id`, walking backwards: `G_T = label`, `G_t = (1−L)·v_{t+1} + L·G_{t+1}` where `v` is the **next** row's `search_value` (`--lambda L`, default 0.75) |
+
+Rows with NaN `search_value` fall back to `label`. Validation logloss/AUC stay against the true outcome, so runs remain comparable.
+
+```
+python py/train_value.py --data data/smoke --out nets/smoke.json --epochs 5 --device cpu --id-dropout 0.2
+python py/train_value.py --data data/smoke --out nets/mix.json --target mix --mix 0.5 --device cpu
+python py/train_value.py --data data/smoke --out nets/lam.json --target lambda --lambda 0.75 --device cpu
+python py/train_value.py --data data/smoke --out nets/res.json --target lambda --lambda 0.75 --residual --device cpu
+```
+
+`py/loop.py` passes `--target`, `--mix`, `--lambda`, `--residual` through to training. Defaults are unchanged (`outcome`, no residual). `--residual --init` of a non-residual net is refused (retrain from scratch, like a v1 net into v2).
 
 ## Commands
 
@@ -167,7 +193,7 @@ Windows PowerShell: see `py/README.md`.
 
 ## Candidate generation
 
-`MatrixPolicy.value: Option<Arc<ValueNet>>` scores **payoff-matrix leaves** with the net. Greedy / noisy candidate generation still uses the hand-written eval unless `value_for_candidates` is set (default **off**). Measure before turning it on.
+`MatrixPolicy.value: Option<Arc<ValueNet>>` scores **payoff-matrix leaves** with the net. Greedy / noisy candidate generation still uses the hand-written eval unless `value_for_candidates` is set (default **off**). Measure before turning it on. A residual net.json adds the hand-eval logit on that leaf; a zero-initialised last layer therefore plays as plain `matrix`.
 
 ## Honesty
 

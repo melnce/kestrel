@@ -21,7 +21,7 @@ python py\loop.py --gen 0 --games 4000 --threads 12 --device cuda
 python py\loop.py --gen 1 --games 4000 --threads 12 --device cuda
 ```
 
-`loop.py` writes shards under `data\genK\`, the net to `nets\genK.json`, and appends `nets\ladder.csv`. Self-play defaults to `--deck-mix meta=0.5,themed=0.33,random=0.17` from `decks\meta` with `--same-category 0.8`, `--layout 2`, and `--id-dropout 0.2`. Gen K>0 passes the previous generation's `report.json` as `--coverage`. Fine-tunes use `--finetune-lr 3e-4`. `--init` of a v1 net into a v2 run is refused (retrain from scratch). Data is gitignored; commit a net only after it has been gated.
+`loop.py` writes shards under `data\genK\`, the net to `nets\genK.json`, and appends `nets\ladder.csv`. Self-play defaults to `--deck-mix meta=0.5,themed=0.33,random=0.17` from `decks\meta` with `--same-category 0.8`, `--layout 2`, and `--id-dropout 0.2`. `--target` / `--mix` / `--lambda` / `--residual` pass through to `train_value.py` (defaults: outcome labels, no residual). `--datagen-a-opts` / `--datagen-b-opts` append a PolicySpec `@` suffix per seat. Gen K>0 passes the previous generation's `report.json` as `--coverage`. Fine-tunes use `--finetune-lr 3e-4`. `--init` of a v1 net into a v2 run, or `--residual --init` of a non-residual net, is refused (retrain from scratch). Data is gitignored; commit a net only after it has been gated.
 
 ## Manual pieces
 
@@ -29,6 +29,7 @@ python py\loop.py --gen 1 --games 4000 --threads 12 --device cuda
 cargo run --release --bin datagen -- --games 300 --threads 12 --seed 1 --out data\smoke --worlds 4 --cands 8
 
 python py\train_value.py --data data\smoke --out nets\smoke.json --epochs 5 --device cuda --id-dropout 0.2
+python py\train_value.py --data data\smoke --out nets\lam.json --target lambda --lambda 0.75 --residual --device cuda
 
 cargo run --release --bin matchup -- --a matrix-net:nets\smoke.json --b matrix --games 50 --seed 1 --threads 12
 ```

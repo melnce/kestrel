@@ -339,6 +339,32 @@ def main() -> None:
         action="store_true",
         help="print datagen policy specs and cargo command, then exit",
     )
+    ap.add_argument(
+        "--target",
+        choices=("outcome", "mix", "lambda"),
+        default="outcome",
+        help="passed to train_value.py (default outcome)",
+    )
+    ap.add_argument(
+        "--mix",
+        type=float,
+        default=0.5,
+        metavar="W",
+        help="passed to train_value.py mix weight (default 0.5)",
+    )
+    ap.add_argument(
+        "--lambda",
+        dest="td_lambda",
+        type=float,
+        default=0.75,
+        metavar="L",
+        help="passed to train_value.py TD-lambda (default 0.75)",
+    )
+    ap.add_argument(
+        "--residual",
+        action="store_true",
+        help="passed to train_value.py: residual on hand_eval",
+    )
     args = ap.parse_args()
 
     gen = args.gen
@@ -447,7 +473,15 @@ def main() -> None:
         str(args.lr),
         "--id-dropout",
         str(args.id_dropout),
+        "--target",
+        args.target,
+        "--mix",
+        str(args.mix),
+        "--lambda",
+        str(args.td_lambda),
     ]
+    if args.residual:
+        train_cmd += ["--residual"]
     if gen > 0:
         prev_net = ROOT / "nets" / f"gen{gen - 1}.json"
         prev_obj = json.loads(prev_net.read_text(encoding="utf-8"))
@@ -456,6 +490,12 @@ def main() -> None:
             raise SystemExit(
                 f"--init {prev_net} is layout v{prev_layout} but this run is layout v{args.layout}; "
                 "retrain from scratch when switching to v2 (no --init from a v1 net)"
+            )
+        prev_residual = bool(prev_obj.get("residual"))
+        if args.residual and not prev_residual:
+            raise SystemExit(
+                f"--init {prev_net} is not a residual net; "
+                "retrain from scratch when switching to residual (no --init from a non-residual net)"
             )
         train_cmd += ["--init", str(prev_net), "--finetune-lr", str(args.finetune_lr)]
         if args.emb is None or args.hidden is None or args.weight_decay is None:

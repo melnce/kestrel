@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use kestrel_engine::bot::encode::{Obs, DENSE_LEN, IDS_LEN};
-use kestrel_engine::bot::net::ValueNet;
+use kestrel_engine::bot::net::{logit_prob, sigmoid, ValueNet};
 use kestrel_engine::db::CardDb;
 use kestrel_engine::game::{self, Setup};
 use kestrel_engine::npy;
@@ -42,12 +42,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db = CardDb::load_dir(&cards).ok();
     let net = ValueNet::load_with_db(&net_path, db.as_ref())?;
     let net_dense = net.dense_len();
-    let loaded = load_first_rows(&data, rows, net_dense);
-    let (dense, ids, shard_dense) = match loaded {
+    let loaded = load_first_rows(&data, rows, net_dense, net.residual);
+    let (dense, ids, hand, shard_dense) = match loaded {
         Ok(t) => t,
         Err(e) if bench => {
             eprintln!("skipping shard preds ({e}); still running --bench");
-            (Vec::new(), Vec::new(), 0)
+            (Vec::new(), Vec::new(), Vec::new(), 0)
         }
         Err(e) => return Err(e),
     };
@@ -64,7 +64,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         obs.dense[..take].copy_from_slice(&src[..take]);
         obs.ids
             .copy_from_slice(&ids[r * IDS_LEN..(r + 1) * IDS_LEN]);
-        preds.push(net.forward(&obs));
+        if net.residual {
+            preds.push(sigmoid(net.logit(&obs) + logit_prob(hand[r])));
+        } else {
+            preds.push(net.forward(&obs));
+        }
     }
     for p in &preds {
         println!("{p:.8}");
@@ -130,7 +134,8 @@ fn load_first_rows(
     dir: &Path,
     rows: usize,
     expect_dense: usize,
-) -> Result<(Vec<f32>, Vec<u16>, usize), Box<dyn std::error::Error>> {
+    want_hand: bool,
+) -> Result<(Vec<f32>, Vec<u16>, Vec<f32>, usize), Box<dyn std::error::Error>> {
     let mut shards: Vec<PathBuf> = std::fs::read_dir(dir)?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.is_dir())
@@ -141,6 +146,7 @@ fn load_first_rows(
     }
     let mut dense = Vec::new();
     let mut ids = Vec::new();
+    let mut hand = Vec::new();
     let mut got = 0usize;
     let mut shard_dense = 0usize;
     for sh in shards {
@@ -164,10 +170,30 @@ fn load_first_rows(
         let take = (rows - got).min(nr);
         dense.extend_from_slice(&d[..take * nc]);
         ids.extend_from_slice(&id[..take * IDS_LEN]);
+        if want_hand {
+            let hp = sh.join("hand_eval.npy");
+            if !hp.is_file() {
+                return Err(format!(
+                    "{} missing hand_eval.npy (needed for residual parity)",
+                    sh.display()
+                )
+                .into());
+            }
+            let h = npy::read_f32_1d(&hp)?;
+            if h.len() != nr {
+                return Err(format!(
+                    "{} hand_eval len {} != dense rows {nr}",
+                    sh.display(),
+                    h.len()
+                )
+                .into());
+            }
+            hand.extend_from_slice(&h[..take]);
+        }
         got += take;
         if got >= rows {
             break;
         }
     }
-    Ok((dense, ids, shard_dense))
+    Ok((dense, ids, hand, shard_dense))
 }

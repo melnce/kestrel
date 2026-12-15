@@ -288,6 +288,11 @@ fn default_matrix_plans_match_main() {
         m.deterministic = true;
         let got = m.plan(&st, &db, me, &pool);
         assert_eq!(got, *want, "seed={seed} me={me}");
+        let v = m.last_value().expect("matrix stores last_value");
+        assert!(
+            v.is_finite() && (0.0..=1.0).contains(&v),
+            "seed={seed} me={me} last_value {v}"
+        );
     }
 }
 

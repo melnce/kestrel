@@ -11,7 +11,9 @@ use crate::bot::determinize::{determinize, resample_chance, sample_hidden_hand};
 use crate::bot::eval::EvalWeights;
 use crate::bot::hidden::{DeckInfo, OppPrior};
 use crate::bot::net::ValueNet;
-use crate::bot::{argmax, mulligan_cost_over, sample_discrete, try_resolve_eval, Policy};
+use crate::bot::{
+    argmax, leaf_value, mulligan_cost_over, sample_discrete, try_resolve_eval, Policy,
+};
 use crate::db::{CardDb, LocId};
 use crate::plan::{hand_cost, validate, Plan, Play};
 use crate::rng::Rng;
@@ -198,6 +200,8 @@ pub struct MatrixPolicy {
     pub purify: Option<f32>,
     pub hands: usize,
     pub chance: usize,
+    /// `pᵀ A q` of the last solved root, from `me`'s view, in `[0, 1]`.
+    last_root_value: Option<f32>,
 }
 
 impl MatrixPolicy {
@@ -221,6 +225,7 @@ impl MatrixPolicy {
             purify: None,
             hands: 4,
             chance: 2,
+            last_root_value: None,
         }
     }
 
@@ -360,6 +365,10 @@ impl Policy for MatrixPolicy {
         }
         self.plan_advanced(st, db, me, worlds, mine, theirs, leaf_net, chance_n, t0)
     }
+
+    fn last_value(&self) -> Option<f32> {
+        self.last_root_value
+    }
 }
 
 impl MatrixPolicy {
@@ -394,7 +403,9 @@ impl MatrixPolicy {
         let mine: Vec<Plan> = kept.iter().map(|&i| mine[i].clone()).collect();
         let a: Vec<Vec<f32>> = kept.iter().map(|&i| a[i].clone()).collect();
         if mine.is_empty() {
-            log_decision(rows, cols, 0, 0, 0.0, 0.0, t0);
+            let v = leaf_value(st, db, me, &self.weights, leaf_net).clamp(0.0, 1.0);
+            self.last_root_value = Some(v);
+            log_decision(rows, cols, 0, 0, v, v, t0);
             return Vec::new();
         }
         let (p_me, q_col) = if self.rm_plus {
@@ -402,7 +413,8 @@ impl MatrixPolicy {
         } else {
             regret_matching(&a, self.iters)
         };
-        let value = mix_value(&a, &p_me, &q_col);
+        let value = mix_value(&a, &p_me, &q_col).clamp(0.0, 1.0);
+        self.last_root_value = Some(value);
         let idx = pick_row(&mut self.rng, &p_me, self.deterministic, self.purify);
         let chosen = mine[idx.min(mine.len() - 1)].clone();
         log_decision(mine.len(), cols, 0, self.oracle_iters, value, value, t0);
@@ -445,7 +457,9 @@ impl MatrixPolicy {
             *wpay = kept.iter().map(|&i| wpay[i].clone()).collect();
         }
         if mine.is_empty() {
-            log_decision(0, 0, 0, self.oracle_iters, 0.0, 0.0, t0);
+            let v = leaf_value(st, db, me, &self.weights, leaf_net).clamp(0.0, 1.0);
+            self.last_root_value = Some(v);
+            log_decision(0, 0, 0, self.oracle_iters, v, v, t0);
             return Vec::new();
         }
 
@@ -484,7 +498,8 @@ impl MatrixPolicy {
                 self.rm_plus,
             );
         }
-        let value_after = solved.value;
+        let value_after = solved.value.clamp(0.0, 1.0);
+        self.last_root_value = Some(value_after);
         let cols_log = theirs.iter().map(|c| c.len()).max().unwrap_or(0);
         log_decision(
             mine.len(),

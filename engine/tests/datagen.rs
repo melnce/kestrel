@@ -107,6 +107,7 @@ fn datagen_npy_byte_identical_across_thread_counts() {
         "seat.npy",
         "label.npy",
         "hand_eval.npy",
+        "search_value.npy",
         "truncated.npy",
         "deck_origin.npy",
         "opp_origin.npy",
@@ -161,6 +162,7 @@ fn datagen_npy_byte_identical_across_batch_sizes() {
         "seat.npy",
         "label.npy",
         "hand_eval.npy",
+        "search_value.npy",
         "truncated.npy",
         "deck_origin.npy",
         "opp_origin.npy",
@@ -175,7 +177,7 @@ fn datagen_npy_byte_identical_across_batch_sizes() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-const NPY: [&str; 13] = [
+const NPY: [&str; 14] = [
     "dense.npy",
     "ids.npy",
     "game_id.npy",
@@ -183,6 +185,7 @@ const NPY: [&str; 13] = [
     "seat.npy",
     "label.npy",
     "hand_eval.npy",
+    "search_value.npy",
     "truncated.npy",
     "deck_origin.npy",
     "opp_origin.npy",
