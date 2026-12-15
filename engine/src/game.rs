@@ -249,8 +249,9 @@ fn matches_filter_inner(db: &CardDb, u: &Unit, f: Option<&Filter>, self_uid: Opt
 }
 
 /// Overlay targeting ignores current damage/remaining health so a damage tick
-/// does not invalidate the exact-key cache. `powerEqualsHealth` and remaining
-/// HP are applied in `unit_power` / `unit_health` / `unit_remaining`.
+/// does not invalidate the exact-key cache. `powerEqualsHealth` (current
+/// health) and remaining HP are applied in `unit_power` / `unit_health` /
+/// `unit_remaining`.
 fn overlay_filter(db: &CardDb, u: &Unit, f: Option<&Filter>, self_uid: Option<Uid>) -> bool {
     matches_filter_inner(db, u, f, self_uid, false)
 }
@@ -1105,7 +1106,7 @@ fn power_from(v: &BoardView, st: &State, p: usize, l: usize, s: usize) -> i32 {
     let Some(u) = st.board[p][l][s].as_ref() else { return 0 };
     let o = &v.ov[p][l][s];
     if o.peq {
-        u.health + o.dh
+        (u.health + o.dh - u.damage).max(0)
     } else {
         u.power + o.dp
     }
