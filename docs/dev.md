@@ -15,6 +15,8 @@ Card data is not committed. Set `CARD_DATA` to a directory that contains `cards.
 
 Deployed by Vercel from `main` via `vercel.json` + `scripts/vercel-build.sh`.
 
+Play vs-bot defaults to policy `strongest` (`matrix@oracle=2,worlds=16,cands=16`). That spec lives as `STRONGEST_SPEC` in `wasm/src/lib.rs`; changing the line upgrades the sandbox bot. Watch-bots default A to `strongest` and B to `matrix`. Planning runs in a Web Worker so the table stays interactive while the thinking indicator is shown. See [bot.md](bot.md) for the algorithm and option keys.
+
 ```
 rustup target add wasm32-unknown-unknown
 wasm-pack build wasm --target web --release --out-dir ../ui/pkg

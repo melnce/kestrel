@@ -122,6 +122,59 @@ test("save game, reload, scrub to round 2, play from here", async ({ page }) => 
   await expect(page.locator("#readyBtn")).toBeVisible();
 });
 
+test("play vs bot defaults to strongest and completes two rounds", async ({ page }) => {
+  test.setTimeout(180_000);
+  page.on("pageerror", (e) => console.log(`pageerror: ${e.message}`));
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("vs-bot");
+  await expect(page.locator("#vsBotPolicy")).toHaveValue("strongest");
+  await page.screenshot({ path: "/opt/cursor/artifacts/vs-bot-strongest-select.png" });
+  await page.locator("#humanSideSelect").selectOption("a");
+  await page.locator("#seedInput").fill("5");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  const thinking = page.locator("#botThinking");
+  const roundTimes: number[] = [];
+  for (let i = 0; i < 2; i++) {
+    await expect(page.locator("#readyBtn")).toBeVisible({ timeout: 90_000 });
+    const t0 = Date.now();
+    if (await thinking.isVisible()) {
+      await expect(page.locator("#bottomHand")).toBeVisible();
+      const tipCard = page.locator("#bottomHand button.card[data-text]").first();
+      if (await tipCard.count()) {
+        await tipCard.hover();
+      }
+      if (i === 0) {
+        await page.screenshot({ path: "/opt/cursor/artifacts/vs-bot-strongest-thinking.png" });
+      }
+      await expect(thinking).toBeHidden({ timeout: 90_000 });
+      roundTimes.push(Date.now() - t0);
+    }
+    await page.locator("#readyBtn").click();
+    await expect(thinking).toBeHidden({ timeout: 90_000 });
+    await expect(page.locator("#revealSkip")).toBeVisible({ timeout: 60_000 });
+    await skipReveal(page);
+  }
+  await expect(page.locator("#roundNumber")).toHaveText("3");
+  const samples = await page.evaluate(() => {
+    const g = (
+      window as unknown as { __kestrel: { game: { botPlan: (p: string, s: number, seed: number) => string } } }
+    ).__kestrel.game;
+    const ms: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      const t0 = performance.now();
+      g.botPlan("strongest", 0, 4242 + i * 17);
+      ms.push(performance.now() - t0);
+    }
+    ms.sort((a, b) => a - b);
+    return { n: ms.length, median: ms[Math.floor(ms.length / 2)]!, max: ms[ms.length - 1]!, samples: ms };
+  });
+  console.log(
+    `browser botPlan(strongest): n=${samples.n} median ${samples.median.toFixed(2)} ms, max ${samples.max.toFixed(2)} ms samples=${JSON.stringify(samples.samples)} worker-think ${JSON.stringify(roundTimes)}`,
+  );
+  expect(samples.max).toBeLessThan(10_000);
+});
+
 test("play vs bot: three empty human plans, bot hand stays hidden", async ({ page }) => {
   await boot(page);
   await page.locator("#modeSelect").selectOption("vs-bot");
