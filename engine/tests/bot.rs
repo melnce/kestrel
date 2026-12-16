@@ -5,9 +5,9 @@ use std::sync::atomic::Ordering;
 
 use kestrel_engine::bot::{
     determinize, evaluate, pad_from_decklist, play_game, prune_plan, regret_matching,
-    resample_chance, sample_hidden_hand, sample_opponent_cards, seen_cards, DeckInfo, GreedyPolicy,
-    MatrixPolicy, OppPrior, Policy, RandomPolicy, Solve, SAMPLE_OPPONENT_CALLS,
-    SAMPLE_OPPONENT_PAD_EVENTS,
+    resample_chance, sample_hidden_hand, sample_opponent_cards, seen_cards, unknown_hand_card,
+    DeckInfo, GreedyPolicy, MatrixPolicy, OppPrior, Policy, RandomPolicy, Solve,
+    SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
 };
 use kestrel_engine::card::{Effect, Of, Pick, Side};
 use kestrel_engine::db::{CardDb, CardId, LocId};
@@ -115,7 +115,7 @@ fn determinize_preserves_visible_fields() {
     assert_eq!(b.mulliganed, a.mulliganed);
     for (h0, h1) in a.hand.iter().zip(b.hand.iter()) {
         assert_eq!(h0.uid, h1.uid);
-        if h0.temporary || h0.cost_delta != 0 {
+        if !unknown_hand_card(h0, &st.hand_deltas) {
             assert_eq!(h0, h1);
         }
     }
@@ -184,7 +184,7 @@ fn remaining_unknown(st: &State, opp: usize) -> Vec<CardId> {
     let mut v: Vec<CardId> = st.players[opp]
         .hand
         .iter()
-        .filter(|h| !h.temporary && h.cost_delta == 0)
+        .filter(|h| unknown_hand_card(h, &st.hand_deltas))
         .map(|h| h.card)
         .collect();
     v.extend_from_slice(&st.players[opp].deck);
@@ -205,11 +205,16 @@ fn replace_opp_remaining_with_other_collectibles(st: &mut State, db: &CardDb, op
         "need collectible cards outside the opponent remaining set"
     );
     let mut k = 0usize;
-    for h in st.players[opp].hand.iter_mut() {
-        if !h.temporary && h.cost_delta == 0 {
-            h.card = others[k % others.len()];
-            k += 1;
-        }
+    let unknown: Vec<usize> = st.players[opp]
+        .hand
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| unknown_hand_card(h, &st.hand_deltas))
+        .map(|(i, _)| i)
+        .collect();
+    for i in unknown {
+        st.players[opp].hand[i].card = others[k % others.len()];
+        k += 1;
     }
     for c in st.players[opp].deck.iter_mut() {
         *c = others[k % others.len()];
@@ -338,12 +343,12 @@ fn scramble_hidden(st: &mut State, opp: usize, loc_pool: &[LocId], seed: u64) {
     let n_unknown = st.players[opp]
         .hand
         .iter()
-        .filter(|h| !h.temporary && h.cost_delta == 0)
+        .filter(|h| unknown_hand_card(h, &st.hand_deltas))
         .count();
     let mut pool: Vec<CardId> = st.players[opp]
         .hand
         .iter()
-        .filter(|h| !h.temporary && h.cost_delta == 0)
+        .filter(|h| unknown_hand_card(h, &st.hand_deltas))
         .map(|h| h.card)
         .collect();
     pool.extend_from_slice(&st.players[opp].deck);
@@ -352,11 +357,16 @@ fn scramble_hidden(st: &mut State, opp: usize, loc_pool: &[LocId], seed: u64) {
         pool.rotate_left(rot);
     }
     let mut i = 0;
-    for h in st.players[opp].hand.iter_mut() {
-        if !h.temporary && h.cost_delta == 0 {
-            h.card = pool[i];
-            i += 1;
-        }
+    let unknown: Vec<usize> = st.players[opp]
+        .hand
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| unknown_hand_card(h, &st.hand_deltas))
+        .map(|(i, _)| i)
+        .collect();
+    for idx in unknown {
+        st.players[opp].hand[idx].card = pool[i];
+        i += 1;
     }
     st.players[opp].deck = pool[n_unknown..].to_vec();
     let revealed: Vec<LocId> = st
@@ -586,6 +596,102 @@ fn sample_opponent_cards_keeps_sizes_and_obeys_deck_rules() {
     let mut all = seen;
     all.extend(remaining_unknown(&out, opp));
     assert_legal_sampled_multiset(&db, st.players[opp].legendary, &all);
+}
+
+fn assert_kept_public_hand_delta(st: &State, uid: Uid, card: CardId, opp: usize) {
+    let h = st.players[opp]
+        .hand
+        .iter()
+        .find(|h| h.uid == uid)
+        .expect("public hand uid");
+    assert_eq!(h.card, card, "public hand card id must stay");
+    assert_eq!(
+        st.hand_deltas,
+        vec![(uid, 2, 2)],
+        "delta must stay on that uid only"
+    );
+}
+
+/// A non-zero `hand_deltas` entry is public (Koschei returned to hand). The
+/// sampler must keep that card and drop any delta on a resampled uid.
+#[test]
+fn sample_keeps_public_hand_delta_card() {
+    let (db, decks, pool) = load();
+    let me = 0;
+    let opp = 1;
+    let mut st = opening(&db, decks, pool, 5);
+    let koschei = db.id("koschei").unwrap();
+    let musk = db.id("musketeer").unwrap();
+    let wolf = db.id("big-bad-wolf").unwrap();
+    let uid_k = st.alloc_uid();
+    let uid_a = st.alloc_uid();
+    let uid_b = st.alloc_uid();
+    st.players[opp].hand = vec![
+        HandCard {
+            uid: uid_k,
+            card: koschei,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+        },
+        HandCard {
+            uid: uid_a,
+            card: musk,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+        },
+        HandCard {
+            uid: uid_b,
+            card: wolf,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+        },
+    ];
+    st.hand_deltas = vec![(uid_k, 2, 2)];
+    // Deck of other cards so a leaked Koschei would usually be overwritten.
+    st.players[opp].deck = vec![musk, wolf, musk, wolf, musk];
+    st.deck_delta[opp].clear();
+    let prior = OppPrior::from_db(&db);
+
+    for seed in 1u64..=80 {
+        let mut rng = Rng::new(seed);
+        let closed = sample_opponent_cards(&st, &db, me, &prior, &mut rng);
+        assert_kept_public_hand_delta(&closed, uid_k, koschei, opp);
+        let unknown_ids: Vec<Uid> = closed.players[opp]
+            .hand
+            .iter()
+            .filter(|h| h.uid != uid_k)
+            .map(|h| h.uid)
+            .collect();
+        assert_eq!(unknown_ids, vec![uid_a, uid_b], "seed {seed}");
+        assert!(
+            closed
+                .hand_deltas
+                .iter()
+                .all(|&(u, _, _)| u == uid_k && !unknown_ids.contains(&u)),
+            "seed {seed}: resampled uids must not keep a delta"
+        );
+
+        let mut rng = Rng::new(seed);
+        let open = sample_hidden_hand(&st, &db, me, &mut rng, DeckInfo::Open, None);
+        assert_kept_public_hand_delta(&open, uid_k, koschei, opp);
+        assert!(
+            !remaining_unknown(&open, opp).contains(&koschei)
+                || st.players[opp].deck.contains(&koschei),
+            "seed {seed}: known Koschei must not be double-counted into the unknown pool"
+        );
+        let open_unknown: Vec<CardId> = remaining_unknown(&open, opp);
+        let mut expected_unknown = remaining_unknown(&st, opp);
+        expected_unknown.sort_unstable();
+        let mut got = open_unknown;
+        got.sort_unstable();
+        assert_eq!(
+            got, expected_unknown,
+            "seed {seed}: Open remaining unknown multiset"
+        );
+    }
 }
 
 #[test]

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::card::{Ability, Effect};
 use crate::db::{CardDb, CardId};
 use crate::rng::Rng;
-use crate::state::{State, LOCATIONS, SPACES};
+use crate::state::{HandCard, State, Uid, LOCATIONS, SPACES};
 
 /// Whether the bot may treat the opponent's remaining decklist as known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,8 +107,55 @@ impl OppPrior {
     }
 }
 
+/// Opponent hand card `me` cannot identify: not temporary, not cost-modified,
+/// and without a non-zero `hand_deltas` entry (Koschei returning to hand, a
+/// unit bounced from the board that keeps its buffs).
+pub fn unknown_hand_card(h: &HandCard, hand_deltas: &[(Uid, i32, i32)]) -> bool {
+    !h.temporary && h.cost_delta == 0 && !nonzero_hand_delta(hand_deltas, h.uid)
+}
+
+fn nonzero_hand_delta(hand_deltas: &[(Uid, i32, i32)], uid: Uid) -> bool {
+    hand_deltas
+        .iter()
+        .any(|&(u, p, h)| u == uid && (p != 0 || h != 0))
+}
+
+fn unknown_hand_indices(st: &State, opp: usize) -> Vec<usize> {
+    st.players[opp]
+        .hand
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| unknown_hand_card(h, &st.hand_deltas))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+fn drop_hand_deltas_for_resampled(st: &mut State, opp: usize, unknown_idx: &[usize]) {
+    if unknown_idx.is_empty() {
+        return;
+    }
+    let uids: Vec<Uid> = unknown_idx
+        .iter()
+        .map(|&i| st.players[opp].hand[i].uid)
+        .collect();
+    st.hand_deltas.retain(|(u, _, _)| !uids.contains(u));
+}
+
+/// Public `hand_deltas` cards are still in the decklist remainder until we
+/// subtract them; leaving them in would deal a second copy into the unknown pool.
+fn subtract_public_hand_delta_cards(remaining: &mut Vec<CardId>, st: &State, opp: usize) {
+    for h in &st.players[opp].hand {
+        if !nonzero_hand_delta(&st.hand_deltas, h.uid) {
+            continue;
+        }
+        if let Some(i) = remaining.iter().position(|&id| id == h.card) {
+            remaining.swap_remove(i);
+        }
+    }
+}
+
 /// Copy of `st` in which the opponent's unknown hand entries
-/// (`!temporary && cost_delta == 0`) and their whole `deck` are replaced by
+/// (`unknown_hand_card`) and their whole `deck` are replaced by
 /// cards from a sampled decklist. `me`'s side, the board, barriers, mana,
 /// locations and `st.rng` are left unchanged. Opponent `deck_delta` is cleared.
 pub fn sample_opponent_cards(
@@ -134,13 +181,7 @@ fn sample_opponent_cards_inner(
     }
     let mut out = st.clone();
     let opp = 1 - me;
-    let unknown_idx: Vec<usize> = out.players[opp]
-        .hand
-        .iter()
-        .enumerate()
-        .filter(|(_, h)| !h.temporary && h.cost_delta == 0)
-        .map(|(i, _)| i)
-        .collect();
+    let unknown_idx = unknown_hand_indices(&out, opp);
     let n_unknown = unknown_idx.len();
     let n_need = n_unknown + out.players[opp].deck.len();
 
@@ -148,6 +189,7 @@ fn sample_opponent_cards_inner(
     let legendary = out.players[opp].legendary;
     let decklist = sample_decklist(db, legendary, &seen, prior, rng);
     let mut remaining = remaining_from_decklist(&decklist, &seen, legendary, &out, opp);
+    subtract_public_hand_delta_cards(&mut remaining, &out, opp);
 
     // Size mismatches vs n_unknown+deck.len() are expected when unseen
     // discards, tokens, or copy effects drift from 25 cards. Drop or pad;
@@ -162,14 +204,8 @@ fn sample_opponent_cards_inner(
             SAMPLE_OPPONENT_PAD_EVENTS.fetch_add(1, Ordering::Relaxed);
         }
         while remaining.len() < n_need {
-            if let Some(id) = pad_from_decklist(
-                &decklist,
-                &remaining,
-                &seen,
-                legendary,
-                &out,
-                opp,
-            ) {
+            if let Some(id) = pad_from_decklist(&decklist, &remaining, &seen, legendary, &out, opp)
+            {
                 remaining.push(id);
                 continue;
             }
@@ -192,6 +228,7 @@ fn sample_opponent_cards_inner(
         Vec::new()
     };
     out.deck_delta[opp].clear();
+    drop_hand_deltas_for_resampled(&mut out, opp, &unknown_idx);
     out
 }
 
@@ -251,7 +288,9 @@ fn walk_generated_effects(effects: &[Effect], names: &mut std::collections::Hash
                     walk_generated_effects(branch, names);
                 }
             }
-            Effect::If { then, otherwise, .. } => {
+            Effect::If {
+                then, otherwise, ..
+            } => {
                 walk_generated_effects(then, names);
                 if let Some(el) = otherwise {
                     walk_generated_effects(el, names);
@@ -307,13 +346,7 @@ fn collect_generated_collectibles(db: &CardDb) -> Vec<CardId> {
 pub fn resample_open_split(st: &State, me: usize, rng: &mut Rng) -> State {
     let mut out = st.clone();
     let opp = 1 - me;
-    let unknown_idx: Vec<usize> = out.players[opp]
-        .hand
-        .iter()
-        .enumerate()
-        .filter(|(_, h)| !h.temporary && h.cost_delta == 0)
-        .map(|(i, _)| i)
-        .collect();
+    let unknown_idx = unknown_hand_indices(&out, opp);
     let mut pool: Vec<CardId> = unknown_idx
         .iter()
         .map(|&i| out.players[opp].hand[i].card)
@@ -330,6 +363,7 @@ pub fn resample_open_split(st: &State, me: usize, rng: &mut Rng) -> State {
         out.players[opp].hand[unknown_idx[i]].card = pool[i];
     }
     out.players[opp].deck = pool[unknown_idx.len()..].to_vec();
+    drop_hand_deltas_for_resampled(&mut out, opp, &unknown_idx);
     out
 }
 
