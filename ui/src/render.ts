@@ -1,7 +1,7 @@
 import { alignmentFaceChip, alignmentForId, alignmentTitle } from "./alignment.ts";
 import { artImgHtml } from "./art.ts";
-import { esc, formatCardText } from "./cardText.ts";
-import type { CardView, Catalog, CatalogCard, GameView, Plan, UnitView } from "./types.ts";
+import { esc, FIELD_EXTRA_ICONS, formatCardText, hasOngoingTrigger, KEYWORD_ICONS, keywordSlug } from "./cardText.ts";
+import type { CardView, Catalog, CatalogCard, GameView, Plan, Traits, UnitView } from "./types.ts";
 import { handCards, handCount, playHandUid, traitBadges } from "./types.ts";
 import { describePlay, type Highlight as HL } from "./plan.ts";
 
@@ -75,10 +75,14 @@ export function unitTipStats(
   return lines.join("\n");
 }
 
-function powerMarker(u: UnitView, basePower: number): string {
-  if (u.power > basePower) return `<span class="stat-marker" aria-hidden="true">▲</span>`;
-  if (u.power < basePower) return `<span class="stat-marker" aria-hidden="true">▼</span>`;
+function deltaMarker(cur: number, base: number): string {
+  if (cur > base) return `<span class="stat-marker" aria-hidden="true">▲</span>`;
+  if (cur < base) return `<span class="stat-marker" aria-hidden="true">▼</span>`;
   return "";
+}
+
+function powerMarker(u: UnitView, basePower: number): string {
+  return deltaMarker(u.power, basePower);
 }
 
 function healthStatLabel(u: UnitView, baseHealth: number): string {
@@ -176,6 +180,92 @@ function ownerLetter(owner: number): "A" | "B" {
   return owner === 0 ? "A" : "B";
 }
 
+type FieldIcon = { label: string; slug: string; icon: string };
+
+const ATK_SLOT: { label: (t: Traits) => string | null }[] = [
+  { label: (t) => (t.firstStrike ? "First Strike" : null) },
+  { label: (t) => (t.doubleAttack ? "Double Attack" : null) },
+  { label: (t) => (t.snipe ? `Snipe ${t.snipe}` : null) },
+  { label: (t) => (t.trample ? "Trample" : null) },
+];
+
+const OTHER_SLOT: { label: (t: Traits) => string | null }[] = [
+  { label: (t) => (t.movable ? "Move" : null) },
+  { label: (t) => (t.defender ? "Defender" : null) },
+  { label: (t) => (t.rebirth ? "Rebirth" : null) },
+];
+
+function fieldIcon(label: string, icon: string): FieldIcon {
+  return { label, slug: keywordSlug(label), icon };
+}
+
+function collectSlot(t: Traits, specs: { label: (t: Traits) => string | null }[]): FieldIcon[] {
+  const out: FieldIcon[] = [];
+  for (const spec of specs) {
+    const label = spec.label(t);
+    if (!label) continue;
+    const icon = KEYWORD_ICONS[keywordSlug(label)];
+    if (!icon) continue;
+    out.push(fieldIcon(label, icon));
+  }
+  return out;
+}
+
+function kwIconHtml(it: FieldIcon, i: number): string {
+  return `<span class="kw-icon kw-${it.slug}" style="--kw-i:${i}" title="${esc(it.label)}" aria-label="${esc(it.label)}">${it.icon}</span>`;
+}
+
+function slotHtml(slot: string, items: FieldIcon[]): string {
+  if (!items.length) return "";
+  const shown = items.slice(0, 3);
+  const extra = items.length - shown.length;
+  const icons = shown.map((it, i) => kwIconHtml(it, i)).join("");
+  const pip =
+    extra > 0
+      ? `<span class="kw-more" title="+${extra} more" aria-label="+${extra} more">+${extra}</span>`
+      : "";
+  return `<span class="kw-slot kw-slot-${slot}" style="--kw-n:${shown.length}">${icons}${pip}</span>`;
+}
+
+function stunSparklesHtml(): string {
+  const sparks = Array.from(
+    { length: 8 },
+    (_, i) => `<span class="kw-sparkle" style="--i:${i}"></span>`,
+  ).join("");
+  return `<span class="kw-stun" aria-hidden="true">${sparks}</span>`;
+}
+
+function fieldAriaKeywords(u: UnitView): string[] {
+  const out = traitBadges(u.traits).filter((b) => b !== "Temporary");
+  if (hasOngoingTrigger(u.text)) out.push("Ongoing");
+  if (u.text.includes("On Death:")) out.push("On Death");
+  return out;
+}
+
+function fieldKeywordMarkup(u: UnitView): { classes: string; html: string } {
+  const t = u.traits ?? {};
+  const atk = collectSlot(t, ATK_SLOT);
+  const other = collectSlot(t, OTHER_SLOT);
+  const bottom: FieldIcon[] = [];
+  if (t.deathtouch && KEYWORD_ICONS.deathtouch) {
+    bottom.push(fieldIcon("Deathtouch", KEYWORD_ICONS.deathtouch));
+  }
+  if (hasOngoingTrigger(u.text) && FIELD_EXTRA_ICONS.ongoing) {
+    bottom.push({ label: "Ongoing", slug: "ongoing", icon: FIELD_EXTRA_ICONS.ongoing });
+  }
+  if (u.text.includes("On Death:") && FIELD_EXTRA_ICONS["on-death"]) {
+    bottom.push({ label: "On Death", slug: "on-death", icon: FIELD_EXTRA_ICONS["on-death"] });
+  }
+  const classes = [t.shield ? "shielded" : "", t.stun ? "stunned" : ""].filter(Boolean).join(" ");
+  const html = [
+    slotHtml("tl", atk),
+    slotHtml("tr", other),
+    slotHtml("bc", bottom),
+    t.stun ? stunSparklesHtml() : "",
+  ].join("");
+  return { classes, html };
+}
+
 function unitHtml(
   u: UnitView,
   bottom: number,
@@ -187,9 +277,9 @@ function unitHtml(
   const ownerClass = u.owner === 0 ? "owner-a" : "owner-b";
   const who = you ? "Yours" : "Opponent";
   const side = ownerLetter(u.owner);
-  const badges = traitBadges(u.traits)
-    .map((b) => `<span class="badge">${esc(b)}</span>`)
-    .join("");
+  const field = fieldKeywordMarkup(u);
+  const kwAria = fieldAriaKeywords(u);
+  const kwBit = kwAria.length ? `, ${esc(kwAria.join(", "))}` : "";
   const { power: catalogPower, health: catalogHealth } = catalogBasesForUnit(cat, u);
   const hpVal = unitHealthValue(u);
   const powClass = statPowerClass(u, catalogPower);
@@ -201,18 +291,18 @@ function unitHtml(
   const align = alignmentForId(u.id);
   const art = artImgHtml(u.id);
   const hasArt = art ? "has-art" : "";
-  return `<button type="button" class="space unit ${ownerClass} ${hasArt} ${extraClass}" ${extraAttr}
+  return `<button type="button" class="space unit ${ownerClass} ${hasArt} ${field.classes} ${extraClass}" ${extraAttr}
       data-card-name="${esc(u.name)}" data-unit-name="${esc(u.name)}" data-uid="${u.uid}" data-card-id="${esc(u.id)}"
       data-kind="unit" data-alignment="${esc(align)}"
       data-text="${esc(u.text)}" data-tip-stats="${esc(tipStats)}"
-      aria-label="${who} (${side}) ${esc(u.name)}, ${esc(alignmentTitle(align))}, ${powLabel} ${u.power}, ${hpLabel} ${hpVal}">
+      aria-label="${who} (${side}) ${esc(u.name)}, ${esc(alignmentTitle(align))}, ${powLabel} ${u.power}, ${hpLabel} ${hpVal}${kwBit}">
       ${art}
       <span class="align-face">${alignmentFaceChip(align)}</span>
       <span class="owner-tag" aria-hidden="true">${side}</span>
       <span class="who">${who} · ${side}</span>
       <span class="card-name">${esc(u.name)}</span>
       <span class="stats"><span class="${powClass}" title="${esc(powLabel)}">⚔ ${u.power}${powerMarker(u, catalogPower)}</span> <span class="${hpClass}" title="${esc(hpLabel)}">❤ ${hpVal}</span></span>
-      <span class="badges">${badges}</span>
+      ${field.html}
     </button>`;
 }
 
@@ -283,7 +373,7 @@ export function renderBoard(
               u,
               opts.bottom,
               cls,
-              `data-act="space" data-p="${p}" data-l="${l}" data-s="${s}" data-uid="${u.uid}"${movedAttr} aria-label="${label}: ${esc(u.name)}. ${reason}${movedNote ? `. ${movedNote}` : ""}"`,
+              `data-act="space" data-p="${p}" data-l="${l}" data-s="${s}" data-uid="${u.uid}"${movedAttr}`,
               cat,
             ),
           );
@@ -338,6 +428,22 @@ export function tempHandTooltipLine(c: CardView, round: number): string | null {
   return "Discarded before combat if not played.";
 }
 
+function cardStatUnit(c: CardView): UnitView {
+  return {
+    uid: c.uid ?? 0,
+    id: c.id,
+    name: c.name,
+    power: c.power,
+    health: c.health,
+    damage: 0,
+    remaining: c.health,
+    traits: c.traits,
+    owner: 0,
+    movedThisRound: false,
+    text: c.text,
+  };
+}
+
 function cardFace(
   c: CardView,
   extra: string,
@@ -349,15 +455,39 @@ function cardFace(
     .map((b) => `<span class="badge">${esc(b)}</span>`)
     .join("");
   const ownerClass = owner === 0 ? "owner-a" : owner === 1 ? "owner-b" : "";
+  const basePower = c.basePower ?? c.power;
+  const baseHealth = c.baseHealth ?? c.health;
+  const asUnit = c.kind === "unit" ? cardStatUnit(c) : null;
+  const powClass = asUnit ? statPowerClass(asUnit, basePower) : "";
+  const hpClass =
+    asUnit == null
+      ? ""
+      : c.health > baseHealth
+        ? "hp stat-buffed"
+        : c.health < baseHealth
+          ? "hp stat-reduced"
+          : "hp";
+  const powLabel = asUnit ? powerStatLabel(asUnit, basePower) : "";
+  const hpLabel =
+    asUnit == null
+      ? ""
+      : c.health > baseHealth
+        ? "buffed"
+        : c.health < baseHealth
+          ? "reduced health"
+          : "health";
   const stats =
-    c.kind === "unit"
-      ? `<span class="pow">⚔ ${c.power}</span> <span class="hp">❤ ${c.health}</span>`
+    asUnit != null
+      ? `<span class="${powClass}" title="${esc(powLabel)}">⚔ ${c.power}${powerMarker(asUnit, basePower)}</span> <span class="${hpClass}" title="${esc(hpLabel)}">❤ ${c.health}${deltaMarker(c.health, baseHealth)}</span>`
       : `<span class="spell-kind">Spell</span>`;
   const base = c.printedCost ?? c.cost;
   const costClass = statCostClass(c);
   const costLabel =
     c.cost < base ? "discounted cost" : c.cost > base ? "increased cost" : "cost";
-  const tipStats = costStatDetail(c);
+  const tipStats =
+    asUnit != null
+      ? [costStatDetail(c), attackStatDetail(asUnit, basePower), healthStatDetail(asUnit, baseHealth)].join("\n")
+      : costStatDetail(c);
   const align = alignmentForId(c.id, c.alignment);
   const art = artImgHtml(c.id);
   const hasArt = art ? "has-art" : "";
@@ -367,7 +497,7 @@ function cardFace(
   return `<button type="button" class="card ${ownerClass} ${hasArt} ${temp ? "temp" : ""} ${selected ? "highlight" : ""}" ${extra}
       data-card-name="${esc(c.name)}" data-card-id="${esc(c.id)}" data-kind="${esc(c.kind)}" data-alignment="${esc(align)}"
       data-text="${esc(c.text)}" data-tip-stats="${esc(tipStats)}"${tempAttr}
-      aria-label="${esc(c.name)}, ${esc(alignmentTitle(align))}, ${costLabel} ${c.cost}, ${c.kind === "unit" ? `${c.power} power ${c.health} health` : "spell"}">
+      aria-label="${esc(c.name)}, ${esc(alignmentTitle(align))}, ${costLabel} ${c.cost}, ${asUnit != null ? `${powLabel} ${c.power}, ${hpLabel} ${c.health}` : "spell"}">
       ${art}
       <span class="${costClass}" title="${esc(costLabel)}">${c.cost}</span>
       ${temp ? `<span class="temp-badge" aria-hidden="true">TEMP</span>` : ""}

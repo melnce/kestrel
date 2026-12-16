@@ -206,7 +206,11 @@ fn face_down_marks_round_trip_in_a_mid_reveal_snapshot() {
     snapshot_has_face_down_field(&db, after);
     let back = snapshot::load(&db, &snapshot::save(&db, after)).unwrap();
     assert_eq!(back.face_down, after.face_down);
-    assert_eq!(back, *after);
+    // known_hand / known_deck are bot bookkeeping and are omitted from snapshots.
+    let mut round_tripped = back;
+    round_tripped.known_hand = after.known_hand.clone();
+    round_tripped.known_deck = after.known_deck.clone();
+    assert_eq!(round_tripped, *after);
 
     let ellen_i = steps.iter().position(|s| s.label.contains("Ellen Trechend")).unwrap();
     let ali_i = steps.iter().position(|s| s.label.contains("Ali Baba")).unwrap();

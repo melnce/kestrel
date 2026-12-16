@@ -3,14 +3,14 @@
 mod common;
 
 use kestrel_engine::bot::encode::{
-    encode, encode_layout, encode_v1, encode_v2, layout_json_for, opp_hand_card_known, Obs, Vocab,
-    DENSE_GLOBAL, DENSE_GLOBAL_V2, DENSE_HAND, DENSE_LEN, DENSE_LEN_V1, DENSE_LEN_V2,
-    DENSE_OPP_HAND, HAND_DENSE, HAND_DENSE_V2, HAND_HEALTH_DELTA, HAND_POWER_DELTA, IDS_LEN,
-    IDS_LEN_V2, ID_HAND, ID_LOC, ID_OPP_HAND, LAYOUT_VERSION, LAYOUT_VERSION_V2, N_HAND, N_SLOTS,
-    N_SLOTS_V2, OPP_HAND_DENSE, OPP_HAND_HEALTH_DELTA, OPP_HAND_POWER_DELTA, OPP_HAND_PRESENT,
-    VOCAB_UNREVEALED,
+    encode, encode_layout, encode_v1, encode_v2, layout_json_for, Obs, Vocab, DENSE_GLOBAL,
+    DENSE_GLOBAL_V2, DENSE_HAND, DENSE_LEN, DENSE_LEN_V1, DENSE_LEN_V2, DENSE_OPP_HAND, HAND_DENSE,
+    HAND_DENSE_V2, HAND_HEALTH_DELTA, HAND_POWER_DELTA, IDS_LEN, IDS_LEN_V2, ID_HAND, ID_LOC,
+    ID_OPP_HAND, LAYOUT_VERSION, LAYOUT_VERSION_V2, N_HAND, N_SLOTS, N_SLOTS_V2, OPP_HAND_DENSE,
+    OPP_HAND_HEALTH_DELTA, OPP_HAND_POWER_DELTA, OPP_HAND_PRESENT, VOCAB_UNREVEALED,
 };
 use kestrel_engine::bot::features::{N_ALIGN, N_BOARD_TRIG, N_ENABLER, N_TRIG, SYNERGY_DENSE};
+use kestrel_engine::bot::unknown_hand_card;
 use kestrel_engine::db::{CardDb, CardId, LocId};
 use kestrel_engine::game::{self, Setup};
 use kestrel_engine::rng::Rng;
@@ -56,7 +56,7 @@ fn remaining_unknown(st: &State, opp: usize) -> Vec<CardId> {
     let mut v: Vec<CardId> = st.players[opp]
         .hand
         .iter()
-        .filter(|h| !opp_hand_card_known(h, &st.hand_deltas))
+        .filter(|h| unknown_hand_card(st, opp, h))
         .map(|h| h.card)
         .collect();
     v.extend_from_slice(&st.players[opp].deck);
@@ -74,11 +74,16 @@ fn replace_opp_remaining(st: &mut State, db: &CardDb, opp: usize) {
         .collect();
     assert!(others.len() >= 8, "need other collectibles to swap in");
     let mut k = 0;
-    for h in st.players[opp].hand.iter_mut() {
-        if !opp_hand_card_known(h, &st.hand_deltas) {
-            h.card = others[k % others.len()];
-            k += 1;
-        }
+    let unknown: Vec<usize> = st.players[opp]
+        .hand
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| unknown_hand_card(st, opp, h))
+        .map(|(i, _)| i)
+        .collect();
+    for i in unknown {
+        st.players[opp].hand[i].card = others[k % others.len()];
+        k += 1;
     }
     for c in st.players[opp].deck.iter_mut() {
         *c = others[k % others.len()];

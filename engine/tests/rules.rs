@@ -350,7 +350,9 @@ fn games_are_deterministic_and_snapshots_round_trip() {
         let (s2, _) = random_game(&db, [a.clone(), b.clone()], pool.clone(), seed, 200, None);
         assert_eq!(s1, s2);
         assert!(r1.outcome.is_some(), "seed {seed} hit the round cap");
-        let back = snapshot::load(&db, &snapshot::save(&db, &s1)).unwrap();
+        let mut back = snapshot::load(&db, &snapshot::save(&db, &s1)).unwrap();
+        back.known_hand = s1.known_hand.clone();
+        back.known_deck = s1.known_deck.clone();
         assert_eq!(back, s1);
     }
 }

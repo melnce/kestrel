@@ -186,6 +186,28 @@ fn hand_built_round_has_eight_steps() {
     assert_eq!(steps[7].label, "round 2 begins");
 }
 
+#[test]
+fn before_combat_discard_is_named_in_steps() {
+    let db = mini_db();
+    let mut st = mini_board(&db);
+    let v = db.id("vanilla").unwrap();
+    let uid = st.alloc_uid();
+    st.players[0].hand.push(HandCard {
+        uid,
+        card: v,
+        cost_delta: 0,
+        temporary: false,
+        discard_before_combat: Some(st.round),
+    });
+    let empty: Vec<Play> = vec![];
+    let (_, steps) = game::resolve_round_steps(&db, &mut st, [&empty, &empty]);
+    let labels: Vec<&str> = steps.iter().map(|s| s.label.as_str()).collect();
+    assert!(
+        labels.iter().any(|l| l.contains("A discarded: Vanilla")),
+        "before-combat discard named: {labels:?}"
+    );
+}
+
 fn put_named(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, id: &str) {
     let card = db.id(id).expect(id);
     let c = db.card(card);

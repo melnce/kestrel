@@ -164,6 +164,16 @@ pub struct State {
     /// all false outside reveal. Bools only — no card id (must not leak). [A38]
     #[serde(default)]
     pub face_down: [[[bool; SPACES]; LOCATIONS]; 2],
+    /// Hand cards the *other* player can identify, keyed by hand uid with the
+    /// public card id: bounced/returned from board or graveyard, named
+    /// `addToHand`, revealed creates. Not random draws (Genie). Bookkeeping
+    /// only — omitted from snapshots so exactness hashes stay stable.
+    #[serde(default, skip_serializing)]
+    pub known_hand: [Vec<(Uid, CardId)>; 2],
+    /// Named cards a public effect shuffled into this player's deck (Pumpkins).
+    /// Count by card id; position unknown. Bookkeeping only; not snapshotted.
+    #[serde(default, skip_serializing)]
+    pub known_deck: [Vec<CardId>; 2],
 }
 
 impl State {
@@ -200,5 +210,31 @@ impl State {
 
     pub fn is_over(&self) -> bool {
         self.outcome.is_some()
+    }
+
+    /// Public knowledge: `owner`'s hand card is identified. Does not affect rules.
+    pub fn note_known_hand(&mut self, owner: usize, uid: Uid, card: CardId) {
+        if let Some((_, id)) = self.known_hand[owner].iter_mut().find(|(u, _)| *u == uid) {
+            *id = card;
+            return;
+        }
+        self.known_hand[owner].push((uid, card));
+    }
+
+    /// Drop public-hand tracking when the card leaves hand.
+    pub fn forget_known_hand(&mut self, owner: usize, uid: Uid) {
+        self.known_hand[owner].retain(|(u, _)| *u != uid);
+    }
+
+    /// Public knowledge: `n` copies of `card` were shuffled into `owner`'s deck.
+    pub fn note_known_deck(&mut self, owner: usize, card: CardId, n: usize) {
+        self.known_deck[owner].extend(std::iter::repeat(card).take(n));
+    }
+
+    /// One copy of `card` left `owner`'s deck (drawn or burned).
+    pub fn forget_known_deck_card(&mut self, owner: usize, card: CardId) {
+        if let Some(i) = self.known_deck[owner].iter().position(|&c| c == card) {
+            self.known_deck[owner].swap_remove(i);
+        }
     }
 }

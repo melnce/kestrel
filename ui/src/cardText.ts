@@ -38,7 +38,7 @@ export const KEYWORD_ICONS: Record<string, string> = {
     `<circle cx="8" cy="8" r="5.2" fill="none" stroke="#ff5aa5" stroke-width="1.6"/><circle cx="8" cy="8" r="1.5" fill="#ff5aa5"/><path d="M8 1.4v2.3M8 12.3v2.3M1.4 8h2.3M12.3 8h2.3" stroke="#ff5aa5" stroke-width="1.5" stroke-linecap="round"/>`,
   ),
   move: svg(
-    `<path d="M3.2 8.2c1.8-2.6 4-3.8 6.7-4.2l-.8-2.1 4.7 3.6-4.9 3.2.9-2.1C7.2 6.9 5.4 7.8 3.8 9.6 3.4 9.2 3.2 8.7 3.2 8.2z" fill="#4aa3ff"/><path d="M3.4 10.6c1.6-1.5 3.4-2.2 5.4-2.3l-.6-1.5 3.6 2.6-3.7 2.3.6-1.5c-1.5.2-2.8.8-4 1.8-.5-.3-.9-.8-1.3-1.4z" fill="#8cc4ff"/>`,
+    `<path fill="none" stroke="#8cc4ff" stroke-width="1.2" stroke-linecap="round" d="M.65 6.15h2.05M.5 7.8h2.35M.7 9.45h2"/><path fill="#4aa3ff" d="M3.45 9.05c.18-2.5 2.15-4.3 4.65-4.3h1.4c.55 0 .92.38.98.9.08.5.42.8.92.8h.18c1.18 0 2.28.75 2.88 1.82.38.65.32 1.48-.15 2.08H3.5c-.08-.52-.12-1.35-.05-1.3z"/><path fill="#8cc4ff" d="M10.75 6.9c1.12.14 2.12.85 2.68 1.75.18.32.14.78-.08 1.1H10.65c.02-.95.05-1.9.1-2.85z"/><path fill="#215a9a" d="M7 4.85h2.4c.18 0 .3.1.3.24 0 .78-.78 1.32-1.98 1.32-1.08 0-1.75-.5-1.92-1.2-.04-.14.06-.36.2-.36z"/><path fill="#fff" d="M3.4 10.55 14.4 10.4c.42.02.68.38.58.78-.1.42-.5.7-.95.72H4.1c-.58.02-.95-.3-.95-.75 0-.32.15-.55.25-.6z"/><path fill="#cfe6ff" d="M4.25 11.45h9.5v.42H4.4z"/>`,
   ),
   rebirth: svg(
     `<path d="M8 14.7c-3.4 0-5.3-2.6-5.3-5.6 0-2.2 1.4-3.7 2.3-5.4 1.4 1.3 2.2.6 3.1-.8.9 1.4 1.8 2.1 3.2.9.8 1.6 2 3.1 2 5.3 0 3-1.9 5.6-5.3 5.6z" fill="#ff7a1a"/><path d="M8 12.6c-1.7 0-2.8-1.3-2.8-2.9 0-1.2.8-2 1.4-2.9.6.8 1 .7 1.4.1.4.6.8.7 1.4-.1.6.9 1.4 1.7 1.4 2.9 0 1.6-1.1 2.9-2.8 2.9z" fill="#ffd08a"/>`,
@@ -51,6 +51,16 @@ export const KEYWORD_ICONS: Record<string, string> = {
   ),
   "double-attack": svg(
     `<path d="M3.2 2.2l1.2-.6 7.4 10.4-1.2.8z" fill="#b56bff"/><path d="M12.8 2.2l-1.2-.6-7.4 10.4 1.2.8z" fill="#9a4ef0"/><rect x="2.4" y="12.4" width="3.1" height="1.5" rx="0.4" transform="rotate(-35 3.9 13.1)" fill="#d7a6ff"/><rect x="10.5" y="12.4" width="3.1" height="1.5" rx="0.4" transform="rotate(35 12.1 13.1)" fill="#d7a6ff"/>`,
+  ),
+};
+
+/** Field-only marks (not keywords). Bolt = ongoing trigger; skull = On Death. */
+export const FIELD_EXTRA_ICONS: Record<string, string> = {
+  ongoing: svg(
+    `<polygon points="9.1,1.2 4.3,8.5 7.6,8.5 6.1,14.8 12.3,6.7 8.8,6.7" fill="#ffe447" stroke="#e6c200" stroke-width="0.35" stroke-linejoin="round"/>`,
+  ),
+  "on-death": svg(
+    `<ellipse cx="8" cy="7.1" rx="4.5" ry="4.2" fill="#f4f4f4"/><rect x="5.2" y="10.4" width="5.6" height="2.8" rx="0.7" fill="#f4f4f4"/><circle cx="6.15" cy="7.2" r="1.2" fill="#1a1a1a"/><circle cx="9.85" cy="7.2" r="1.2" fill="#1a1a1a"/><path d="M7.15 9.15h1.7v1.45H7.15z" fill="#1a1a1a"/><path d="M5.7 12.3h.75v1.45H5.7zM7.62 12.3h.76v1.45H7.62zM9.55 12.3h.75v1.45H9.55z" fill="#1a1a1a"/>`,
   ),
 };
 
@@ -115,7 +125,7 @@ function eachRe(re: RegExp, s: string, fn: (m: RegExpExecArray) => void): void {
   while ((m = r.exec(s))) fn(m);
 }
 
-function keywordSlug(label: string): string {
+export function keywordSlug(label: string): string {
   return label.replace(/\s+\d+$/, "").toLowerCase().replace(/\s+/g, "-");
 }
 
@@ -128,6 +138,25 @@ function wrapKeyword(label: string): string {
 function isKeywordOnlyLine(line: string): boolean {
   const parts = line.split(",").map((p) => p.trim()).filter(Boolean);
   return parts.length > 0 && parts.every((p) => KW_LINE_PART.test(p));
+}
+
+const ONGOING_LINE_START = /^(When|After|Before combat|At the start|On Kill)\b/;
+
+/**
+ * True when `text` has a triggered ability that keeps working while the unit
+ * is in play. Skips keyword-only lines and one-shot On Reveal / On Death lines.
+ */
+export function hasOngoingTrigger(text: string): boolean {
+  if (!text) return false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (isKeywordOnlyLine(line)) continue;
+    if (/^On Reveal:/i.test(line) || /^On Death:/i.test(line)) continue;
+    if (ONGOING_LINE_START.test(line)) return true;
+    if (/\beach round\b/i.test(line) || /\bfor each\b/i.test(line)) return true;
+  }
+  return false;
 }
 
 /** Move is a keyword on a keyword-only line / comma list, or capitalised mid-sentence — not a leading verb. */
