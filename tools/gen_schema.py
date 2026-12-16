@@ -48,7 +48,8 @@ FILTER = obj({
     "costMin": NAT, "costMax": NAT, "costParity": {"enum": ["even", "odd"]},
     "powerMin": NAT, "damaged": BOOL, "undamaged": BOOL,
     "noAbilities": BOOL, "other": BOOL, "name": STR,
-    "movedThisRound": BOOL, "legendary": BOOL,
+    "movedThisRound": BOOL, "playedThisRound": BOOL, "changedLocation": BOOL,
+    "legendary": BOOL,
     "hasTrait": {"enum": list(TRAITS["properties"].keys())},
 })
 
@@ -84,7 +85,7 @@ AMOUNT = {"oneOf": [
     NAT,
     obj({"stat": {"enum": ["power", "health", "cost", "damage"]}, "of": ref("Selector")}, ["stat", "of"]),
     obj({"count": ref("Selector"), "times": POS}, ["count"]),
-    obj({"counter": {"enum": ["alliesMovedThisGame", "timesDiscardedThisGame"]}, "times": POS}, ["counter"]),
+    obj({"counter": {"enum": ["alliesMovedThisGame", "timesDiscardedThisGame", "returnedToHandThisGame"]}, "times": POS}, ["counter"]),
     obj({"event": {"const": "amount"}}, ["event"]),  # e.g. "deal that much damage"
 ]}
 
@@ -108,6 +109,7 @@ EFFECTS = [
     E("grant", {"target": ref("Selector"), "traits": ref("Traits"), "until": UNTIL}, ["target", "traits"]),
     E("removeAbilities", {"target": ref("Selector")}, ["target"]),
     E("summon", {"card": STR, "copyOf": ref("Selector"), "fromGraveyard": ref("Selector"),
+                 "fromDeck": ref("Selector"),
                  "where": ref("Where"), "count": POS, "power": INT, "health": INT,
                  "traits": ref("Traits"), "base": BOOL}, ["where"]),
     E("addToHand", {"card": STR, "random": ref("Filter"), "count": POS, "costDelta": INT,
@@ -116,8 +118,9 @@ EFFECTS = [
                "filter": ref("Filter"), "pick": {"enum": ["random", "highestCost"]}, "setCost": NAT}),
     E("discard", {"target": ref("Selector"), "player": PLAYER}, ["target"]),
     E("move", {"target": ref("Selector"), "to": {"enum": [
-        "chosenSpace", "randomSpaceHere", "anotherLocation", "left", "right", "anySpaceSwap"]}}, ["target", "to"]),
-    E("returnToHand", {"target": ref("Selector")}, ["target"]),
+        "chosenSpace", "randomSpaceHere", "anotherLocation", "left", "right", "anySpaceSwap",
+        "randomSpace", "leftmostHere"]}}, ["target", "to"]),
+    E("returnToHand", {"target": ref("Selector"), "keepHealth": BOOL, "andAcross": BOOL}, ["target"]),
     E("transform", {"target": ref("Selector"), "into": STR, "copyOf": ref("Selector")}, ["target"]),
     E("mana", {"amount": INT, "when": {"enum": ["now", "nextRound", "permanent"]}, "player": PLAYER}, ["amount", "when"]),
     E("repeat", {"what": {"enum": ["eventAbility", "nextSpell"]}}, ["what"]),
@@ -143,17 +146,21 @@ CONDITIONS = [
     tagged("is", "exists", {"what": ref("Selector")}, ["what"]),
     tagged("is", "notInHand", {"card": STR}, ["card"]),
     tagged("is", "winningHere"),
+    tagged("is", "losingHere"),
+    tagged("is", "anyMovedThisRound"),
+    tagged("is", "enemyPlayedHerePresent"),
 ]
 
 # Trigger events. `side`/`scope`/`filter` narrow the event's subject.
 SUBJ = {"side": SIDE, "scope": SCOPE, "filter": ref("Filter"), "player": PLAYER}
 TRIGGERS = [tagged("event", e) for e in [
-    "reveal", "cast", "death", "discarded", "survivedDamage", "damaged", "kill",
+    "reveal", "cast", "death", "discarded", "damaged", "kill",
     "attack", "damagesBarrier", "beforeCombat", "afterCombat", "roundStart",
-    "enterFromGraveyard", "moved", "deathOrDiscarded", "wouldBeDrawn",
+    "enterFromGraveyard", "deathOrDiscarded", "wouldBeDrawn",
 ]] + [tagged("event", e, SUBJ) for e in [
     "played", "spellPlayed", "discard", "entersHand", "entersPlay",
     "barrierDamaged", "healed", "allyAbility", "firstDiscardEachRound", "filled",
+    "survivedDamage", "moved", "returnedToHand",
 ]] + [tagged("event", "atRound", {"round": POS}, ["round"])]
 
 MODIFIERS = [
@@ -173,6 +180,7 @@ MODIFIERS = [
     tagged("mod", "removeAbilities", {"scope": SCOPE}, ["scope"]),
     tagged("mod", "acrossHasTraits", {"traits": ref("Traits")}, ["traits"]),
     tagged("mod", "repeatFirstSpellEachRound"),
+    tagged("mod", "preventDamage", {"from": SIDE, "filter": ref("Filter")}),
 ]
 
 ABILITY = {"oneOf": [

@@ -26,6 +26,9 @@ pub struct Unit {
     pub damage: i32,
     pub traits: Traits,
     pub moved_this_round: bool,
+    /// Played from hand this round (Jabberwock, Sherlock).
+    #[serde(default)]
+    pub played_this_round: bool,
     #[serde(default)]
     pub doomed: bool,
     /// Holy Water: triggered abilities do not run.
@@ -62,6 +65,9 @@ pub struct Barrier {
     pub hp: i32,
     pub max: i32,
     pub respawned: bool,
+    /// Queen Guinevere: next damage instance is fully absorbed. [A56]
+    #[serde(default)]
+    pub shield: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +79,9 @@ pub struct Player {
     pub mana: i32,
     pub max_mana: i32,
     pub bonus_next_round: i32,
+    /// Permanent mana offset that may exceed `MANA_CAP` (El Charro Negro, Piggy Bank). [A53]
+    #[serde(default)]
+    pub mana_perm: i32,
     pub barriers: [Barrier; LOCATIONS],
     pub destroyed: u8,
     pub fatigue: i32,
@@ -129,6 +138,15 @@ pub struct State {
     /// A character was played from hand at [player][location] this round.
     #[serde(default)]
     pub played_this_round: [[bool; LOCATIONS]; 2],
+    /// Characters played from hand this round, in play order (A7): (uid, owner, loc).
+    #[serde(default)]
+    pub played_chars_this_round: Vec<(Uid, u8, u8)>,
+    /// Any character moved this round (Moriarty). Survives the mover leaving play.
+    #[serde(default)]
+    pub any_moved_this_round: bool,
+    /// Characters returned from play to a hand this game (Cinderella). Global. [A51]
+    #[serde(default)]
+    pub returned_to_hand_this_game: u32,
     /// Players who discarded at least once this round (bit 0 = P0, bit 1 = P1).
     #[serde(default)]
     pub discarded_this_round: u8,

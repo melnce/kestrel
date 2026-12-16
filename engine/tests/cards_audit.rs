@@ -505,7 +505,7 @@ fn eeyores_tail_searing_light_dragons_breath_piggy_reinforcements() {
     stun_blockers(&db, &mut st);
     resolve(&db, &mut st, &[play_spell(h, vec![], vec![])], &[]);
     assert_eq!(
-        st.players[0].max_mana, 4,
+        st.players[0].mana, 4,
         "permanent +1 then round-2 increment"
     );
 

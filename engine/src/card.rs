@@ -131,6 +131,8 @@ pub struct Filter {
     pub other: Option<bool>,
     pub name: Option<String>,
     pub moved_this_round: Option<bool>,
+    pub played_this_round: Option<bool>,
+    pub changed_location: Option<bool>,
     pub legendary: Option<bool>,
     pub has_trait: Option<String>,
 }
@@ -228,6 +230,8 @@ pub enum Effect {
         copy_of: Option<Selector>,
         #[serde(rename = "fromGraveyard")]
         from_graveyard: Option<Selector>,
+        #[serde(rename = "fromDeck")]
+        from_deck: Option<Selector>,
         #[serde(rename = "where")]
         place: Where,
         count: Option<u32>,
@@ -274,6 +278,12 @@ pub enum Effect {
     },
     ReturnToHand {
         target: Selector,
+        #[serde(rename = "as")]
+        bind: Option<String>,
+        #[serde(rename = "keepHealth")]
+        keep_health: Option<bool>,
+        #[serde(rename = "andAcross")]
+        and_across: Option<bool>,
     },
     Mana {
         amount: i32,
@@ -342,7 +352,10 @@ pub enum Condition {
         what: Selector,
     },
     WinningHere,
+    LosingHere,
+    AnyMovedThisRound,
     EnemyPlayedHereThisRound,
+    EnemyPlayedHerePresent,
     BoundMatches {
         #[serde(rename = "ref")]
         reference: String,
@@ -364,7 +377,12 @@ pub enum Trigger {
     Attack,
     AfterCombat,
     RoundStart,
-    SurvivedDamage,
+    SurvivedDamage {
+        side: Option<Side>,
+        scope: Option<Scope>,
+        filter: Option<Filter>,
+        player: Option<String>,
+    },
     DamagesBarrier,
     EntersHand {
         player: Option<String>,
@@ -408,7 +426,18 @@ pub enum Trigger {
         player: Option<String>,
     },
     Kill,
-    Moved,
+    Moved {
+        side: Option<Side>,
+        scope: Option<Scope>,
+        filter: Option<Filter>,
+        player: Option<String>,
+    },
+    ReturnedToHand {
+        side: Option<Side>,
+        scope: Option<Scope>,
+        filter: Option<Filter>,
+        player: Option<String>,
+    },
     BeforeCombat,
     BarrierDamaged {
         side: Option<Side>,
@@ -472,6 +501,10 @@ pub enum Modifier {
     RemoveAbilities { scope: Option<Scope> },
     AcrossHasTraits { traits: Traits },
     RepeatFirstSpellEachRound,
+    PreventDamage {
+        from: Option<Side>,
+        filter: Option<Filter>,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -596,8 +629,8 @@ impl Effect {
     pub fn has_unknown(&self) -> bool {
         match self {
             Effect::Unknown => true,
-            Effect::Summon { card, copy_of, from_graveyard, .. } => {
-                card.is_none() && copy_of.is_none() && from_graveyard.is_none()
+            Effect::Summon { card, copy_of, from_graveyard, from_deck, .. } => {
+                card.is_none() && copy_of.is_none() && from_graveyard.is_none() && from_deck.is_none()
             }
             Effect::AddToHand { card, random, from_graveyard, .. } => {
                 card.is_none() && random.is_none() && from_graveyard.is_none()

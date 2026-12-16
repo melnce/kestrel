@@ -57,6 +57,7 @@ fn put(st: &mut State, p: usize, l: usize, s: usize, power: i32, health: i32, tr
         damage: 0,
         traits,
         moved_this_round: false,
+        played_this_round: false,
         doomed: false,
         muted: false,
         eor_power: 0,
@@ -102,7 +103,7 @@ fn two_barriers_win_and_respawned_barrier_counts() {
 
     // Same lane: 20, then the respawned 40.
     let mut st = board(&db);
-    st.players[1].barriers[2] = Barrier { hp: 5, max: 40, respawned: true };
+    st.players[1].barriers[2] = Barrier { hp: 5, max: 40, respawned: true, shield: false };
     st.players[1].destroyed = 1;
     put(&mut st, 0, 2, 1, 5, 5, t());
     fight(&db, &mut st);

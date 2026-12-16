@@ -112,6 +112,32 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.15 `setTo` on a cost modifier replaces the cost after other deltas have been applied. ASSUMED. [A37]
 10.16 Temporary cards not played are discarded before combat together with "discard before combat" cards, after both reveals and before `beforeCombat` (A23). They go through discard, so on-discard triggers fire; they are not silently removed at end of round. Source: in-game Temporary tooltip ("This will be discarded before combat if it is not played"); owner ruling 2026-12-16. [A40] [C]
 
+10.17 **Phantom of the Opera** survive-damage move is the Wicked Witch survive-damage move to the right, including the 8.x edge-crossing rule into the next location if that space is free; otherwise no move. ASSUMED. [A41]
+10.18 **Phantom's Mask** targets any character on either side and moves it to a uniformly random free space on its own side, any location except its current space. No free space: nothing. Counts as a move. ASSUMED. [A42]
+10.19 **Gargoyle** "here" is Gargoyle's location. "Enters" is played, summoned, or moved into that location from another location, either side, not Gargoyle itself. 1 damage from Gargoyle as a unit source. Intra-location moves do not count as entering. ASSUMED. [A43]
+10.20 **Balor** deals damage equal to its current ⚔️ to any enemy unit that moves (own Move, spell, Jabberwock, Phantom's Mask, crossing, …), after the move. Planning-time Moves trigger it when the move resolves. ASSUMED. [A44]
+10.21 **Blue Knight** "losing here" means the opponent is `winningHere` at its location (A25). The +2⚔️/+2❤️ is a permanent buff checked each `beforeCombat`. Alignment Good. ASSUMED. [A45]
+10.22 **Moriarty**'s before-combat buff is true if any card (either side, anywhere) moved this round, even if that card later left play. Permanent buff per round it is true. ASSUMED. [A46]
+10.23 **Sherlock** On Reveal draws 2 if an enemy character was played from hand at its location this round and that character is still on the board (anywhere) when the On Reveal resolves, or a face-down enemy planned character occupies that location. "A card enters your hand" is any draw, named add-to-hand, or return-to-hand, including the 2 it draws (so On Reveal → +2/+2). Overdrawn cards that vanish (hand full) do not count (A24). ASSUMED. [A47]
+10.24 **Watson** after combat draws 1 if no enemy character was played at its location this round (the play happened, even if that character later left). ASSUMED. [A48]
+10.25 **Jabberwock** moves every enemy character already on the board that was played from hand this round to a free space on its side at Jabberwock's location, in the order they were played (priority order then play order, A7); leftmost free space first; skipped if none free or already there. These count as moves. Face-down planned characters cannot move (A38). ASSUMED. [A49]
+10.26 **Bass Reeves** is a static: the opponent's spells cost +2 while it is in play (stacks per copy). Applied before the minimum-cost floor of 0. ASSUMED. [A50]
+10.27 **Cinderella** has +1⚔️/+1❤️ per character (either player's, tokens included) returned from play to a hand this game, counted even before she is played, global for both players. A token that then vanishes still counts. Static while she is in play. ASSUMED. [A51]
+10.28 **Glass Slipper** targets an ally character and returns it and the enemy on the directly opposite space (same location, same space index) to their owners' hands. No enemy across: only the ally returns. ASSUMED. [A52]
+10.29 **El Charro Negro** On Reveal: your mana each round is +2 from now on, also +2 this round (spendable only in later rounds since planning is done); may exceed the normal cap of 10. On Death: −2 the same way, never below 0. Two copies stack. ASSUMED. [A53]
+10.30 **Li'l Billy Goat Gruff** prevents any damage to it from an enemy unit that currently has Defender (combat and abilities). On Reveal adds a Billy Goat Gruff token to hand. ASSUMED. [A54]
+10.31 **Billy Goat Gruff** is a 3-cost 6⚔️/2❤️ Neutral token with no text; not deckable; vanishes when it leaves play. Cost 3 ASSUMED (owner to confirm). [A55]
+10.32 **Queen Guinevere** gives each of your 3 barriers a Shield: the next damage instance to that barrier is fully absorbed and the shield is used up (same as unit Shield, A10). Does not stack beyond one per barrier. A destroyed-and-respawned barrier has no shield. ASSUMED. [A56]
+10.33 **Prince Charming** uses the existing `removeAbilities` effect (Holy Water) on another target character (either side). [A33]
+10.34 **Tigger** after combat, if alive, returns to your hand; the hand card's ⚔️ becomes 2× its ⚔️ at the moment it left (buffs included) via `hand_deltas`; damage and ❤️ buffs are cleared. Replaying it uses the doubled ⚔️. Counts as returned from play to a hand. ASSUMED. [A57]
+10.35 **Little Miss Muffet** whenever an ally character of hers leaves play by being returned to your hand (not by dying), summons `itsy-bitsy-spider` on the space it left, if still free. Tokens that vanish after a return still trigger this. ASSUMED. [A58]
+10.36 **Barry** when another character (either side) at Barry's location takes damage and survives, return it to its owner's hand after the damage step settles. ASSUMED. [A59]
+10.37 **Butch Cassidy** when you play (from hand) another character at Butch's location, Butch returns to your hand. ASSUMED. [A60]
+10.38 **Buffalo Bill** has Snipe 1. When you play (from hand) another character anywhere, 1 damage to the enemy barrier in that character's lane. ASSUMED. [A61]
+10.39 **Pied Piper** picks a uniformly random character card from the opponent's deck, removes it, and summons it under your control on a random free space on your side at Pied Piper's location (summoned, not played: no On Reveal). Nothing if the deck has no character or there is no free space (the card stays in their deck; space is checked first so a failed summon does not reveal a pick). The summoned card is public. ASSUMED. [A62]
+10.40 A card added to hand by a public effect (named `addToHand`, Glass Slipper / Billy Goat Gruff creates, returned cards) is known to the opponent in `State.known_hand`. Pied Piper's pick is public because it enters the board. ASSUMED. [A63]
+10.41 **Phantom of the Opera** alignment Neutral. ASSUMED. [A64]
+
 ## Open questions
 
 The engine code marks each assumption with its id (A1, A2, ...), so changing one is a local edit. A Tracker log or a Koin ruling settles them; ask Chris only if neither does.
@@ -158,3 +184,27 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A38 | Face-down planned characters during reveal | occupy their spaces and count for unfiltered `count`/`exists`/`filled`; cannot be targeted, damaged, buffed, moved, or destroyed; no alignment/cost/name for filters |
 | A39 | Character target on an own space reserved by an earlier planned unit | refers to that unit once it enters; tracks by uid (A8); fizzles if the unit never enters or is gone |
 | A40 | Temporary cards not played | discarded before combat with "discard before combat" cards; on-discard triggers fire (in-game tooltip; owner 2026-12-16) |
+| A41 | Phantom of the Opera survive-damage move | Wicked Witch move to the right, including 8.x edge-crossing |
+| A42 | Phantom's Mask destination | uniform random free space on its own side, any location except current; no free space = nothing; counts as a move |
+| A43 | Gargoyle "enters here" | played, summoned, or moved in from another location, either side, not self; 1 damage from Gargoyle |
+| A44 | Balor on enemy move | damage = Balor's current ⚔️ after the move; planning Moves count when they resolve |
+| A45 | Blue Knight "losing here" | opponent `winningHere` (A25); permanent +2/+2 each beforeCombat; alignment Good |
+| A46 | Moriarty "any card moved this round" | either side, anywhere, even if the mover later left; permanent buff that round |
+| A47 | Sherlock On Reveal / enters hand | enemy played here this round and still on the board (or face-down here); own draws count for +1/+1; overdraw does not |
+| A48 | Watson after combat | draw 1 if no enemy was played at its location this round |
+| A49 | Jabberwock pull | enemies already on the board that were played this round, play order (A7), leftmost free space at its location |
+| A50 | Bass Reeves spell tax | opponent's spells +2 while in play, stacks, before the ≥0 floor |
+| A51 | Cinderella return counter | global both players, tokens included (even if they vanish), counted before she is played; static +1/+1 per |
+| A52 | Glass Slipper | chosen ally and the enemy on the opposite space; no enemy = ally only |
+| A53 | El Charro Negro mana | +2 each round from now on, also +2 this round, may exceed cap 10; On Death −2, never below 0; stacks |
+| A54 | Li'l Billy Goat Gruff | prevent damage from an enemy unit that currently has Defender |
+| A55 | Billy Goat Gruff token | 3-cost 6/2 Neutral, no text, not deckable, vanishes leaving play |
+| A56 | Queen Guinevere barrier Shield | next damage instance fully absorbed, one per barrier, gone after respawn |
+| A57 | Tigger bounce | return after combat if alive; hand ⚔️ = 2× ⚔️ as it left; ❤️ buffs and damage cleared |
+| A58 | Little Miss Muffet | ally returned to hand (not death) → summon itsy-bitsy-spider on the vacated space if free |
+| A59 | Barry | other character at its location survives damage → return to owner's hand |
+| A60 | Butch Cassidy | you play another character here → return Butch to hand |
+| A61 | Buffalo Bill | Snipe 1; you play an ally anywhere → 1 to the enemy barrier in that lane |
+| A62 | Pied Piper | uniform random opponent-deck character, summoned (no On Reveal) on a random free space here on your side; check space first |
+| A63 | Public hand/deck knowledge | named add-to-hand and returns are `known_hand`; Pied Piper's pick is public on the board |
+| A64 | Phantom of the Opera alignment | Neutral |

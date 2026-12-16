@@ -26,7 +26,7 @@ const TRAIT_KEYS: &[&str] = &[
 ];
 const FILTER_KEYS: &[&str] = &[
     "alignment", "kind", "costMin", "costMax", "costParity", "powerMin", "damaged", "undamaged", "noAbilities",
-    "other", "name", "movedThisRound", "legendary", "hasTrait",
+    "other", "name", "movedThisRound", "playedThisRound", "changedLocation", "legendary", "hasTrait",
 ];
 const SEL_KEYS: &[&str] = &["pick", "side", "of", "zone", "zones", "scope", "atRef", "filter", "count", "by", "ref", "as"];
 const ABILITY_KEYS: &[&str] = &["on", "do", "if", "zone", "firstOnly", "oncePerRound", "printed", "static"];
@@ -147,7 +147,6 @@ fn walk_trigger(v: &Value, on_location: bool) -> Option<String> {
         "reveal",
         "death",
         "discarded",
-        "survivedDamage",
         "damaged",
         "kill",
         "attack",
@@ -156,7 +155,6 @@ fn walk_trigger(v: &Value, on_location: bool) -> Option<String> {
         "afterCombat",
         "roundStart",
         "enterFromGraveyard",
-        "moved",
         "deathOrDiscarded",
         "wouldBeDrawn",
     ];
@@ -170,6 +168,9 @@ fn walk_trigger(v: &Value, on_location: bool) -> Option<String> {
         "healed",
         "firstDiscardEachRound",
         "filled",
+        "survivedDamage",
+        "moved",
+        "returnedToHand",
     ];
     let allowed_keys: &[&str] = if SIMPLE.contains(&ev) {
         &["event"]
@@ -221,6 +222,7 @@ fn walk_trigger(v: &Value, on_location: bool) -> Option<String> {
         "damagesBarrier",
         "enterFromGraveyard",
         "barrierDamaged",
+        "returnedToHand",
     ];
     const CARD_FIRED: &[&str] = &[
         "reveal",
@@ -246,6 +248,7 @@ fn walk_trigger(v: &Value, on_location: bool) -> Option<String> {
         "barrierDamaged",
         "healed",
         "firstDiscardEachRound",
+        "returnedToHand",
     ];
     let fired = if on_location { LOC_FIRED } else { CARD_FIRED };
     if !fired.contains(&ev) {
@@ -344,7 +347,7 @@ fn walk_amount(v: &Value) -> Option<String> {
         return obj.get("count").and_then(walk_sel);
     }
     if let Some(c) = obj.get("counter").and_then(|c| c.as_str()) {
-        if !["alliesMovedThisGame", "timesDiscardedThisGame"].contains(&c) {
+        if !["alliesMovedThisGame", "timesDiscardedThisGame", "returnedToHandThisGame"].contains(&c) {
             return Some(format!("counter:{c}"));
         }
         return None;
@@ -378,7 +381,7 @@ fn walk_where(v: &Value) -> Option<String> {
 fn walk_cond(v: &Value) -> Option<String> {
     let obj = v.as_object()?;
     match obj.get("is").and_then(|i| i.as_str()) {
-        Some("onMiddleSpace" | "winningHere" | "enemyPlayedHereThisRound" | "inHand" | "targetSurvived") => {
+        Some("onMiddleSpace" | "winningHere" | "losingHere" | "anyMovedThisRound" | "enemyPlayedHereThisRound" | "enemyPlayedHerePresent" | "inHand" | "targetSurvived") => {
             for k in obj.keys() {
                 if k != "is" {
                     return Some(format!("field:{k}"));
@@ -435,6 +438,7 @@ fn walk_mod(v: &Value, on_location: bool) -> Option<String> {
         "removeAbilities" => ["mod", "scope"].as_slice(),
         "acrossHasTraits" => ["mod", "traits"].as_slice(),
         "repeatFirstSpellEachRound" => ["mod"].as_slice(),
+        "preventDamage" if !on_location => ["mod", "from", "filter"].as_slice(),
         other => return Some(format!("mod:{other}")),
     };
     for k in obj.keys() {
@@ -565,12 +569,12 @@ fn walk_effect(v: &Value) -> Option<String> {
         "heal" => &["target", "amount"],
         "buff" => &["target", "power", "health", "powerAmount", "healthAmount", "multiplyPower", "until"],
         "grant" => &["target", "traits", "until"],
-        "summon" => &["card", "copyOf", "fromGraveyard", "where", "count", "traits", "base", "power", "health"],
+        "summon" => &["card", "copyOf", "fromGraveyard", "fromDeck", "where", "count", "traits", "base", "power", "health"],
         "addToHand" => &["card", "random", "count", "costDelta", "traits", "fromGraveyard"],
         "draw" => &["player", "count", "from", "filter", "pick", "setCost"],
         "discard" => &["target", "player"],
         "move" => &["target", "to"],
-        "returnToHand" => &["target"],
+        "returnToHand" => &["target", "keepHealth", "andAcross"],
         "mana" => &["amount", "when", "player"],
         "choose" => &["options"],
         "if" => &["cond", "then", "else"],
@@ -592,7 +596,11 @@ fn walk_effect(v: &Value) -> Option<String> {
         }
         return Some(format!("field:{k}"));
     }
-    if op == "summon" && !obj.contains_key("card") && !obj.contains_key("copyOf") && !obj.contains_key("fromGraveyard")
+    if op == "summon"
+        && !obj.contains_key("card")
+        && !obj.contains_key("copyOf")
+        && !obj.contains_key("fromGraveyard")
+        && !obj.contains_key("fromDeck")
     {
         return Some("summon without card".into());
     }
@@ -668,7 +676,7 @@ fn walk_effect(v: &Value) -> Option<String> {
         }
     }
     if let Some(to) = obj.get("to").and_then(|t| t.as_str()) {
-        if !["chosenSpace", "randomSpaceHere", "anotherLocation", "left", "right", "anySpaceSwap"].contains(&to) {
+        if !["chosenSpace", "randomSpaceHere", "anotherLocation", "left", "right", "anySpaceSwap", "randomSpace", "leftmostHere"].contains(&to) {
             return Some(format!("move.to:{to}"));
         }
     }
@@ -693,6 +701,11 @@ fn walk_effect(v: &Value) -> Option<String> {
         }
     }
     if let Some(s) = obj.get("fromGraveyard") {
+        if let Some(r) = walk_sel(s) {
+            return Some(r);
+        }
+    }
+    if let Some(s) = obj.get("fromDeck") {
         if let Some(r) = walk_sel(s) {
             return Some(r);
         }

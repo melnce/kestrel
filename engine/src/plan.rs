@@ -179,7 +179,7 @@ fn slots_in<'a>(db: &'a CardDb, effects: &'a [Effect], out: &mut Vec<Slot<'a>>) 
             | Effect::Buff { target, .. }
             | Effect::Grant { target, .. }
             | Effect::Discard { target, .. }
-            | Effect::ReturnToHand { target }
+            | Effect::ReturnToHand { target, .. }
             | Effect::RemoveAbilities { target }
             | Effect::Transform { target, .. } => {
                 if target.pick == Pick::Chosen {
