@@ -146,6 +146,15 @@ function unit(page: Page, id: string): Locator {
   return page.locator(`#board .space.unit[data-card-id="${id}"]`);
 }
 
+async function assertIconSize(icon: Locator, px: number, slack = 3): Promise<void> {
+  const b = await icon.boundingBox();
+  expect(b, "icon size box").toBeTruthy();
+  expect(b!.width, `icon width ~${px}px`).toBeGreaterThanOrEqual(px - slack);
+  expect(b!.width, `icon width ~${px}px`).toBeLessThanOrEqual(px + slack);
+  expect(b!.height, `icon height ~${px}px`).toBeGreaterThanOrEqual(px - slack);
+  expect(b!.height, `icon height ~${px}px`).toBeLessThanOrEqual(px + slack);
+}
+
 async function assertCorner(icon: Locator, host: Locator, corner: "tl" | "tr" | "bc"): Promise<void> {
   const ub = await host.boundingBox();
   const ib = await icon.boundingBox();
@@ -246,6 +255,8 @@ test.describe("board field keyword icons", () => {
     await expect(hare).toHaveAttribute("aria-label", /Move/);
     await assertCorner(hare.locator(".kw-first-strike"), hare, "tl");
     await assertCorner(hare.locator(".kw-move"), hare, "tr");
+    await assertIconSize(hare.locator(".kw-first-strike"), 26);
+    await assertIconSize(hare.locator(".kw-move"), 26);
 
     const maiden = unit(page, "shield-maiden");
     await expect(maiden).toHaveClass(/shielded/);
@@ -254,16 +265,19 @@ test.describe("board field keyword icons", () => {
     const basilisk = unit(page, "basilisk");
     await expect(basilisk.locator(".kw-slot-bc .kw-deathtouch")).toHaveCount(1);
     await assertCorner(basilisk.locator(".kw-deathtouch"), basilisk, "bc");
+    await assertIconSize(basilisk.locator(".kw-deathtouch"), 28);
 
     const lancelot = unit(page, "lancelot");
     await expect(lancelot.locator(".kw-icon.kw-ongoing")).toHaveCount(1);
     await expect(lancelot.locator(".kw-icon.kw-defender")).toHaveCount(0);
     await assertCorner(lancelot.locator(".kw-ongoing"), lancelot, "bc");
+    await assertIconSize(lancelot.locator(".kw-ongoing"), 20);
 
     const quixote = unit(page, "don-quixote");
     await expect(quixote.locator(".kw-icon.kw-defender")).toHaveCount(1);
     await expect(quixote.locator(".kw-icon.kw-ongoing")).toHaveCount(0);
     await assertCorner(quixote.locator(".kw-defender"), quixote, "tr");
+    await assertIconSize(quixote.locator(".kw-defender"), 26);
 
     const four = unit(page, "musketeer");
     await expect(four.locator(".kw-slot-tl .kw-icon")).toHaveCount(3);
@@ -273,6 +287,7 @@ test.describe("board field keyword icons", () => {
     const jack = unit(page, "jack-in-the-box");
     await expect(jack.locator(".kw-icon.kw-on-death")).toHaveCount(1);
     await expect(jack.locator(".kw-icon.kw-ongoing")).toHaveCount(0);
+    await assertIconSize(jack.locator(".kw-on-death"), 20);
 
     const ali = unit(page, "ali-baba");
     await expect(ali.locator(".kw-stun .kw-sparkle")).toHaveCount(8);
