@@ -10,10 +10,10 @@ use std::sync::Arc;
 use serde_json::Value as Json;
 
 use crate::bot::encode::{
-    encode, encode_v1, in_dim_globals, layout_json, x_col_bag, x_col_for_dense_globals,
-    x_col_slot_emb, Obs, Vocab, DENSE_LEN, DENSE_LEN_V1, GLOBAL_DENSE, GLOBAL_DENSE_V1, IDS_LEN,
-    ID_DECK, ID_LEG, ID_OPP_GY, ID_OWN_GY, LAYOUT_VERSION, LAYOUT_VERSION_V1, N_BAGS, N_DECK, N_GY,
-    N_LEG, N_SLOTS, VOCAB_EMPTY, VOCAB_EMPTY_STR, VOCAB_UNKNOWN_STR, VOCAB_UNREVEALED_STR,
+    dense_len_for, encode_layout, in_dim_for, layout_json_for, x_col_bag_for, x_col_for_dense_for,
+    x_col_slot_emb_for, Obs, Vocab, IDS_LEN, ID_DECK, ID_LEG, ID_OPP_GY, ID_OWN_GY, LAYOUT_VERSION,
+    LAYOUT_VERSION_V1, LAYOUT_VERSION_V2, N_BAGS, N_DECK, N_GY, N_LEG, N_SLOTS, VOCAB_EMPTY,
+    VOCAB_EMPTY_STR, VOCAB_UNKNOWN_STR, VOCAB_UNREVEALED_STR,
 };
 use crate::bot::features::{map_features_by_name, FeatureLayout};
 use crate::db::CardDb;
@@ -133,16 +133,13 @@ impl ValueNet {
             .get("encoding")
             .ok_or_else(|| NetError("net.json missing encoding".into()))?;
         let layout = as_u32(enc.get("layout_version"), "encoding.layout_version")?;
-        let (expect_dense, global_dense) = match layout {
-            LAYOUT_VERSION_V1 => (DENSE_LEN_V1, GLOBAL_DENSE_V1),
-            LAYOUT_VERSION => (DENSE_LEN, GLOBAL_DENSE),
-            other => {
-                return Err(format!(
-                    "net encoding layout_version {other}, compiled {LAYOUT_VERSION} (v1 nets still load)"
-                )
-                .into());
-            }
-        };
+        if layout != LAYOUT_VERSION_V1 && layout != LAYOUT_VERSION_V2 && layout != LAYOUT_VERSION {
+            return Err(format!(
+                "net encoding layout_version {layout}, compiled {LAYOUT_VERSION} (v1 and v2 nets still load)"
+            )
+            .into());
+        }
+        let expect_dense = dense_len_for(layout);
         let dense_len = as_usize(enc.get("dense_len"), "encoding.dense_len")?;
         let ids_len = as_usize(enc.get("ids_len"), "encoding.ids_len")?;
         if dense_len != expect_dense || ids_len != IDS_LEN {
@@ -151,7 +148,7 @@ impl ValueNet {
             )
             .into());
         }
-        let compiled = layout_json();
+        let compiled = layout_json_for(layout);
         for key in [
             "n_board",
             "n_loc",
@@ -241,12 +238,12 @@ impl ValueNet {
 
         let (wf_card, card_feat_names, wf_loc, loc_feat_names) =
             parse_feature_proj(weights, v, emb)?;
-        if (wf_card.is_some() || wf_loc.is_some()) && db.is_none() && layout == LAYOUT_VERSION {
+        if (wf_card.is_some() || wf_loc.is_some()) && db.is_none() && layout >= LAYOUT_VERSION_V2 {
             return Err(
-                "v2 net with W_f requires a card db to fold features (pass cards/sets)".into(),
+                "v2/v3 net with W_f requires a card db to fold features (pass cards/sets)".into(),
             );
         }
-        let play_vocab = if layout == LAYOUT_VERSION {
+        let play_vocab = if layout >= LAYOUT_VERSION_V2 {
             if let Some(db) = db {
                 Vocab::from_db(db)
             } else {
@@ -283,7 +280,7 @@ impl ValueNet {
             .into());
         }
 
-        let inn = in_dim_globals(emb, global_dense);
+        let inn = in_dim_for(emb, layout);
         let mut dims = vec![inn];
         dims.extend_from_slice(&hidden);
         dims.push(1);
@@ -308,7 +305,7 @@ impl ValueNet {
         let mut slot_table = vec![0.0f32; N_SLOTS * vn * h1];
         for slot in 0..N_SLOTS {
             let table = slot_emb_table(slot, &emb_tables);
-            let col0 = x_col_slot_emb(slot, emb);
+            let col0 = x_col_slot_emb_for(slot, emb, layout);
             for vid in 0..vn {
                 for h in 0..h1 {
                     let mut s = 0.0f32;
@@ -323,7 +320,7 @@ impl ValueNet {
         // bags: 0 deck, 1 own gy, 2 opp gy, 3 legendaries — match emb_tables 3..7
         for z in 0..N_BAGS {
             let table = &emb_tables[3 + z];
-            let col0 = x_col_bag(z, emb);
+            let col0 = x_col_bag_for(z, emb, layout);
             for vid in 0..vn {
                 for h in 0..h1 {
                     let mut s = 0.0f32;
@@ -337,7 +334,7 @@ impl ValueNet {
         // Feature-major: dense_w[j * h1 + h] so a skip-zero dense feature is one SAXPY.
         let mut dense_w = vec![0.0f32; h1 * dense_len];
         for j in 0..dense_len {
-            let col = x_col_for_dense_globals(j, emb, global_dense);
+            let col = x_col_for_dense_for(j, emb, layout);
             for h in 0..h1 {
                 dense_w[j * h1 + h] = w1[h * inn + col];
             }
@@ -370,11 +367,7 @@ impl ValueNet {
     /// callers must score terminals exactly.
     pub fn value(&self, st: &State, db: &CardDb, me: usize) -> f32 {
         let mut obs = Obs::default();
-        if self.layout_version == LAYOUT_VERSION_V1 {
-            encode_v1(st, db, me, &self.vocab, &mut obs);
-        } else {
-            encode(st, db, me, &self.vocab, &mut obs);
-        }
+        encode_layout(st, db, me, &self.vocab, &mut obs, self.layout_version);
         self.forward(&obs)
     }
 
@@ -387,11 +380,7 @@ impl ValueNet {
     /// Residual net: `sigmoid(net_logit + logit(clamp(hand_eval)))`.
     pub fn value_residual(&self, st: &State, db: &CardDb, me: usize, hand_eval: f32) -> f32 {
         let mut obs = Obs::default();
-        if self.layout_version == LAYOUT_VERSION_V1 {
-            encode_v1(st, db, me, &self.vocab, &mut obs);
-        } else {
-            encode(st, db, me, &self.vocab, &mut obs);
-        }
+        encode_layout(st, db, me, &self.vocab, &mut obs, self.layout_version);
         sigmoid(self.logit(&obs) + logit_prob(hand_eval))
     }
 

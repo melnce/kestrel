@@ -8,6 +8,7 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -18,18 +19,22 @@ from torch.utils.data import DataLoader, Dataset
 
 from value_arch import (
     DENSE_LEN,
+    DENSE_LEN_V2,
     IDS_LEN,
     LAYOUT_VERSION,
     LAYOUT_VERSION_V1,
+    LAYOUT_VERSION_V2,
     ValueNet,
     accuracy,
     brier,
     dense_len_for,
+    dense_v2_to_v3,
     export_json,
     load_init,
     log_loss,
     logit_prob_t,
     roc_auc,
+    uses_features,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,7 +73,7 @@ def load_shards(paths: list[Path]):
         elif lv != layout:
             raise SystemExit(
                 f"{p}: layout_version {lv} != {layout} of the first shard "
-                "(a v2 net refuses v1 shards and vice versa)"
+                "(a net refuses shards from a different layout)"
             )
         want_dense = dense_len_for(layout)
         if enc.get("dense_len") != want_dense or enc.get("ids_len") != IDS_LEN:
@@ -94,11 +99,13 @@ def load_shards(paths: list[Path]):
         else:
             search.append(np.full((dense[-1].shape[0],), np.nan, dtype=np.float32))
         trunc.append(np.load(p / "truncated.npy", mmap_mode="r"))
-        if layout == LAYOUT_VERSION:
+        if uses_features(layout):
             cf = p / "card_features.npy"
             lf = p / "loc_features.npy"
             if not cf.is_file() or not lf.is_file():
-                raise SystemExit(f"{p}: v2 shard missing card_features.npy / loc_features.npy")
+                raise SystemExit(
+                    f"{p}: v{layout} shard missing card_features.npy / loc_features.npy"
+                )
             names = meta.get("features") or {}
             if card_feat is None:
                 card_feat = np.load(cf)
@@ -375,6 +382,220 @@ def perturb_output_bias(model: ValueNet, delta: float = 0.5) -> None:
         model.layers[-1].bias[0] += delta
 
 
+MIGRATE_LIMIT = 1e-5
+
+
+def migrate_v2_v3_selftest() -> float:
+    """v2 net on v2 dense vs migrated v3 net on v3 dense: identical outputs."""
+    device = torch.device("cpu")
+    vocab_n, emb, hidden = 8, 4, [8, 4]
+    vocab = [str(i) for i in range(vocab_n)]
+    model_v2 = ValueNet(vocab_n, emb, hidden, layout_version=LAYOUT_VERSION_V2)
+    rng = np.random.RandomState(1)
+    dense_v2 = rng.randn(16, DENSE_LEN_V2).astype(np.float32)
+    dense_v3 = dense_v2_to_v3(dense_v2)
+    # Non-zero new hand fields must not change the migrated output (zero W1 cols).
+    dense_v3_noise = dense_v3.copy()
+    dense_v3_noise[:, 348 + 4] = 0.7
+    dense_v3_noise[:, 348 + 5] = -1.2
+    ids = rng.randint(0, vocab_n, size=(16, IDS_LEN), dtype=np.int64)
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        v2_path = tmp / "v2.json"
+        export_json(model_v2, vocab, {"test": True}, v2_path)
+        model_v3 = load_init(v2_path, vocab_n, emb, hidden, device, LAYOUT_VERSION)
+        v1_path = tmp / "v1.json"
+        v1_path.write_text(
+            json.dumps(
+                {
+                    "format_version": 1,
+                    "encoding": {"layout_version": LAYOUT_VERSION_V1},
+                    "vocab": vocab,
+                    "arch": {"emb": emb, "hidden": hidden},
+                    "weights": {},
+                }
+            ),
+            encoding="utf-8",
+        )
+        try:
+            load_init(v1_path, vocab_n, emb, hidden, device, LAYOUT_VERSION)
+            raise ParityError("selftest broken: v1→v3 init refusal did not fire")
+        except SystemExit as e:
+            if "retrain from scratch" not in str(e) and "layout v1" not in str(e):
+                raise ParityError(str(e)) from e
+        try:
+            load_init(v2_path, vocab_n, emb, hidden, device, LAYOUT_VERSION_V1)
+            raise ParityError("selftest broken: v2→v1 init refusal did not fire")
+        except SystemExit as e:
+            if "layout" not in str(e):
+                raise ParityError(str(e)) from e
+    model_v2.eval()
+    model_v3.eval()
+    with torch.no_grad():
+        p2 = model_v2.predict_proba(torch.from_numpy(dense_v2), torch.from_numpy(ids)).cpu().numpy()
+        p3 = model_v3.predict_proba(torch.from_numpy(dense_v3), torch.from_numpy(ids)).cpu().numpy()
+        p3n = model_v3.predict_proba(
+            torch.from_numpy(dense_v3_noise), torch.from_numpy(ids)
+        ).cpu().numpy()
+    diff = float(np.max(np.abs(p2 - p3)))
+    diff_n = float(np.max(np.abs(p2 - p3n)))
+    if diff > MIGRATE_LIMIT:
+        raise ParityError(f"v2→v3 migrate max abs diff {diff:.6g} (limit {MIGRATE_LIMIT})")
+    if diff_n > MIGRATE_LIMIT:
+        raise ParityError(f"v2→v3 migrate with nonzero new cols {diff_n:.6g}")
+    return max(diff, diff_n)
+
+
+def migrate_v2_v3_datagen_selftest() -> float | None:
+    """Same check on a few real encoded games. Skips if cargo is missing."""
+    cargo = shutil.which("cargo")
+    if cargo is None:
+        return None
+    device = torch.device("cpu")
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        d2 = tmp / "v2"
+        d3 = tmp / "v3"
+        for layout, out in ((LAYOUT_VERSION_V2, d2), (LAYOUT_VERSION, d3)):
+            cmd = [
+                cargo,
+                "run",
+                "--quiet",
+                "--release",
+                "--bin",
+                "datagen",
+                "--",
+                "--games",
+                "2",
+                "--threads",
+                "1",
+                "--seed",
+                "1",
+                "--out",
+                str(out),
+                "--worlds",
+                "2",
+                "--cands",
+                "2",
+                "--decks",
+                "starter",
+                "--layout",
+                str(layout),
+                "--records",
+                "0",
+            ]
+            proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+            if proc.returncode != 0:
+                print(proc.stdout)
+                print(proc.stderr)
+                raise ParityError(f"datagen --layout {layout} failed with code {proc.returncode}")
+        data2 = load_shards(find_shards([d2]))
+        data3 = load_shards(find_shards([d3]))
+        n = min(int(data2["n"]), int(data3["n"]), 64)
+        if n < 2:
+            raise ParityError(f"datagen migrate: too few rows {n}")
+        dense2 = np.concatenate([np.asarray(a) for a in data2["dense"]], axis=0)[:n]
+        dense3 = np.concatenate([np.asarray(a) for a in data3["dense"]], axis=0)[:n]
+        ids2 = np.concatenate([np.asarray(a) for a in data2["ids"]], axis=0)[:n]
+        ids3 = np.concatenate([np.asarray(a) for a in data3["ids"]], axis=0)[:n]
+        if not np.array_equal(ids2, ids3):
+            raise ParityError("datagen migrate: layout 2/3 ids diverged (same seed)")
+        vocab = data2["vocab"]
+        f_card = int(data2["card_features"].shape[1]) if data2["card_features"] is not None else 0
+        f_loc = int(data2["loc_features"].shape[1]) if data2["loc_features"] is not None else 0
+        emb, hidden = 8, [16, 8]
+        model_v2 = ValueNet(
+            len(vocab),
+            emb,
+            hidden,
+            layout_version=LAYOUT_VERSION_V2,
+            f_card=f_card,
+            f_loc=f_loc,
+        )
+        model_v2.set_feature_tables(
+            data2["card_features"],
+            data2["loc_features"],
+            data2["card_feat_names"],
+            data2["loc_feat_names"],
+        )
+        v2_path = tmp / "v2.json"
+        export_json(model_v2, vocab, {"test": True}, v2_path)
+        model_v3 = load_init(v2_path, len(vocab), emb, hidden, device, LAYOUT_VERSION)
+        model_v3.set_feature_tables(
+            data3["card_features"],
+            data3["loc_features"],
+            data3["card_feat_names"],
+            data3["loc_feat_names"],
+        )
+        model_v2.eval()
+        model_v3.eval()
+        with torch.no_grad():
+            p2 = model_v2.predict_proba(
+                torch.from_numpy(np.asarray(dense2, dtype=np.float32)),
+                torch.from_numpy(np.asarray(ids2, dtype=np.int64)),
+            ).cpu().numpy()
+            p3 = model_v3.predict_proba(
+                torch.from_numpy(np.asarray(dense3, dtype=np.float32)),
+                torch.from_numpy(np.asarray(ids3, dtype=np.int64)),
+            ).cpu().numpy()
+        diff = float(np.max(np.abs(p2 - p3)))
+        if diff > MIGRATE_LIMIT:
+            raise ParityError(
+                f"v2→v3 datagen migrate max abs diff {diff:.6g} (limit {MIGRATE_LIMIT})"
+            )
+        rust_diff = rust_migrated_net_parity(v2_path, model_v3, vocab, dense3, ids3, tmp)
+        return max(diff, rust_diff)
+
+
+def rust_migrated_net_parity(
+    v2_path: Path,
+    model_v3: ValueNet,
+    vocab: list,
+    dense3: np.ndarray,
+    ids3: np.ndarray,
+    tmp: Path,
+) -> float:
+    """Export the migrated net and compare Python vs Rust netcheck on v3 rows."""
+    cargo = shutil.which("cargo")
+    if cargo is None:
+        return 0.0
+    v3_path = tmp / "v3.json"
+    export_json(model_v3, vocab, {"migrated_from": str(v2_path)}, v3_path)
+    data_dir = tmp / "v3"
+    n = int(dense3.shape[0])
+    model_v3.eval()
+    with torch.no_grad():
+        py = model_v3.predict_proba(
+            torch.from_numpy(np.asarray(dense3, dtype=np.float32)),
+            torch.from_numpy(np.asarray(ids3, dtype=np.int64)),
+        ).cpu().numpy()
+    cmd = [
+        cargo,
+        "run",
+        "--quiet",
+        "--release",
+        "--bin",
+        "netcheck",
+        "--",
+        "--net",
+        str(v3_path),
+        "--data",
+        str(data_dir),
+        "--rows",
+        str(n),
+    ]
+    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    if proc.returncode != 0:
+        print(proc.stdout)
+        print(proc.stderr)
+        raise ParityError(f"netcheck migrated v3 failed with code {proc.returncode}")
+    rs = np.array([float(x) for x in proc.stdout.split() if x.strip()], dtype=np.float64)
+    diff = compare_preds(py, rs)
+    if diff > PARITY_LIMIT:
+        raise ParityError(f"migrated v3 rust/python max abs diff {diff:.6g}")
+    return diff
+
+
 def selftest() -> None:
     """Prove unperturbed preds match and a bias perturb is detected, without cargo."""
     model = ValueNet(8, 4, [8, 4])
@@ -439,9 +660,14 @@ def selftest() -> None:
             raise ParityError(str(e)) from e
     refuse_residual_from_nonresidual(True, True, "nets/res.json")
     refuse_residual_from_nonresidual(False, False, "nets/gen0.json")
+    mig = migrate_v2_v3_selftest()
+    cargo_mig = migrate_v2_v3_datagen_selftest()
+    extra = f"  v2→v3 max abs diff {mig:.3e}"
+    if cargo_mig is not None:
+        extra += f"  datagen {cargo_mig:.3e}"
     print(
         f"selftest ok  unperturbed diff {d1:.3e}  perturbed-bias diff {d2:.3e}  "
-        "mix/lambda/residual ok"
+        f"mix/lambda/residual ok{extra}"
     )
 
 
@@ -632,7 +858,7 @@ def main() -> None:
         "--id-dropout",
         type=float,
         default=0.2,
-        help="replace slot ids with <unknown> this often (v2 only; features still applied)",
+        help="replace slot ids with <unknown> this often (v2/v3; features still applied)",
     )
     ap.add_argument(
         "--target",
@@ -688,7 +914,7 @@ def main() -> None:
     train_pairs, val_pairs = split_by_game(data, seed=args.seed)
     f_card = int(data["card_features"].shape[1]) if data["card_features"] is not None else 0
     f_loc = int(data["loc_features"].shape[1]) if data["loc_features"] is not None else 0
-    id_dropout = float(args.id_dropout) if layout == LAYOUT_VERSION else 0.0
+    id_dropout = float(args.id_dropout) if uses_features(layout) else 0.0
     print(
         f"rows {data['n']}  shards {data['n_shards']}  vocab {len(vocab)}  "
         f"layout v{layout}  F_card {f_card}  F_loc {f_loc}  "
@@ -718,7 +944,7 @@ def main() -> None:
     model.residual = residual
     if residual and not init_residual:
         model.zero_last_layer()
-    if layout == LAYOUT_VERSION:
+    if uses_features(layout):
         model.set_feature_tables(
             data["card_features"],
             data["loc_features"],

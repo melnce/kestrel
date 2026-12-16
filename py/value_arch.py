@@ -19,7 +19,10 @@ N_LEG = 2
 N_BAGS = 4
 SLOT_DENSE = 18
 LOC_DENSE = 8
-HAND_DENSE = 4
+HAND_DENSE_V2 = 4
+HAND_DENSE = 6
+HAND_POWER_DELTA = 4
+HAND_HEALTH_DELTA = 5
 GLOBAL_DENSE_V1 = 18
 N_ALIGN = 3
 N_BOARD_TRIG = 5
@@ -37,11 +40,13 @@ SYNERGY_DENSE = (
     + N_KIND
 )
 GLOBAL_DENSE = GLOBAL_DENSE_V1 + SYNERGY_DENSE
-DENSE_LEN_V1 = N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE + GLOBAL_DENSE_V1
+DENSE_LEN_V1 = N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE_V2 + GLOBAL_DENSE_V1
+DENSE_LEN_V2 = N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE_V2 + GLOBAL_DENSE
 DENSE_LEN = N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE + GLOBAL_DENSE
 IDS_LEN = N_BOARD + N_LOC + N_HAND + N_DECK + N_GY + N_GY + N_LEG
-LAYOUT_VERSION = 2
+LAYOUT_VERSION = 3
 LAYOUT_VERSION_V1 = 1
+LAYOUT_VERSION_V2 = 2
 FORMAT_VERSION = 1
 
 ID_BOARD = 0
@@ -53,9 +58,19 @@ ID_OPP_GY = ID_OWN_GY + N_GY
 ID_LEG = ID_OPP_GY + N_GY
 
 
+def hand_dense_for(layout: int) -> int:
+    if layout in (LAYOUT_VERSION_V1, LAYOUT_VERSION_V2):
+        return HAND_DENSE_V2
+    if layout == LAYOUT_VERSION:
+        return HAND_DENSE
+    raise ValueError(f"unknown layout_version {layout}")
+
+
 def dense_len_for(layout: int) -> int:
     if layout == LAYOUT_VERSION_V1:
         return DENSE_LEN_V1
+    if layout == LAYOUT_VERSION_V2:
+        return DENSE_LEN_V2
     if layout == LAYOUT_VERSION:
         return DENSE_LEN
     raise ValueError(f"unknown layout_version {layout}")
@@ -64,20 +79,90 @@ def dense_len_for(layout: int) -> int:
 def global_dense_for(layout: int) -> int:
     if layout == LAYOUT_VERSION_V1:
         return GLOBAL_DENSE_V1
-    if layout == LAYOUT_VERSION:
+    if layout in (LAYOUT_VERSION_V2, LAYOUT_VERSION):
         return GLOBAL_DENSE
     raise ValueError(f"unknown layout_version {layout}")
 
 
+def uses_features(layout: int) -> bool:
+    return layout >= LAYOUT_VERSION_V2
+
+
 def in_dim(e: int, layout: int = LAYOUT_VERSION) -> int:
     g = global_dense_for(layout)
+    hd = hand_dense_for(layout)
     return (
         N_BOARD * (e + SLOT_DENSE)
         + N_LOC * (e + LOC_DENSE)
-        + N_HAND * (e + HAND_DENSE)
+        + N_HAND * (e + hd)
         + N_BAGS * e
         + g
     )
+
+
+def v3_inserted_x_cols(e: int) -> list[int]:
+    """Concatenated-x indices of the new v3 hand power/health delta columns."""
+    hd = HAND_DENSE
+    base = N_BOARD * (e + SLOT_DENSE) + N_LOC * (e + LOC_DENSE)
+    cols: list[int] = []
+    for i in range(N_HAND):
+        slot = base + i * (e + hd)
+        cols.append(slot + e + HAND_POWER_DELTA)
+        cols.append(slot + e + HAND_HEALTH_DELTA)
+    return cols
+
+
+def expand_w1_v2_to_v3(weight: np.ndarray, e: int) -> np.ndarray:
+    """Insert zero input columns into the first linear layer at the new hand fields.
+
+    `weight` is `[out, in_v2]`. The result is `[out, in_v3]`. All other weights
+    are copied, so a migrated net matches the v2 net on any state (the new
+    columns contribute 0).
+    """
+    w = np.asarray(weight, dtype=np.float32)
+    if w.ndim != 2:
+        raise ValueError(f"W1 must be 2-d, got {w.shape}")
+    out, inn_v2 = w.shape
+    inn_v2_want = in_dim(e, LAYOUT_VERSION_V2)
+    inn_v3 = in_dim(e, LAYOUT_VERSION)
+    if inn_v2 != inn_v2_want:
+        raise ValueError(f"v2 W1 in_dim {inn_v2} != {inn_v2_want} (emb={e})")
+    inserted = set(v3_inserted_x_cols(e))
+    w3 = np.zeros((out, inn_v3), dtype=np.float32)
+    src = 0
+    for dst in range(inn_v3):
+        if dst in inserted:
+            continue
+        w3[:, dst] = w[:, src]
+        src += 1
+    if src != inn_v2:
+        raise ValueError(f"v2→v3 W1 copied {src} cols, expected {inn_v2}")
+    return w3
+
+
+def dense_v2_to_v3(dense_v2: np.ndarray) -> np.ndarray:
+    """Insert two zero columns after each v2 hand slot (power/health deltas)."""
+    d = np.asarray(dense_v2, dtype=np.float32)
+    if d.ndim != 2 or d.shape[1] != DENSE_LEN_V2:
+        raise ValueError(f"v2 dense shape {d.shape}, expected (*, {DENSE_LEN_V2})")
+    n = d.shape[0]
+    out = np.zeros((n, DENSE_LEN), dtype=np.float32)
+    hand0 = N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE
+    out[:, :hand0] = d[:, :hand0]
+    for i in range(N_HAND):
+        src = hand0 + i * HAND_DENSE_V2
+        dst = hand0 + i * HAND_DENSE
+        out[:, dst : dst + HAND_DENSE_V2] = d[:, src : src + HAND_DENSE_V2]
+    g2 = hand0 + N_HAND * HAND_DENSE_V2
+    g3 = hand0 + N_HAND * HAND_DENSE
+    out[:, g3:] = d[:, g2:]
+    return out
+
+
+def can_migrate_layout(init_layout: int, data_layout: int) -> bool:
+    if init_layout == data_layout:
+        return True
+    return init_layout == LAYOUT_VERSION_V2 and data_layout == LAYOUT_VERSION
 
 
 def _map_ids(ids: torch.Tensor, v: int) -> torch.Tensor:
@@ -229,6 +314,7 @@ class ValueNet(nn.Module):
             feat_d = dense[:, d : d + LOC_DENSE]
             d += LOC_DENSE
             parts.append(torch.cat([e, feat_d], dim=1))
+        hd = hand_dense_for(self.layout_version)
         for s in range(N_HAND):
             feat = _feat_rows(self.card_feat_table, orig[:, ID_HAND + s]) if use_card else None
             e = self._slot(
@@ -237,8 +323,8 @@ class ValueNet(nn.Module):
                 feat if feat is not None else dropped.new_zeros(dropped.size(0), 1),
                 self.W_f_card if use_card else None,
             )
-            feat_d = dense[:, d : d + HAND_DENSE]
-            d += HAND_DENSE
+            feat_d = dense[:, d : d + hd]
+            d += hd
             parts.append(torch.cat([e, feat_d], dim=1))
         parts.append(
             self._bag(
@@ -308,6 +394,8 @@ class ValueNet(nn.Module):
 def layout_dict(layout_version: int = LAYOUT_VERSION) -> dict:
     g = global_dense_for(layout_version)
     dlen = dense_len_for(layout_version)
+    hd = hand_dense_for(layout_version)
+    dense_hand = N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE
     return {
         "layout_version": layout_version,
         "dense_len": dlen,
@@ -322,7 +410,7 @@ def layout_dict(layout_version: int = LAYOUT_VERSION) -> dict:
         "n_slots": N_BOARD + N_LOC + N_HAND,
         "slot_dense": SLOT_DENSE,
         "loc_dense": LOC_DENSE,
-        "hand_dense": HAND_DENSE,
+        "hand_dense": hd,
         "global_dense": g,
         "id_board": ID_BOARD,
         "id_loc": ID_LOC,
@@ -333,8 +421,8 @@ def layout_dict(layout_version: int = LAYOUT_VERSION) -> dict:
         "id_leg": ID_LEG,
         "dense_board": 0,
         "dense_loc": N_BOARD * SLOT_DENSE,
-        "dense_hand": N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE,
-        "dense_global": N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE,
+        "dense_hand": dense_hand,
+        "dense_global": dense_hand + N_HAND * hd,
     }
 
 
@@ -383,7 +471,8 @@ def export_json(model: ValueNet, vocab: list[str], meta: dict, path: Path) -> No
 def load_init(path: Path, vocab_n: int, emb: int, hidden: list[int], device: torch.device, layout_version: int) -> ValueNet:
     obj = json.loads(path.read_text(encoding="utf-8"))
     init_layout = int(obj.get("encoding", {}).get("layout_version", LAYOUT_VERSION_V1))
-    if init_layout != layout_version:
+    migrate_v2_to_v3 = init_layout == LAYOUT_VERSION_V2 and layout_version == LAYOUT_VERSION
+    if not can_migrate_layout(init_layout, layout_version):
         raise SystemExit(
             f"--init is layout v{init_layout} but the shards are layout v{layout_version}; "
             "retrain from scratch when switching to v2 (no --init from a v1 net)"
@@ -414,8 +503,11 @@ def load_init(path: Path, vocab_n: int, emb: int, hidden: list[int], device: tor
             model.W_f_card.weight.copy_(torch.tensor(w["W_f_card"]))
         if model.W_f_loc is not None and "W_f_loc" in w:
             model.W_f_loc.weight.copy_(torch.tensor(w["W_f_loc"]))
-        for layer, spec in zip(model.layers, w["layers"]):
-            layer.weight.copy_(torch.tensor(spec["w"]))
+        for i, (layer, spec) in enumerate(zip(model.layers, w["layers"])):
+            wt = torch.tensor(spec["w"])
+            if migrate_v2_to_v3 and i == 0:
+                wt = torch.from_numpy(expand_w1_v2_to_v3(wt.numpy(), emb))
+            layer.weight.copy_(wt)
             layer.bias.copy_(torch.tensor(spec["b"]))
     feat = obj.get("features") or {}
     model.card_feat_names = list(feat.get("card") or [])

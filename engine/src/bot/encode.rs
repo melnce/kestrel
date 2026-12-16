@@ -6,15 +6,18 @@
 
 use std::collections::HashMap;
 
-use crate::bot::features::{CardSynergy, N_ALIGN, N_BOARD_TRIG, N_ENABLER, N_KIND, N_TRIG, SYNERGY_DENSE};
+use crate::bot::features::{
+    CardSynergy, N_ALIGN, N_BOARD_TRIG, N_ENABLER, N_KIND, N_TRIG, SYNERGY_DENSE,
+};
 use crate::card::Kind;
 use crate::db::{CardDb, CardId, LocId};
 use crate::game;
 use crate::state::{State, BARRIER_RESPAWN, HAND_LIMIT, LOCATIONS, MANA_CAP, SPACES};
 
 /// Bumped when `DENSE_LEN`, `IDS_LEN`, or the meaning of any slot changes.
-pub const LAYOUT_VERSION: u32 = 2;
+pub const LAYOUT_VERSION: u32 = 3;
 pub const LAYOUT_VERSION_V1: u32 = 1;
+pub const LAYOUT_VERSION_V2: u32 = 2;
 
 pub const N_BOARD: usize = 2 * LOCATIONS * SPACES; // 18
 pub const N_LOC: usize = LOCATIONS; // 3
@@ -26,12 +29,19 @@ pub const N_BAGS: usize = 4; // own deck, own gy, opp gy, legendaries
 
 pub const SLOT_DENSE: usize = 18;
 pub const LOC_DENSE: usize = 8;
-pub const HAND_DENSE: usize = 4;
+/// v1 and v2: present, cost/10, cost_delta/5, temporary.
+pub const HAND_DENSE_V2: usize = 4;
+/// v3: the v2 four plus power_delta/10, health_delta/10 from `st.hand_deltas`.
+pub const HAND_DENSE: usize = 6;
+pub const HAND_POWER_DELTA: usize = 4;
+pub const HAND_HEALTH_DELTA: usize = 5;
 pub const GLOBAL_DENSE_V1: usize = 18;
 pub const GLOBAL_DENSE: usize = GLOBAL_DENSE_V1 + SYNERGY_DENSE;
 
 pub const DENSE_LEN_V1: usize =
-    N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE + GLOBAL_DENSE_V1;
+    N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE_V2 + GLOBAL_DENSE_V1;
+pub const DENSE_LEN_V2: usize =
+    N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE_V2 + GLOBAL_DENSE;
 pub const DENSE_LEN: usize =
     N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE + GLOBAL_DENSE;
 pub const IDS_LEN: usize = N_BOARD + N_LOC + N_HAND + N_DECK + N_GY + N_GY + N_LEG;
@@ -47,6 +57,7 @@ pub const ID_LEG: usize = ID_OPP_GY + N_GY;
 pub const DENSE_BOARD: usize = 0;
 pub const DENSE_LOC: usize = DENSE_BOARD + N_BOARD * SLOT_DENSE;
 pub const DENSE_HAND: usize = DENSE_LOC + N_LOC * LOC_DENSE;
+pub const DENSE_GLOBAL_V2: usize = DENSE_HAND + N_HAND * HAND_DENSE_V2;
 pub const DENSE_GLOBAL: usize = DENSE_HAND + N_HAND * HAND_DENSE;
 
 pub const VOCAB_EMPTY: u16 = 0;
@@ -57,26 +68,75 @@ pub const VOCAB_EMPTY_STR: &str = "";
 pub const VOCAB_UNKNOWN_STR: &str = "<unknown>";
 pub const VOCAB_UNREVEALED_STR: &str = "<unrevealed>";
 
+/// Hand-slot dense width for a compiled layout (v1/v2 = 4, v3 = 6).
+pub fn hand_dense_for(layout: u32) -> usize {
+    if layout >= LAYOUT_VERSION {
+        HAND_DENSE
+    } else {
+        HAND_DENSE_V2
+    }
+}
+
+/// Global-dense width (v1 = 18, v2/v3 = 72).
+pub fn global_dense_for(layout: u32) -> usize {
+    if layout == LAYOUT_VERSION_V1 {
+        GLOBAL_DENSE_V1
+    } else {
+        GLOBAL_DENSE
+    }
+}
+
+/// Dense vector length for a compiled layout.
+pub fn dense_len_for(layout: u32) -> usize {
+    match layout {
+        LAYOUT_VERSION_V1 => DENSE_LEN_V1,
+        LAYOUT_VERSION_V2 => DENSE_LEN_V2,
+        _ => DENSE_LEN,
+    }
+}
+
+/// Start index of the global block in the dense vector.
+pub fn dense_global_for(layout: u32) -> usize {
+    DENSE_HAND + N_HAND * hand_dense_for(layout)
+}
+
 /// Number of concatenated input units to the first linear layer for embedding dim `e`.
 pub fn in_dim(e: usize) -> usize {
-    in_dim_globals(e, GLOBAL_DENSE)
+    in_dim_for(e, LAYOUT_VERSION)
+}
+
+pub fn in_dim_for(e: usize, layout: u32) -> usize {
+    in_dim_hand(e, global_dense_for(layout), hand_dense_for(layout))
 }
 
 pub fn in_dim_globals(e: usize, global_dense: usize) -> usize {
+    in_dim_hand(e, global_dense, HAND_DENSE)
+}
+
+pub fn in_dim_hand(e: usize, global_dense: usize, hand_dense: usize) -> usize {
     N_BOARD * (e + SLOT_DENSE)
         + N_LOC * (e + LOC_DENSE)
-        + N_HAND * (e + HAND_DENSE)
+        + N_HAND * (e + hand_dense)
         + N_BAGS * e
         + global_dense
 }
 
 /// Column in the concatenated vector `x` of dense feature `dense_idx`.
 pub fn x_col_for_dense(dense_idx: usize, e: usize) -> usize {
-    x_col_for_dense_globals(dense_idx, e, GLOBAL_DENSE)
+    x_col_for_dense_hand(dense_idx, e, HAND_DENSE)
 }
 
 pub fn x_col_for_dense_globals(dense_idx: usize, e: usize, global_dense: usize) -> usize {
     let _ = global_dense;
+    x_col_for_dense_hand(dense_idx, e, HAND_DENSE)
+}
+
+pub fn x_col_for_dense_for(dense_idx: usize, e: usize, layout: u32) -> usize {
+    x_col_for_dense_hand(dense_idx, e, hand_dense_for(layout))
+}
+
+pub fn x_col_for_dense_hand(dense_idx: usize, e: usize, hand_dense: usize) -> usize {
+    let dense_global = DENSE_HAND + N_HAND * hand_dense;
     if dense_idx < DENSE_LOC {
         let slot = dense_idx / SLOT_DENSE;
         let off = dense_idx % SLOT_DENSE;
@@ -89,23 +149,31 @@ pub fn x_col_for_dense_globals(dense_idx: usize, e: usize, global_dense: usize) 
         let base = N_BOARD * (e + SLOT_DENSE);
         return base + slot * (e + LOC_DENSE) + e + off;
     }
-    if dense_idx < DENSE_GLOBAL {
+    if dense_idx < dense_global {
         let i = dense_idx - DENSE_HAND;
-        let slot = i / HAND_DENSE;
-        let off = i % HAND_DENSE;
+        let slot = i / hand_dense;
+        let off = i % hand_dense;
         let base = N_BOARD * (e + SLOT_DENSE) + N_LOC * (e + LOC_DENSE);
-        return base + slot * (e + HAND_DENSE) + e + off;
+        return base + slot * (e + hand_dense) + e + off;
     }
-    let g = dense_idx - DENSE_GLOBAL;
+    let g = dense_idx - dense_global;
     N_BOARD * (e + SLOT_DENSE)
         + N_LOC * (e + LOC_DENSE)
-        + N_HAND * (e + HAND_DENSE)
+        + N_HAND * (e + hand_dense)
         + N_BAGS * e
         + g
 }
 
 /// Start column of the `E`-dim embedding for a board/loc/hand slot (`0..N_SLOTS`).
 pub fn x_col_slot_emb(slot: usize, e: usize) -> usize {
+    x_col_slot_emb_hand(slot, e, HAND_DENSE)
+}
+
+pub fn x_col_slot_emb_for(slot: usize, e: usize, layout: u32) -> usize {
+    x_col_slot_emb_hand(slot, e, hand_dense_for(layout))
+}
+
+pub fn x_col_slot_emb_hand(slot: usize, e: usize, hand_dense: usize) -> usize {
     if slot < N_BOARD {
         return slot * (e + SLOT_DENSE);
     }
@@ -116,12 +184,35 @@ pub fn x_col_slot_emb(slot: usize, e: usize) -> usize {
     }
     let slot = slot - N_LOC;
     let base = base + N_LOC * (e + LOC_DENSE);
-    base + slot * (e + HAND_DENSE)
+    base + slot * (e + hand_dense)
 }
 
 /// Start column of bag zone `z` in `0..N_BAGS`.
 pub fn x_col_bag(z: usize, e: usize) -> usize {
-    N_BOARD * (e + SLOT_DENSE) + N_LOC * (e + LOC_DENSE) + N_HAND * (e + HAND_DENSE) + z * e
+    x_col_bag_hand(z, e, HAND_DENSE)
+}
+
+pub fn x_col_bag_for(z: usize, e: usize, layout: u32) -> usize {
+    x_col_bag_hand(z, e, hand_dense_for(layout))
+}
+
+pub fn x_col_bag_hand(z: usize, e: usize, hand_dense: usize) -> usize {
+    N_BOARD * (e + SLOT_DENSE) + N_LOC * (e + LOC_DENSE) + N_HAND * (e + hand_dense) + z * e
+}
+
+/// Concatenated-x indices of the new v3 hand power/health delta columns.
+/// Zero-initialising these input columns of a v2 first layer yields a v3 net
+/// that matches the v2 net on every state.
+pub fn v3_inserted_x_cols(e: usize) -> Vec<usize> {
+    let hd = HAND_DENSE;
+    let base = N_BOARD * (e + SLOT_DENSE) + N_LOC * (e + LOC_DENSE);
+    let mut cols = Vec::with_capacity(N_HAND * 2);
+    for i in 0..N_HAND {
+        let slot = base + i * (e + hd);
+        cols.push(slot + e + HAND_POWER_DELTA);
+        cols.push(slot + e + HAND_HEALTH_DELTA);
+    }
+    cols
 }
 
 pub const N_SLOTS: usize = N_BOARD + N_LOC + N_HAND;
@@ -221,10 +312,26 @@ pub fn encode_v1(st: &State, db: &CardDb, me: usize, vocab: &Vocab, out: &mut Ob
     encode_layout(st, db, me, vocab, out, LAYOUT_VERSION_V1);
 }
 
-fn encode_layout(st: &State, db: &CardDb, me: usize, vocab: &Vocab, out: &mut Obs, layout: u32) {
+/// Layout v2 observation (synergy globals, 4-wide hand slots). Used when scoring a v2 net.
+pub fn encode_v2(st: &State, db: &CardDb, me: usize, vocab: &Vocab, out: &mut Obs) {
+    encode_layout(st, db, me, vocab, out, LAYOUT_VERSION_V2);
+}
+
+/// Encode with an explicit layout version. Layout 2 is byte-identical to the
+/// v2 encoder that shipped before v3 (hand slots stay 4-wide; `hand_deltas` ignored).
+pub fn encode_layout(
+    st: &State,
+    db: &CardDb,
+    me: usize,
+    vocab: &Vocab,
+    out: &mut Obs,
+    layout: u32,
+) {
     out.dense = [0.0; DENSE_LEN];
     out.ids = [0; IDS_LEN];
     let opp = 1 - me;
+    let hand_dense = hand_dense_for(layout);
+    let dense_global = DENSE_HAND + N_HAND * hand_dense;
 
     // Board: me then opponent, location-major then space.
     for (side, p) in [me, opp].into_iter().enumerate() {
@@ -288,12 +395,22 @@ fn encode_layout(st: &State, db: &CardDb, me: usize, vocab: &Vocab, out: &mut Ob
         }
         let h = &my_hand[i];
         out.ids[ID_HAND + i] = vocab.card(db, h.card);
-        let d0 = DENSE_HAND + i * HAND_DENSE;
+        let d0 = DENSE_HAND + i * hand_dense;
         let cost = game::card_cost(st, db, me, h) as f32;
         out.dense[d0] = 1.0;
         out.dense[d0 + 1] = cost / 10.0;
         out.dense[d0 + 2] = h.cost_delta as f32 / 5.0;
         out.dense[d0 + 3] = flag(h.temporary);
+        if layout >= LAYOUT_VERSION {
+            let (pd, hd) = st
+                .hand_deltas
+                .iter()
+                .find(|(u, _, _)| *u == h.uid)
+                .map(|(_, p, h)| (*p, *h))
+                .unwrap_or((0, 0));
+            out.dense[d0 + HAND_POWER_DELTA] = pd as f32 / 10.0;
+            out.dense[d0 + HAND_HEALTH_DELTA] = hd as f32 / 10.0;
+        }
     }
 
     fill_sorted_multiset(
@@ -317,7 +434,7 @@ fn encode_layout(st: &State, db: &CardDb, me: usize, vocab: &Vocab, out: &mut Ob
     out.ids[ID_LEG] = vocab.card(db, st.players[me].legendary);
     out.ids[ID_LEG + 1] = vocab.card(db, st.players[opp].legendary);
 
-    let g = DENSE_GLOBAL;
+    let g = dense_global;
     let mp = &st.players[me];
     let op = &st.players[opp];
     out.dense[g] = st.round as f32 / 20.0;
@@ -339,7 +456,7 @@ fn encode_layout(st: &State, db: &CardDb, me: usize, vocab: &Vocab, out: &mut Ob
     out.dense[g + 16] = mp.emblems.len() as f32 / 4.0;
     out.dense[g + 17] = op.emblems.len() as f32 / 4.0;
 
-    if layout >= LAYOUT_VERSION {
+    if layout >= LAYOUT_VERSION_V2 {
         encode_synergy(st, db, me, opp, &mut out.dense[g + GLOBAL_DENSE_V1..]);
     }
 }
@@ -457,12 +574,12 @@ pub fn layout_json() -> serde_json::Value {
     layout_json_for(LAYOUT_VERSION)
 }
 
-/// Encoding metadata for layout v1 (406 dense) or v2 (460 dense).
+/// Encoding metadata for layout v1 (406 dense), v2 (460), or v3 (480).
 pub fn layout_json_for(layout: u32) -> serde_json::Value {
-    let (dense_len, global_dense) = match layout {
-        LAYOUT_VERSION_V1 => (DENSE_LEN_V1, GLOBAL_DENSE_V1),
-        _ => (DENSE_LEN, GLOBAL_DENSE),
-    };
+    let dense_len = dense_len_for(layout);
+    let global_dense = global_dense_for(layout);
+    let hand_dense = hand_dense_for(layout);
+    let dense_global = dense_global_for(layout);
     serde_json::json!({
         "layout_version": layout,
         "dense_len": dense_len,
@@ -477,7 +594,7 @@ pub fn layout_json_for(layout: u32) -> serde_json::Value {
         "n_slots": N_SLOTS,
         "slot_dense": SLOT_DENSE,
         "loc_dense": LOC_DENSE,
-        "hand_dense": HAND_DENSE,
+        "hand_dense": hand_dense,
         "global_dense": global_dense,
         "id_board": ID_BOARD,
         "id_loc": ID_LOC,
@@ -489,6 +606,6 @@ pub fn layout_json_for(layout: u32) -> serde_json::Value {
         "dense_board": DENSE_BOARD,
         "dense_loc": DENSE_LOC,
         "dense_hand": DENSE_HAND,
-        "dense_global": DENSE_GLOBAL,
+        "dense_global": dense_global,
     })
 }

@@ -3,10 +3,12 @@
 mod common;
 
 use kestrel_engine::bot::encode::{
-    encode, Obs, Vocab, DENSE_GLOBAL, DENSE_LEN, DENSE_LEN_V1, IDS_LEN, ID_HAND, ID_LOC,
-    LAYOUT_VERSION, VOCAB_UNREVEALED,
+    encode, encode_layout, encode_v1, encode_v2, layout_json_for, Obs, Vocab, DENSE_GLOBAL,
+    DENSE_GLOBAL_V2, DENSE_HAND, DENSE_LEN, DENSE_LEN_V1, DENSE_LEN_V2, HAND_DENSE, HAND_DENSE_V2,
+    HAND_HEALTH_DELTA, HAND_POWER_DELTA, IDS_LEN, ID_HAND, ID_LOC, LAYOUT_VERSION,
+    LAYOUT_VERSION_V2, N_HAND, VOCAB_UNREVEALED,
 };
-use kestrel_engine::bot::features::{SYNERGY_DENSE, N_ALIGN, N_BOARD_TRIG, N_ENABLER, N_TRIG};
+use kestrel_engine::bot::features::{N_ALIGN, N_BOARD_TRIG, N_ENABLER, N_TRIG, SYNERGY_DENSE};
 use kestrel_engine::db::{CardDb, CardId, LocId};
 use kestrel_engine::game::{self, Setup};
 use kestrel_engine::rng::Rng;
@@ -84,10 +86,21 @@ fn replace_opp_remaining(st: &mut State, db: &CardDb, opp: usize) {
 
 #[test]
 fn layout_lengths_are_fixed() {
-    assert_eq!(LAYOUT_VERSION, 2);
+    assert_eq!(LAYOUT_VERSION, 3);
+    assert_eq!(LAYOUT_VERSION_V2, 2);
+    assert_eq!(HAND_DENSE_V2, 4);
+    assert_eq!(HAND_DENSE, 6);
     assert_eq!(DENSE_LEN_V1, 406);
-    assert_eq!(DENSE_LEN, DENSE_LEN_V1 + SYNERGY_DENSE);
+    assert_eq!(DENSE_LEN_V2, 460);
+    assert_eq!(DENSE_LEN_V2, DENSE_LEN_V1 + SYNERGY_DENSE);
+    assert_eq!(
+        DENSE_LEN,
+        DENSE_LEN_V2 + N_HAND * (HAND_DENSE - HAND_DENSE_V2)
+    );
+    assert_eq!(DENSE_LEN, 480);
     assert_eq!(IDS_LEN, 143);
+    assert_eq!(DENSE_GLOBAL_V2, 388);
+    assert_eq!(DENSE_GLOBAL, 408);
 }
 
 #[test]
@@ -229,4 +242,79 @@ fn vocab_is_sorted_and_stable() {
     sorted.sort();
     assert_eq!(rest, sorted.as_slice());
     assert_eq!(v.get("no-such-card-zzzz"), 1);
+}
+
+fn bits(o: &Obs, n: usize) -> Vec<u32> {
+    o.dense[..n].iter().map(|x| x.to_bits()).collect()
+}
+
+#[test]
+fn v2_encoding_is_byte_identical_to_pre_v3_layout() {
+    let (db, decks, pool) = load();
+    let vocab = Vocab::from_db(&db);
+    let st = opening(&db, decks, pool, 1);
+    let mut v1 = Obs::default();
+    let mut v2 = Obs::default();
+    let mut v2b = Obs::default();
+    encode_v1(&st, &db, 0, &vocab, &mut v1);
+    encode_v2(&st, &db, 0, &vocab, &mut v2);
+    encode_layout(&st, &db, 0, &vocab, &mut v2b, LAYOUT_VERSION_V2);
+    assert_eq!(bits(&v2, DENSE_LEN_V2), bits(&v2b, DENSE_LEN_V2));
+    assert_eq!(v2.ids, v2b.ids);
+    assert_eq!(bits(&v1, DENSE_LEN_V1), bits(&v2, DENSE_LEN_V1));
+    assert!(
+        v2.dense[DENSE_LEN_V2..].iter().all(|&x| x == 0.0),
+        "v2 must not write past DENSE_LEN_V2=460"
+    );
+    let meta = layout_json_for(LAYOUT_VERSION_V2);
+    assert_eq!(meta["layout_version"], 2);
+    assert_eq!(meta["dense_len"], 460);
+    assert_eq!(meta["hand_dense"], 4);
+    assert_eq!(meta["dense_global"], DENSE_GLOBAL_V2);
+    // Hand slots are 4-wide: globals start at 388, same as v1.
+    assert_eq!(DENSE_GLOBAL_V2, DENSE_HAND + N_HAND * HAND_DENSE_V2);
+}
+
+#[test]
+fn v3_encodes_hand_power_health_deltas_v2_ignores_them() {
+    let db = common::load_sets();
+    let vocab = Vocab::from_db(&db);
+    let mut st = common::board(&db);
+    let uid = common::into_hand(&mut st, 0, db.id("koschei").unwrap());
+    st.hand_deltas.push((uid, 2, 2));
+
+    let mut v3 = Obs::default();
+    encode(&st, &db, 0, &vocab, &mut v3);
+    let d0 = DENSE_HAND;
+    assert_eq!(v3.dense[d0], 1.0);
+    assert!(
+        (v3.dense[d0 + HAND_POWER_DELTA] - 0.2).abs() < 1e-6,
+        "power_delta 2/10, got {}",
+        v3.dense[d0 + HAND_POWER_DELTA]
+    );
+    assert!(
+        (v3.dense[d0 + HAND_HEALTH_DELTA] - 0.2).abs() < 1e-6,
+        "health_delta 2/10, got {}",
+        v3.dense[d0 + HAND_HEALTH_DELTA]
+    );
+
+    let mut v2 = Obs::default();
+    encode_layout(&st, &db, 0, &vocab, &mut v2, LAYOUT_VERSION_V2);
+    assert_eq!(v2.dense[DENSE_HAND], 1.0);
+    // v2 hand slot is 4-wide; the next 4 values are the empty second slot.
+    assert_eq!(v2.dense[DENSE_HAND + HAND_DENSE_V2], 0.0);
+    assert_eq!(v2.dense[DENSE_HAND + HAND_POWER_DELTA], 0.0);
+
+    let mut cleared = st.clone();
+    cleared.hand_deltas.clear();
+    let mut v2_clear = Obs::default();
+    encode_layout(&cleared, &db, 0, &vocab, &mut v2_clear, LAYOUT_VERSION_V2);
+    assert_eq!(bits(&v2, DENSE_LEN_V2), bits(&v2_clear, DENSE_LEN_V2));
+    assert_eq!(v2.ids, v2_clear.ids);
+
+    let mut v3_clear = Obs::default();
+    encode(&cleared, &db, 0, &vocab, &mut v3_clear);
+    assert_eq!(v3_clear.dense[d0 + HAND_POWER_DELTA], 0.0);
+    assert_eq!(v3_clear.dense[d0 + HAND_HEALTH_DELTA], 0.0);
+    assert_ne!(bits(&v3, DENSE_LEN), bits(&v3_clear, DENSE_LEN));
 }

@@ -158,7 +158,7 @@ fn load_first_rows(
         }
         if nc != expect_dense {
             return Err(format!(
-                "{} dense cols {nc}, net dense_len {expect_dense} (v1 shards cannot score a v2 net and vice versa)",
+                "{} dense cols {nc}, net dense_len {expect_dense} (shard layout must match the net)",
                 sh.display()
             )
             .into());

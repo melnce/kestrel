@@ -3,8 +3,9 @@
 mod common;
 
 use kestrel_engine::bot::encode::{
-    encode, in_dim, in_dim_globals, layout_json, x_col_for_dense, Obs, DENSE_GLOBAL, DENSE_LEN,
-    DENSE_LEN_V1, GLOBAL_DENSE_V1, IDS_LEN, LAYOUT_VERSION_V1,
+    encode, encode_layout, in_dim, in_dim_for, layout_json, layout_json_for, v3_inserted_x_cols,
+    x_col_for_dense, Obs, DENSE_GLOBAL, DENSE_LEN, DENSE_LEN_V1, DENSE_LEN_V2, IDS_LEN,
+    LAYOUT_VERSION, LAYOUT_VERSION_V1, LAYOUT_VERSION_V2,
 };
 use kestrel_engine::bot::features::FeatureLayout;
 use kestrel_engine::bot::net::{sigmoid, ValueNet};
@@ -14,8 +15,17 @@ fn zeros_matrix(rows: usize, cols: usize) -> Vec<Vec<f32>> {
 }
 
 fn tiny_json(w1: Vec<Vec<f32>>, b1: Vec<f32>, emb_board: Vec<Vec<f32>>) -> String {
+    tiny_json_layout(LAYOUT_VERSION, w1, b1, emb_board)
+}
+
+fn tiny_json_layout(
+    layout: u32,
+    w1: Vec<Vec<f32>>,
+    b1: Vec<f32>,
+    emb_board: Vec<Vec<f32>>,
+) -> String {
     let e = 2usize;
-    let inn = in_dim(e);
+    let inn = in_dim_for(e, layout);
     assert_eq!(w1.len(), 2);
     assert_eq!(w1[0].len(), inn);
     let mut emb0 = zeros_matrix(4, e);
@@ -25,7 +35,7 @@ fn tiny_json(w1: Vec<Vec<f32>>, b1: Vec<f32>, emb_board: Vec<Vec<f32>>) -> Strin
     let z = zeros_matrix(4, e);
     serde_json::json!({
         "format_version": 1,
-        "encoding": layout_json(),
+        "encoding": layout_json_for(layout),
         "vocab": ["", "<unknown>", "<unrevealed>", "dummy"],
         "arch": { "emb": e, "hidden": [2] },
         "weights": {
@@ -44,6 +54,26 @@ fn tiny_json(w1: Vec<Vec<f32>>, b1: Vec<f32>, emb_board: Vec<Vec<f32>>) -> Strin
         "meta": { "test": true }
     })
     .to_string()
+}
+
+fn expand_w1_v2_to_v3(w2: &[Vec<f32>], e: usize) -> Vec<Vec<f32>> {
+    let inn_v3 = in_dim_for(e, LAYOUT_VERSION);
+    let inserted: std::collections::HashSet<usize> = v3_inserted_x_cols(e).into_iter().collect();
+    w2.iter()
+        .map(|row| {
+            let mut out = vec![0.0f32; inn_v3];
+            let mut src = 0usize;
+            for dst in 0..inn_v3 {
+                if inserted.contains(&dst) {
+                    continue;
+                }
+                out[dst] = row[src];
+                src += 1;
+            }
+            assert_eq!(src, row.len(), "v2 W1 width");
+            out
+        })
+        .collect()
 }
 
 #[test]
@@ -172,11 +202,8 @@ fn two_hidden_layers_run() {
 #[test]
 fn v1_net_still_loads() {
     let e = 2usize;
-    let inn = in_dim_globals(e, GLOBAL_DENSE_V1);
-    let mut encoding = layout_json();
-    encoding["layout_version"] = serde_json::json!(LAYOUT_VERSION_V1);
-    encoding["dense_len"] = serde_json::json!(DENSE_LEN_V1);
-    encoding["global_dense"] = serde_json::json!(GLOBAL_DENSE_V1);
+    let inn = in_dim_for(e, LAYOUT_VERSION_V1);
+    let encoding = layout_json_for(LAYOUT_VERSION_V1);
     let json = serde_json::json!({
         "format_version": 1,
         "encoding": encoding,
@@ -266,4 +293,70 @@ fn v2_unseen_card_uses_features() {
     assert_ne!(obs_death.ids[0], 0);
     let _ = DENSE_LEN;
     let _ = DENSE_GLOBAL;
+}
+
+#[test]
+fn v2_net_still_loads() {
+    let e = 2usize;
+    let inn = in_dim_for(e, LAYOUT_VERSION_V2);
+    let json = tiny_json_layout(
+        LAYOUT_VERSION_V2,
+        zeros_matrix(2, inn),
+        vec![0.0, 0.0],
+        Vec::new(),
+    );
+    let net = ValueNet::from_json(&json).unwrap();
+    assert_eq!(net.layout_version, LAYOUT_VERSION_V2);
+    assert_eq!(net.dense_len(), DENSE_LEN_V2);
+    let got = net.forward(&Obs::default());
+    assert!((got - 0.5).abs() < 1e-6);
+}
+
+#[test]
+fn migrated_v2_v3_net_matches_on_encoded_state() {
+    let e = 2usize;
+    let inn_v2 = in_dim_for(e, LAYOUT_VERSION_V2);
+    let mut w2 = zeros_matrix(2, inn_v2);
+    for (c, col) in w2[0].iter_mut().enumerate() {
+        *col = ((c % 13) as f32) * 0.05 - 0.3;
+    }
+    for (c, col) in w2[1].iter_mut().enumerate() {
+        *col = ((c % 7) as f32) * 0.02;
+    }
+    let mut emb_board = zeros_matrix(4, e);
+    emb_board[3] = vec![0.4, -0.2];
+    let v2_json = tiny_json_layout(
+        LAYOUT_VERSION_V2,
+        w2.clone(),
+        vec![0.1, -0.05],
+        emb_board.clone(),
+    );
+    let w3 = expand_w1_v2_to_v3(&w2, e);
+    let v3_json = tiny_json_layout(LAYOUT_VERSION, w3, vec![0.1, -0.05], emb_board);
+    let net_v2 = ValueNet::from_json(&v2_json).unwrap();
+    let net_v3 = ValueNet::from_json(&v3_json).unwrap();
+    assert_eq!(net_v2.layout_version, LAYOUT_VERSION_V2);
+    assert_eq!(net_v3.layout_version, LAYOUT_VERSION);
+
+    let db = common::load_sets();
+    let mut st = common::board(&db);
+    let uid = common::into_hand(&mut st, 0, db.id("koschei").unwrap());
+    st.hand_deltas.push((uid, 2, 2));
+    common::put_named(&db, &mut st, 0, 0, 0, "musketeer");
+
+    let mut obs2 = Obs::default();
+    encode_layout(&st, &db, 0, &net_v2.vocab, &mut obs2, LAYOUT_VERSION_V2);
+    let mut obs3 = Obs::default();
+    encode(&st, &db, 0, &net_v3.vocab, &mut obs3);
+    let p2 = net_v2.forward(&obs2);
+    let p3 = net_v3.forward(&obs3);
+    let diff = (p2 - p3).abs();
+    assert!(
+        diff <= 1e-5,
+        "migrated v3 vs v2 max abs diff {diff} (p2={p2} p3={p3})"
+    );
+    // Empty obs must also match (all new dense cols are 0).
+    let z2 = net_v2.forward(&Obs::default());
+    let z3 = net_v3.forward(&Obs::default());
+    assert!((z2 - z3).abs() <= 1e-5, "empty obs {z2} vs {z3}");
 }

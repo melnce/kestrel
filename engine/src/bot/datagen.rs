@@ -12,8 +12,8 @@ use crate::bot::decks::{
     themed_deck, CardRoles, Coverage, DeckMix, MixBucket, NamedDeck,
 };
 use crate::bot::encode::{
-    encode, encode_v1, layout_json_for, Obs, Vocab, DENSE_LEN, DENSE_LEN_V1, IDS_LEN,
-    LAYOUT_VERSION, LAYOUT_VERSION_V1,
+    dense_len_for, encode_layout, layout_json_for, Obs, Vocab, DENSE_LEN, IDS_LEN, LAYOUT_VERSION,
+    LAYOUT_VERSION_V1, LAYOUT_VERSION_V2,
 };
 use crate::bot::eval::evaluate;
 use crate::bot::net::ValueNet;
@@ -67,7 +67,8 @@ pub struct DatagenConfig {
     /// Save this many whole-game records, spread evenly (`i * games / records`).
     /// `0` writes none. CLI default is 50.
     pub records: u64,
-    /// Encoder layout: 1 = v1 dense (406, no feature matrices), 2 = v2 (default).
+    /// Encoder layout: 1 = v1 dense (406, no feature matrices), 2 = v2 (460), 3 = v3 (480).
+    /// Default stays 2 so a running v2 training queue is not surprised.
     pub layout: u32,
 }
 
@@ -161,8 +162,11 @@ pub fn game_id(seed: u64, g: u64) -> u64 {
 }
 
 pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Error>> {
-    if cfg.layout != LAYOUT_VERSION_V1 && cfg.layout != LAYOUT_VERSION {
-        return Err(format!("--layout {}: want 1|2", cfg.layout).into());
+    if cfg.layout != LAYOUT_VERSION_V1
+        && cfg.layout != LAYOUT_VERSION_V2
+        && cfg.layout != LAYOUT_VERSION
+    {
+        return Err(format!("--layout {}: want 1|2|3", cfg.layout).into());
     }
     let db = CardDb::load_dir(&cfg.cards)?;
     let vocab = Vocab::from_db(&db);
@@ -481,11 +485,7 @@ fn play_one(
         let mut pending: Vec<(Obs, u16, u8, f32, u8)> = Vec::with_capacity(2);
         for me in 0..2 {
             let mut obs = Obs::default();
-            if cfg.layout == LAYOUT_VERSION_V1 {
-                encode_v1(&st, db, me, vocab, &mut obs);
-            } else {
-                encode(&st, db, me, vocab, &mut obs);
-            }
+            encode_layout(&st, db, me, vocab, &mut obs, cfg.layout);
             let pkg = package_assembled(&st, me, &theme_events[me], roles);
             pending.push((obs, st.round as u16, me as u8, evaluate(&st, db, me), pkg));
         }
@@ -746,11 +746,7 @@ fn write_shard(
     let shard = dir.join(format!("{idx:06}"));
     std::fs::create_dir_all(&shard)?;
     let n = samples.len();
-    let dense_len = if cfg.layout == LAYOUT_VERSION_V1 {
-        DENSE_LEN_V1
-    } else {
-        DENSE_LEN
-    };
+    let dense_len = dense_len_for(cfg.layout);
     let mut dense = Vec::with_capacity(n * dense_len);
     let mut ids = Vec::with_capacity(n * IDS_LEN);
     let mut game_id = Vec::with_capacity(n);
@@ -833,7 +829,7 @@ fn write_shard(
         })
         .collect();
     let mut meta = json!({
-        "encoding": layout_json_for(if v2 { LAYOUT_VERSION } else { LAYOUT_VERSION_V1 }),
+        "encoding": layout_json_for(cfg.layout),
         "vocab": vocab.strings,
         "args": {
             "games": cfg.games,

@@ -320,6 +320,25 @@ fn datagen_layout_v1_skips_feature_matrices() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+#[test]
+fn datagen_layout_v3_writes_hand_deltas() {
+    let tmp = std::env::temp_dir().join(format!("kestrel-datagen-v3-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let mut c = cfg(tmp.clone(), 1, 2, 0);
+    c.layout = 3;
+    c.decks = DeckMode::Starter;
+    datagen::run(&c).unwrap();
+    let shard = tmp.join("000000");
+    assert!(shard.join("card_features.npy").is_file());
+    assert!(shard.join("loc_features.npy").is_file());
+    let meta: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(shard.join("shard.json")).unwrap()).unwrap();
+    assert_eq!(meta["encoding"]["layout_version"], 3);
+    assert_eq!(meta["encoding"]["dense_len"], 480);
+    assert_eq!(meta["encoding"]["hand_dense"], 6);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 /// Set `KESTREL_REPLAY_RECORDS` to a `records/` directory to replay every
 /// `game_*.json` in it (used by the 300-game gate). No-op when unset.
 #[test]
