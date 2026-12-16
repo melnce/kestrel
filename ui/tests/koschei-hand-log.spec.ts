@@ -26,6 +26,7 @@ async function buildGenieKoscheiFixture(page: Page): Promise<GenieKoscheiFixture
     }
     const snap = JSON.parse(g.snapshot()) as {
       cards: string[];
+      locations: string[];
       state: {
         round: number;
         phase: string;
@@ -37,11 +38,14 @@ async function buildGenieKoscheiFixture(page: Page): Promise<GenieKoscheiFixture
             cost_delta: number;
             temporary: boolean;
             discard_before_combat: number | null;
+            muted: boolean;
           }[];
           mana: number;
           max_mana: number;
         }[];
         board: unknown;
+        locations: { id: number; revealed: boolean; ruined: boolean }[];
+        hand_deltas: [number, number, number][];
       };
     };
     g.free();
@@ -54,6 +58,8 @@ async function buildGenieKoscheiFixture(page: Page): Promise<GenieKoscheiFixture
     const koscheiCard = idx("koschei");
     const axeCard = idx("axe-throw");
     const genieCard = idx("genie");
+    const well = snap.locations.indexOf("loc-the-well");
+    if (well < 0) throw new Error("loc-the-well");
     snap.state.round = 2;
     snap.state.phase = "Plan";
     let uid = snap.state.next_uid;
@@ -64,9 +70,9 @@ async function buildGenieKoscheiFixture(page: Page): Promise<GenieKoscheiFixture
 
     const pl0 = snap.state.players[0]!;
     pl0.hand = [
-      { uid: koschei, card: koscheiCard, cost_delta: 0, temporary: false, discard_before_combat: null },
-      { uid: axe, card: axeCard, cost_delta: 0, temporary: false, discard_before_combat: null },
-      { uid: genie, card: genieCard, cost_delta: 0, temporary: false, discard_before_combat: null },
+      { uid: koschei, card: koscheiCard, cost_delta: 0, temporary: false, discard_before_combat: null, muted: false },
+      { uid: axe, card: axeCard, cost_delta: 0, temporary: false, discard_before_combat: null, muted: false },
+      { uid: genie, card: genieCard, cost_delta: 0, temporary: false, discard_before_combat: null, muted: false },
     ];
     pl0.mana = 10;
     pl0.max_mana = 10;
@@ -79,6 +85,14 @@ async function buildGenieKoscheiFixture(page: Page): Promise<GenieKoscheiFixture
       [emptyLane(), emptyLane(), emptyLane()],
       [emptyLane(), emptyLane(), emptyLane()],
     ];
+    // Seed 4's locations changed when the pool grew to 71; pin The Well so a
+    // reveal-discard location cannot stack a second Koschei +2/+2.
+    snap.state.locations = [
+      { id: well, revealed: true, ruined: false },
+      { id: well, revealed: true, ruined: false },
+      { id: well, revealed: true, ruined: false },
+    ];
+    snap.state.hand_deltas = [];
 
     return { snapshot: JSON.stringify(snap), uids: { koschei, axe, genie } };
   });
