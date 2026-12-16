@@ -1,6 +1,9 @@
 //! Combat Attack-trigger timing. Pins the unwrap at `game.rs` combat when an
 //! earlier Attack trigger removes (or dooms) the opposite attacker.
 
+mod common;
+
+use common::load_sets;
 use kestrel_engine::card::Traits;
 use kestrel_engine::db::CardDb;
 use kestrel_engine::game::{self, Setup};
@@ -134,4 +137,94 @@ fn attack_trigger_dooming_opposite_skips_their_attack() {
     assert_eq!(st.players[1].deck.len(), deck_before - 1);
     assert_eq!(st.players[1].barriers[0].hp, 16);
     assert_eq!(st.board[0][0][0].as_ref().unwrap().damage, 0);
+}
+
+fn sets_board(db: &CardDb) -> State {
+    let leg = db.id("king-arthur").unwrap();
+    let v = db.id("musketeer").unwrap();
+    let deck: Vec<u16> = std::iter::once(leg)
+        .chain(std::iter::repeat(v).take(24))
+        .collect();
+    let blank = db.loc_id("loc-the-well").unwrap();
+    let mut st = game::new_game(
+        db,
+        &Setup {
+            decks: [deck.clone(), deck],
+            location_pool: vec![blank; 3],
+            seed: 7,
+        },
+    );
+    game::mulligan(db, &mut st, 0, 0);
+    game::mulligan(db, &mut st, 1, 0);
+    for p in 0..2 {
+        st.players[p].hand.clear();
+    }
+    for l in st.locations.iter_mut() {
+        l.id = blank;
+        l.revealed = true;
+    }
+    st
+}
+
+fn sets_loc(db: &CardDb, st: &mut State, l: usize, name: &str) {
+    let id = db.loc_id(name).unwrap();
+    st.locations[l].id = id;
+    st.locations[l].revealed = true;
+}
+
+fn hand_has_card(st: &State, p: usize, card: kestrel_engine::db::CardId) -> bool {
+    st.players[p].hand.iter().any(|h| h.card == card)
+}
+
+fn assert_witch_piglet_simultaneous(db: &CardDb, priority: u8) {
+    let mut st = sets_board(db);
+    st.priority = priority;
+    put_named(db, &mut st, 0, 1, 1, "piglet");
+    put_named(db, &mut st, 1, 1, 1, "wicked-witch-of-the-west");
+    let hand_before = st.players[1].hand.len();
+    fight(db, &mut st);
+    assert!(
+        st.board[0][1][1].is_none(),
+        "Piglet dies to the Witch's simultaneous hit (priority {priority})"
+    );
+    let witch = st
+        .board[1][1][0]
+        .as_ref()
+        .expect("Witch moved left after surviving");
+    assert_eq!(witch.damage, 2, "Witch took Piglet's 2 damage");
+    assert_eq!(
+        witch.card,
+        db.id("wicked-witch-of-the-west").unwrap()
+    );
+    assert!(st.board[1][1][1].is_none());
+    assert!(
+        hand_has_card(&st, 1, db.id("flying-monkey").unwrap()),
+        "Witch survivedDamage adds Flying Monkey"
+    );
+    assert!(
+        st.players[1].hand.len() >= hand_before + 1,
+        "hand gained Flying Monkey"
+    );
+}
+
+/// A12: Witch snapshots her hit before Piglet's damage moves her; outcome must not depend on priority.
+#[test]
+fn wicked_witch_still_hits_when_her_survive_move_fires() {
+    let db = load_sets();
+    assert_witch_piglet_simultaneous(&db, 0);
+    assert_witch_piglet_simultaneous(&db, 1);
+}
+
+#[test]
+fn wicked_witch_colosseum_still_kills_piglet() {
+    let db = load_sets();
+    let mut st = sets_board(&db);
+    sets_loc(&db, &mut st, 1, "loc-the-colosseum");
+    put_named(&db, &mut st, 0, 1, 1, "piglet");
+    put_named(&db, &mut st, 1, 1, 1, "wicked-witch-of-the-west");
+    fight(&db, &mut st);
+    assert!(
+        st.board[0][1][1].is_none(),
+        "Piglet dies even when Colosseum double-attacks the Witch"
+    );
 }
