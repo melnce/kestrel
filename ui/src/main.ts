@@ -189,18 +189,38 @@ function fillPolicies(): void {
   }
 }
 
+function deckOption(d: CatalogDeck): HTMLOptionElement {
+  const o = document.createElement("option");
+  o.value = d.file;
+  o.textContent = `${d.name} (${d.legendary})`;
+  return o;
+}
+
+function findStarter(file: string, legendary: string): CatalogDeck | undefined {
+  return (
+    cat.decks.find((d) => !d.meta && d.file === file) ??
+    cat.decks.find((d) => !d.meta && d.legendary === legendary)
+  );
+}
+
 function fillDecks(): void {
+  const starters = cat.decks.filter((d) => !d.meta);
+  const metas = cat.decks.filter((d) => d.meta);
   for (const id of ["deckASelect", "deckBSelect"] as const) {
     const sel = $(id) as HTMLSelectElement;
     sel.innerHTML = "";
-    cat.decks.forEach((d, i) => {
-      const o = document.createElement("option");
-      o.value = String(i);
-      o.textContent = `${d.name} (${d.legendary})`;
-      sel.appendChild(o);
-    });
+    for (const d of starters) sel.appendChild(deckOption(d));
+    if (metas.length) {
+      const group = document.createElement("optgroup");
+      group.label = "Meta decks";
+      for (const d of metas) group.appendChild(deckOption(d));
+      sel.appendChild(group);
+    }
   }
-  if (cat.decks.length > 1) ($("deckBSelect") as HTMLSelectElement).value = "1";
+  const king = findStarter("king-arthur.json", "king-arthur");
+  const pigs = findStarter("three-pigs.json", "three-not-so-little-pigs");
+  if (king) ($("deckASelect") as HTMLSelectElement).value = king.file;
+  if (pigs) ($("deckBSelect") as HTMLSelectElement).value = pigs.file;
 }
 
 function fillRecent(): void {
@@ -1119,8 +1139,10 @@ function confirmMulligan(mask: number): void {
 function startFromForm(): void {
   err("");
   mode = ($("modeSelect") as HTMLSelectElement).value as Mode;
-  const da = cat.decks[Number(($("deckASelect") as HTMLSelectElement).value)];
-  const db = cat.decks[Number(($("deckBSelect") as HTMLSelectElement).value)];
+  const aFile = ($("deckASelect") as HTMLSelectElement).value;
+  const bFile = ($("deckBSelect") as HTMLSelectElement).value;
+  const da = cat.decks.find((d) => d.file === aFile);
+  const db = cat.decks.find((d) => d.file === bFile);
   if (!da || !db) {
     err("Pick two decks.");
     return;

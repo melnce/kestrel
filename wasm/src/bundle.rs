@@ -19,6 +19,10 @@ pub struct Bundle {
 #[derive(Clone)]
 pub struct DeckFile {
     pub file: String,
+    /// Bundle path, e.g. `decks/king-arthur.json` or `decks/meta/100punkte-c5c3.json`.
+    pub path: String,
+    /// True for files under `decks/meta/`.
+    pub meta: bool,
     pub deck: Deck,
     pub raw: Value,
 }
@@ -47,6 +51,8 @@ fn load() -> Bundle {
             let file = path.rsplit('/').next().unwrap_or(&path).to_string();
             decks.push(DeckFile {
                 file,
+                path: path.clone(),
+                meta: is_meta_deck_path(&path),
                 deck,
                 raw: value,
             });
@@ -56,6 +62,9 @@ fn load() -> Bundle {
         db.add_json(&text).unwrap_or_else(|e| panic!("{path}: {e}"));
         ingest_raw(&value, &mut cards_raw, &mut locs_raw);
     }
+    // Starter decks (files directly in `decks/`) first, then `decks/meta/*`.
+    // Each group stays sorted by path; the bundle map is already path-sorted.
+    decks.sort_by(|a, b| a.meta.cmp(&b.meta).then_with(|| a.path.cmp(&b.path)));
     db.finish();
     Bundle {
         db,
@@ -63,6 +72,14 @@ fn load() -> Bundle {
         locs_raw,
         decks,
     }
+}
+
+fn is_meta_deck_path(path: &str) -> bool {
+    let rel = match path.find("decks/") {
+        Some(i) => &path[i + "decks/".len()..],
+        None => path,
+    };
+    rel.starts_with("meta/")
 }
 
 fn ingest_raw(
@@ -131,6 +148,7 @@ pub fn catalog_json() -> String {
                 "name": d.deck.name,
                 "legendary": d.deck.legendary,
                 "cards": d.deck.cards,
+                "meta": d.meta,
             })
         })
         .collect();

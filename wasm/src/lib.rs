@@ -932,17 +932,35 @@ mod tests {
         for id in starter_ids() {
             assert!(ids.contains(*id), "missing starter card {id}");
         }
-        let decks: Vec<String> = cat["decks"]
-            .as_array()
-            .unwrap()
+        let decks = cat["decks"].as_array().unwrap();
+        let legendaries: Vec<String> = decks
             .iter()
             .map(|d| d["legendary"].as_str().unwrap().to_string())
             .collect();
         assert!(
-            decks.iter().any(|l| l == "three-not-so-little-pigs"),
-            "{decks:?}"
+            legendaries.iter().any(|l| l == "three-not-so-little-pigs"),
+            "{legendaries:?}"
         );
-        assert!(decks.iter().any(|l| l == "king-arthur"), "{decks:?}");
+        assert!(
+            legendaries.iter().any(|l| l == "king-arthur"),
+            "{legendaries:?}"
+        );
+        let files: Vec<&str> = decks.iter().map(|d| d["file"].as_str().unwrap()).collect();
+        let king = files.iter().position(|f| *f == "king-arthur.json").unwrap();
+        let pigs_idx = files.iter().position(|f| *f == "three-pigs.json").unwrap();
+        let first_meta = decks
+            .iter()
+            .position(|d| d["meta"].as_bool() == Some(true))
+            .expect("meta decks in catalog");
+        assert!(
+            king < first_meta && pigs_idx < first_meta,
+            "starters must precede meta: king={king} pigs={pigs_idx} first_meta={first_meta} files={files:?}"
+        );
+        assert_eq!(king, 0, "{files:?}");
+        assert_eq!(pigs_idx, 1, "{files:?}");
+        assert_eq!(decks[king]["meta"], false);
+        assert_eq!(decks[pigs_idx]["meta"], false);
+        assert_eq!(decks[first_meta]["meta"], true);
         assert!(!cat["version"].as_str().unwrap().is_empty());
         let piglet = cat["cards"]
             .as_array()
