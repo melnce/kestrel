@@ -717,12 +717,12 @@ function maskNamedOwner(label: string, hideOwner: number): string {
 function maskPlayLabel(label: string, hideOwner: number): string {
   const letter = playerLetter(hideOwner);
   if (label.startsWith(`${letter} `)) {
-    const at = / at L(\d) S(\d)\s*$/.exec(label);
+    const at = / at L(\d) S(\d)(?:\s—[\s\S]*)?$/.exec(label);
     if (label.startsWith(`${letter} plays `) && at) {
       return `${letter} plays a face-down character at L${at[1]} S${at[2]}`;
     }
     if (label.startsWith(`${letter} casts `)) return `${letter} casts a spell`;
-    const to = / to L(\d) S(\d)\s*$/.exec(label);
+    const to = / to L(\d) S(\d)(?:\s—[\s\S]*)?$/.exec(label);
     if (label.startsWith(`${letter} moves `) && to) {
       return `${letter} moves a character to L${to[1]} S${to[2]}`;
     }

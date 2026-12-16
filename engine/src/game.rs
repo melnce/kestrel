@@ -1390,14 +1390,120 @@ pub fn resolve_round(db: &CardDb, st: &mut State, plans: [&Plan; 2]) -> [usize; 
 /// combat space pair that attacked, after combat (including after-combat
 /// abilities), and after the next round begins.
 pub fn resolve_round_steps(db: &CardDb, st: &mut State, plans: [&Plan; 2]) -> ([usize; 2], Vec<Step>) {
+    let _guard = RevealLogGuard::enter();
     let mut steps = Vec::new();
     let accepted = resolve_round_inner(db, st, plans, Some(&mut steps));
     (accepted, steps)
 }
 
+/// Discard/return lines appended to a step label. Empty unless
+/// [`resolve_round_steps`] is recording — `resolve_round` never allocates.
+enum RevealNote {
+    Discarded { player: usize, name: String },
+    Returned { player: usize, name: String, pd: i32, hd: i32 },
+}
+
+thread_local! {
+    static REVEAL_NOTES: RefCell<Option<Vec<RevealNote>>> = const { RefCell::new(None) };
+}
+
+struct RevealLogGuard;
+
+impl RevealLogGuard {
+    fn enter() -> Self {
+        REVEAL_NOTES.with(|slot| *slot.borrow_mut() = Some(Vec::new()));
+        RevealLogGuard
+    }
+}
+
+impl Drop for RevealLogGuard {
+    fn drop(&mut self) {
+        REVEAL_NOTES.with(|slot| *slot.borrow_mut() = None);
+    }
+}
+
+fn reveal_log_active() -> bool {
+    REVEAL_NOTES.with(|slot| slot.borrow().is_some())
+}
+
+fn record_discard(db: &CardDb, p: usize, card: CardId) {
+    REVEAL_NOTES.with(|slot| {
+        if let Some(buf) = slot.borrow_mut().as_mut() {
+            buf.push(RevealNote::Discarded { player: p, name: db.card(card).name.clone() });
+        }
+    });
+}
+
+fn record_return(db: &CardDb, st: &State, p: usize, card: CardId, uid: Uid) {
+    REVEAL_NOTES.with(|slot| {
+        let mut g = slot.borrow_mut();
+        let Some(buf) = g.as_mut() else { return };
+        let (pd, hd) = st.hand_deltas.iter().find(|(u, _, _)| *u == uid).map(|(_, a, b)| (*a, *b)).unwrap_or((0, 0));
+        buf.push(RevealNote::Returned { player: p, name: db.card(card).name.clone(), pd, hd });
+    });
+}
+
+fn format_notes(notes: &[RevealNote]) -> String {
+    let mut discarded: [Vec<&str>; 2] = [Vec::new(), Vec::new()];
+    let mut returns = Vec::new();
+    for n in notes {
+        match n {
+            RevealNote::Discarded { player, name } => discarded[*player].push(name.as_str()),
+            RevealNote::Returned { player, name, pd, hd } => {
+                let who = owner_letter(*player);
+                if *pd == 0 && *hd == 0 {
+                    returns.push(format!("{name} returned to {who}'s hand"));
+                } else {
+                    let ps = if *pd >= 0 { format!("+{pd}") } else { pd.to_string() };
+                    let hs = if *hd >= 0 { format!("+{hd}") } else { hd.to_string() };
+                    returns.push(format!("{name} returned to {who}'s hand {ps}/{hs}"));
+                }
+            }
+        }
+    }
+    let mut parts = Vec::new();
+    for p in 0..2 {
+        if !discarded[p].is_empty() {
+            parts.push(format!("{} discarded: {}", owner_letter(p), discarded[p].join(", ")));
+        }
+    }
+    parts.extend(returns);
+    parts.join(" — ")
+}
+
+fn append_taken_notes(label: String) -> String {
+    REVEAL_NOTES.with(|slot| {
+        let mut g = slot.borrow_mut();
+        match g.as_mut() {
+            Some(buf) if !buf.is_empty() => {
+                let extra = format_notes(&std::mem::take(buf));
+                if label.is_empty() { extra } else { format!("{label} — {extra}") }
+            }
+            _ => label,
+        }
+    })
+}
+
 fn push_step(steps: &mut Option<&mut Vec<Step>>, label: String, st: &State) {
     if let Some(out) = steps {
         out.push(Step { label, state: st.clone() });
+    }
+}
+
+fn push_labeled(steps: &mut Option<&mut Vec<Step>>, label: String, st: &State) {
+    if steps.is_none() {
+        return;
+    }
+    push_step(steps, append_taken_notes(label), st);
+}
+
+fn push_notes_if_any(steps: &mut Option<&mut Vec<Step>>, st: &State) {
+    if steps.is_none() {
+        return;
+    }
+    let label = append_taken_notes(String::new());
+    if !label.is_empty() {
+        push_step(steps, label, st);
     }
 }
 
@@ -1461,7 +1567,7 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
             resolve_play(db, st, p, play, &mut move_chars);
             settle(db, st);
             if let Some(label) = label {
-                push_step(&mut steps, label, st);
+                push_labeled(&mut steps, label, st);
             }
         }
     }
@@ -1479,7 +1585,7 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
             resolve_play(db, st, p, play, &mut chosen_chars);
             settle(db, st);
             if let Some(label) = label {
-                push_step(&mut steps, label, st);
+                push_labeled(&mut steps, label, st);
             }
         }
     }
@@ -1500,6 +1606,7 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
         }
         // A23: after both reveals, before combat, priority order.
         fire_before_combat(db, st);
+        push_notes_if_any(&mut steps, st);
         combat(db, st, &mut steps);
         clear_stun(st); // Stun lasts one combat
     }
@@ -1507,7 +1614,7 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
         after_combat(db, st);
     }
     if fight && steps.is_some() {
-        push_step(&mut steps, "combat".into(), st);
+        push_labeled(&mut steps, "combat".into(), st);
     }
     end_round(db, st);
     if steps.is_some() {
@@ -1516,7 +1623,7 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
         } else {
             format!("round {} begins", st.round)
         };
-        push_step(&mut steps, end_label, st);
+        push_labeled(&mut steps, end_label, st);
     }
     accepted
 }
@@ -1734,7 +1841,14 @@ fn end_round(db: &CardDb, st: &mut State) {
         // Fallback: a Temporary card can still enter hand after the pre-combat
         // discard (after-combat addToHand with temporary). Those never saw the
         // 5.5 discard window, so drop them here without going through discard_card.
-        st.players[p].hand.retain(|h| !h.temporary);
+        st.players[p].hand.retain(|h| {
+            if h.temporary {
+                record_discard(db, p, h.card);
+                false
+            } else {
+                true
+            }
+        });
         st.players[p].emblems.retain(|e| !e.until_end_of_round);
         for l in 0..LOCATIONS {
             for s in 0..SPACES {
@@ -2462,6 +2576,7 @@ fn add_hand_delta(st: &mut State, uid: Uid, pd: i32, hd: i32) {
 }
 
 fn discard_card(db: &CardDb, st: &mut State, p: usize, h: HandCard, fire: bool, depth: u32) {
+    let card = h.card;
     let (pd, hd) = st
         .hand_deltas
         .iter()
@@ -2469,11 +2584,23 @@ fn discard_card(db: &CardDb, st: &mut State, p: usize, h: HandCard, fire: bool, 
         .map(|i| st.hand_deltas.remove(i))
         .map(|(_, a, b)| (a, b))
         .unwrap_or((0, 0));
-    if !db.card(h.card).token {
-        push_gy(st, p, h.card, pd, hd);
+    if !db.card(card).token {
+        push_gy(st, p, card, pd, hd);
     }
+    record_discard(db, p, card);
     if fire {
-        fire_discard_triggers(db, st, p, h.card, depth);
+        let log = reveal_log_active();
+        let before: Vec<Uid> = if log {
+            st.players[p].hand.iter().map(|x| x.uid).collect()
+        } else {
+            Vec::new()
+        };
+        fire_discard_triggers(db, st, p, card, depth);
+        if log {
+            if let Some(back) = st.players[p].hand.iter().rev().find(|x| x.card == card && !before.contains(&x.uid)) {
+                record_return(db, st, p, card, back.uid);
+            }
+        }
     }
 }
 
@@ -4369,7 +4496,7 @@ fn combat(db: &CardDb, st: &mut State, steps: &mut Option<&mut Vec<Step>>) {
             if let [a] = attackers.as_slice() {
                 if attack_from_space(db, st, *a, l, s) {
                     if let Some((before, atts)) = snapshot.as_ref() {
-                        push_step(steps, combat_pair_label(db, l, s, atts, before, st), st);
+                        push_labeled(steps, combat_pair_label(db, l, s, atts, before, st), st);
                     }
                     return;
                 }
@@ -4385,7 +4512,7 @@ fn combat(db: &CardDb, st: &mut State, steps: &mut Option<&mut Vec<Step>>) {
                 settle(db, st);
                 if st.is_over() {
                     if let Some((before, atts)) = snapshot.as_ref() {
-                        push_step(steps, combat_pair_label(db, l, s, atts, before, st), st);
+                        push_labeled(steps, combat_pair_label(db, l, s, atts, before, st), st);
                     }
                     return;
                 }
@@ -4398,13 +4525,13 @@ fn combat(db: &CardDb, st: &mut State, steps: &mut Option<&mut Vec<Step>>) {
                 });
                 if go && attack_from_space(db, st, p, l, s) {
                     if let Some((before, atts)) = snapshot.as_ref() {
-                        push_step(steps, combat_pair_label(db, l, s, atts, before, st), st);
+                        push_labeled(steps, combat_pair_label(db, l, s, atts, before, st), st);
                     }
                     return;
                 }
             }
             if let Some((before, atts)) = snapshot.as_ref() {
-                push_step(steps, combat_pair_label(db, l, s, atts, before, st), st);
+                push_labeled(steps, combat_pair_label(db, l, s, atts, before, st), st);
             }
         }
     }

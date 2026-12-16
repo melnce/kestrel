@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use kestrel_engine::db::CardDb;
-use kestrel_engine::plan::Play;
+use kestrel_engine::plan::{Play, Target};
 use kestrel_engine::state::*;
 
 fn assert_supported(db: &CardDb, id: &str) {
@@ -260,6 +260,130 @@ fn koschei_returns_from_death_with_buff() {
     let u = unit(&st, 0, 2, 0);
     assert_eq!(u.power, 5);
     assert_eq!(u.health, 5);
+}
+
+#[test]
+fn genie_discards_koschei_hand_view_and_step_label() {
+    let db = load_sets();
+    assert_supported(&db, "genie");
+    assert_supported(&db, "koschei");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let koschei = db.id("koschei").unwrap();
+    let axe = db.id("axe-throw").unwrap();
+    let _ = into_hand(&mut st, 0, koschei);
+    let _ = into_hand(&mut st, 0, axe);
+    let genie = into_hand(&mut st, 0, db.id("genie").unwrap());
+    stun_blockers(&db, &mut st);
+    let p0 = vec![Play::Unit { hand: genie, l: 0, s: 0, targets: vec![], choices: vec![] }];
+    let p1: Vec<Play> = vec![];
+    let (_, steps) = kestrel_engine::game::resolve_round_steps(&db, &mut st, [&p0, &p1]);
+
+    let h = st.players[0].hand.iter().find(|h| h.card == koschei).expect("Koschei returned to hand");
+    let v = kestrel_engine::view::hand_card(&db, &st, 0, h.card, Some(h.uid), Some(h), h.cost_delta, h.temporary, "");
+    assert_eq!(v["power"], 5, "hand view includes Koschei +2/+2");
+    assert_eq!(v["health"], 5);
+    assert_eq!(v["basePower"], 3);
+    assert_eq!(v["baseHealth"], 3);
+
+    let genie_step = steps.iter().find(|s| s.label.contains("Genie")).expect("Genie play step");
+    assert!(
+        genie_step.label.contains("A discarded: Koschei, Axe Throw"),
+        "discard names in label: {}",
+        genie_step.label
+    );
+    assert!(
+        genie_step.label.contains("Koschei returned to A's hand +2/+2"),
+        "return in label: {}",
+        genie_step.label
+    );
+}
+
+fn hand_view_koschei(db: &CardDb, st: &State) -> serde_json::Value {
+    let koschei = db.id("koschei").unwrap();
+    let h = st.players[0].hand.iter().find(|h| h.card == koschei).expect("Koschei in hand");
+    kestrel_engine::view::hand_card(&db, st, 0, h.card, Some(h.uid), Some(h), h.cost_delta, h.temporary, "")
+}
+
+#[test]
+fn koschei_discarded_twice_is_7_7_in_hand_then_board() {
+    let db = load_sets();
+    assert_supported(&db, "genie");
+    assert_supported(&db, "koschei");
+    assert_supported(&db, "quasimodo");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let koschei = db.id("koschei").unwrap();
+    let _ = into_hand(&mut st, 0, koschei);
+    let _ = into_hand(&mut st, 0, db.id("axe-throw").unwrap());
+    let genie = into_hand(&mut st, 0, db.id("genie").unwrap());
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[Play::Unit { hand: genie, l: 0, s: 0, targets: vec![], choices: vec![] }], &[]);
+
+    let v = hand_view_koschei(&db, &st);
+    assert_eq!(v["power"], 5, "first discard is +2/+2");
+    assert_eq!(v["health"], 5);
+
+    st.players[0].hand.retain(|h| h.card == koschei);
+    st.players[0].mana = 10;
+    let quasi = into_hand(&mut st, 0, db.id("quasimodo").unwrap());
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[Play::Unit { hand: quasi, l: 1, s: 0, targets: vec![], choices: vec![] }], &[]);
+
+    let v = hand_view_koschei(&db, &st);
+    assert_eq!(v["power"], 7, "second discard stacks to +4/+4");
+    assert_eq!(v["health"], 7);
+    assert_eq!(v["basePower"], 3);
+    assert_eq!(v["baseHealth"], 3);
+    let hand = st.players[0].hand.iter().find(|h| h.card == koschei).unwrap().uid;
+    assert!(
+        st.hand_deltas.iter().any(|&(u, p, d)| u == hand && p == 4 && d == 4),
+        "engine stacks both discards on the current uid: {:?}",
+        st.hand_deltas
+    );
+
+    st.players[0].mana = 10;
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[Play::Unit { hand, l: 2, s: 0, targets: vec![], choices: vec![] }], &[]);
+    let u = unit(&st, 0, 2, 0);
+    assert_eq!(u.power, 7);
+    assert_eq!(u.health, 7);
+}
+
+#[test]
+fn buffed_unit_bounced_to_hand_shows_buffed_stats() {
+    let db = load_sets();
+    assert_supported(&db, "stroke-of-midnight");
+    assert_supported(&db, "musketeer");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "musketeer");
+    {
+        let u = st.board[0][0][0].as_mut().unwrap();
+        u.power = 4;
+        u.health = 4;
+    }
+    // Opening decks are Musketeers; don't draw a printed 2/1 over the bounce.
+    for p in 0..2 {
+        st.players[p].deck.clear();
+        st.deck_delta[p].clear();
+    }
+    let spell = into_hand(&mut st, 0, db.id("stroke-of-midnight").unwrap());
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[Play::Spell { hand: spell, targets: vec![Target::Char { p: 0, l: 0, s: 0 }], choices: vec![] }],
+        &[],
+    );
+
+    let musk = db.id("musketeer").unwrap();
+    let h = st.players[0].hand.iter().find(|h| h.card == musk).expect("Musketeer bounced to hand");
+    let v = kestrel_engine::view::hand_card(&db, &st, 0, h.card, Some(h.uid), Some(h), h.cost_delta, h.temporary, "");
+    assert_eq!(v["power"], 4, "bounced 4/4 keeps current power");
+    assert_eq!(v["health"], 4, "bounced 4/4 keeps current health");
+    assert_eq!(v["basePower"], 2);
+    assert_eq!(v["baseHealth"], 1);
 }
 
 #[test]
