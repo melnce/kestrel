@@ -195,7 +195,7 @@ fn franken_bride_and_franks_monster_enter_from_graveyard() {
     }
     fight(&db, &mut st);
     let b = unit(&st, 0, 0, 0);
-    assert_eq!(b.health, 1);
+    assert_eq!(b.health - b.damage, 1, "back at 1 health (as damage)");
     assert!(!b.traits.rebirth);
     assert_eq!(hp(&st, 0, 0), 14, "bride healed 4 from barrier on rebirth");
 
