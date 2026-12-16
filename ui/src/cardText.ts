@@ -54,6 +54,16 @@ export const KEYWORD_ICONS: Record<string, string> = {
   ),
 };
 
+/** Field-only marks (not keywords). Bolt = ongoing trigger; skull = On Death. */
+export const FIELD_EXTRA_ICONS: Record<string, string> = {
+  ongoing: svg(
+    `<polygon points="9.1,1.2 4.3,8.5 7.6,8.5 6.1,14.8 12.3,6.7 8.8,6.7" fill="#ffe447" stroke="#e6c200" stroke-width="0.35" stroke-linejoin="round"/>`,
+  ),
+  "on-death": svg(
+    `<ellipse cx="8" cy="7.1" rx="4.5" ry="4.2" fill="#f4f4f4"/><rect x="5.2" y="10.4" width="5.6" height="2.8" rx="0.7" fill="#f4f4f4"/><circle cx="6.15" cy="7.2" r="1.2" fill="#1a1a1a"/><circle cx="9.85" cy="7.2" r="1.2" fill="#1a1a1a"/><path d="M7.15 9.15h1.7v1.45H7.15z" fill="#1a1a1a"/><path d="M5.7 12.3h.75v1.45H5.7zM7.62 12.3h.76v1.45H7.62zM9.55 12.3h.75v1.45H9.55z" fill="#1a1a1a"/>`,
+  ),
+};
+
 const ATK_ICON = svg(
   `<path d="M8 1.1l1.15 5.2h1.35v1.35H9.15v4.6h1.45v1.35H5.4V12.25h1.45v-4.6H5.5V6.3h1.35L8 1.1z" fill="#c44bff"/><path d="M6.35 13.2h3.3v1.45H6.35z" fill="#a21caf"/>`,
 );
@@ -115,7 +125,7 @@ function eachRe(re: RegExp, s: string, fn: (m: RegExpExecArray) => void): void {
   while ((m = r.exec(s))) fn(m);
 }
 
-function keywordSlug(label: string): string {
+export function keywordSlug(label: string): string {
   return label.replace(/\s+\d+$/, "").toLowerCase().replace(/\s+/g, "-");
 }
 
@@ -128,6 +138,25 @@ function wrapKeyword(label: string): string {
 function isKeywordOnlyLine(line: string): boolean {
   const parts = line.split(",").map((p) => p.trim()).filter(Boolean);
   return parts.length > 0 && parts.every((p) => KW_LINE_PART.test(p));
+}
+
+const ONGOING_LINE_START = /^(When|After|Before combat|At the start|On Kill)\b/;
+
+/**
+ * True when `text` has a triggered ability that keeps working while the unit
+ * is in play. Skips keyword-only lines and one-shot On Reveal / On Death lines.
+ */
+export function hasOngoingTrigger(text: string): boolean {
+  if (!text) return false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (isKeywordOnlyLine(line)) continue;
+    if (/^On Reveal:/i.test(line) || /^On Death:/i.test(line)) continue;
+    if (ONGOING_LINE_START.test(line)) return true;
+    if (/\beach round\b/i.test(line) || /\bfor each\b/i.test(line)) return true;
+  }
+  return false;
 }
 
 /** Move is a keyword on a keyword-only line / comma list, or capitalised mid-sentence — not a leading verb. */

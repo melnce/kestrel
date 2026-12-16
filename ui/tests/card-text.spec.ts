@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { formatCardText } from "../src/cardText.ts";
+import { formatCardText, hasOngoingTrigger } from "../src/cardText.ts";
 import { boot } from "./helpers.ts";
 import { loadSnapshot } from "./stat-seeds.ts";
 
@@ -91,6 +91,30 @@ test.describe("formatCardText", () => {
     expect(html).toContain("&lt;script&gt;");
     expect(html).toContain("&amp;");
     expect(html).toContain("&quot;");
+  });
+});
+
+test.describe("hasOngoingTrigger", () => {
+  test("Lancelot, Mulan, Ali Baba yes; Don Quixote, Red Knight, On Reveal/Death only no", () => {
+    expect(hasOngoingTrigger("After a Good ally enters play here, it gets +2⚔️/+2❤️.")).toBe(true);
+    expect(hasOngoingTrigger("Double Attack\nWhen an ally On Reveal ability happens, repeat it.")).toBe(true);
+    expect(hasOngoingTrigger("When I damage an opponent's barrier, draw a card.")).toBe(true);
+    expect(hasOngoingTrigger("Defender\nEnemies here have Defender.")).toBe(false);
+    expect(hasOngoingTrigger("Trample\nThe character across from me has Trample.")).toBe(false);
+    expect(hasOngoingTrigger("First Strike, Move")).toBe(false);
+    expect(hasOngoingTrigger("Trample\nOn Reveal: I get +3⚔️/+3❤️ for each enemy card here.")).toBe(false);
+    expect(hasOngoingTrigger("On Death: Deal 2 damage to the opponent's barrier here.")).toBe(false);
+    expect(hasOngoingTrigger("First Strike")).toBe(false);
+  });
+
+  test("Before combat, At the start, On Kill, each round, for each", () => {
+    expect(hasOngoingTrigger("Before combat, summon a random character from your graveyard on a random space.")).toBe(
+      true,
+    );
+    expect(hasOngoingTrigger("At the start of the round, draw a card. Discard it before combat.")).toBe(true);
+    expect(hasOngoingTrigger("On Kill: I get +1⚔️/+1❤️.")).toBe(true);
+    expect(hasOngoingTrigger("I can Move each round.")).toBe(true);
+    expect(hasOngoingTrigger("I have +1⚔️/+1❤️ for each time an ally moved this game.")).toBe(true);
   });
 });
 

@@ -1,7 +1,7 @@
 import { alignmentFaceChip, alignmentForId, alignmentTitle } from "./alignment.ts";
 import { artImgHtml } from "./art.ts";
-import { esc, formatCardText } from "./cardText.ts";
-import type { CardView, Catalog, CatalogCard, GameView, Plan, UnitView } from "./types.ts";
+import { esc, FIELD_EXTRA_ICONS, formatCardText, hasOngoingTrigger, KEYWORD_ICONS, keywordSlug } from "./cardText.ts";
+import type { CardView, Catalog, CatalogCard, GameView, Plan, Traits, UnitView } from "./types.ts";
 import { handCards, handCount, playHandUid, traitBadges } from "./types.ts";
 import { describePlay, type Highlight as HL } from "./plan.ts";
 
@@ -176,6 +176,92 @@ function ownerLetter(owner: number): "A" | "B" {
   return owner === 0 ? "A" : "B";
 }
 
+type FieldIcon = { label: string; slug: string; icon: string };
+
+const ATK_SLOT: { label: (t: Traits) => string | null }[] = [
+  { label: (t) => (t.firstStrike ? "First Strike" : null) },
+  { label: (t) => (t.doubleAttack ? "Double Attack" : null) },
+  { label: (t) => (t.snipe ? `Snipe ${t.snipe}` : null) },
+  { label: (t) => (t.trample ? "Trample" : null) },
+];
+
+const OTHER_SLOT: { label: (t: Traits) => string | null }[] = [
+  { label: (t) => (t.movable ? "Move" : null) },
+  { label: (t) => (t.defender ? "Defender" : null) },
+  { label: (t) => (t.rebirth ? "Rebirth" : null) },
+];
+
+function fieldIcon(label: string, icon: string): FieldIcon {
+  return { label, slug: keywordSlug(label), icon };
+}
+
+function collectSlot(t: Traits, specs: { label: (t: Traits) => string | null }[]): FieldIcon[] {
+  const out: FieldIcon[] = [];
+  for (const spec of specs) {
+    const label = spec.label(t);
+    if (!label) continue;
+    const icon = KEYWORD_ICONS[keywordSlug(label)];
+    if (!icon) continue;
+    out.push(fieldIcon(label, icon));
+  }
+  return out;
+}
+
+function kwIconHtml(it: FieldIcon, i: number): string {
+  return `<span class="kw-icon kw-${it.slug}" style="--kw-i:${i}" title="${esc(it.label)}" aria-label="${esc(it.label)}">${it.icon}</span>`;
+}
+
+function slotHtml(slot: string, items: FieldIcon[]): string {
+  if (!items.length) return "";
+  const shown = items.slice(0, 3);
+  const extra = items.length - shown.length;
+  const icons = shown.map((it, i) => kwIconHtml(it, i)).join("");
+  const pip =
+    extra > 0
+      ? `<span class="kw-more" title="+${extra} more" aria-label="+${extra} more">+${extra}</span>`
+      : "";
+  return `<span class="kw-slot kw-slot-${slot}">${icons}${pip}</span>`;
+}
+
+function stunSparklesHtml(): string {
+  const sparks = Array.from(
+    { length: 8 },
+    (_, i) => `<span class="kw-sparkle" style="--i:${i}"></span>`,
+  ).join("");
+  return `<span class="kw-stun" aria-hidden="true">${sparks}</span>`;
+}
+
+function fieldAriaKeywords(u: UnitView): string[] {
+  const out = traitBadges(u.traits).filter((b) => b !== "Temporary");
+  if (hasOngoingTrigger(u.text)) out.push("Ongoing");
+  if (u.text.includes("On Death:")) out.push("On Death");
+  return out;
+}
+
+function fieldKeywordMarkup(u: UnitView): { classes: string; html: string } {
+  const t = u.traits ?? {};
+  const atk = collectSlot(t, ATK_SLOT);
+  const other = collectSlot(t, OTHER_SLOT);
+  const bottom: FieldIcon[] = [];
+  if (t.deathtouch && KEYWORD_ICONS.deathtouch) {
+    bottom.push(fieldIcon("Deathtouch", KEYWORD_ICONS.deathtouch));
+  }
+  if (hasOngoingTrigger(u.text) && FIELD_EXTRA_ICONS.ongoing) {
+    bottom.push({ label: "Ongoing", slug: "ongoing", icon: FIELD_EXTRA_ICONS.ongoing });
+  }
+  if (u.text.includes("On Death:") && FIELD_EXTRA_ICONS["on-death"]) {
+    bottom.push({ label: "On Death", slug: "on-death", icon: FIELD_EXTRA_ICONS["on-death"] });
+  }
+  const classes = [t.shield ? "shielded" : "", t.stun ? "stunned" : ""].filter(Boolean).join(" ");
+  const html = [
+    slotHtml("tl", atk),
+    slotHtml("tr", other),
+    slotHtml("bc", bottom),
+    t.stun ? stunSparklesHtml() : "",
+  ].join("");
+  return { classes, html };
+}
+
 function unitHtml(
   u: UnitView,
   bottom: number,
@@ -187,9 +273,9 @@ function unitHtml(
   const ownerClass = u.owner === 0 ? "owner-a" : "owner-b";
   const who = you ? "Yours" : "Opponent";
   const side = ownerLetter(u.owner);
-  const badges = traitBadges(u.traits)
-    .map((b) => `<span class="badge">${esc(b)}</span>`)
-    .join("");
+  const field = fieldKeywordMarkup(u);
+  const kwAria = fieldAriaKeywords(u);
+  const kwBit = kwAria.length ? `, ${esc(kwAria.join(", "))}` : "";
   const { power: catalogPower, health: catalogHealth } = catalogBasesForUnit(cat, u);
   const hpVal = unitHealthValue(u);
   const powClass = statPowerClass(u, catalogPower);
@@ -201,18 +287,18 @@ function unitHtml(
   const align = alignmentForId(u.id);
   const art = artImgHtml(u.id);
   const hasArt = art ? "has-art" : "";
-  return `<button type="button" class="space unit ${ownerClass} ${hasArt} ${extraClass}" ${extraAttr}
+  return `<button type="button" class="space unit ${ownerClass} ${hasArt} ${field.classes} ${extraClass}" ${extraAttr}
       data-card-name="${esc(u.name)}" data-unit-name="${esc(u.name)}" data-uid="${u.uid}" data-card-id="${esc(u.id)}"
       data-kind="unit" data-alignment="${esc(align)}"
       data-text="${esc(u.text)}" data-tip-stats="${esc(tipStats)}"
-      aria-label="${who} (${side}) ${esc(u.name)}, ${esc(alignmentTitle(align))}, ${powLabel} ${u.power}, ${hpLabel} ${hpVal}">
+      aria-label="${who} (${side}) ${esc(u.name)}, ${esc(alignmentTitle(align))}, ${powLabel} ${u.power}, ${hpLabel} ${hpVal}${kwBit}">
       ${art}
       <span class="align-face">${alignmentFaceChip(align)}</span>
       <span class="owner-tag" aria-hidden="true">${side}</span>
       <span class="who">${who} · ${side}</span>
       <span class="card-name">${esc(u.name)}</span>
       <span class="stats"><span class="${powClass}" title="${esc(powLabel)}">⚔ ${u.power}${powerMarker(u, catalogPower)}</span> <span class="${hpClass}" title="${esc(hpLabel)}">❤ ${hpVal}</span></span>
-      <span class="badges">${badges}</span>
+      ${field.html}
     </button>`;
 }
 
@@ -283,7 +369,7 @@ export function renderBoard(
               u,
               opts.bottom,
               cls,
-              `data-act="space" data-p="${p}" data-l="${l}" data-s="${s}" data-uid="${u.uid}"${movedAttr} aria-label="${label}: ${esc(u.name)}. ${reason}${movedNote ? `. ${movedNote}` : ""}"`,
+              `data-act="space" data-p="${p}" data-l="${l}" data-s="${s}" data-uid="${u.uid}"${movedAttr}`,
               cat,
             ),
           );
