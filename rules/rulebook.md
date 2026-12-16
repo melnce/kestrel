@@ -73,7 +73,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 ## 7. Combat
 
 7.1 Each location, left to right; within a location, space 0 to 2. At each space pair, each side's character attacks the character across from it. [W][S]
-7.2 ASSUMED: the two characters of a space pair strike simultaneously; **First Strike** strikes first and, if the defender dies, takes no return damage. [A12]
+7.2 ASSUMED: the two characters of a space pair strike simultaneously; **First Strike** strikes first and, if the defender dies, takes no return damage. [A12] Both hits of a simultaneous pair are read before either lands; a trigger from one hit (e.g. Wicked Witch's survive move) does not cancel the other.
 7.3 A blocked attack deals its full Power to the blocker; nothing reaches the barrier. [C]
 7.4 An attack with no character across hits that lane's barrier for its Power. [W][C]
 7.5 **Trample**: damage beyond the blocker's remaining Health hits the barrier. [C][M]

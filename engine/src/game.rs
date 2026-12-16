@@ -4246,6 +4246,7 @@ fn attack_target_from(v: &BoardView, db: &CardDb, st: &State, p: usize, l: usize
 }
 
 struct StrikeSnap {
+    uid: Uid,
     power: i32,
     snipe: Option<u32>,
     trample: bool,
@@ -4253,12 +4254,11 @@ struct StrikeSnap {
 }
 
 fn read_strike_snap(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> Option<StrikeSnap> {
-    if st.board[p][l][s].is_none() {
-        return None;
-    }
+    let uid = st.board[p][l][s].as_ref()?.uid;
     Some(with_view(db, st, |v| {
         let t = traits_from(v, db, st, p, l, s);
         StrikeSnap {
+            uid,
             power: power_from(v, st, p, l, s),
             snipe: t.snipe,
             trample: t.trample,
@@ -4274,13 +4274,15 @@ fn strike_with(
     st: &mut State,
     p: usize,
     l: usize,
-    s: usize,
+    _s: usize,
     target: Option<(usize, usize)>,
     snap: StrikeSnap,
     attack: bool,
 ) {
-    let Some(uid) = st.board[p][l][s].as_ref().map(|u| u.uid) else { return };
-    let src = DamageSrc { player: Some(p), uid: Some(uid), kind: DamageKind::Combat, deathtouch: snap.deathtouch };
+    // The striker is identified by the snapshot, not by the space: in a
+    // simultaneous pair the other hit may already have moved it (Wicked Witch's
+    // survivedDamage move), and it still deals its snapshotted hit.
+    let src = DamageSrc { player: Some(p), uid: Some(snap.uid), kind: DamageKind::Combat, deathtouch: snap.deathtouch };
     if attack {
         if let Some(n) = snap.snipe {
             damage_barrier(db, st, 1 - p, l, n as i32, src, 0);
@@ -4525,8 +4527,14 @@ fn combat(db: &CardDb, st: &mut State, steps: &mut Option<&mut Vec<Step>>) {
                 let plan: Vec<(usize, Option<(usize, usize)>)> = with_view(db, st, |v| {
                     wave.iter().copied().filter(|&p| alive_from(v, st, p, l, s)).map(|p| (p, attack_target_from(v, db, st, p, l, s))).collect()
                 });
-                for (p, t) in &plan {
-                    strike(db, st, *p, l, s, *t);
+                // A12: read every striker's hit before any lands, so a trigger
+                // from the first hit (a survivedDamage move) cannot cancel or
+                // change the other side's simultaneous hit.
+                let snaps: Vec<_> = plan.iter().map(|&(p, t)| (p, t, read_strike_snap(db, st, p, l, s))).collect();
+                for (p, t, snap) in snaps {
+                    if let Some(snap) = snap {
+                        strike_with(db, st, p, l, s, t, snap, true);
+                    }
                 }
                 settle(db, st);
                 if st.is_over() {
