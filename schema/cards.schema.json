@@ -741,6 +741,25 @@
         "endOfRound"
        ]
       },
+      "randomOf": {
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "enum": [
+         "firstStrike",
+         "doubleAttack",
+         "trample",
+         "deathtouch",
+         "defender",
+         "shield",
+         "rebirth",
+         "movable",
+         "stun",
+         "snipe",
+         "temporary"
+        ]
+       }
+      },
       "printed": {
        "type": "string",
        "minLength": 1
@@ -1423,6 +1442,25 @@
      "type": "object",
      "properties": {
       "is": {
+       "const": "didNotPlayHereThisRound"
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "is"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "is": {
        "const": "inHand"
       }
      },
@@ -1854,6 +1892,42 @@
      "properties": {
       "event": {
        "const": "entersPlay"
+      },
+      "side": {
+       "enum": [
+        "ally",
+        "enemy",
+        "any"
+       ]
+      },
+      "scope": {
+       "enum": [
+        "here",
+        "otherLocations",
+        "everywhere"
+       ]
+      },
+      "filter": {
+       "$ref": "#/$defs/Filter"
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "summoned"
       },
       "side": {
        "enum": [

@@ -1839,5 +1839,185 @@
         "firstOnly": true
       }
     ]
+  },
+  {
+    "id": "loc-royal-rose-garden",
+    "name": "Royal Rose Garden",
+    "text": "After a character is summoned here, it gets +2⚔️/+2❤️.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "summoned",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "After a character is summoned here, it gets +2⚔️/+2❤️.",
+        "do": [
+          {
+            "op": "buff",
+            "target": {
+              "pick": "eventSubject"
+            },
+            "power": 2,
+            "health": 2,
+            "until": "permanent"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-midnight-belltower",
+    "name": "Midnight Belltower",
+    "text": "At the start of Round 5, return all characters here to their owners' hands.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "atRound",
+          "round": 5
+        },
+        "printed": "At the start of Round 5, return all characters here to their owners' hands.",
+        "do": [
+          {
+            "op": "returnToHand",
+            "target": {
+              "pick": "all",
+              "side": "any",
+              "of": "character",
+              "scope": "here"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-wolfs-doorstep",
+    "name": "Wolf's Doorstep",
+    "text": "After combat, deal 1 damage to your barrier here if you didn't play a character here this round.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "afterCombat"
+        },
+        "printed": "After combat, deal 1 damage to your barrier here if you didn't play a character here this round.",
+        "do": [
+          {
+            "op": "if",
+            "cond": {
+              "is": "didNotPlayHereThisRound",
+              "player": "self"
+            },
+            "then": [
+              {
+                "op": "damage",
+                "target": {
+                  "pick": "all",
+                  "side": "ally",
+                  "of": "barrier",
+                  "scope": "here"
+                },
+                "amount": 1
+              }
+            ]
+          },
+          {
+            "op": "if",
+            "cond": {
+              "is": "didNotPlayHereThisRound",
+              "player": "opponent"
+            },
+            "then": [
+              {
+                "op": "damage",
+                "target": {
+                  "pick": "all",
+                  "side": "enemy",
+                  "of": "barrier",
+                  "scope": "here"
+                },
+                "amount": 1
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-enchanted-forest",
+    "name": "Enchanted Forest",
+    "text": "After a character is played here, it gains a random keyword (Shield, Rebirth, Trample, Deathtouch, Defender, Snipe, First Strike, Double Attack, or Move).",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "After a character is played here, it gains a random keyword (Shield, Rebirth, Trample, Deathtouch, Defender, Snipe, First Strike, Double Attack, or Move).",
+        "do": [
+          {
+            "op": "grant",
+            "target": {
+              "pick": "eventSubject"
+            },
+            "traits": {},
+            "randomOf": [
+              "shield",
+              "rebirth",
+              "trample",
+              "deathtouch",
+              "defender",
+              "snipe",
+              "firstStrike",
+              "doubleAttack",
+              "movable"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "loc-nottingham-battlements",
+    "name": "Nottingham Battlements",
+    "text": "The first character you play here gets Snipe 2.",
+    "rarity": "unknown",
+    "abilities": [
+      {
+        "on": {
+          "event": "played",
+          "side": "any",
+          "scope": "here",
+          "filter": {
+            "kind": "character"
+          }
+        },
+        "printed": "The first character you play here gets Snipe 2.",
+        "do": [
+          {
+            "op": "grant",
+            "target": {
+              "pick": "eventSubject"
+            },
+            "traits": {
+              "snipe": 2
+            }
+          }
+        ],
+        "firstOnly": true
+      }
+    ]
   }
 ]

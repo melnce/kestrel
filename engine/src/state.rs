@@ -55,6 +55,9 @@ pub struct HandCard {
     pub temporary: bool,
     /// Discard before combat of round `n` (Impundulu's Lightning Strike).
     pub discard_before_combat: Option<u32>,
+    /// Permanent ability removal (Steam v0.9.1). Follows the card through zones.
+    #[serde(default)]
+    pub muted: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,9 +153,15 @@ pub struct State {
     /// Parallel to each player's graveyard: power/health deltas of those cards.
     #[serde(default)]
     pub gy_delta: [Vec<(i32, i32)>; 2],
+    /// Parallel to each player's graveyard: permanent mute (v0.9.1).
+    #[serde(default)]
+    pub gy_muted: [Vec<bool>; 2],
     /// Parallel to each player's deck: power/health deltas (Mary).
     #[serde(default)]
     pub deck_delta: [Vec<(i32, i32)>; 2],
+    /// Parallel to each player's deck: permanent mute (v0.9.1).
+    #[serde(default)]
+    pub deck_muted: [Vec<bool>; 2],
     /// Merlin's Prophecy: extra resolutions remaining for the next spell this round.
     #[serde(default)]
     pub repeat_next_spell: [u8; 2],

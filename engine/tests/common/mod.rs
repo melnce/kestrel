@@ -28,6 +28,7 @@ pub fn board(db: &CardDb) -> State {
         st.players[p].hand.clear();
         st.players[p].graveyard.clear();
         st.gy_delta[p].clear();
+        st.gy_muted[p].clear();
     }
     st.priority = 0;
     for l in st.locations.iter_mut() {
@@ -61,7 +62,7 @@ pub fn put_named(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, name
 
 pub fn into_hand(st: &mut State, p: usize, card: kestrel_engine::db::CardId) -> Uid {
     let uid = st.alloc_uid();
-    st.players[p].hand.push(HandCard { uid, card, cost_delta: 0, temporary: false, discard_before_combat: None });
+    st.players[p].hand.push(HandCard { uid, card, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false });
     uid
 }
 

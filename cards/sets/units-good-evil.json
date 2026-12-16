@@ -120,7 +120,7 @@
   "id": "bandersnatch",
   "name": "Bandersnatch",
   "kind": "unit",
-  "cost": 8,
+  "cost": 7,
   "power": 7,
   "health": 7,
   "alignment": "evil",
@@ -451,7 +451,7 @@
   "name": "Don Quixote",
   "kind": "unit",
   "cost": 2,
-  "power": 2,
+  "power": 3,
   "health": 3,
   "alignment": "good",
   "text": "Defender\nEnemies here have Defender.",
@@ -540,11 +540,12 @@
    }
   ],
   "gameStart": {
-   "printed": "Game Start: Add a Twister Toss to your hand.",
+   "printed": "Game Start: Add a Twister Toss to your hand. It costs 1 less.",
    "do": [
     {
      "op": "addToHand",
-     "card": "twister-toss"
+     "card": "twister-toss",
+     "costDelta": -1
     }
    ]
   }
@@ -558,7 +559,10 @@
   "power": 2,
   "health": 2,
   "alignment": "evil",
-  "text": "Before combat, summon a random character from your graveyard on a random space.",
+  "text": "Rebirth\nBefore combat, summon a random character from your graveyard on a random space.",
+  "traits": {
+   "rebirth": true
+  },
   "abilities": [
    {
     "on": {
@@ -871,8 +875,8 @@
   "id": "humpty",
   "name": "Humpty",
   "kind": "unit",
-  "cost": 3,
-  "power": 4,
+  "cost": 2,
+  "power": 2,
   "health": 1,
   "alignment": "evil",
   "text": "On Death: Add a random card to your hand.",
@@ -956,8 +960,8 @@
   "id": "jack-in-the-box",
   "name": "Jack-in-the-Box",
   "kind": "unit",
-  "cost": 2,
-  "power": 2,
+  "cost": 3,
+  "power": 3,
   "health": 1,
   "alignment": "evil",
   "text": "On Death: Deal 2 damage to the opponent's barrier here.",
@@ -1146,7 +1150,7 @@
   "kind": "unit",
   "cost": 2,
   "power": 2,
-  "health": 2,
+  "health": 3,
   "alignment": "good",
   "text": "When you play a Good character, give it Defender.",
   "abilities": [
@@ -1285,7 +1289,7 @@
   "kind": "unit",
   "cost": 2,
   "power": 1,
-  "health": 1,
+  "health": 2,
   "alignment": "evil",
   "text": "On Reveal: Discard your right-most card. Add a random spell to your hand and reduce its cost by 2.",
   "abilities": [
@@ -1599,7 +1603,7 @@
   "name": "Queen of the Night",
   "kind": "unit",
   "cost": 3,
-  "power": 2,
+  "power": 3,
   "health": 3,
   "alignment": "evil",
   "text": "When you play a spell, deal 2 damage to the opponent's barrier here.",
@@ -1830,7 +1834,7 @@
   "name": "Toto",
   "kind": "unit",
   "cost": 1,
-  "power": 1,
+  "power": 2,
   "health": 1,
   "alignment": "good",
   "text": "After an enemy is played here, I move to another location and get +1⚔️.",

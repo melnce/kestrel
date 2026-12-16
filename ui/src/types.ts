@@ -49,6 +49,7 @@ export type CardView = {
   traits: Traits;
   temporary?: boolean;
   discardBeforeCombat?: number | null;
+  silenced?: boolean;
 };
 
 export type UnitView = {

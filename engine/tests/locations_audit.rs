@@ -178,8 +178,8 @@ fn loc_london_bridge_burnturn_dojo_ballroom_after_combat() {
 
     let mut st = board(&db);
     loc(&db, &mut st, 0, "loc-burnturn-arena");
-    put_named(&db, &mut st, 0, 0, 0, "roo");
-    put_named(&db, &mut st, 1, 0, 0, "roo");
+    put_named(&db, &mut st, 0, 0, 0, "cowardly-lion");
+    put_named(&db, &mut st, 1, 0, 0, "cowardly-lion");
     fight(&db, &mut st);
     // Combat 2, then after-combat 1 more.
     assert_eq!(unit(&st, 0, 0, 0).damage, 3);

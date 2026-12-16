@@ -415,7 +415,7 @@ fn trigger_tag(t: &Trigger) -> Option<&'static str> {
         Trigger::SurvivedDamage => "survivedDamage",
         Trigger::DamagesBarrier => "damagesBarrier",
         Trigger::EntersHand { .. } => "entersHand",
-        Trigger::EntersPlay { .. } => "entersPlay",
+        Trigger::EntersPlay { .. } | Trigger::Summoned { .. } => "entersPlay",
         Trigger::Played { .. } => "played",
         Trigger::SpellPlayed { .. } => "spellPlayed",
         Trigger::Discard { .. } => "discard",
@@ -439,6 +439,7 @@ fn trigger_tag(t: &Trigger) -> Option<&'static str> {
 fn walk_trigger_filters(t: &Trigger, out: &mut BTreeSet<String>) {
     let filter = match t {
         Trigger::EntersPlay { filter, .. }
+        | Trigger::Summoned { filter, .. }
         | Trigger::Played { filter, .. }
         | Trigger::SpellPlayed { filter, .. }
         | Trigger::Discard { filter, .. }
