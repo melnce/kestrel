@@ -15,7 +15,7 @@ use crate::bot::encode::{
     dense_len_for, encode_layout, ids_len_for, layout_json_for, Obs, Vocab, DENSE_LEN, IDS_LEN,
     LAYOUT_VERSION, LAYOUT_VERSION_V1, LAYOUT_VERSION_V2,
 };
-use crate::bot::eval::{evaluate, EvalVersion};
+use crate::bot::eval::{evaluate_weighted, EvalVersion};
 use crate::bot::net::ValueNet;
 use crate::bot::par::parallel_map;
 use crate::bot::review::{
@@ -70,6 +70,11 @@ pub struct DatagenConfig {
     /// Encoder layout: 1 = v1 dense (406, no feature matrices), 2 = v2 (460), 3 = v3 (510).
     /// Default stays 2 so a running v2 training queue is not surprised.
     pub layout: u32,
+    /// Eval version written to `hand_eval.npy` / `shard.json`. Default
+    /// [`EvalVersion::V1`] so residual fine-tunes on a sliding window of older
+    /// shards stay aligned. Matrix search still uses `EvalWeights::default()`
+    /// (eval_v2). `--hand-eval v2` opts into recording eval_v2.
+    pub hand_eval: EvalVersion,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -487,7 +492,13 @@ fn play_one(
             let mut obs = Obs::default();
             encode_layout(&st, db, me, vocab, &mut obs, cfg.layout);
             let pkg = package_assembled(&st, me, &theme_events[me], roles);
-            pending.push((obs, st.round as u16, me as u8, evaluate(&st, db, me), pkg));
+            pending.push((
+                obs,
+                st.round as u16,
+                me as u8,
+                evaluate_weighted(&st, db, me, &cfg.hand_eval.weights()),
+                pkg,
+            ));
         }
         let a = pa.plan(&st, db, 0, loc_pool);
         let va = pa.last_value();
@@ -847,11 +858,12 @@ fn write_shard(
                 DeckInfo::Closed => "closed",
             },
             "max_rounds": cfg.max_rounds,
+            "hand_eval": cfg.hand_eval.as_str(),
         },
         "rows": n,
         "games_in_shard": games.len(),
         "decks": decks,
-        "eval": EvalVersion::CURRENT.as_str(),
+        "eval": cfg.hand_eval.as_str(),
     });
     if let Some(features) = feat_meta {
         meta["features"] = features;

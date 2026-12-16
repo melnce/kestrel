@@ -96,6 +96,15 @@ impl EvalVersion {
         }
     }
 
+    /// CLI `--hand-eval v1|v2`.
+    pub fn parse_cli(s: &str) -> Result<Self, String> {
+        match s {
+            "v1" | "eval_v1" => Ok(Self::V1),
+            "v2" | "eval_v2" => Ok(Self::V2),
+            other => Err(format!("--hand-eval {other}: want v1|v2")),
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::V1 => "eval_v1",
@@ -108,6 +117,12 @@ impl EvalVersion {
             Self::V1 => EvalWeights::v1(),
             Self::V2 => EvalWeights::v2(),
         }
+    }
+}
+
+impl std::fmt::Display for EvalVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

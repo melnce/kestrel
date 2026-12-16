@@ -6,8 +6,12 @@ use std::sync::Arc;
 use kestrel_engine::bot::datagen::{
     self, record_game_indices, DatagenConfig, DeckMode, GAME_BATCH, SHARD_ROWS,
 };
-use kestrel_engine::bot::{parallel_map, play_game, DeckInfo, PolicySpec, RandomPolicy};
+use kestrel_engine::bot::{
+    evaluate_weighted, parallel_map, play_game, DeckInfo, EvalVersion, EvalWeights, PolicySpec,
+    RandomPolicy,
+};
 use kestrel_engine::db::CardDb;
+use kestrel_engine::npy;
 use kestrel_engine::record;
 use kestrel_engine::state::{Outcome, Phase};
 
@@ -96,6 +100,7 @@ fn datagen_npy_byte_identical_across_thread_counts() {
         only_game: None,
         records: 0,
         layout: 2,
+        hand_eval: EvalVersion::V1,
     };
     datagen::run(&mk(d1.clone(), 1)).unwrap();
     datagen::run(&mk(d4.clone(), 2)).unwrap();
@@ -151,6 +156,7 @@ fn datagen_npy_byte_identical_across_batch_sizes() {
         only_game: None,
         records: 0,
         layout: 2,
+        hand_eval: EvalVersion::V1,
     };
     datagen::run(&mk(d_big.clone(), GAME_BATCH)).unwrap();
     datagen::run(&mk(d_one.clone(), 1)).unwrap();
@@ -218,6 +224,7 @@ fn cfg(out: PathBuf, threads: usize, games: u64, records: u64) -> DatagenConfig 
         only_game: None,
         records,
         layout: 2,
+        hand_eval: EvalVersion::V1,
     }
 }
 
@@ -317,7 +324,7 @@ fn datagen_layout_v1_skips_feature_matrices() {
         serde_json::from_str(&std::fs::read_to_string(shard.join("shard.json")).unwrap()).unwrap();
     assert_eq!(meta["encoding"]["layout_version"], 1);
     assert_eq!(meta["encoding"]["dense_len"], 406);
-    assert_eq!(meta["eval"], "eval_v2");
+    assert_eq!(meta["eval"], "eval_v1");
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -336,10 +343,75 @@ fn datagen_layout_v3_writes_hand_deltas() {
         serde_json::from_str(&std::fs::read_to_string(shard.join("shard.json")).unwrap()).unwrap();
     assert_eq!(meta["encoding"]["layout_version"], 3);
     assert_eq!(meta["encoding"]["dense_len"], 510);
-    assert_eq!(meta["eval"], "eval_v2");
+    assert_eq!(meta["eval"], "eval_v1");
     assert_eq!(meta["encoding"]["ids_len"], 153);
     assert_eq!(meta["encoding"]["hand_dense"], 6);
     assert_eq!(meta["encoding"]["n_opp_hand"], 10);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Default datagen pins `hand_eval.npy` to eval_v1 so residual fine-tunes on a
+/// sliding window of older shards stay aligned. Matrix search may still use
+/// eval_v2; only the stored baseline is pinned.
+#[test]
+fn datagen_default_hand_eval_is_eval_v1() {
+    let tmp = std::env::temp_dir().join(format!("kestrel-datagen-he-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    datagen::run(&cfg(tmp.clone(), 1, 1, 1)).unwrap();
+    let shard = tmp.join("000000");
+    let meta: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(shard.join("shard.json")).unwrap()).unwrap();
+    assert_eq!(meta["eval"], "eval_v1");
+    assert_eq!(meta["args"]["hand_eval"], "eval_v1");
+
+    let db = CardDb::load_dir(&cards_dir()).unwrap();
+    let rec: record::Record = serde_json::from_str(
+        &std::fs::read_to_string(tmp.join("records").join("game_0.json")).unwrap(),
+    )
+    .unwrap();
+    let he = npy::read_f32_1d(shard.join("hand_eval.npy")).unwrap();
+    assert_eq!(
+        he.len(),
+        rec.rounds.len() * 2,
+        "two seats per plan snapshot"
+    );
+    let w1 = EvalWeights::v1();
+    let w2 = EvalWeights::v2();
+    for r in 0..rec.rounds.len() {
+        let st = record::replay(&db, &rec, r).unwrap();
+        assert_eq!(st.phase, Phase::Plan, "round {r}");
+        for seat in 0..2 {
+            let want = evaluate_weighted(&st, &db, seat, &w1);
+            let got = he[r * 2 + seat];
+            assert_eq!(
+                got.to_bits(),
+                want.to_bits(),
+                "hand_eval round {r} seat {seat}: got {got} want {want}"
+            );
+            let v2 = evaluate_weighted(&st, &db, seat, &w2);
+            if want.to_bits() != v2.to_bits() {
+                assert_ne!(
+                    got.to_bits(),
+                    v2.to_bits(),
+                    "stored hand_eval must not be eval_v2 when the versions differ"
+                );
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn datagen_hand_eval_v2_is_recorded() {
+    let tmp = std::env::temp_dir().join(format!("kestrel-datagen-he2-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let mut c = cfg(tmp.clone(), 1, 1, 0);
+    c.hand_eval = EvalVersion::V2;
+    datagen::run(&c).unwrap();
+    let shard = tmp.join("000000");
+    let meta: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(shard.join("shard.json")).unwrap()).unwrap();
+    assert_eq!(meta["eval"], "eval_v2");
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
