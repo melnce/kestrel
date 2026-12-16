@@ -78,6 +78,19 @@ test.describe("formatCardText", () => {
     expect(html).toContain("ct-kw-move");
   });
 
+  test("Rebirth icon is a phoenix (symmetric bird), distinct from Trample flame", () => {
+    const rebirth = KEYWORD_ICONS.rebirth;
+    const trample = KEYWORD_ICONS.trample;
+    expect(rebirth).not.toBe(trample);
+    expect(rebirth).toContain('fill="#ffb02e"');
+    expect(rebirth).toContain('fill="#ffd08a"');
+    expect(rebirth).toContain("<ellipse");
+    expect(rebirth).toContain('cy="3.35"');
+    expect(trample).not.toContain("<ellipse");
+    const html = formatCardText("Rebirth", { cardNames: [] });
+    expect(html).toContain("ct-kw-rebirth");
+  });
+
   test("Move icon is a side-view sneaker", () => {
     const icon = KEYWORD_ICONS.move;
     expect(icon).toContain("<svg");
