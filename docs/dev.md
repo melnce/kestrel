@@ -17,6 +17,8 @@ Deployed by Vercel from `main` via `vercel.json` + `scripts/vercel-build.sh`.
 
 Play vs-bot defaults to policy `strongest`. Options live as `STRONGEST_OPTS = "oracle=2,worlds=16,cands=16"` in `wasm/src/lib.rs`. Without a bundled net that is `matrix@oracle=2,worlds=16,cands=16` (hand-written leaf eval), same as before. Watch-bots default A to `strongest` and B to `matrix`. Planning runs in a Web Worker so the table stays interactive while the thinking indicator is shown. See [bot.md](bot.md) for the algorithm and option keys.
 
+The deployed sandbox bundles **value net v2 gen3** (residual MLP, `wasm/nets/strongest.json` from commit `1195b73` / `nets/gen3.json`). Paired SPRT vs no-net `strongest` at the same sandbox setting: **58.6%** on starter decks and **57.8%** on meta decks (H1 accepted).
+
 ### Bundling a value net
 
 Copy a trained `net.json` to `wasm/nets/strongest.json` and rebuild wasm (`wasm-pack` / `npm run build`). `build.rs` embeds the file (like card data) and `strongest` becomes `matrix-net:<bundled>@oracle=2,worlds=16,cands=16` — same search options, net leaf. The JSON is parsed **once** (lazy static) on first use; a residual net still adds the hand eval at each leaf, as native does. A net trained on an older card db loads against the bundled db the same way native `ValueNet::load_with_db` does (unknown ids → `<unknown>`, `W_f` features matched by name). If the file is missing, empty, or fails to parse, `strongest` stays the no-net matrix spec; the sandbox logs one `console.warn` and never traps.
