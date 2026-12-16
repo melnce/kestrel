@@ -334,10 +334,8 @@ export function isTempHandCard(c: CardView): boolean {
 export function tempHandTooltipLine(c: CardView, round: number): string | null {
   if (!isTempHandCard(c)) return null;
   const d = c.discardBeforeCombat;
-  if (d != null && d <= round) return "Discarded before combat if not played.";
-  if (c.temporary) return "Leaves your hand at end of round if not played.";
-  if (d != null) return "Discarded before combat next round if not played.";
-  return null;
+  if (d != null && d > round) return "Discarded before combat next round if not played.";
+  return "Discarded before combat if not played.";
 }
 
 function cardFace(

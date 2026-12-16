@@ -137,7 +137,7 @@ test.describe("temporary hand cards", () => {
     await expect
       .poll(() => tooltipText(page))
       .toMatch(/temporary card/i);
-    await expect.poll(() => tooltipText(page)).toContain("Leaves your hand at end of round if not played.");
+    await expect.poll(() => tooltipText(page)).toContain("Discarded before combat if not played.");
 
     await discardNow.hover();
     await expect.poll(() => tooltipText(page)).toContain("Discarded before combat if not played.");
