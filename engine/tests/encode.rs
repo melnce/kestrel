@@ -10,11 +10,11 @@ use kestrel_engine::bot::encode::{
     OPP_HAND_HEALTH_DELTA, OPP_HAND_POWER_DELTA, OPP_HAND_PRESENT, VOCAB_UNREVEALED,
 };
 use kestrel_engine::bot::features::{N_ALIGN, N_BOARD_TRIG, N_ENABLER, N_TRIG, SYNERGY_DENSE};
-use kestrel_engine::bot::unknown_hand_card;
+use kestrel_engine::bot::{known_hand, unknown_hand_card};
 use kestrel_engine::db::{CardDb, CardId, LocId};
 use kestrel_engine::game::{self, Setup};
 use kestrel_engine::rng::Rng;
-use kestrel_engine::state::{Phase, State, HAND_LIMIT};
+use kestrel_engine::state::{HandCard, Phase, State, HAND_LIMIT};
 
 fn load() -> (CardDb, [Vec<CardId>; 2], Vec<LocId>) {
     let db = common::load_sets();
@@ -370,6 +370,44 @@ fn v3_unknown_opponent_hand_identity_does_not_leak() {
 }
 
 #[test]
+fn v3_does_not_peek_morgan_cost_delta_spell() {
+    let db = common::load_sets();
+    let vocab = Vocab::from_db(&db);
+    let freeze = db.id("freeze").unwrap();
+    let rain = db.id("rain-of-arrows").unwrap();
+    let mut st = common::board(&db);
+    let uid = st.alloc_uid();
+    st.players[1].hand = vec![HandCard {
+        uid,
+        card: freeze,
+        cost_delta: -2,
+        temporary: false,
+        discard_before_combat: None,
+    }];
+    st.known_hand[1].clear();
+    st.hand_deltas.clear();
+    assert!(unknown_hand_card(&st, 1, &st.players[1].hand[0]));
+    assert!(known_hand(&st, 0, 1).is_empty());
+
+    let mut alt = st.clone();
+    alt.players[1].hand[0].card = rain;
+    let a = enc(&st, &db, 0, &vocab);
+    let b = enc(&alt, &db, 0, &vocab);
+    assert_eq!(
+        a, b,
+        "Morgan's random discounted spell identity must not leak"
+    );
+    assert!(a.ids[ID_OPP_HAND..ID_OPP_HAND + N_HAND]
+        .iter()
+        .all(|&id| id == 0));
+    assert!(
+        a.dense[DENSE_OPP_HAND..DENSE_OPP_HAND + N_HAND * OPP_HAND_DENSE]
+            .iter()
+            .all(|&x| x == 0.0)
+    );
+}
+
+#[test]
 fn v3_encodes_known_opponent_hand_card() {
     let db = common::load_sets();
     let vocab = Vocab::from_db(&db);
@@ -377,6 +415,7 @@ fn v3_encodes_known_opponent_hand_card() {
     let musk = db.id("musketeer").unwrap();
     let mut st = common::board(&db);
     let uid = common::into_hand(&mut st, 1, koschei);
+    st.known_hand[1].push((uid, koschei));
     st.hand_deltas.push((uid, 2, 2));
     common::into_hand(&mut st, 1, musk);
 

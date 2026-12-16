@@ -9,12 +9,11 @@ use std::collections::HashMap;
 use crate::bot::features::{
     CardSynergy, N_ALIGN, N_BOARD_TRIG, N_ENABLER, N_KIND, N_TRIG, SYNERGY_DENSE,
 };
+use crate::bot::hidden::known_hand;
 use crate::card::Kind;
 use crate::db::{CardDb, CardId, LocId};
 use crate::game;
-use crate::state::{
-    HandCard, State, Uid, BARRIER_RESPAWN, HAND_LIMIT, LOCATIONS, MANA_CAP, SPACES,
-};
+use crate::state::{State, BARRIER_RESPAWN, HAND_LIMIT, LOCATIONS, MANA_CAP, SPACES};
 
 /// Bumped when `DENSE_LEN`, `IDS_LEN`, or the meaning of any slot changes.
 pub const LAYOUT_VERSION: u32 = 3;
@@ -579,16 +578,17 @@ pub fn encode_layout(
     }
 
     if layout >= LAYOUT_VERSION {
+        let known = known_hand(st, me, opp);
         let opp_hand = &st.players[opp].hand;
         for i in 0..N_HAND {
             if i >= opp_hand.len() {
                 break;
             }
             let h = &opp_hand[i];
-            if !opp_hand_card_known(h, &st.hand_deltas) {
+            let Some((_, card)) = known.iter().find(|(u, _)| *u == h.uid) else {
                 continue;
-            }
-            out.ids[ID_OPP_HAND + i] = vocab.card(db, h.card);
+            };
+            out.ids[ID_OPP_HAND + i] = vocab.card(db, *card);
             let d0 = DENSE_OPP_HAND + i * OPP_HAND_DENSE;
             let (pd, hd) = st
                 .hand_deltas
@@ -741,17 +741,6 @@ fn encode_synergy(st: &State, db: &CardDb, me: usize, opp: usize, dest: &mut [f3
         i += 1;
     }
     debug_assert_eq!(i, SYNERGY_DENSE);
-}
-
-/// Public opponent-hand cards from `me`'s view. Until `State::known_hand` lands,
-/// this matches the resampling predicate: temporary, nonzero `cost_delta`, or a
-/// nonzero `hand_deltas` row. Unknown slots stay zero (count is a global).
-pub fn opp_hand_card_known(h: &HandCard, hand_deltas: &[(Uid, i32, i32)]) -> bool {
-    h.temporary
-        || h.cost_delta != 0
-        || hand_deltas
-            .iter()
-            .any(|&(u, p, d)| u == h.uid && (p != 0 || d != 0))
 }
 
 fn flag(b: bool) -> f32 {
