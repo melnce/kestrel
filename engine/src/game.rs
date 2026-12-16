@@ -4212,7 +4212,10 @@ fn settle(db: &CardDb, st: &mut State) {
                 let uid = place_unit(db, st, p, l, s, u.card);
                 let r = st.board[p][l][s].as_mut().unwrap();
                 r.power = u.power;
-                r.health = 1;
+                // Returns at 1 Health as damage, not as a lower max (6.6): the
+                // client shows the reborn unit's Health in red and it can be healed.
+                r.health = u.health.max(1);
+                r.damage = r.health - 1;
                 r.traits.rebirth = false;
                 fire_own(db, st, uid, |t| matches!(t, Trigger::EnterFromGraveyard), 0);
                 fire_location_event(db, st, l, |t| matches!(t, Trigger::EnterFromGraveyard), Some(uid), None, p, 0);
