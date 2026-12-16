@@ -40,7 +40,10 @@ test("hot-seat empty plans reach round 3 without leaking B's hand", async ({ pag
   const bNames = namesOf(god.players[1]!.hand);
   for (const name of bNames) {
     if (publicNames.has(name)) continue;
-    await expect(page.locator(`text=${name}`)).toHaveCount(0);
+    // Start-screen <option> labels can contain the same names (meta decks). Scope
+    // to the table, visible tooltip, and plan list so a real leak still fails.
+    const leak = page.locator("#table, #cardTip:not([hidden]), #planPanel");
+    await expect(leak.locator(`text=${name}`)).toHaveCount(0);
     await expect(page.locator(`[data-card-name="${name}"]`)).toHaveCount(0);
   }
 });
@@ -569,11 +572,33 @@ async function hoverCardTip(page: import("@playwright/test").Page, cardId: strin
   await expect(tip.locator(".tip-header")).toBeVisible();
 }
 
+test("start screen defaults to King Arthur vs Three Pigs and can start with a meta deck", async ({ page }) => {
+  await boot(page);
+  await expect(page.locator("#deckASelect")).toHaveValue("king-arthur.json");
+  await expect(page.locator("#deckBSelect")).toHaveValue("three-pigs.json");
+  await expect(page.locator("#deckASelect option:checked")).toHaveText(/King of Value Trade/);
+  await expect(page.locator("#deckBSelect option:checked")).toHaveText(/3 Pigs Mid Range/);
+  const meta = page.locator("#deckBSelect optgroup[label='Meta decks'] option").first();
+  await expect(meta).toBeAttached();
+  const metaFile = await meta.getAttribute("value");
+  expect(metaFile).toBeTruthy();
+  await page.locator("#deckBSelect").selectOption(metaFile!);
+  await expect(page.locator("#deckBSelect")).toHaveValue(metaFile!);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("1");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#table")).toBeVisible();
+  await expect(page.locator("#readyBtn")).toBeVisible();
+});
+
 test("card tooltips show alignment (Good / Evil)", async ({ page }) => {
   await boot(page);
   await page.locator("#modeSelect").selectOption("hotseat");
-  await page.locator("#deckASelect").selectOption("1");
-  await page.locator("#deckBSelect").selectOption("1");
+  await page.locator("#deckASelect").selectOption("three-pigs.json");
+  await page.locator("#deckBSelect").selectOption("three-pigs.json");
   await page.locator("#seedInput").fill("7");
   await page.locator("#startBtn").click();
   await keepAll(page);

@@ -124,7 +124,14 @@ export type CatalogCard = {
 
 export type CatalogLoc = { id: string; name: string; text: string };
 
-export type CatalogDeck = { file: string; name: string; legendary: string; cards: string[] };
+export type CatalogDeck = {
+  file: string;
+  name: string;
+  legendary: string;
+  cards: string[];
+  /** True for community lists under `decks/meta/`. */
+  meta: boolean;
+};
 
 export type Catalog = {
   cards: CatalogCard[];
