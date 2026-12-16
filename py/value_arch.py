@@ -59,6 +59,8 @@ LAYOUT_VERSION = 3
 LAYOUT_VERSION_V1 = 1
 LAYOUT_VERSION_V2 = 2
 FORMAT_VERSION = 1
+EVAL_V1 = "eval_v1"
+EVAL_V2 = "eval_v2"
 
 ID_BOARD = 0
 ID_LOC = N_BOARD
@@ -297,6 +299,9 @@ class ValueNet(nn.Module):
         self.card_feat_names: list[str] = []
         self.loc_feat_names: list[str] = []
         self.residual = False
+        # Missing residual_base on load is eval_v1 (the eval existing residual nets
+        # were trained against). train_value.py overwrites this from shard metadata.
+        self.residual_base = EVAL_V1
 
     def zero_last_layer(self) -> None:
         """Untrained residual net equals the hand eval (logit 0 + logit(hand))."""
@@ -558,6 +563,7 @@ def export_json(model: ValueNet, vocab: list[str], meta: dict, path: Path) -> No
     }
     if model.residual:
         obj["residual"] = True
+        obj["residual_base"] = model.residual_base or EVAL_V1
     if model.card_feat_names or model.loc_feat_names:
         obj["features"] = {"card": model.card_feat_names, "loc": model.loc_feat_names}
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -609,6 +615,11 @@ def load_init(path: Path, vocab_n: int, emb: int, hidden: list[int], device: tor
     model.card_feat_names = list(feat.get("card") or [])
     model.loc_feat_names = list(feat.get("loc") or [])
     model.residual = bool(obj.get("residual") or arch.get("residual"))
+    rb = obj.get("residual_base") or arch.get("residual_base")
+    if rb:
+        model.residual_base = str(rb)
+    elif model.residual:
+        model.residual_base = EVAL_V1
     return model.to(device)
 
 

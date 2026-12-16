@@ -84,7 +84,7 @@ Concatenated vector `x` (length `in_dim(E) = 45E + 510`, so **1230** at `E=16`; 
 
 Then MLP: `ReLU` hidden layers (default **256, 128**) → 1 logit → **sigmoid** = `P(me wins)`. Draw labels are 0.5.
 
-**Residual** (`--residual`): the exported logit is `logit(clamp(hand_eval, 1e-4, 1−1e-4)) + net(x)`. The last layer is initialised to zero so an untrained residual net equals the hand-written eval. `net.json` stores `"residual": true`. At Rust inference, `try_resolve_eval` adds `logit(evaluate_weighted(...))` for that same leaf state and seat. A net without the flag behaves as today.
+**Residual** (`--residual`): the exported logit is `logit(clamp(hand_eval, 1e-4, 1−1e-4)) + net(x)`. The last layer is initialised to zero so an untrained residual net equals the hand-written eval. `net.json` stores `"residual": true` and `"residual_base": "eval_v1"` or `"eval_v2"` — the eval version that produced the shard `hand_eval` baseline. Missing `residual_base` is **eval_v1** (pre-mana weights), so existing residual nets (including `wasm/nets/strongest.json`) stay pinned. At Rust inference, `leaf_value` adds `logit(evaluate_weighted(..., residual_base.weights()))` for that same leaf state and seat; it does **not** use the matrix `mana` / Default weights. A net without `"residual"` behaves as today. Eval versions: **eval_v1** is the frozen weights before `max_mana` / `bonus_next_round`; **eval_v2** is the current `EvalWeights::default()` (those terms at 0.04 and 0.013). Plain matrix and greedy use eval_v2.
 
 Python (`py/value_arch.py`) and Rust (`engine/src/bot/net.rs`) implement this function. At Rust load time, features are folded into the embedding tables **indexed by the current db vocabulary**: a card the net was trained on gets `emb[its trained index] + W_f·feat`; a card the net never saw gets `emb[<unknown>] + W_f·feat(card)`. Then each embedding row is multiplied by the matching `W1` slice so eval is still **row lookups + `dense × W1_dense` + the remaining layers** (inference cost stays ~the same as v1). v1 nets skip `W_f` and encode with the v1 dense layout. v2 nets encode with 4-wide hand slots and no opponent-hand block. v3 adds own-hand deltas and reserved opponent-hand slots (same `emb_hand` table).
 
@@ -93,6 +93,7 @@ Python (`py/value_arch.py`) and Rust (`engine/src/bot/net.rs`) implement this fu
 ```
 format_version: 1
 residual: true                                    # omitted unless --residual
+residual_base: "eval_v1" | "eval_v2"              # residual only; missing → eval_v1
 encoding: { layout_version, dense_len, ids_len, n_board, … }
 vocab: [string]
   arch: { emb, hidden: [256, 128], f_card, f_loc }   # f_* on v2+
@@ -106,7 +107,7 @@ meta: { training data, metrics, … }
 
 `ValueNet` loads **v1, v2, and v3**. It refuses only a layout it does not know, or dense/ids lengths that do not match that layout. v2/v3 with `W_f` needs a card db so features can be folded.
 
-Shards (~200k rows) under `--out/NNNNNN/`: `dense.npy`, `ids.npy`, `game_id.npy`, `round.npy`, `seat.npy`, `label.npy`, `hand_eval.npy`, `search_value.npy`, `truncated.npy`, `deck_origin.npy`, `opp_origin.npy`, `package_assembled.npy`, `shard.json`, and for v2+ `card_features.npy` `[vocab, F_card]`, `loc_features.npy` `[vocab, F_loc]` (rows for non-locations / non-cards are zero) plus feature names in `shard.json`. Origin codes: 0 starter, 1 meta, 2 themed, 3 random (own seat / opponent). `package_assembled` is 1 when a themed seat has seen ≥2 theme-payoff and ≥2 theme-enabler cards in its hand, board, or graveyard at that Plan snapshot. `search_value` is the root matrix value (`pᵀ A q` from `me`'s view, in `[0, 1]`) of that seat's `plan` call; NaN when the policy has no search value (greedy/random). Old shards without `search_value.npy` still load (rows fall back to `label`).
+Shards (~200k rows) under `--out/NNNNNN/`: `dense.npy`, `ids.npy`, `game_id.npy`, `round.npy`, `seat.npy`, `label.npy`, `hand_eval.npy`, `search_value.npy`, `truncated.npy`, `deck_origin.npy`, `opp_origin.npy`, `package_assembled.npy`, `shard.json`, and for v2+ `card_features.npy` `[vocab, F_card]`, `loc_features.npy` `[vocab, F_loc]` (rows for non-locations / non-cards are zero) plus feature names in `shard.json`. Origin codes: 0 starter, 1 meta, 2 themed, 3 random (own seat / opponent). `package_assembled` is 1 when a themed seat has seen ≥2 theme-payoff and ≥2 theme-enabler cards in its hand, board, or graveyard at that Plan snapshot. `search_value` is the root matrix value (`pᵀ A q` from `me`'s view, in `[0, 1]`) of that seat's `plan` call; NaN when the policy has no search value (greedy/random). Old shards without `search_value.npy` still load (rows fall back to `label`). `shard.json` records `"eval": "eval_v2"` for new shards (`hand_eval.npy` from `EvalWeights::default()`). Old shards without that field are treated as **eval_v1** when training a residual net. Mixed eval versions in one `--data` dir are refused. The net input layout (`encode.rs`) is unchanged.
 
 ### Bootstrapped training targets
 

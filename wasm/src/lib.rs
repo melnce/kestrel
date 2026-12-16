@@ -1850,6 +1850,9 @@ mod tests {
     fn zero_last_layer(json: &str) -> String {
         let mut v: Value = serde_json::from_str(json).unwrap();
         v["residual"] = json!(true);
+        // Pin the current default eval so a zero last layer matches no-net strongest
+        // (eval_v2). Missing residual_base is eval_v1 and would diverge on mana.
+        v["residual_base"] = json!("eval_v2");
         let last = v["weights"]["layers"]
             .as_array_mut()
             .unwrap()

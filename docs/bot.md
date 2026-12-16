@@ -40,7 +40,7 @@ as `matrix@…` or, when `wasm/nets/strongest.json` is present at build time, `m
 | `hands` | `4` | opponent hand/deck draws (`solve=hand`; worlds = hands × chance) |
 | `chance` | `2` | location/rng draws per hand (`solve=hand`) |
 | `order` | `1` | `1` = inject repeat-enabler-before-spell candidates and reorder in `prune_plan`; `0` = historical climb (best singleton first) |
-| `mana` | `1` | `1` = score own−opp `max_mana` (0.04) and `bonus_next_round` (0.013) in the leaf eval; `0` = those weights are zero |
+| `mana` | `1` | `1` = score own−opp `max_mana` (0.04) and `bonus_next_round` (0.013) in the hand-written leaf (`eval_v2`); `0` = those weights are zero (`eval_v1`). Residual nets ignore this key and use `residual_base` from the json. |
 
 Examples: `matrix@solve=hand`, `matrix@oracle=2`, `matrix@solve=hand,oracle=2`, `matrix-net:nets/a.json@solve=hand`. Set `KESTREL_MATRIX_LOG=1` to log per decision: matrix size, oracle iterations used, game value before/after oracle, ms. The greedy candidate still scores as if the opponent passes; `determinize` is `sample_hidden_hand` then `resample_chance` and is bit-identical to before.
 
@@ -56,7 +56,7 @@ Both modes are supported; Origins tournament decklist rules are not yet known.
 ## Approximations
 
 - One-round lookahead: `resolve_round` includes combat and the next start-of-round.
-- Hand-written logistic eval (`EvalWeights`); unblocked power is “no unit at the facing space (l, s)”. Defenders that intercept from another space are ignored. Defaults include `max_mana` 0.04 (about one hand card) and `bonus_next_round` 0.013 (about a third of that); `matrix@mana=0` zeros them.
+- Hand-written logistic eval (`EvalWeights`); unblocked power is “no unit at the facing space (l, s)”. Defenders that intercept from another space are ignored. `Default` is **eval_v2**: `max_mana` 0.04 (about one hand card) and `bonus_next_round` 0.013 (about a third of that). `matrix@mana=0` zeros them (eval_v1). Residual nets pin the version via `residual_base` in `net.json` (`eval_v1` when omitted) so a Default change cannot silently shift them. See [value-net.md](value-net.md).
 - The greedy candidate scores as if the opponent passes.
 - Closed sampling pins public-knowledge cards (`known_hand` / `known_deck`: bounced/returned to hand, named `addToHand`, named shuffle-into-deck). Hand-limit overflow (the card never enters a zone) and random creates (Genie, Morgan le Fay's discounted spell, King Shahryar / Sultan's Court draws) stay untracked, even when they are temporary or cost-modified.
 

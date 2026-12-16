@@ -317,6 +317,7 @@ fn datagen_layout_v1_skips_feature_matrices() {
         serde_json::from_str(&std::fs::read_to_string(shard.join("shard.json")).unwrap()).unwrap();
     assert_eq!(meta["encoding"]["layout_version"], 1);
     assert_eq!(meta["encoding"]["dense_len"], 406);
+    assert_eq!(meta["eval"], "eval_v2");
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -335,6 +336,7 @@ fn datagen_layout_v3_writes_hand_deltas() {
         serde_json::from_str(&std::fs::read_to_string(shard.join("shard.json")).unwrap()).unwrap();
     assert_eq!(meta["encoding"]["layout_version"], 3);
     assert_eq!(meta["encoding"]["dense_len"], 510);
+    assert_eq!(meta["eval"], "eval_v2");
     assert_eq!(meta["encoding"]["ids_len"], 153);
     assert_eq!(meta["encoding"]["hand_dense"], 6);
     assert_eq!(meta["encoding"]["n_opp_hand"], 10);

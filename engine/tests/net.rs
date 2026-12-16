@@ -9,6 +9,7 @@ use kestrel_engine::bot::encode::{
 };
 use kestrel_engine::bot::features::FeatureLayout;
 use kestrel_engine::bot::net::{sigmoid, ValueNet};
+use kestrel_engine::bot::{evaluate, evaluate_weighted, leaf_value, EvalVersion, EvalWeights};
 
 fn zeros_matrix(rows: usize, cols: usize) -> Vec<Vec<f32>> {
     vec![vec![0.0; cols]; rows]
@@ -54,6 +55,19 @@ fn tiny_json_layout(
         "meta": { "test": true }
     })
     .to_string()
+}
+
+fn tiny_residual_json(residual_base: Option<&str>) -> String {
+    let e = 2usize;
+    let inn = in_dim(e);
+    let w1 = zeros_matrix(2, inn);
+    let mut v: serde_json::Value =
+        serde_json::from_str(&tiny_json(w1, vec![0.0, 0.0], Vec::new())).unwrap();
+    v["residual"] = serde_json::json!(true);
+    if let Some(base) = residual_base {
+        v["residual_base"] = serde_json::json!(base);
+    }
+    v.to_string()
 }
 
 fn expand_w1_v2_to_v3(w2: &[Vec<f32>], e: usize) -> Vec<Vec<f32>> {
@@ -361,4 +375,71 @@ fn migrated_v2_v3_net_matches_on_encoded_state() {
     let z2 = net_v2.forward(&Obs::default());
     let z3 = net_v3.forward(&Obs::default());
     assert!((z2 - z3).abs() <= 1e-5, "empty obs {z2} vs {z3}");
+}
+
+/// A residual net json without `residual_base` must use eval_v1 — the hand eval
+/// that existed before the mana terms — so existing nets stay bit-identical.
+#[test]
+fn residual_net_missing_residual_base_is_eval_v1() {
+    let missing = ValueNet::from_json(&tiny_residual_json(None)).unwrap();
+    let explicit_v1 = ValueNet::from_json(&tiny_residual_json(Some("eval_v1"))).unwrap();
+    let explicit_v2 = ValueNet::from_json(&tiny_residual_json(Some("eval_v2"))).unwrap();
+    assert!(missing.residual);
+    assert_eq!(missing.residual_base, EvalVersion::V1);
+    assert_eq!(explicit_v1.residual_base, EvalVersion::V1);
+    assert_eq!(explicit_v2.residual_base, EvalVersion::V2);
+
+    let db = common::load_sets();
+    let st = common::board(&db);
+    let mut more_mana = st.clone();
+    more_mana.players[0].max_mana += 1;
+    let mut more_bonus = st.clone();
+    more_bonus.players[0].bonus_next_round += 1;
+    let states = [&st, &more_mana, &more_bonus];
+
+    // Pass eval_v2 policy weights (current Default / matrix@mana=1). The residual
+    // base must still be eval_v1 when the json omitted residual_base — that is
+    // the pre-mana leaf, bit-identical to this PR's inference on old nets.
+    let policy_v2 = EvalWeights::v2();
+    for (i, s) in states.iter().enumerate() {
+        let h_v1 = evaluate_weighted(s, &db, 0, &EvalWeights::v1());
+        let want = missing.value_residual(s, &db, 0, h_v1);
+        let got_missing = leaf_value(s, &db, 0, &policy_v2, Some(&missing));
+        let got_explicit = leaf_value(s, &db, 0, &policy_v2, Some(&explicit_v1));
+        assert_eq!(
+            got_missing.to_bits(),
+            want.to_bits(),
+            "missing residual_base vs eval_v1 hand_eval state {i}"
+        );
+        assert_eq!(
+            got_explicit.to_bits(),
+            want.to_bits(),
+            "explicit eval_v1 vs missing residual_base state {i}"
+        );
+        let h_v2 = evaluate_weighted(s, &db, 0, &EvalWeights::v2());
+        assert_eq!(h_v2.to_bits(), evaluate(s, &db, 0).to_bits());
+        let got_v2 = leaf_value(s, &db, 0, &policy_v2, Some(&explicit_v2));
+        if h_v1.to_bits() != h_v2.to_bits() {
+            assert_ne!(
+                got_missing.to_bits(),
+                got_v2.to_bits(),
+                "eval_v2 residual must differ from missing-field (eval_v1) when mana terms fire state {i}"
+            );
+        }
+    }
+    assert_ne!(
+        evaluate_weighted(&st, &db, 0, &EvalWeights::v1()).to_bits(),
+        evaluate_weighted(&more_mana, &db, 0, &EvalWeights::v2()).to_bits(),
+        "v1 vs v2 on +1 max_mana must differ so the residual_base pin is observable"
+    );
+}
+
+#[test]
+fn residual_base_unknown_is_refused() {
+    let err = ValueNet::from_json(&tiny_residual_json(Some("eval_v99"))).unwrap_err();
+    assert!(
+        err.0.contains("residual_base"),
+        "expected residual_base error, got {}",
+        err.0
+    );
 }

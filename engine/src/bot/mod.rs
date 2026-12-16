@@ -27,7 +27,7 @@ pub use candidates::{candidates, greedy_plan, prune_candidates, prune_plan};
 pub use decks::{themed_deck, DeckMix, NamedDeck, ThemedPick};
 pub use determinize::{determinize, resample_chance, sample_hidden_hand};
 pub use encode::{encode, Obs, Vocab, DENSE_LEN, IDS_LEN, LAYOUT_VERSION};
-pub use eval::{evaluate, EvalWeights};
+pub use eval::{evaluate, evaluate_weighted, EvalVersion, EvalWeights};
 pub use hidden::{
     known_deck, known_deck_present, known_hand, pad_from_decklist, sample_opponent_cards,
     seen_cards, unknown_hand_card, DeckInfo, OppPrior, SAMPLE_OPPONENT_CALLS,
@@ -175,7 +175,11 @@ pub(crate) fn try_resolve_eval(
     leaf_value(&fork, db, me, weights, net)
 }
 
-pub(crate) fn leaf_value(
+/// Score a leaf. Residual nets use the eval version in `residual_base`
+/// (`eval_v1` when the json omitted it), not `weights`, so a Default eval
+/// change cannot silently shift an existing residual net. Non-residual nets
+/// and no-net leaves still use `weights` (plain matrix / greedy: eval_v2).
+pub fn leaf_value(
     st: &State,
     db: &CardDb,
     me: usize,
@@ -197,7 +201,7 @@ pub(crate) fn leaf_value(
     }
     if let Some(n) = net {
         if n.residual {
-            let h = eval::evaluate_weighted(st, db, me, weights);
+            let h = eval::evaluate_weighted(st, db, me, &n.residual_base.weights());
             return n.value_residual(st, db, me, h);
         }
         return n.value(st, db, me);

@@ -4,10 +4,11 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use kestrel_engine::bot::{
-    candidates, determinize, evaluate, greedy_plan, known_deck, known_deck_present, known_hand,
-    pad_from_decklist, play_game, prune_plan, regret_matching, resample_chance, sample_hidden_hand,
-    sample_opponent_cards, seen_cards, unknown_hand_card, DeckInfo, GreedyPolicy, MatrixPolicy,
-    OppPrior, Policy, RandomPolicy, Solve, SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
+    candidates, determinize, evaluate, evaluate_weighted, greedy_plan, known_deck,
+    known_deck_present, known_hand, pad_from_decklist, play_game, prune_plan, regret_matching,
+    resample_chance, sample_hidden_hand, sample_opponent_cards, seen_cards, unknown_hand_card,
+    DeckInfo, EvalWeights, GreedyPolicy, MatrixPolicy, OppPrior, Policy, RandomPolicy, Solve,
+    SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
 };
 use kestrel_engine::card::{Effect, Of, Pick, Side};
 use kestrel_engine::db::{CardDb, CardId, LocId};
@@ -1497,6 +1498,32 @@ fn eval_prefers_intact_low_barrier_over_self_break() {
     assert!(
         ea > eb,
         "destroyed barrier must cost more than HP respawn: intact={ea} broken={eb}"
+    );
+}
+
+/// eval_v1 is the frozen pre-mana weights; Default / evaluate is eval_v2.
+#[test]
+fn eval_v1_ignores_mana_terms() {
+    let (db, decks, pool) = load();
+    let st = opening(&db, decks, pool, 7);
+    let mut more = st.clone();
+    more.players[0].max_mana += 1;
+    more.players[0].bonus_next_round += 1;
+    let v1_0 = evaluate_weighted(&st, &db, 0, &EvalWeights::v1());
+    let v1_1 = evaluate_weighted(&more, &db, 0, &EvalWeights::v1());
+    assert_eq!(
+        v1_0.to_bits(),
+        v1_1.to_bits(),
+        "eval_v1 must ignore max_mana / bonus_next_round"
+    );
+    assert_eq!(
+        evaluate(&st, &db, 0).to_bits(),
+        evaluate_weighted(&st, &db, 0, &EvalWeights::v2()).to_bits(),
+        "evaluate() is eval_v2"
+    );
+    assert!(
+        evaluate(&more, &db, 0) > evaluate(&st, &db, 0),
+        "eval_v2 must still score the mana terms"
     );
 }
 

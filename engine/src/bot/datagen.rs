@@ -15,7 +15,7 @@ use crate::bot::encode::{
     dense_len_for, encode_layout, ids_len_for, layout_json_for, Obs, Vocab, DENSE_LEN, IDS_LEN,
     LAYOUT_VERSION, LAYOUT_VERSION_V1, LAYOUT_VERSION_V2,
 };
-use crate::bot::eval::evaluate;
+use crate::bot::eval::{evaluate, EvalVersion};
 use crate::bot::net::ValueNet;
 use crate::bot::par::parallel_map;
 use crate::bot::review::{
@@ -851,6 +851,7 @@ fn write_shard(
         "rows": n,
         "games_in_shard": games.len(),
         "decks": decks,
+        "eval": EvalVersion::CURRENT.as_str(),
     });
     if let Some(features) = feat_meta {
         meta["features"] = features;
