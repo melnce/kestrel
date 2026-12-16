@@ -53,16 +53,23 @@ fn forward_matches_hand_computed_dense_path() {
     let mut w1 = zeros_matrix(2, inn);
     let col = x_col_for_dense(DENSE_GLOBAL, e);
     w1[0][col] = 2.0;
-    let net = ValueNet::from_json(&tiny_json(w1, vec![0.0, 0.0], Vec::new())).unwrap();
+    let json = tiny_json(w1, vec![0.0, 0.0], Vec::new());
+    let net = ValueNet::from_json(&json).unwrap();
+    let net_b = ValueNet::from_bytes(json.as_bytes()).unwrap();
     let mut obs = Obs::default();
     obs.dense[DENSE_GLOBAL] = 0.5; // round 10 / 20
     let got = net.forward(&obs);
+    let got_b = net_b.forward(&obs);
     // h0 = relu(2 * 0.5) = 1; logit = 1; sigmoid(1)
     let want = sigmoid(1.0);
     assert!(
         (got - want).abs() < 1e-6,
         "got {got} want {want} sigmoid(1)={}",
         1.0 / (1.0 + (-1.0f32).exp())
+    );
+    assert!(
+        (got_b - got).abs() < 1e-6,
+        "from_bytes {got_b} vs from_json {got}"
     );
 }
 
