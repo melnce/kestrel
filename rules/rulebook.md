@@ -1,6 +1,6 @@
 # Origins TCG rulebook (engine synthesis)
 
-Game version: Early Access 0.9 (2026-12-08). This is the rule set the engine implements. Every rule carries its source tag. Where the sources are silent, the rule is marked **ASSUMED** and listed under [Open questions](#open-questions): the engine implements the assumption behind a named switch, so a later ruling changes one place.
+Game version: Early Access 0.9.1 (2026-12-16). This is the rule set the engine implements. Every rule carries its source tag. Where the sources are silent, the rule is marked **ASSUMED** and listed under [Open questions](#open-questions): the engine implements the assumption behind a named switch, so a later ruling changes one place.
 
 Source tags:
 
@@ -69,6 +69,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 6.8 Stat buffs persist through graveyard, hand and deck; Shield and Double Attack grants do not. [M: roadmap AMA] ASSUMED applies to 0.9. [A11]
 6.9 Stat layering: printed stats, then permanent buffs, then continuous static `stats` modifiers, then end-of-round buffs; `powerEqualsHealth` applies last and sets Power to current Health (max Health minus damage on the unit). Cost modifiers cannot reduce a cost below 0. Static modifiers are recomputed from the current board and switch off when their source dies, is suppressed/silenced, or its location is ruined or unrevealed. ASSUMED. [A32] Owner ruling 2026-12-15.
 6.10 `removeAbilities` and `suppress` remove triggered and static abilities and keyword traits printed on the card, but not buffs or traits granted by other effects. ASSUMED. [A33]
+6.11 Once a card loses all its abilities, they stay gone, even if it returns to hand, deck, or graveyard, and when it is played or summoned again. This includes Van Helsing's Holy Water and standing at a revealed Anti-Magic Vault (the unit is marked at that moment; leaving the Vault does not restore abilities). Stat buffs and damage are not kept off the board; tokens that leave play still vanish. [S: Steam v0.9.1 patch notes, 2026-12-16]
 
 ## 7. Combat
 
@@ -99,7 +100,10 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.2 Repeat effects (Mulan, Queen of Hearts, Mirror Dimension, Burial Grounds, Merlin) resolve the repeat right after the original. [T]
 10.3 A location's "you" is each player. `firstOnly` on a location ability with `side: any` (e.g. "The first character you play here") fires once per player. `filled` + `firstOnly` ("The first player to fill this location") fires once in total. ASSUMED. [A20]
 10.4 `damaged` / "When I'm damaged" / "When I take damage" fires even if that damage kills the unit. ASSUMED. [A21]
-10.5 `played` fires when a card is played from hand, not when it is summoned. `entersPlay` includes summons. ASSUMED. [A22]
+10.5 `played` fires when a card is played from hand, not when it is summoned. `entersPlay` includes summons. `summoned` fires when an effect puts a character into play (tokens, Dr. Frank, Necromancer, Aladdin, Rebirth, …), not when it is played from hand. ASSUMED. [A22]
+10.17 While a Sandman is in play on your side, any of your spells whose printed cost is 1 or more cannot cost less than 1 after all reductions (Sandman's own, other units, hand cost deltas, Legendary discounts). A spell whose printed cost is 0 stays 0. The opponent's spells are not affected. ASSUMED. [A41]
+10.18 Enchanted Forest: "a random keyword" is uniform among the nine listed; Snipe means Snipe 1; a keyword the unit already has may be rolled again (no reroll). ASSUMED. [A42]
+10.19 Nottingham Battlements: the first character each player plays from hand here (after the location is revealed) gets Snipe 2; if it already has Snipe N it ends with Snipe max(N, 2). ASSUMED. [A43]
 10.6 `beforeCombat` fires after both players' reveals, before combat, in priority order (same order as A7). ASSUMED. [A23]
 10.7 Discarding from a full-hand overdraw is not a discard: the card evaporates and on-discard triggers do not fire. [C] Recorded here as [A24].
 10.8 `winningHere` is true for the player whose barrier in that lane has strictly more current HP than the opponent's; a tie means nobody is winning. Owner ruling 2026-12-16. [A25] [C]
@@ -139,7 +143,7 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A19 | How long does Stun last? | through the next combat; a Stun applied during combat after the unit's attack ends with that combat |
 | A20 | Location "you" / `firstOnly` | per player for `played` + `side: any`; once total for `filled` |
 | A21 | Does `damaged` fire if the damage kills the unit? | yes |
-| A22 | `played` vs `entersPlay` | `played` = from hand; `entersPlay` includes summons |
+| A22 | `played` vs `entersPlay` vs `summoned` | `played` = from hand; `entersPlay` includes summons; `summoned` = effect put-into-play only |
 | A23 | When does `beforeCombat` fire? | after both reveals, before combat, priority order |
 | A24 | Is overdraw a discard? | no: the card evaporates; no on-discard triggers |
 | A25 | What is `winningHere`? | strictly more current barrier HP in that lane; tie = nobody (owner ruling 2026-12-16) |
@@ -158,3 +162,6 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A38 | Face-down planned characters during reveal | occupy their spaces and count for unfiltered `count`/`exists`/`filled`; cannot be targeted, damaged, buffed, moved, or destroyed; no alignment/cost/name for filters |
 | A39 | Character target on an own space reserved by an earlier planned unit | refers to that unit once it enters; tracks by uid (A8); fizzles if the unit never enters or is gone |
 | A40 | Temporary cards not played | discarded before combat with "discard before combat" cards; on-discard triggers fire (in-game tooltip; owner 2026-12-16) |
+| A41 | Sandman spell cost floor | own spells with printed cost ≥ 1 cannot go below 1 while an unsilenced own Sandman is in play; printed 0 stays 0; opponent unaffected |
+| A42 | Enchanted Forest random keyword | uniform among the 9; Snipe = Snipe 1; no reroll if already has the keyword |
+| A43 | Nottingham Battlements Snipe 2 | first play from hand per player; existing Snipe N becomes max(N, 2) |

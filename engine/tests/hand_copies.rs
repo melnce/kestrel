@@ -76,7 +76,7 @@ fn legal_plays_lists_copies_that_differ_only_in_discard_before_combat() {
         card: musk,
         cost_delta: 0,
         temporary: false,
-        discard_before_combat: None,
+        discard_before_combat: None, muted: false,
     });
     let b = st.alloc_uid();
     st.players[0].hand.push(HandCard {
@@ -84,7 +84,7 @@ fn legal_plays_lists_copies_that_differ_only_in_discard_before_combat() {
         card: musk,
         cost_delta: 0,
         temporary: false,
-        discard_before_combat: Some(1),
+        discard_before_combat: Some(1), muted: false,
     });
     let legal = plan::legal_plays(&st, &db, 0, &PlanState::new(&st, 0));
     let uids = hand_uids_in_legal(&legal);

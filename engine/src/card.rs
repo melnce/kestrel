@@ -219,8 +219,11 @@ pub enum Effect {
     },
     Grant {
         target: Selector,
+        #[serde(default)]
         traits: Traits,
         until: Option<String>,
+        #[serde(default, rename = "randomOf")]
+        random_of: Vec<String>,
     },
     Summon {
         card: Option<String>,
@@ -343,6 +346,9 @@ pub enum Condition {
     },
     WinningHere,
     EnemyPlayedHereThisRound,
+    DidNotPlayHereThisRound {
+        player: Option<String>,
+    },
     BoundMatches {
         #[serde(rename = "ref")]
         reference: String,
@@ -370,6 +376,11 @@ pub enum Trigger {
         player: Option<String>,
     },
     EntersPlay {
+        side: Option<Side>,
+        scope: Option<Scope>,
+        filter: Option<Filter>,
+    },
+    Summoned {
         side: Option<Side>,
         scope: Option<Scope>,
         filter: Option<Filter>,

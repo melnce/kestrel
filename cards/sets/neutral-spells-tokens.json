@@ -675,7 +675,7 @@
   "id": "hare",
   "name": "Hare",
   "kind": "unit",
-  "cost": 5,
+  "cost": 4,
   "power": 4,
   "health": 1,
   "alignment": "neutral",
@@ -1042,11 +1042,12 @@
    }
   ],
   "gameStart": {
-   "printed": "Game Start: Add Merlin's Prophecy to your hand.",
+   "printed": "Game Start: Add Merlin's Prophecy to your hand. It costs 1 less.",
    "do": [
     {
      "op": "addToHand",
-     "card": "merlins-prophecy"
+     "card": "merlins-prophecy",
+     "costDelta": -1
     }
    ]
   }
@@ -1096,9 +1097,9 @@
   "kind": "spell",
   "cost": 10,
   "alignment": "neutral",
-  "text": "Deal 10 damage to ANY character or barrier.",
+  "text": "Deal 9 damage to ANY character or barrier.",
   "spell": {
-   "printed": "Deal 10 damage to ANY character or barrier.",
+   "printed": "Deal 9 damage to ANY character or barrier.",
    "do": [
     {
      "op": "damage",
@@ -1108,7 +1109,7 @@
       "of": "characterOrBarrier",
       "scope": "everywhere"
      },
-     "amount": 10
+     "amount": 9
     }
    ]
   }
@@ -1225,7 +1226,7 @@
   "id": "paul-bunyan",
   "name": "Paul Bunyan",
   "kind": "unit",
-  "cost": 7,
+  "cost": 8,
   "power": 10,
   "health": 10,
   "alignment": "neutral",
@@ -1235,9 +1236,9 @@
   "id": "phuong-hoang",
   "name": "Phuong Hoang",
   "kind": "unit",
-  "cost": 4,
+  "cost": 3,
   "power": 2,
-  "health": 3,
+  "health": 2,
   "alignment": "neutral",
   "text": "Rebirth, Move\nWhen an ally or barrier is healed, I get +1⚔️/+1❤️.",
   "traits": {
@@ -1464,9 +1465,9 @@
   "kind": "unit",
   "cost": 2,
   "power": 1,
-  "health": 2,
+  "health": 3,
   "alignment": "neutral",
-  "text": "Your spells cost 1 less to play.",
+  "text": "Your spells cost 1 less to play.\nSpells can't be reduced below 1 mana.",
   "abilities": [
    {
     "static": {

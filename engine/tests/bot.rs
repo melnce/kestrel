@@ -272,25 +272,14 @@ fn default_matrix_plans_match_main() {
         choices: vec![],
     };
     let expected: &[(u64, usize, plan::Plan)] = &[
-        (1, 0, vec![unit(3, 0, 0)]),
-        (1, 1, vec![unit(13, 1, 1)]),
+        (1, 0, vec![unit(3, 2, 2)]),
+        (1, 1, vec![unit(7, 0, 1)]),
         (2, 0, vec![]),
-        (2, 1, vec![unit(6, 0, 0)]),
+        (2, 1, vec![unit(5, 1, 1)]),
         (3, 0, vec![unit(4, 2, 1)]),
-        (
-            3,
-            1,
-            vec![
-                unit(5, 0, 1),
-                Play::Spell {
-                    hand: 9,
-                    targets: vec![Target::Char { p: 1, l: 0, s: 1 }],
-                    choices: vec![],
-                },
-            ],
-        ),
+        (3, 1, vec![unit(5, 1, 1)]),
         (7, 0, vec![unit(3, 0, 1)]),
-        (7, 1, vec![unit(13, 1, 1)]),
+        (7, 1, vec![unit(13, 0, 1)]),
         (11, 0, vec![unit(1, 0, 1)]),
         (11, 1, vec![]),
         (42, 0, vec![]),
@@ -624,21 +613,21 @@ fn sample_keeps_public_hand_delta_card() {
             card: koschei,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         },
         HandCard {
             uid: uid_a,
             card: musk,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         },
         HandCard {
             uid: uid_b,
             card: wolf,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         },
     ];
     st.hand_deltas = vec![(uid_k, 2, 2)];
@@ -713,21 +702,21 @@ fn sample_pins_known_hand_and_deck() {
             card: musk,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         },
         HandCard {
             uid: uid_z,
             card: zombie,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         },
         HandCard {
             uid: uid_u,
             card: wolf,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         },
     ];
     st.known_hand[opp] = vec![(uid_b, musk), (uid_z, zombie)];
@@ -789,14 +778,14 @@ fn sample_does_not_pin_unknown_hand_cards() {
             card: musk,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         },
         HandCard {
             uid: uid_u,
             card: wolf,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         },
     ];
     st.known_hand[opp] = vec![(uid_k, musk)];
@@ -880,14 +869,14 @@ fn sample_closed_does_not_peek_morgan_or_shahryar_cards() {
             card: freeze,
             cost_delta: -2,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         },
         HandCard {
             uid: uid_s,
             card: musk,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: Some(2),
+            discard_before_combat: Some(2), muted: false,
         },
     ];
     st.known_hand[opp].clear();
@@ -962,7 +951,7 @@ fn sample_opponent_cards_known_deck_is_submultiset() {
             card,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         })
         .collect();
     st.players[opp].deck = rest[4..].to_vec();
@@ -1157,7 +1146,7 @@ fn arthur_state_one_seen(db: &CardDb, arthur: &[CardId], musk: CardId) -> State 
             card,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         })
         .collect();
     st.players[opp].deck = rest[4..].to_vec();
@@ -1185,7 +1174,7 @@ fn arthur_state_seen_twice(db: &CardDb, arthur: &[CardId], musk: CardId) -> Stat
             card,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         })
         .collect();
     st.players[opp].deck = rest[4..].to_vec();
@@ -1236,7 +1225,7 @@ fn closed_sampling_keeps_pair_of_seen_cards() {
                     card,
                     cost_delta: 0,
                     temporary: false,
-                    discard_before_combat: None,
+                    discard_before_combat: None, muted: false,
                 })
                 .collect();
             st.players[opp].deck = rest[4..].to_vec();
@@ -1510,7 +1499,7 @@ fn own_barrier_lightning(st: &mut State, db: &CardDb) -> plan::Plan {
         card: ls,
         cost_delta: 0,
         temporary: false,
-        discard_before_combat: None,
+        discard_before_combat: None, muted: false,
     });
     vec![Play::Spell {
         hand: uid,
@@ -1581,7 +1570,7 @@ fn prune_plan_keeps_helpful_own_side_spell() {
         card: dm,
         cost_delta: 0,
         temporary: false,
-        discard_before_combat: None,
+        discard_before_combat: None, muted: false,
     });
     let plan = vec![Play::Spell {
         hand: uid,

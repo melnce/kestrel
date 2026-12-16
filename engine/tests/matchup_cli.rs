@@ -59,11 +59,11 @@ fn pairing_off_matches_unpaired_main() {
         "off",
     ]);
     assert!(
-        text.contains("20 games; A (greedy) 19  B (random) 1  draws 0  capped 0"),
+        text.contains("20 games; A (greedy) 20  B (random) 0  draws 0  capped 0"),
         "{text}"
     );
     assert!(
-        text.contains("A win rate 0.9500  95% Wilson [0.7639, 0.9911]"),
+        text.contains("A win rate 1.0000  95% Wilson [0.8389, 1.0000]"),
         "{text}"
     );
     assert!(text.contains("pairing off"), "{text}");
