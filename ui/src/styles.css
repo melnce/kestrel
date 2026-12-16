@@ -721,12 +721,47 @@ body.kestrel-anim-on .card.temp:not(.back) {
   border-color: #4a5870;
   box-shadow: inset 0 1px 0 rgba(224, 185, 74, 0.16);
 }
+.loc-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.28rem;
+  min-width: 0;
+}
 .loc-card .card-name {
   margin-top: 0;
   font-size: 0.78rem;
   font-weight: 750;
   letter-spacing: 0.02em;
   -webkit-line-clamp: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.loc-used-tag {
+  flex: 0 0 auto;
+  font-size: 0.58rem;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0.04rem 0.28rem;
+  border-radius: 3px;
+  border: 1px solid #6a768a;
+  color: #c5cdd8;
+  background: #141a26;
+  line-height: 1.2;
+}
+.loc-used-tag.owner-a {
+  color: var(--a);
+  border-color: var(--a);
+}
+.loc-used-tag.owner-b {
+  color: var(--b);
+  border-color: var(--b);
+}
+.loc-card.used-up {
+  filter: grayscale(1) brightness(0.7);
+}
+.loc-card.used-up .loc-text {
+  color: #b8c0cc;
 }
 .loc-text {
   display: -webkit-box;

@@ -90,6 +90,10 @@ export type LocView = {
   name?: string;
   text?: string;
   revealed: boolean;
+  ruined?: boolean;
+  usedUp?: boolean;
+  /** Per-player firstOnly fired for [A, B]. */
+  usedBy?: [boolean, boolean];
 };
 
 export type GameView = {

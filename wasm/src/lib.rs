@@ -705,18 +705,11 @@ fn view_json(db: &CardDb, st: &State, viewer: i32) -> Result<String, String> {
                 .collect()
         })
         .collect();
-    let locations: Vec<Value> = st
-        .locations
-        .iter()
-        .map(|l| {
+    let locations: Vec<Value> = (0..LOCATIONS)
+        .map(|i| {
+            let l = &st.locations[i];
             if l.revealed || god {
-                let loc = db.location(l.id);
-                json!({
-                    "id": loc.id,
-                    "name": loc.name,
-                    "text": loc_text(&loc.id),
-                    "revealed": l.revealed,
-                })
+                view::location(db, st, i, &loc_text(&db.location(l.id).id))
             } else {
                 json!({ "revealed": false })
             }
