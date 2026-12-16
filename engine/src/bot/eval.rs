@@ -27,6 +27,12 @@ pub struct EvalWeights {
     pub fatigue: f32,
     /// Cards left in deck, own minus enemy.
     pub deck: f32,
+    /// Permanent mana cap, own minus enemy. Default ≈ one average hand card
+    /// (`hand`), slightly above so spending a card for +1 max_mana is a small plus.
+    pub max_mana: f32,
+    /// Mana granted for next round, own minus enemy. Default ≈ one third of
+    /// `max_mana` (a one-shot bump is worth less than a cap increase).
+    pub bonus_next_round: f32,
 }
 
 impl Default for EvalWeights {
@@ -42,6 +48,8 @@ impl Default for EvalWeights {
             hand: 0.035,
             fatigue: 0.25,
             deck: 0.015,
+            max_mana: 0.04,
+            bonus_next_round: 0.013,
         }
     }
 }
@@ -141,6 +149,9 @@ pub fn evaluate_weighted(st: &State, db: &CardDb, me: usize, w: &EvalWeights) ->
     x += w.hand * (st.players[me].hand.len() as f32 - st.players[opp].hand.len() as f32);
     x += w.fatigue * (st.players[opp].fatigue as f32 - st.players[me].fatigue as f32);
     x += w.deck * (st.players[me].deck.len() as f32 - st.players[opp].deck.len() as f32);
+    x += w.max_mana * (st.players[me].max_mana as f32 - st.players[opp].max_mana as f32);
+    x += w.bonus_next_round
+        * (st.players[me].bonus_next_round as f32 - st.players[opp].bonus_next_round as f32);
 
     logistic(x).clamp(0.0, 1.0)
 }

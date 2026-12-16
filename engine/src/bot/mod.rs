@@ -371,6 +371,33 @@ mod policy_spec_tests {
         round_trip("matrix@worlds=4,cands=8");
         round_trip("matrix-net:nets/a.json@solve=world");
         round_trip("matrix@oracle_worlds=2,oracle_support=3");
+        round_trip("matrix@order=0,mana=0");
+        round_trip("matrix@order=0");
+        round_trip("matrix@mana=0");
+    }
+
+    #[test]
+    fn parse_order_mana_defaults_on() {
+        let spec = PolicySpec::parse("matrix").unwrap();
+        let opts = spec.matrix_options().unwrap();
+        assert!(opts.order);
+        assert!(opts.mana);
+        assert_eq!(spec.to_string(), "matrix");
+    }
+
+    #[test]
+    fn mana_zero_clears_eval_weights() {
+        let spec = PolicySpec::parse("matrix@mana=0").unwrap();
+        let p = build_policy(&spec, 1, DeckInfo::Closed, None, None, 8, 12).unwrap();
+        assert_eq!(p.name(), "matrix");
+        let spec_on = PolicySpec::parse("matrix").unwrap();
+        match (spec.matrix_options(), spec_on.matrix_options()) {
+            (Some(off), Some(on)) => {
+                assert!(!off.mana);
+                assert!(on.mana);
+            }
+            _ => panic!("expected matrix options"),
+        }
     }
 
     #[test]

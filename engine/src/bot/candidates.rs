@@ -3,7 +3,8 @@
 use crate::bot::eval::EvalWeights;
 use crate::bot::net::ValueNet;
 use crate::bot::{argmax, sample_discrete, try_resolve_eval};
-use crate::db::CardDb;
+use crate::card::Effect;
+use crate::db::{CardDb, CardId};
 use crate::plan::{legal_plays, validate, Plan, PlanState, Play};
 use crate::rng::Rng;
 use crate::sim::random_plan;
@@ -15,6 +16,10 @@ const EXT_CAP: usize = 48;
 const TEMPS: &[f32] = &[0.02, 0.05, 0.1, 0.2, 0.45];
 
 /// Up to `n` distinct plans for player `p` in `st`.
+///
+/// When `order` is set, also inject "repeat-enabler then best spell" plans and
+/// try moving an enabler in front of a spell when that scores better. Off is
+/// the historical climb (best singleton first).
 pub fn candidates(
     st: &State,
     db: &CardDb,
@@ -23,22 +28,44 @@ pub fn candidates(
     rng: &mut Rng,
     eval: &EvalWeights,
     net: Option<&ValueNet>,
+    order: bool,
 ) -> Vec<Plan> {
     let n = n.max(1);
     let mut out: Vec<Plan> = Vec::new();
     push_unique(&mut out, Vec::new());
 
-    push_unique(&mut out, climb(st, db, p, rng, eval, None, net));
+    let mut climbed = climb(st, db, p, rng, eval, None, net);
+    if order {
+        climbed = best_enabler_order(st, db, p, climbed, |pl| {
+            score_vs_pass(st, db, p, pl, eval, net)
+        });
+    }
+    push_unique(&mut out, climbed);
     for &temp in TEMPS {
         if out.len() >= n {
             break;
         }
-        push_unique(&mut out, climb(st, db, p, rng, eval, Some(temp), net));
+        let mut noisy = climb(st, db, p, rng, eval, Some(temp), net);
+        if order {
+            noisy = best_enabler_order(st, db, p, noisy, |pl| {
+                score_vs_pass(st, db, p, pl, eval, net)
+            });
+        }
+        push_unique(&mut out, noisy);
+    }
+    if order {
+        inject_enabler_before_best_spell(st, db, p, eval, net, n, &mut out);
     }
     let mut attempts = 0;
     while out.len() < n && attempts < n.saturating_mul(6) {
         attempts += 1;
-        push_unique(&mut out, random_plan(st, db, p, rng));
+        let mut rand = random_plan(st, db, p, rng);
+        if order {
+            rand = best_enabler_order(st, db, p, rand, |pl| {
+                score_vs_pass(st, db, p, pl, eval, net)
+            });
+        }
+        push_unique(&mut out, rand);
     }
     out.truncate(n);
     out
@@ -55,10 +82,11 @@ pub fn prune_candidates(
     plans: Vec<Plan>,
     eval: &EvalWeights,
     net: Option<&ValueNet>,
+    order: bool,
 ) -> Vec<Plan> {
     let mut pruned: Vec<Plan> = Vec::new();
     for plan in plans {
-        let plan = prune_plan(st, db, p, plan, |pl| {
+        let plan = prune_plan(st, db, p, plan, order, |pl| {
             score_vs_pass(st, db, p, pl, eval, net)
         });
         push_unique(&mut pruned, plan);
@@ -69,12 +97,26 @@ pub fn prune_candidates(
 /// Try dropping each play from last to first. Drop it if the rest of the plan
 /// stays legal and scores at least as well (`≥ score_with − 1e-4`). Does not
 /// inspect target side.
-pub fn prune_plan<S>(st: &State, db: &CardDb, p: usize, mut plan: Plan, mut score: S) -> Plan
+///
+/// When `order` is set, first try moving a repeat-enabler in front of a spell
+/// if that scores better, so prune cannot strip the enabler from a good pair
+/// that was built in the wrong order.
+pub fn prune_plan<S>(
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    mut plan: Plan,
+    order: bool,
+    mut score: S,
+) -> Plan
 where
     S: FnMut(&Plan) -> f32,
 {
     if plan.is_empty() {
         return plan;
+    }
+    if order {
+        plan = best_enabler_order(st, db, p, plan, &mut score);
     }
     let mut best = score(&plan);
     let mut i = plan.len();
@@ -213,5 +255,170 @@ fn push_unique(out: &mut Vec<Plan>, plan: Plan) -> bool {
     } else {
         out.push(plan);
         true
+    }
+}
+
+/// Keep `plan` even when `out` is already at `n`: replace the last non-empty
+/// slot so a repeat-enabler pair is not truncated away at small `n`.
+fn push_protected(out: &mut Vec<Plan>, plan: Plan, n: usize) {
+    if out.iter().any(|q| q == &plan) {
+        return;
+    }
+    if out.len() < n {
+        out.push(plan);
+        return;
+    }
+    if n <= 1 {
+        return;
+    }
+    out[n - 1] = plan;
+}
+
+fn play_card(st: &State, p: usize, play: &Play) -> Option<CardId> {
+    let hand = match play {
+        Play::Spell { hand, .. } | Play::Unit { hand, .. } => *hand,
+        Play::Move { .. } => return None,
+    };
+    st.players[p]
+        .hand
+        .iter()
+        .find(|h| h.uid == hand)
+        .map(|h| h.card)
+}
+
+/// True when this play is a spell whose effect sets `repeat_next_spell`.
+fn play_repeats_next_spell(st: &State, db: &CardDb, p: usize, play: &Play) -> bool {
+    if !matches!(play, Play::Spell { .. }) {
+        return false;
+    }
+    play_card(st, p, play).is_some_and(|id| card_repeats_next_spell(db, id))
+}
+
+fn card_repeats_next_spell(db: &CardDb, id: CardId) -> bool {
+    db.card(id)
+        .spell
+        .as_ref()
+        .is_some_and(|b| effects_repeat_next_spell(&b.effects))
+}
+
+fn effects_repeat_next_spell(effects: &[Effect]) -> bool {
+    effects.iter().any(|e| match e {
+        Effect::Repeat { what } => what == "nextSpell",
+        Effect::If {
+            then, otherwise, ..
+        } => {
+            effects_repeat_next_spell(then)
+                || otherwise
+                    .as_ref()
+                    .is_some_and(|o| effects_repeat_next_spell(o))
+        }
+        Effect::Choose { options } => options.iter().any(|o| effects_repeat_next_spell(o)),
+        Effect::Chance { effects, .. } | Effect::Delayed { effects, .. } => {
+            effects_repeat_next_spell(effects)
+        }
+        _ => false,
+    })
+}
+
+/// If a repeat-enabler sits after a non-enabler spell, try moving it
+/// immediately in front of each such spell. Keep the original on ties so a
+/// lone enabler (Glinda, etc.) is not forced first.
+fn best_enabler_order<S>(st: &State, db: &CardDb, p: usize, plan: Plan, mut score: S) -> Plan
+where
+    S: FnMut(&Plan) -> f32,
+{
+    if plan.len() < 2 {
+        return plan;
+    }
+    let en_idx: Vec<usize> = plan
+        .iter()
+        .enumerate()
+        .filter(|(_, pl)| play_repeats_next_spell(st, db, p, pl))
+        .map(|(i, _)| i)
+        .collect();
+    if en_idx.is_empty() {
+        return plan;
+    }
+    let sp_idx: Vec<usize> = plan
+        .iter()
+        .enumerate()
+        .filter(|(_, pl)| {
+            matches!(pl, Play::Spell { .. }) && !play_repeats_next_spell(st, db, p, pl)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    if sp_idx.is_empty() {
+        return plan;
+    }
+    let mut best = plan.clone();
+    let mut best_s = score(&best);
+    for &ei in &en_idx {
+        for &si in &sp_idx {
+            if ei < si {
+                continue;
+            }
+            let mut cand = plan.clone();
+            let play = cand.remove(ei);
+            cand.insert(si, play);
+            if validate(st, db, p, &cand).is_err() {
+                continue;
+            }
+            let s = score(&cand);
+            if s > best_s {
+                best_s = s;
+                best = cand;
+            }
+        }
+    }
+    best
+}
+
+/// Add `[enabler, best_spell]` when the hand holds a repeat-enabler. The climb
+/// never builds this: the best singleton is the spell, and the enabler after it
+/// does not repeat it.
+fn inject_enabler_before_best_spell(
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    eval: &EvalWeights,
+    net: Option<&ValueNet>,
+    n: usize,
+    out: &mut Vec<Plan>,
+) {
+    let ps = PlanState::new(st, p);
+    let legal = legal_plays(st, db, p, &ps);
+    let enablers: Vec<Play> = legal
+        .iter()
+        .filter(|pl| play_repeats_next_spell(st, db, p, pl))
+        .cloned()
+        .collect();
+    if enablers.is_empty() {
+        return;
+    }
+    let spells: Vec<Play> = legal
+        .iter()
+        .filter(|pl| matches!(pl, Play::Spell { .. }) && !play_repeats_next_spell(st, db, p, pl))
+        .cloned()
+        .collect();
+    if spells.is_empty() {
+        return;
+    }
+    for en in &enablers {
+        let mut best_plan: Option<Plan> = None;
+        let mut best_s = f32::NEG_INFINITY;
+        for sp in &spells {
+            let plan = vec![en.clone(), sp.clone()];
+            if validate(st, db, p, &plan).is_err() {
+                continue;
+            }
+            let s = score_vs_pass(st, db, p, &plan, eval, net);
+            if s > best_s {
+                best_s = s;
+                best_plan = Some(plan);
+            }
+        }
+        if let Some(plan) = best_plan {
+            push_protected(out, plan, n);
+        }
     }
 }

@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use kestrel_engine::bot::{
-    determinize, evaluate, known_deck, known_deck_present, known_hand, pad_from_decklist,
-    play_game, prune_plan, regret_matching, resample_chance, sample_hidden_hand,
+    candidates, determinize, evaluate, greedy_plan, known_deck, known_deck_present, known_hand,
+    pad_from_decklist, play_game, prune_plan, regret_matching, resample_chance, sample_hidden_hand,
     sample_opponent_cards, seen_cards, unknown_hand_card, DeckInfo, GreedyPolicy, MatrixPolicy,
     OppPrior, Policy, RandomPolicy, Solve, SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
 };
@@ -1500,6 +1500,33 @@ fn eval_prefers_intact_low_barrier_over_self_break() {
     );
 }
 
+/// Two otherwise identical positions: +1 `max_mana` must raise the eval.
+#[test]
+fn eval_prefers_higher_max_mana() {
+    let (db, decks, pool) = load();
+    let st = opening(&db, decks, pool, 7);
+    let mut more = st.clone();
+    more.players[0].max_mana += 1;
+    let e0 = evaluate(&st, &db, 0);
+    let e1 = evaluate(&more, &db, 0);
+    assert!(e1 > e0, "max_mana +1 must raise eval: base={e0} plus={e1}");
+}
+
+/// Same idea for `bonus_next_round` (Rumple): the next-round mana bump is not free.
+#[test]
+fn eval_prefers_bonus_next_round() {
+    let (db, decks, pool) = load();
+    let st = opening(&db, decks, pool, 7);
+    let mut more = st.clone();
+    more.players[0].bonus_next_round += 1;
+    let e0 = evaluate(&st, &db, 0);
+    let e1 = evaluate(&more, &db, 0);
+    assert!(
+        e1 > e0,
+        "bonus_next_round +1 must raise eval: base={e0} plus={e1}"
+    );
+}
+
 fn own_barrier_lightning(st: &mut State, db: &CardDb) -> plan::Plan {
     st.players[0].hand.clear();
     st.players[0].mana = 10;
@@ -1534,7 +1561,9 @@ fn prune_plan_drops_lightning_on_own_barrier() {
         without + 1e-4 >= with,
         "fixture must not improve vs pass: with={with} without={without}"
     );
-    let pruned = prune_plan(&st, &db, 0, plan, |pl| score_plan_vs_pass(&st, &db, 0, pl));
+    let pruned = prune_plan(&st, &db, 0, plan, true, |pl| {
+        score_plan_vs_pass(&st, &db, 0, pl)
+    });
     assert!(
         pruned.is_empty(),
         "own-barrier lightning that does not improve should prune: {pruned:?}"
@@ -1549,7 +1578,7 @@ fn prune_plan_keeps_self_target_when_score_improves() {
     let mut st = opening(&db, decks, pool, 7);
     let plan = own_barrier_lightning(&mut st, &db);
     assert_eq!(plan::validate(&st, &db, 0, &plan), Ok(()));
-    let pruned = prune_plan(&st, &db, 0, plan.clone(), |pl| {
+    let pruned = prune_plan(&st, &db, 0, plan.clone(), true, |pl| {
         if pl.is_empty() {
             0.0
         } else {
@@ -1596,10 +1625,156 @@ fn prune_plan_keeps_helpful_own_side_spell() {
         with > without + 1e-4,
         "own-side shield must improve vs pass: with={with} without={without}"
     );
-    let pruned = prune_plan(&st, &db, 0, plan.clone(), |pl| {
+    let pruned = prune_plan(&st, &db, 0, plan.clone(), true, |pl| {
         score_plan_vs_pass(&st, &db, 0, pl)
     });
     assert_eq!(pruned, plan, "helpful own-side spell must stay: {pruned:?}");
+}
+
+/// Cowardly Lion (5 HP, no Move) dies only if Lightning Strike (3 damage)
+/// resolves twice. Climb adds the best singleton first, so Prophecy-then-
+/// Lightning is not reachable unless candidate generation injects or reorders
+/// that pair.
+fn prophecy_then_lightning_kill_fixture(
+) -> (kestrel_engine::db::CardDb, State, Vec<LocId>, Uid, Uid) {
+    let db = {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
+        CardDb::load_dir(&dir).unwrap()
+    };
+    let leg = db.id("king-arthur").unwrap();
+    let v = db.id("musketeer").unwrap();
+    let deck: Vec<CardId> = std::iter::once(leg)
+        .chain(std::iter::repeat(v).take(24))
+        .collect();
+    let well = db.loc_id("loc-the-well").unwrap();
+    let mut st = game::new_game(
+        &db,
+        &Setup {
+            decks: [deck.clone(), deck],
+            location_pool: vec![well; 3],
+            seed: 7,
+        },
+    );
+    game::mulligan(&db, &mut st, 0, 0);
+    game::mulligan(&db, &mut st, 1, 0);
+    for p in 0..2 {
+        st.players[p].hand.clear();
+        st.players[p].graveyard.clear();
+        st.gy_delta[p].clear();
+        st.players[p].mana = 10;
+        st.players[p].max_mana = 10;
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                st.board[p][l][s] = None;
+            }
+        }
+    }
+    st.priority = 0;
+    for loc in st.locations.iter_mut() {
+        loc.id = well;
+        loc.revealed = true;
+    }
+    // 5 HP, no Move: 3 damage leaves it alive, 6 (Prophecy + Lightning) kills.
+    // A movable unit (Roo) can walk off the target and the matrix correctly
+    // refuses the pair vs that mix.
+    let lion = db.id("cowardly-lion").unwrap();
+    place_unit(&mut st, &db, 1, 0, 0, lion, 1);
+    let prop = db.id("merlins-prophecy").unwrap();
+    let ls = db.id("lightning-strike").unwrap();
+    let prop_uid = st.alloc_uid();
+    let ls_uid = st.alloc_uid();
+    st.players[0].hand.push(HandCard {
+        uid: prop_uid,
+        card: prop,
+        cost_delta: 0,
+        temporary: false,
+        discard_before_combat: None,
+    });
+    st.players[0].hand.push(HandCard {
+        uid: ls_uid,
+        card: ls,
+        cost_delta: 0,
+        temporary: false,
+        discard_before_combat: None,
+    });
+    (db, st, vec![well; 3], prop_uid, ls_uid)
+}
+
+fn is_prophecy_then_lightning_on_lion(plan: &plan::Plan, prop_uid: Uid, ls_uid: Uid) -> bool {
+    plan.windows(2).any(|w| {
+        matches!(
+            &w[0],
+            Play::Spell {
+                hand,
+                targets,
+                ..
+            } if *hand == prop_uid && targets.is_empty()
+        ) && matches!(
+            &w[1],
+            Play::Spell {
+                hand,
+                targets,
+                ..
+            } if *hand == ls_uid
+                && targets == &vec![Target::Char { p: 1, l: 0, s: 0 }]
+        )
+    })
+}
+
+/// Candidate generation must include Prophecy immediately before Lightning on
+/// the 5 HP Lion, and the matrix bot must choose that plan (double resolve kills).
+#[test]
+fn candidates_and_matrix_play_repeat_enabler_before_spell() {
+    let (db, st, pool, prop_uid, ls_uid) = prophecy_then_lightning_kill_fixture();
+    let mut rng = Rng::new(1);
+    // n=2 is empty + greedy only — no random luck. The pair must still appear.
+    let cands = candidates(&st, &db, 0, 2, &mut rng, &Default::default(), None, true);
+    assert!(
+        cands
+            .iter()
+            .any(|p| is_prophecy_then_lightning_on_lion(p, prop_uid, ls_uid)),
+        "candidates must include Prophecy then Lightning on the Lion; greedy={:?} cands={cands:?}",
+        greedy_plan(&st, &db, 0, &mut Rng::new(1), &Default::default()),
+    );
+
+    let mut bot = MatrixPolicy::new(1);
+    bot.worlds = 1;
+    bot.cands = 2;
+    bot.iters = 400;
+    bot.deterministic = true;
+    bot.deck_info = DeckInfo::Open;
+    let chosen = bot.plan(&st, &db, 0, &pool);
+    assert!(
+        is_prophecy_then_lightning_on_lion(&chosen, prop_uid, ls_uid),
+        "matrix must choose Prophecy then Lightning on the Lion, got {chosen:?}"
+    );
+}
+
+/// Wrong-order [Lightning, Prophecy] is a wasted pair; prune must not drop the
+/// enabler — it should reorder to Prophecy first when that scores better.
+#[test]
+fn prune_plan_reorders_repeat_enabler_before_spell() {
+    let (db, st, _pool, prop_uid, ls_uid) = prophecy_then_lightning_kill_fixture();
+    let wrong = vec![
+        Play::Spell {
+            hand: ls_uid,
+            targets: vec![Target::Char { p: 1, l: 0, s: 0 }],
+            choices: vec![],
+        },
+        Play::Spell {
+            hand: prop_uid,
+            targets: vec![],
+            choices: vec![],
+        },
+    ];
+    assert_eq!(plan::validate(&st, &db, 0, &wrong), Ok(()));
+    let pruned = prune_plan(&st, &db, 0, wrong, true, |pl| {
+        score_plan_vs_pass(&st, &db, 0, pl)
+    });
+    assert!(
+        is_prophecy_then_lightning_on_lion(&pruned, prop_uid, ls_uid),
+        "prune must keep Prophecy immediately before Lightning, got {pruned:?}"
+    );
 }
 
 /// 60 matrix-vs-greedy games. A damaging/destroying spell on the bot's own
