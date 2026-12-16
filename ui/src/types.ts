@@ -65,6 +65,7 @@ export type UnitView = {
   owner: number;
   movedThisRound: boolean;
   text: string;
+  silenced?: boolean;
 };
 
 export type BarrierView = { hp: number; max: number; respawned: boolean };

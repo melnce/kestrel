@@ -237,8 +237,10 @@ function stunSparklesHtml(): string {
 
 function fieldAriaKeywords(u: UnitView): string[] {
   const out = traitBadges(u.traits).filter((b) => b !== "Temporary");
-  if (hasOngoingTrigger(u.text)) out.push("Ongoing");
-  if (u.text.includes("On Death:")) out.push("On Death");
+  if (!u.silenced) {
+    if (hasOngoingTrigger(u.text)) out.push("Ongoing");
+    if (u.text.includes("On Death:")) out.push("On Death");
+  }
   return out;
 }
 
@@ -250,11 +252,13 @@ function fieldKeywordMarkup(u: UnitView): { classes: string; html: string } {
   if (t.deathtouch && KEYWORD_ICONS.deathtouch) {
     bottom.push(fieldIcon("Deathtouch", KEYWORD_ICONS.deathtouch));
   }
-  if (hasOngoingTrigger(u.text) && FIELD_EXTRA_ICONS.ongoing) {
-    bottom.push({ label: "Ongoing", slug: "ongoing", icon: FIELD_EXTRA_ICONS.ongoing });
-  }
-  if (u.text.includes("On Death:") && FIELD_EXTRA_ICONS["on-death"]) {
-    bottom.push({ label: "On Death", slug: "on-death", icon: FIELD_EXTRA_ICONS["on-death"] });
+  if (!u.silenced) {
+    if (hasOngoingTrigger(u.text) && FIELD_EXTRA_ICONS.ongoing) {
+      bottom.push({ label: "Ongoing", slug: "ongoing", icon: FIELD_EXTRA_ICONS.ongoing });
+    }
+    if (u.text.includes("On Death:") && FIELD_EXTRA_ICONS["on-death"]) {
+      bottom.push({ label: "On Death", slug: "on-death", icon: FIELD_EXTRA_ICONS["on-death"] });
+    }
   }
   const classes = [t.shield ? "shielded" : "", t.stun ? "stunned" : ""].filter(Boolean).join(" ");
   const html = [
@@ -291,9 +295,10 @@ function unitHtml(
   const align = alignmentForId(u.id);
   const art = artImgHtml(u.id);
   const hasArt = art ? "has-art" : "";
+  const silencedAttr = u.silenced ? ` data-silenced="true"` : "";
   return `<button type="button" class="space unit ${ownerClass} ${hasArt} ${field.classes} ${extraClass}" ${extraAttr}
       data-card-name="${esc(u.name)}" data-unit-name="${esc(u.name)}" data-uid="${u.uid}" data-card-id="${esc(u.id)}"
-      data-kind="unit" data-alignment="${esc(align)}"
+      data-kind="unit" data-alignment="${esc(align)}"${silencedAttr}
       data-text="${esc(u.text)}" data-tip-stats="${esc(tipStats)}"
       aria-label="${who} (${side}) ${esc(u.name)}, ${esc(alignmentTitle(align))}, ${powLabel} ${u.power}, ${hpLabel} ${hpVal}${kwBit}">
       ${art}
