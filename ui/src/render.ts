@@ -224,7 +224,7 @@ function slotHtml(slot: string, items: FieldIcon[]): string {
     extra > 0
       ? `<span class="kw-more" title="+${extra} more" aria-label="+${extra} more">+${extra}</span>`
       : "";
-  return `<span class="kw-slot kw-slot-${slot}">${icons}${pip}</span>`;
+  return `<span class="kw-slot kw-slot-${slot}" style="--kw-n:${shown.length}">${icons}${pip}</span>`;
 }
 
 function stunSparklesHtml(): string {

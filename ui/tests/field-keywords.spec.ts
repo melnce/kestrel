@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { promises as fs } from "node:fs";
 import { hasOngoingTrigger } from "../src/cardText.ts";
-import { boot, type Box, intersectionArea } from "./helpers.ts";
+import { assertNamesClearOfAlignmentChips, boot, boxesIntersect, type Box, intersectionArea } from "./helpers.ts";
 import { loadSnapshot } from "./stat-seeds.ts";
 
 type FieldFixture = {
@@ -155,25 +155,125 @@ async function assertIconSize(icon: Locator, px: number, slack = 3): Promise<voi
   expect(b!.height, `icon height ~${px}px`).toBeLessThanOrEqual(px + slack);
 }
 
-async function assertCorner(icon: Locator, host: Locator, corner: "tl" | "tr" | "bc"): Promise<void> {
+function centerOf(b: Box): { x: number; y: number } {
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+}
+
+async function assertCornerOnPoint(icon: Locator, host: Locator, corner: "tl" | "tr"): Promise<void> {
   const ub = await host.boundingBox();
   const ib = await icon.boundingBox();
   expect(ub, "unit box").toBeTruthy();
   expect(ib, "icon box").toBeTruthy();
-  const cx = ib!.x + ib!.width / 2;
-  const cy = ib!.y + ib!.height / 2;
+  const c = centerOf(ib!);
+  const tx = corner === "tl" ? ub!.x : ub!.x + ub!.width;
+  const ty = ub!.y;
+  expect(Math.abs(c.x - tx), `${corner} centre x vs unit corner`).toBeLessThanOrEqual(6);
+  expect(Math.abs(c.y - ty), `${corner} centre y vs unit corner`).toBeLessThanOrEqual(6);
+}
+
+async function assertDeathtouchOnBottomEdge(icon: Locator, host: Locator): Promise<void> {
+  const ub = await host.boundingBox();
+  const ib = await icon.boundingBox();
+  expect(ub, "unit box").toBeTruthy();
+  expect(ib, "icon box").toBeTruthy();
+  const c = centerOf(ib!);
   const midX = ub!.x + ub!.width / 2;
-  const midY = ub!.y + ub!.height / 2;
-  if (corner === "tl") {
-    expect(cx, "top-left x").toBeLessThan(midX);
-    expect(cy, "top-left y").toBeLessThan(midY);
-  } else if (corner === "tr") {
-    expect(cx, "top-right x").toBeGreaterThan(midX);
-    expect(cy, "top-right y").toBeLessThan(midY);
-  } else {
-    expect(Math.abs(cx - midX), "bottom-centre x").toBeLessThan(ub!.width * 0.28);
-    expect(cy, "bottom-centre y").toBeGreaterThan(midY);
-  }
+  const bottomY = ub!.y + ub!.height;
+  expect(Math.abs(c.x - midX), "deathtouch centre x vs unit mid").toBeLessThanOrEqual(6);
+  expect(Math.abs(c.y - bottomY), "deathtouch centre y vs unit bottom").toBeLessThanOrEqual(6);
+}
+
+async function assertBetweenStatBoxes(icon: Locator, host: Locator, label: string): Promise<void> {
+  const ib = await icon.boundingBox();
+  const pow = await host.locator(".stats .pow").boundingBox();
+  const hp = await host.locator(".stats .hp").boundingBox();
+  expect(ib, `${label} box`).toBeTruthy();
+  expect(pow, "attack box").toBeTruthy();
+  expect(hp, "health box").toBeTruthy();
+  const c = centerOf(ib!);
+  const leftBox = pow!.x <= hp!.x ? pow! : hp!;
+  const rightBox = pow!.x <= hp!.x ? hp! : pow!;
+  expect(c.x, `${label} centre left of right stat`).toBeGreaterThan(leftBox.x + leftBox.width);
+  expect(c.x, `${label} centre right of left stat`).toBeLessThan(rightBox.x);
+  const statsTop = Math.min(pow!.y, hp!.y);
+  const statsBot = Math.max(pow!.y + pow!.height, hp!.y + hp!.height);
+  expect(c.y, `${label} centre below stats top`).toBeGreaterThanOrEqual(statsTop - 6);
+  expect(c.y, `${label} centre above stats bottom`).toBeLessThanOrEqual(statsBot + 6);
+}
+
+async function assertNoBoxOverlap(a: Locator, b: Locator, msg: string): Promise<void> {
+  const ab = await a.boundingBox();
+  const bb = await b.boundingBox();
+  expect(ab, `${msg} a`).toBeTruthy();
+  expect(bb, `${msg} b`).toBeTruthy();
+  expect(boxesIntersect(ab!, bb!), msg).toBeFalsy();
+}
+
+async function assertCornerIconNotClipped(page: Page, icon: Locator, host: Locator): Promise<void> {
+  const ub = await host.boundingBox();
+  const ib = await icon.boundingBox();
+  expect(ub, "unit box").toBeTruthy();
+  expect(ib, "icon box").toBeTruthy();
+  const outside = { x: ib!.x + Math.min(4, ib!.width / 4), y: ib!.y + Math.min(4, ib!.height / 4) };
+  expect(
+    outside.x < ub!.x ||
+      outside.x > ub!.x + ub!.width ||
+      outside.y < ub!.y ||
+      outside.y > ub!.y + ub!.height,
+    "probe point should sit outside the unit box",
+  ).toBeTruthy();
+
+  const clip = await icon.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const boardAncestors = new Set(["space", "lane", "lanes", "board-wrap", "spaces"]);
+    let node: HTMLElement | null = el.parentElement;
+    while (node && node !== document.body) {
+      const id = node.id;
+      const classes = node.className?.toString() ?? "";
+      const isBoard =
+        id === "board" ||
+        id === "table" ||
+        boardAncestors.has(node.classList?.[0] ?? "") ||
+        [...node.classList].some((c) => boardAncestors.has(c));
+      if (isBoard) {
+        const st = getComputedStyle(node);
+        const ox = st.overflowX;
+        const oy = st.overflowY;
+        if (ox === "hidden" || ox === "clip" || oy === "hidden" || oy === "clip") {
+          const cr = node.getBoundingClientRect();
+          const clipped =
+            r.left < cr.left - 0.5 || r.top < cr.top - 0.5 || r.right > cr.right + 0.5 || r.bottom > cr.bottom + 0.5;
+          if (clipped) {
+            return { clipped: true, ancestor: id || classes || node.tagName };
+          }
+        }
+      }
+      if (id === "table") break;
+      node = node.parentElement;
+    }
+    return { clipped: false, ancestor: "" };
+  });
+  expect(clip.clipped, `icon clipped by ${clip.ancestor}`).toBeFalsy();
+
+  await icon.evaluate((el) => {
+    (el as HTMLElement).style.pointerEvents = "auto";
+    for (const n of el.querySelectorAll("*")) (n as HTMLElement).style.pointerEvents = "auto";
+  });
+  const hit = await page.evaluate(({ x, y }) => {
+    const el = document.elementFromPoint(x, y);
+    if (!el) return { ok: false, tag: "" };
+    const iconEl = el.closest(".kw-icon");
+    const svg = el.closest("svg");
+    return {
+      ok: Boolean(iconEl || (svg && svg.closest(".kw-icon"))),
+      tag: `${el.tagName} ${((el as HTMLElement).className as string) || ""}`.trim(),
+    };
+  }, outside);
+  expect(hit.ok, `outside-unit icon point hit ${hit.tag}`).toBeTruthy();
+  await icon.evaluate((el) => {
+    (el as HTMLElement).style.pointerEvents = "";
+    for (const n of el.querySelectorAll("*")) (n as HTMLElement).style.pointerEvents = "";
+  });
 }
 
 async function assertStatsHitTestable(page: Page, host: Locator): Promise<void> {
@@ -253,10 +353,18 @@ test.describe("board field keyword icons", () => {
     await expect(hare.locator(".kw-icon.kw-move")).toHaveAttribute("aria-label", "Move");
     await expect(hare).toHaveAttribute("aria-label", /First Strike/);
     await expect(hare).toHaveAttribute("aria-label", /Move/);
-    await assertCorner(hare.locator(".kw-first-strike"), hare, "tl");
-    await assertCorner(hare.locator(".kw-move"), hare, "tr");
-    await assertIconSize(hare.locator(".kw-first-strike"), 26);
-    await assertIconSize(hare.locator(".kw-move"), 26);
+    await assertCornerOnPoint(hare.locator(".kw-first-strike"), hare, "tl");
+    await assertCornerOnPoint(hare.locator(".kw-move"), hare, "tr");
+    const hareBox = (await hare.boundingBox())!;
+    const cornerPx = hareBox.width * 0.34;
+    await assertIconSize(hare.locator(".kw-first-strike"), cornerPx, 5);
+    await assertIconSize(hare.locator(".kw-move"), cornerPx, 5);
+    await assertCornerIconNotClipped(page, hare.locator(".kw-first-strike"), hare);
+    await assertCornerIconNotClipped(page, hare.locator(".kw-move"), hare);
+    await assertNoBoxOverlap(hare.locator(".kw-first-strike"), hare.locator(".owner-tag"), "Hare TL vs owner tag");
+    await assertNoBoxOverlap(hare.locator(".kw-first-strike"), hare.locator(".align-face"), "Hare TL vs align chip");
+    await assertNoBoxOverlap(hare.locator(".kw-move"), hare.locator(".owner-tag"), "Hare TR vs owner tag");
+    await assertNoBoxOverlap(hare.locator(".kw-move"), hare.locator(".align-face"), "Hare TR vs align chip");
 
     const maiden = unit(page, "shield-maiden");
     await expect(maiden).toHaveClass(/shielded/);
@@ -264,30 +372,44 @@ test.describe("board field keyword icons", () => {
 
     const basilisk = unit(page, "basilisk");
     await expect(basilisk.locator(".kw-slot-bc .kw-deathtouch")).toHaveCount(1);
-    await assertCorner(basilisk.locator(".kw-deathtouch"), basilisk, "bc");
-    await assertIconSize(basilisk.locator(".kw-deathtouch"), 28);
+    await assertDeathtouchOnBottomEdge(basilisk.locator(".kw-deathtouch"), basilisk);
+    const basiliskBox = (await basilisk.boundingBox())!;
+    await assertIconSize(basilisk.locator(".kw-deathtouch"), basiliskBox.width * 0.35, 5);
 
     const lancelot = unit(page, "lancelot");
     await expect(lancelot.locator(".kw-icon.kw-ongoing")).toHaveCount(1);
     await expect(lancelot.locator(".kw-icon.kw-defender")).toHaveCount(0);
-    await assertCorner(lancelot.locator(".kw-ongoing"), lancelot, "bc");
+    await assertBetweenStatBoxes(lancelot.locator(".kw-ongoing"), lancelot, "Lancelot bolt");
     await assertIconSize(lancelot.locator(".kw-ongoing"), 20);
 
     const quixote = unit(page, "don-quixote");
     await expect(quixote.locator(".kw-icon.kw-defender")).toHaveCount(1);
     await expect(quixote.locator(".kw-icon.kw-ongoing")).toHaveCount(0);
-    await assertCorner(quixote.locator(".kw-defender"), quixote, "tr");
-    await assertIconSize(quixote.locator(".kw-defender"), 26);
+    await assertCornerOnPoint(quixote.locator(".kw-defender"), quixote, "tr");
+    await assertIconSize(quixote.locator(".kw-defender"), cornerPx, 5);
+    await assertCornerIconNotClipped(page, quixote.locator(".kw-defender"), quixote);
+    await assertNoBoxOverlap(quixote.locator(".kw-defender"), quixote.locator(".owner-tag"), "Quixote TR vs owner tag");
+    await assertNoBoxOverlap(quixote.locator(".kw-defender"), quixote.locator(".align-face"), "Quixote TR vs align chip");
 
     const four = unit(page, "musketeer");
     await expect(four.locator(".kw-slot-tl .kw-icon")).toHaveCount(3);
     await expect(four.locator(".kw-slot-tl .kw-more")).toHaveText("+1");
     await expect(four.locator(".kw-icon.kw-snipe")).toHaveAttribute("title", "Snipe 2");
+    await assertCornerOnPoint(four.locator(".kw-first-strike"), four, "tl");
+    await assertCornerIconNotClipped(page, four.locator(".kw-first-strike"), four);
+    await assertNoBoxOverlap(four.locator(".kw-first-strike"), four.locator(".owner-tag"), "Musketeer TL vs owner tag");
+    await assertNoBoxOverlap(four.locator(".kw-first-strike"), four.locator(".align-face"), "Musketeer TL vs align chip");
+    const tlIcons = four.locator(".kw-slot-tl .kw-icon");
+    const firstTl = await tlIcons.nth(0).boundingBox();
+    const secondTl = await tlIcons.nth(1).boundingBox();
+    expect(firstTl && secondTl, "stacked TL icons").toBeTruthy();
+    expect(secondTl!.y, "second TL icon fans downward").toBeGreaterThan(firstTl!.y + 4);
 
     const jack = unit(page, "jack-in-the-box");
     await expect(jack.locator(".kw-icon.kw-on-death")).toHaveCount(1);
     await expect(jack.locator(".kw-icon.kw-ongoing")).toHaveCount(0);
     await assertIconSize(jack.locator(".kw-on-death"), 20);
+    await assertBetweenStatBoxes(jack.locator(".kw-on-death"), jack, "Jack skull");
 
     const ali = unit(page, "ali-baba");
     await expect(ali.locator(".kw-stun .kw-sparkle")).toHaveCount(8);
@@ -296,6 +418,7 @@ test.describe("board field keyword icons", () => {
     for (const id of ["hare", "shield-maiden", "basilisk", "lancelot", "don-quixote", "musketeer"]) {
       await assertStatsHitTestable(page, unit(page, id));
     }
+    await assertNamesClearOfAlignmentChips(page.locator("#board .space.unit"));
 
     const noScroll = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
     expect(noScroll, "1366x768 layout should not grow a page scroll").toBeTruthy();
