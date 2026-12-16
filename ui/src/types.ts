@@ -40,6 +40,8 @@ export type CardView = {
   costDelta?: number;
   power: number;
   health: number;
+  basePower?: number;
+  baseHealth?: number;
   alignment?: string;
   legendary?: boolean;
   token?: boolean;

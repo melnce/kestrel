@@ -47,6 +47,13 @@ pub fn hand_card(
     let cost = hand
         .map(|h| game::card_cost(st, db, player, h))
         .unwrap_or_else(|| (c.cost + cost_delta).max(0));
+    let (pd, hd) = hand
+        .and_then(|h| st.hand_deltas.iter().find(|(u, _, _)| *u == h.uid))
+        .map(|(_, p, h)| (*p, *h))
+        .unwrap_or((0, 0));
+    // `Effect::Buff` clamps power at 0; health is the printed value plus delta.
+    let power = (c.power + pd).max(0);
+    let health = c.health + hd;
     json!({
         "uid": uid,
         "id": c.id,
@@ -55,8 +62,10 @@ pub fn hand_card(
         "cost": cost,
         "printedCost": c.cost,
         "costDelta": cost_delta,
-        "power": c.power,
-        "health": c.health,
+        "power": power,
+        "health": health,
+        "basePower": c.power,
+        "baseHealth": c.health,
         "alignment": c.alignment,
         "legendary": c.legendary,
         "token": c.token,
@@ -198,5 +207,73 @@ mod tests {
         let h = &st.players[0].hand[0];
         let v = hand_card(&db, &st, 0, spell_id, Some(uid), Some(h), 0, false, "");
         assert_eq!(v["discardBeforeCombat"], 3);
+    }
+
+    #[test]
+    fn export_hand_includes_koschei_deltas() {
+        let db = load();
+        let mut st = blank_game(&db);
+        let id = db.id("koschei").unwrap();
+        let uid = st.alloc_uid();
+        st.players[0].hand.push(HandCard {
+            uid,
+            card: id,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+        });
+        st.hand_deltas.push((uid, 2, 2));
+        let h = &st.players[0].hand[0];
+        let v = hand_card(&db, &st, 0, id, Some(uid), Some(h), 0, false, "");
+        assert_eq!(v["power"], 5);
+        assert_eq!(v["health"], 5);
+        assert_eq!(v["basePower"], 3);
+        assert_eq!(v["baseHealth"], 3);
+    }
+
+    #[test]
+    fn export_hand_includes_stacked_koschei_deltas() {
+        let db = load();
+        let mut st = blank_game(&db);
+        let id = db.id("koschei").unwrap();
+        let uid = st.alloc_uid();
+        st.players[0].hand.push(HandCard {
+            uid,
+            card: id,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+        });
+        st.hand_deltas.push((uid, 4, 4));
+        let h = &st.players[0].hand[0];
+        let v = hand_card(&db, &st, 0, id, Some(uid), Some(h), 0, false, "");
+        assert_eq!(v["power"], 7, "stacked +4/+4 is 7/7");
+        assert_eq!(v["health"], 7);
+        assert_eq!(v["basePower"], 3);
+        assert_eq!(v["baseHealth"], 3);
+    }
+
+    #[test]
+    fn export_hand_bounced_buffed_unit() {
+        // ReturnToHand copies (board − printed) into hand_deltas. A 4/4 Musketeer
+        // (printed 2/1) must show 4/4 in hand, not the printed stats.
+        let db = load();
+        let mut st = blank_game(&db);
+        let id = db.id("musketeer").unwrap();
+        let uid = st.alloc_uid();
+        st.players[0].hand.push(HandCard {
+            uid,
+            card: id,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+        });
+        st.hand_deltas.push((uid, 2, 3));
+        let h = &st.players[0].hand[0];
+        let v = hand_card(&db, &st, 0, id, Some(uid), Some(h), 0, false, "");
+        assert_eq!(v["power"], 4);
+        assert_eq!(v["health"], 4);
+        assert_eq!(v["basePower"], 2);
+        assert_eq!(v["baseHealth"], 1);
     }
 }
