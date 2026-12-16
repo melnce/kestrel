@@ -15,13 +15,13 @@ Both players commit a whole round at once, so the best plan depends on the oppon
 
 ## Sandbox `strongest`
 
-The browser sandbox lists a policy id `strongest` first and selects it by default for vs-bot (watch A also defaults to it; watch B stays `matrix`). It is not a separate algorithm: wasm parses one constant
+The browser sandbox lists a policy id `strongest` first and selects it by default for vs-bot (watch A also defaults to it; watch B stays `matrix`). It is not a separate algorithm: wasm builds the spec from one options constant
 
 ```
-const STRONGEST_SPEC: &str = "matrix@oracle=2,worlds=16,cands=16";
+const STRONGEST_OPTS: &str = "oracle=2,worlds=16,cands=16";
 ```
 
-with `PolicySpec::parse` and applies options the same way `matchup` / `build_policy` do (Closed deck info, `sandbox_prior`, no-peek `policy_state`). Mulligan is the matrix/greedy cost-over-4 rule. Upgrading the sandbox bot is a one-line change to `STRONGEST_SPEC` in `wasm/src/lib.rs`. `MatrixPolicy::plan` skips `Instant::now` on wasm (`matrix_tick`) because rustc 1.100's `std` panics there; `KESTREL_MATRIX_LOG` timings stay native-only. Native paired matchups on the meta pool: this spec beats `matrix@oracle=2` about 52% (~+15 Elo); `matrix@oracle=2` beats plain `matrix` about 53% (~+20 Elo). Per decision ~150 ms median / ~350 ms p95 on one native core; a human waiting a few hundred ms per round is the intended sandbox tradeoff.
+as `matrix@…` or, when `wasm/nets/strongest.json` is present at build time, `matrix-net:<bundled>@…`. `PolicySpec::parse` and `apply_options` are the same as `matchup` / `build_policy` (Closed deck info, `sandbox_prior`, no-peek `policy_state`). Mulligan is the matrix/greedy cost-over-4 rule. Drop a trained net into `wasm/nets/strongest.json` and rebuild to upgrade the sandbox leaf; without that file `strongest` is unchanged. See [dev.md](dev.md) for bundling. `MatrixPolicy::plan` skips `Instant::now` on wasm (`matrix_tick`) because rustc 1.100's `std` panics there; `KESTREL_MATRIX_LOG` timings stay native-only. Native paired matchups on the meta pool: this spec beats `matrix@oracle=2` about 52% (~+15 Elo); `matrix@oracle=2` beats plain `matrix` about 53% (~+20 Elo). Per decision ~150 ms median / ~350 ms p95 on one native core; a human waiting a few hundred ms per round is the intended sandbox tradeoff.
 
 ## Policy spec syntax
 

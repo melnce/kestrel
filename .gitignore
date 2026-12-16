@@ -8,4 +8,5 @@ ui/dist/
 ui/test-results/
 ui/playwright-report/
 data/
-nets/
+/nets/
+wasm/nets/*.json

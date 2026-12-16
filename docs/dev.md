@@ -15,7 +15,21 @@ Card data is not committed. Set `CARD_DATA` to a directory that contains `cards.
 
 Deployed by Vercel from `main` via `vercel.json` + `scripts/vercel-build.sh`.
 
-Play vs-bot defaults to policy `strongest` (`matrix@oracle=2,worlds=16,cands=16`). That spec lives as `STRONGEST_SPEC` in `wasm/src/lib.rs`; changing the line upgrades the sandbox bot. Watch-bots default A to `strongest` and B to `matrix`. Planning runs in a Web Worker so the table stays interactive while the thinking indicator is shown. See [bot.md](bot.md) for the algorithm and option keys.
+Play vs-bot defaults to policy `strongest`. Options live as `STRONGEST_OPTS = "oracle=2,worlds=16,cands=16"` in `wasm/src/lib.rs`. Without a bundled net that is `matrix@oracle=2,worlds=16,cands=16` (hand-written leaf eval), same as before. Watch-bots default A to `strongest` and B to `matrix`. Planning runs in a Web Worker so the table stays interactive while the thinking indicator is shown. See [bot.md](bot.md) for the algorithm and option keys.
+
+### Bundling a value net
+
+Copy a trained `net.json` to `wasm/nets/strongest.json` and rebuild wasm (`wasm-pack` / `npm run build`). `build.rs` embeds the file (like card data) and `strongest` becomes `matrix-net:<bundled>@oracle=2,worlds=16,cands=16` — same search options, net leaf. The JSON is parsed **once** (lazy static) on first use; a residual net still adds the hand eval at each leaf, as native does. A net trained on an older card db loads against the bundled db the same way native `ValueNet::load_with_db` does (unknown ids → `<unknown>`, `W_f` features matched by name). If the file is missing, empty, or fails to parse, `strongest` stays the no-net matrix spec; the sandbox logs one `console.warn` and never traps.
+
+Do not commit `wasm/nets/strongest.json` (gitignored). Measured `wasm-pack --release` (`ui/pkg/kestrel_wasm_bg.wasm`):
+
+| bundle | wasm | gzip |
+|---|---|---|
+| no net | 1,372,153 (1.31 MiB) | 444,563 (434 KiB) |
+| fixture net (895 KB JSON) | 2,327,486 | 861,733 |
+| padded 2.7 MB JSON (repeat-`x`) | 4,132,842 | 866,936 |
+
+The padded-`x` gzip is not representative (the pad compresses away). Scaling the fixture's float JSON (+417 KB gzip for 895 KB source) to a ~2.7 MB residual MLP is about **+1.26 MB gzip** / **+2.88 MB raw** (wasm ~4.25 MB, gzip ~1.70 MB). Measure with `gzip -c ui/pkg/kestrel_wasm_bg.wasm | wc -c` before and after.
 
 ```
 rustup target add wasm32-unknown-unknown

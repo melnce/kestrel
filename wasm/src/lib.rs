@@ -2,6 +2,7 @@
 
 use kestrel_engine::bot::{
     sample_opponent_cards, DeckInfo, GreedyPolicy, MatrixPolicy, OppPrior, Policy, PolicySpec,
+    ValueNet,
 };
 use kestrel_engine::db::{CardDb, CardId, Deck, LocId};
 use kestrel_engine::game::{self, Setup};
@@ -13,6 +14,7 @@ use kestrel_engine::snapshot;
 use kestrel_engine::state::{Outcome, Phase, State, LOCATIONS, SPACES};
 use kestrel_engine::view;
 use serde_json::{json, Value};
+use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 
 /// When true, matrix/greedy/strongest see only a masked copy of the state
@@ -20,10 +22,104 @@ use wasm_bindgen::prelude::*;
 /// test failing.
 const APPLY_INFO_MASK: bool = true;
 
-/// Sandbox "strongest" bot. Upgrade it by changing this one line; `bot_plan`
-/// parses it with `PolicySpec` and applies options the same way `matchup` /
-/// `build_policy` do.
-const STRONGEST_SPEC: &str = "matrix@oracle=2,worlds=16,cands=16";
+/// Matrix options for the sandbox "strongest" bot. `strongest_spec()` prefixes
+/// `matrix@` or `matrix-net:<bundled>@` depending on whether a net is loaded.
+const STRONGEST_OPTS: &str = "oracle=2,worlds=16,cands=16";
+
+#[cfg(kestrel_bundled_net)]
+const BUNDLED_NET_BYTES: Option<&[u8]> =
+    Some(include_bytes!(concat!(env!("OUT_DIR"), "/strongest.json")));
+#[cfg(not(kestrel_bundled_net))]
+const BUNDLED_NET_BYTES: Option<&[u8]> = None;
+
+#[cfg(target_arch = "wasm32")]
+mod js_console {
+    use wasm_bindgen::prelude::*;
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_namespace = console)]
+        pub fn warn(s: &str);
+    }
+}
+
+fn log_warn(msg: &str) {
+    #[cfg(target_arch = "wasm32")]
+    js_console::warn(msg);
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("{msg}");
+}
+
+#[cfg(test)]
+fn strongest_spec() -> String {
+    if strongest_net().is_some() {
+        format!("matrix-net:<bundled>@{STRONGEST_OPTS}")
+    } else {
+        format!("matrix@{STRONGEST_OPTS}")
+    }
+}
+
+fn bundled_net_bytes() -> Option<&'static [u8]> {
+    BUNDLED_NET_BYTES.filter(|b| !b.is_empty())
+}
+
+/// Parse a net.json against the bundled card db. Returns `None` on any failure
+/// (and logs one warning). Unknown vocab ids map to `<unknown>` the same way
+/// native `ValueNet::load_with_db` does.
+fn try_load_net(bytes: &[u8], db: &CardDb) -> Option<Arc<ValueNet>> {
+    match ValueNet::from_bytes_with_db(bytes, Some(db)) {
+        Ok(net) => Some(Arc::new(net)),
+        Err(e) => {
+            log_warn(&format!(
+                "kestrel: bundled value net failed to load ({e}); falling back to matrix@{STRONGEST_OPTS}"
+            ));
+            None
+        }
+    }
+}
+
+/// Parsed bundled net, or `None` if missing / unloadable. Parsed once.
+fn strongest_net() -> Option<Arc<ValueNet>> {
+    static NET: std::sync::OnceLock<Option<Arc<ValueNet>>> = std::sync::OnceLock::new();
+    NET.get_or_init(|| {
+        let bytes = match bundled_net_bytes() {
+            Some(b) => b,
+            None => return None,
+        };
+        try_load_net(bytes, db())
+    })
+    .clone()
+}
+
+fn net_label(net: &ValueNet, json_len: usize) -> String {
+    if let Some(name) = net
+        .meta
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return name.to_string();
+    }
+    let mb = json_len as f64 / 1_000_000.0;
+    format!("({mb:.1} MB)")
+}
+
+fn strongest_description_for(net: Option<&ValueNet>, json_len: Option<usize>) -> String {
+    match (net, json_len) {
+        (Some(net), Some(len)) => format!(
+            "Strongest: value net {} + double oracle, 16x16",
+            net_label(net, len)
+        ),
+        _ => "Strongest: double oracle, 16 worlds x 16 candidates (~0.2-0.6 s per round)".into(),
+    }
+}
+
+fn strongest_description() -> String {
+    strongest_description_for(
+        strongest_net().as_deref(),
+        bundled_net_bytes().map(|b| b.len()),
+    )
+}
 
 mod bundle;
 use crate::bundle::{bundle, card_text, catalog_json, loc_text, version as bundle_version};
@@ -44,7 +140,7 @@ pub fn bot_policies() -> String {
     json!([
         {
             "id": "strongest",
-            "description": "Strongest: double oracle, 16 worlds x 16 candidates (~0.2-0.6 s per round)"
+            "description": strongest_description()
         },
         {
             "id": "matrix",
@@ -297,14 +393,21 @@ impl Inner {
                     _ => unreachable!(),
                 }
             }
-            "strongest" => {
-                let st = policy_state(&self.state, p, seed, self.deck_info);
-                let mut pol = strongest_matrix(seed, self.deck_info)?;
-                pol.plan(&st, db(), p, &self.loc_pool)
-            }
+            "strongest" => self.strongest_plan(p, seed, strongest_net())?,
             other => return Err(format!("unknown policy {other}")),
         };
         serde_json::to_string(&plan).map_err(|e| e.to_string())
+    }
+
+    fn strongest_plan(
+        &self,
+        p: usize,
+        seed: u64,
+        net: Option<Arc<ValueNet>>,
+    ) -> Result<Plan, String> {
+        let st = policy_state(&self.state, p, seed, self.deck_info);
+        let mut pol = strongest_matrix(seed, self.deck_info, net)?;
+        Ok(pol.plan(&st, db(), p, &self.loc_pool))
     }
 
     fn bot_mulligan(&self, policy: &str, p: usize, seed: u64) -> Result<u8, String> {
@@ -336,20 +439,34 @@ impl Inner {
     }
 }
 
-fn strongest_matrix(seed: u64, deck_info: DeckInfo) -> Result<MatrixPolicy, String> {
-    let spec = PolicySpec::parse(STRONGEST_SPEC)?;
-    let opts = spec
+fn strongest_matrix(
+    seed: u64,
+    deck_info: DeckInfo,
+    net: Option<Arc<ValueNet>>,
+) -> Result<MatrixPolicy, String> {
+    let spec = strongest_spec_for(net.is_some());
+    let parsed = PolicySpec::parse(&spec)?;
+    let opts = parsed
         .matrix_options()
-        .ok_or_else(|| format!("{STRONGEST_SPEC} is not a matrix spec"))?;
+        .ok_or_else(|| format!("{spec} is not a matrix spec"))?;
     let mut pol = MatrixPolicy::new(seed);
     pol.deck_info = deck_info;
     pol.worlds = 8;
     pol.cands = 12;
     pol.apply_options(opts);
+    pol.value = net;
     if deck_info == DeckInfo::Closed {
         pol = pol.with_prior(sandbox_prior().clone());
     }
     Ok(pol)
+}
+
+fn strongest_spec_for(has_net: bool) -> String {
+    if has_net {
+        format!("matrix-net:<bundled>@{STRONGEST_OPTS}")
+    } else {
+        format!("matrix@{STRONGEST_OPTS}")
+    }
 }
 
 fn policy_state(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> State {
@@ -1164,11 +1281,25 @@ mod tests {
 
     #[test]
     fn strongest_spec_parses_like_matchup() {
-        let spec = PolicySpec::parse(STRONGEST_SPEC).unwrap();
+        let spec_s = strongest_spec();
+        let spec = PolicySpec::parse(&spec_s).unwrap();
         let opts = spec.matrix_options().expect("matrix spec");
         assert_eq!(opts.oracle_iters, 2);
         assert_eq!(opts.worlds, Some(16));
         assert_eq!(opts.cands, Some(16));
+        if strongest_net().is_some() {
+            assert!(spec_s.starts_with("matrix-net:<bundled>@"), "{spec_s}");
+        } else {
+            assert_eq!(spec_s, format!("matrix@{STRONGEST_OPTS}"));
+        }
+        assert_eq!(
+            strongest_spec_for(false),
+            format!("matrix@{STRONGEST_OPTS}")
+        );
+        assert_eq!(
+            strongest_spec_for(true),
+            format!("matrix-net:<bundled>@{STRONGEST_OPTS}")
+        );
     }
 
     fn replace_opp_decklist(st: &mut State) {
@@ -1424,6 +1555,228 @@ mod tests {
         let max = samples[samples.len() - 1];
         println!(
             "native botPlan(strongest): n={} median {med:.2} ms, max {max:.2} ms samples={samples:?}",
+            samples.len()
+        );
+    }
+
+    const FIXTURE_NET_JSON: &str = include_str!("../tests/fixtures/tiny_net.json");
+
+    fn fixture_net() -> Arc<ValueNet> {
+        static N: std::sync::OnceLock<Arc<ValueNet>> = std::sync::OnceLock::new();
+        N.get_or_init(|| {
+            Arc::new(
+                ValueNet::from_bytes_with_db(FIXTURE_NET_JSON.as_bytes(), Some(db()))
+                    .expect("fixture net loads against bundled db"),
+            )
+        })
+        .clone()
+    }
+
+    fn drop_vocab_id(json: &str, id: &str) -> String {
+        let mut v: Value = serde_json::from_str(json).unwrap();
+        let vocab = v["vocab"].as_array_mut().unwrap();
+        let idx = vocab
+            .iter()
+            .position(|x| x.as_str() == Some(id))
+            .unwrap_or_else(|| panic!("vocab missing {id}"));
+        vocab.remove(idx);
+        for name in [
+            "emb_board",
+            "emb_loc",
+            "emb_hand",
+            "emb_deck",
+            "emb_own_gy",
+            "emb_opp_gy",
+            "emb_leg",
+        ] {
+            v["weights"][name]
+                .as_array_mut()
+                .unwrap_or_else(|| panic!("{name}"))
+                .remove(idx);
+        }
+        v.to_string()
+    }
+
+    fn zero_last_layer(json: &str) -> String {
+        let mut v: Value = serde_json::from_str(json).unwrap();
+        v["residual"] = json!(true);
+        let last = v["weights"]["layers"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap();
+        for row in last["w"].as_array_mut().unwrap() {
+            for x in row.as_array_mut().unwrap() {
+                *x = json!(0.0);
+            }
+        }
+        for x in last["b"].as_array_mut().unwrap() {
+            *x = json!(0.0);
+        }
+        v.to_string()
+    }
+
+    #[test]
+    fn fixture_net_is_small_and_residual() {
+        assert!(
+            FIXTURE_NET_JSON.len() < 1_000_000,
+            "fixture {} bytes; keep under 1 MB",
+            FIXTURE_NET_JSON.len()
+        );
+        let net = fixture_net();
+        assert!(net.residual, "fixture must be residual");
+        assert_eq!(net.emb, 8);
+        assert_eq!(net.hidden, vec![32, 16]);
+    }
+
+    #[test]
+    fn load_net_failures_do_not_panic() {
+        assert!(try_load_net(b"not json", db()).is_none());
+        assert!(try_load_net(b"{}", db()).is_none());
+        assert!(try_load_net(br#"{"format_version":99}"#, db()).is_none());
+        assert!(try_load_net(b"", db()).is_none());
+    }
+
+    #[test]
+    fn older_vocab_net_loads_against_bundled_db() {
+        let shrunk = drop_vocab_id(FIXTURE_NET_JSON, "piglet");
+        let net = try_load_net(shrunk.as_bytes(), db()).expect("older vocab should load");
+        assert!(
+            net.vocab.get("piglet") != 0,
+            "play vocab still has piglet from the bundled db"
+        );
+        if let Some(g) = play_to_midgame(11, 3, 6) {
+            let plan = g
+                .strongest_plan(0, 99, Some(net))
+                .expect("plan with remapped vocab");
+            assert_eq!(plan::validate(&g.state, db(), 0, &plan), Ok(()));
+        }
+    }
+
+    #[test]
+    fn strongest_description_uses_meta_name_or_size() {
+        let mut v: Value = serde_json::from_str(FIXTURE_NET_JSON).unwrap();
+        v["meta"]["name"] = json!("gen3");
+        let named = ValueNet::from_json_with_db(&v.to_string(), Some(db())).unwrap();
+        assert_eq!(
+            strongest_description_for(Some(&named), Some(v.to_string().len())),
+            "Strongest: value net gen3 + double oracle, 16x16"
+        );
+        v["meta"].as_object_mut().unwrap().remove("name");
+        let unnamed = ValueNet::from_json_with_db(&v.to_string(), Some(db())).unwrap();
+        let desc = strongest_description_for(Some(&unnamed), Some(2_700_000));
+        assert_eq!(
+            desc, "Strongest: value net (2.7 MB) + double oracle, 16x16",
+            "{desc}"
+        );
+        assert_eq!(
+            strongest_description_for(None, None),
+            "Strongest: double oracle, 16 worlds x 16 candidates (~0.2-0.6 s per round)"
+        );
+    }
+
+    #[test]
+    fn strongest_with_net_legal_and_no_peek() {
+        let net = fixture_net();
+        let mut rng_seed = 1u64;
+        let mut cases = Vec::new();
+        while cases.len() < 30 && rng_seed < 400 {
+            if let Some(g) = play_to_midgame(rng_seed, 3, 6) {
+                let mut hidden = g.state.clone();
+                if perturb_hidden_p0(&mut hidden) {
+                    cases.push((g, hidden, rng_seed));
+                }
+            }
+            rng_seed += 1;
+        }
+        assert_eq!(cases.len(), 30, "could not collect 30 mid-game states");
+
+        let mut ok = 0u32;
+        for (i, (g, hidden, seed)) in cases.iter().enumerate() {
+            let plan_seed = 10_000 + *seed;
+            let plan = g
+                .strongest_plan(0, plan_seed, Some(net.clone()))
+                .expect("strongest-with-net plan");
+            assert_eq!(
+                plan::validate(&g.state, db(), 0, &plan),
+                Ok(()),
+                "illegal plan case {i} seed {seed}"
+            );
+            let mut g2 = g.clone();
+            g2.state = hidden.clone();
+            let pa = serde_json::to_string(&plan).unwrap();
+            let pb = serde_json::to_string(
+                &g2.strongest_plan(0, plan_seed, Some(net.clone()))
+                    .expect("strongest-with-net plan on perturbed"),
+            )
+            .unwrap();
+            if pa == pb {
+                ok += 1;
+            } else {
+                eprintln!("strongest-with-net mismatch case {i} seed {seed}: {pa} vs {pb}");
+            }
+        }
+        println!("no-peek strongest-with-net: {ok}/30 identical");
+        assert_eq!(ok, 30, "strongest-with-net no-peek {ok}/30");
+    }
+
+    #[test]
+    fn residual_zero_last_layer_matches_no_net_strongest() {
+        let json = zero_last_layer(FIXTURE_NET_JSON);
+        let net = Arc::new(
+            ValueNet::from_json_with_db(&json, Some(db())).expect("zero last layer residual"),
+        );
+        assert!(net.residual);
+        let mut matched = 0u32;
+        let mut tried = 0u32;
+        let mut seed = 3u64;
+        while tried < 5 && seed < 80 {
+            if let Some(g) = play_to_midgame(seed, 3, 6) {
+                let plan_seed = 50_000 + seed;
+                let with = serde_json::to_string(
+                    &g.strongest_plan(0, plan_seed, Some(net.clone())).unwrap(),
+                )
+                .unwrap();
+                let without = g.bot_plan("strongest", 0, plan_seed).unwrap();
+                if with == without {
+                    matched += 1;
+                } else {
+                    eprintln!("residual-zero mismatch seed {seed}: {with} vs {without}");
+                }
+                tried += 1;
+            }
+            seed += 1;
+        }
+        assert_eq!(tried, 5, "only {tried} residual-zero samples");
+        assert_eq!(
+            matched, 5,
+            "residual zero last layer should match no-net strongest ({matched}/5)"
+        );
+    }
+
+    #[test]
+    fn strongest_with_net_native_timing() {
+        let net = fixture_net();
+        let mut samples = Vec::new();
+        let mut seed = 7u64;
+        while samples.len() < 8 && seed < 80 {
+            if let Some(g) = play_to_midgame(seed, 3, 6) {
+                let t0 = std::time::Instant::now();
+                let plan = g
+                    .strongest_plan(0, 9_000 + seed, Some(net.clone()))
+                    .unwrap();
+                let ms = t0.elapsed().as_secs_f64() * 1000.0;
+                assert_eq!(plan::validate(&g.state, db(), 0, &plan), Ok(()));
+                samples.push(ms);
+            }
+            seed += 1;
+        }
+        assert!(samples.len() >= 6, "only {} timing samples", samples.len());
+        samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let med = samples[samples.len() / 2];
+        let max = samples[samples.len() - 1];
+        println!(
+            "native botPlan(strongest-with-net): n={} median {med:.2} ms, max {max:.2} ms samples={samples:?}",
             samples.len()
         );
     }

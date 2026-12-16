@@ -1,4 +1,5 @@
-//! Hand-rolled value-net inference. No extra crates; wasm-safe except `load`.
+//! Hand-rolled value-net inference. No extra crates.
+//! `from_json` / `from_bytes` are wasm-safe; `load` reads the filesystem.
 //!
 //! At load, embeddings are folded into the first layer so `value` is a sum of
 //! row lookups plus `dense × W1_dense`, then the remaining MLP.
@@ -89,6 +90,16 @@ impl ValueNet {
     pub fn from_json_with_db(text: &str, db: Option<&CardDb>) -> Result<Self, NetError> {
         let v: Json = serde_json::from_str(text).map_err(|e| format!("net.json: {e}"))?;
         Self::from_value(&v, db)
+    }
+
+    /// Load from UTF-8 JSON bytes (wasm-safe; no filesystem).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, NetError> {
+        Self::from_bytes_with_db(bytes, None)
+    }
+
+    pub fn from_bytes_with_db(bytes: &[u8], db: Option<&CardDb>) -> Result<Self, NetError> {
+        let text = std::str::from_utf8(bytes).map_err(|e| format!("net.json utf-8: {e}"))?;
+        Self::from_json_with_db(text, db)
     }
 
     pub fn load(path: impl AsRef<Path>) -> Result<Self, NetError> {

@@ -25,6 +25,20 @@ fn main() {
     let text = serde_json::to_string(&serde_json::Value::Object(map)).expect("bundle json");
     fs::write(out.join("bundle.json"), text).expect("write bundle");
     fs::write(out.join("version.txt"), git_sha(&manifest)).expect("write version");
+
+    // Optional sandbox value net. Drop `wasm/nets/strongest.json` and rebuild to
+    // bake it into the wasm module. Absent or empty → `strongest` stays matrix-only.
+    let net_path = manifest.join("nets/strongest.json");
+    println!("cargo:rerun-if-changed={}", net_path.display());
+    println!("cargo:rerun-if-changed={}", manifest.join("nets").display());
+    println!("cargo:rustc-check-cfg=cfg(kestrel_bundled_net)");
+    if net_path.is_file() {
+        let bytes = fs::read(&net_path).expect("read wasm/nets/strongest.json");
+        if !bytes.is_empty() {
+            fs::write(out.join("strongest.json"), &bytes).expect("write strongest.json");
+            println!("cargo:rustc-cfg=kestrel_bundled_net");
+        }
+    }
 }
 
 fn git_sha(manifest: &Path) -> String {
