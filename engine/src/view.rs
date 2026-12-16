@@ -28,6 +28,7 @@ pub fn board_unit_from(db: &CardDb, st: &State, p: usize, l: usize, s: usize, u:
         "owner": u.owner,
         "movedThisRound": u.moved_this_round,
         "text": text,
+        "silenced": game::unit_silenced(db, st, p, l, s),
     })
 }
 

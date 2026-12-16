@@ -946,7 +946,7 @@ fn with_view_cached<R>(db: &CardDb, st: &State, f: impl FnOnce(&BoardView) -> R)
 }
 
 /// Triggered and printed static abilities of this unit do not run (A33).
-fn unit_silenced(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> bool {
+pub fn unit_silenced(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> bool {
     if st.board[p][l][s].as_ref().is_some_and(|u| u.muted) {
         return true;
     }
