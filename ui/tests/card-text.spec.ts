@@ -3,8 +3,6 @@ import { formatCardText } from "../src/cardText.ts";
 import { boot } from "./helpers.ts";
 import { loadSnapshot } from "./stat-seeds.ts";
 
-const ARTIFACTS = "/opt/cursor/artifacts";
-
 function textsForClass(html: string, cls: string): string[] {
   const out: string[] = [];
   const re = new RegExp(`<span class="[^"]*\\b${cls}\\b[^"]*">([\\s\\S]*?)</span>`, "g");
@@ -195,7 +193,7 @@ test.describe("card tooltip formatting", () => {
       await page.locator(`#bottomHand button.card[data-card-id='${s.id}']`).hover();
       await expect(tip).toBeVisible();
       await expect(tip.locator(s.cls)).toBeVisible();
-      await tip.screenshot({ path: `${ARTIFACTS}/${s.file}` });
+      await tip.screenshot({ path: test.info().outputPath(s.file) });
     }
   });
 });
