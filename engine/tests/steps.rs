@@ -115,7 +115,7 @@ fn hand_built_round_has_eight_steps() {
             card: v,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         });
         uid
     };
@@ -128,7 +128,7 @@ fn hand_built_round_has_eight_steps() {
             card: v,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         });
         uid
     };
@@ -139,7 +139,7 @@ fn hand_built_round_has_eight_steps() {
             card: v,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         });
         uid
     };
@@ -197,7 +197,7 @@ fn before_combat_discard_is_named_in_steps() {
         card: v,
         cost_delta: 0,
         temporary: false,
-        discard_before_combat: Some(st.round),
+        discard_before_combat: Some(st.round), muted: false,
     });
     let empty: Vec<Play> = vec![];
     let (_, steps) = game::resolve_round_steps(&db, &mut st, [&empty, &empty]);

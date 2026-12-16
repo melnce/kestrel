@@ -427,7 +427,7 @@ fn trigger_tag(t: &Trigger) -> &'static str {
         Trigger::SurvivedDamage { .. } => "trig_survived_damage",
         Trigger::DamagesBarrier => "trig_damages_barrier",
         Trigger::EntersHand { .. } => "trig_enters_hand",
-        Trigger::EntersPlay { .. } => "trig_enters_play",
+        Trigger::EntersPlay { .. } | Trigger::Summoned { .. } => "trig_enters_play",
         Trigger::Played { .. } => "trig_played",
         Trigger::SpellPlayed { .. } => "trig_spell_played",
         Trigger::Discard { .. } => "trig_discard",
@@ -640,7 +640,9 @@ fn fill_cond(acc: &mut Acc, c: &Condition) {
         }
         Condition::WinningHere | Condition::LosingHere => acc.one("cond_winning_here"),
         Condition::AnyMovedThisRound => acc.one("cond_exists"),
-        Condition::EnemyPlayedHereThisRound | Condition::EnemyPlayedHerePresent => {
+        Condition::EnemyPlayedHereThisRound
+        | Condition::EnemyPlayedHerePresent
+        | Condition::DidNotPlayHereThisRound { .. } => {
             acc.one("cond_enemy_played_here")
         }
         Condition::BoundMatches { filter, .. } => {

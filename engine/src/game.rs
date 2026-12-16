@@ -312,7 +312,9 @@ pub fn new_game(db: &CardDb, setup: &Setup) -> State {
         once_per_round: Vec::new(),
         hand_deltas: Vec::new(),
         gy_delta: [Vec::new(), Vec::new()],
+        gy_muted: [Vec::new(), Vec::new()],
         deck_delta: [Vec::new(), Vec::new()],
+        deck_muted: [Vec::new(), Vec::new()],
         repeat_next_spell: [0; 2],
         spells_this_round: [0; 2],
         face_down: Default::default(),
@@ -329,7 +331,7 @@ pub fn new_game(db: &CardDb, setup: &Setup) -> State {
         for _ in 0..4 {
             let card = draw_card_id(&mut st, p).expect("deck has 25 cards");
             let uid = st.alloc_uid();
-            st.players[p].hand.push(HandCard { uid, card, cost_delta: 0, temporary: false, discard_before_combat: None });
+            st.players[p].hand.push(HandCard { uid, card, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false });
         }
     }
     st
@@ -355,7 +357,10 @@ pub fn mulligan(db: &CardDb, st: &mut State, p: usize, mask: u8) {
     for (i, h) in hand.into_iter().enumerate() {
         if mask & (1 << i) != 0 {
             st.forget_known_hand(p, h.uid);
+            pad_deck(st, p);
             st.players[p].deck.push(h.card);
+            st.deck_delta[p].push((0, 0));
+            st.deck_muted[p].push(h.muted);
             n += 1;
         } else {
             keep.push(h);
@@ -365,7 +370,7 @@ pub fn mulligan(db: &CardDb, st: &mut State, p: usize, mask: u8) {
     for _ in 0..n {
         let card = draw_card_id(st, p).expect("deck refilled");
         let uid = st.alloc_uid();
-        st.players[p].hand.push(HandCard { uid, card, cost_delta: 0, temporary: false, discard_before_combat: None });
+        st.players[p].hand.push(HandCard { uid, card, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false });
     }
     st.players[p].mulliganed = true;
     if st.players[0].mulliganed && st.players[1].mulliganed {
@@ -1257,6 +1262,23 @@ fn cost_from(v: &BoardView, st: &State, db: &CardDb, p: usize, card: CardId, cos
     if let Some(v) = set_to {
         cost = v;
     }
+    // A41: while an unsilenced own Sandman is in play, spells with printed
+    // cost ≥ 1 cannot cost less than 1 after all reductions. Printed 0 stays 0.
+    if db.card(card).kind == Kind::Spell && db.card(card).cost >= 1 {
+        let mut sandman = false;
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                if let Some(u) = st.board[p][l][s].as_ref() {
+                    if db.card(u.card).id == "sandman" && !u.muted && !v.sil.unit[p][l][s] {
+                        sandman = true;
+                    }
+                }
+            }
+        }
+        if sandman {
+            cost = cost.max(1);
+        }
+    }
     cost.max(0)
 }
 
@@ -1321,6 +1343,7 @@ fn begin_round(db: &CardDb, st: &mut State) {
     // Start-of-round abilities, priority player first (A7).
     let order = [st.priority as usize, 1 - st.priority as usize];
     if let Some(l) = newly {
+        stamp_location_mute(db, st, l);
         fire_location_event(db, st, l, |t| matches!(t, Trigger::Reveal), None, None, order[0], 0);
     }
     for p in order {
@@ -1706,6 +1729,10 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
             st.players[p].hand.remove(hi);
             st.forget_known_hand(p, h.uid);
             let uid = place_unit(db, st, p, l, s, h.card);
+            if let Some(u) = st.board[p][l][s].as_mut() {
+                u.muted = h.muted;
+            }
+            stamp_muted_if_stripped(db, st, p, l, s);
             // A39: later Chosen targets on this own planned space bind to this uid.
             // Keep an existing snapshot entry (a character already stood there).
             chosen_chars.entry((p as u8, l as u8, planned_s)).or_insert(uid);
@@ -1768,7 +1795,7 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
                 st.spells_this_round[p] = st.spells_this_round[p].saturating_add(1);
             }
             if !db.card(h.card).token && !ctx.spell_to_hand {
-                push_gy(st, p, h.card, 0, 0);
+                push_gy(st, p, h.card, 0, 0, h.muted);
             }
             fire_spell_played(db, st, p, h.card);
         }
@@ -1839,10 +1866,12 @@ fn move_unit(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (u
     if from == to || !st.space_free(p, to.0, to.1) {
         return false;
     }
+    stamp_muted_if_stripped(db, st, p, from.0, from.1);
     let mut u = st.board[p][from.0][from.1].take().expect("unit to move");
     u.moved_this_round = true;
     let uid = u.uid;
     st.board[p][to.0][to.1] = Some(u);
+    stamp_muted_if_stripped(db, st, p, to.0, to.1);
     st.moves_this_game[p] += 1;
     st.any_moved_this_round = true;
     fire_moved(db, st, uid, from, depth);
@@ -1857,6 +1886,8 @@ fn swap_units(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (
     if st.board[p][to.0][to.1].is_none() && st.face_down[p][to.0][to.1] {
         return false;
     }
+    stamp_muted_if_stripped(db, st, p, from.0, from.1);
+    stamp_muted_if_stripped(db, st, p, to.0, to.1);
     let a = st.board[p][from.0][from.1].take();
     let b = st.board[p][to.0][to.1].take();
     let Some(mut ua) = a else { return false };
@@ -1867,12 +1898,15 @@ fn swap_units(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (
         let uid_b = ub.uid;
         st.board[p][from.0][from.1] = Some(ub);
         st.board[p][to.0][to.1] = Some(ua);
+        stamp_muted_if_stripped(db, st, p, from.0, from.1);
+        stamp_muted_if_stripped(db, st, p, to.0, to.1);
         st.moves_this_game[p] += 2;
         st.any_moved_this_round = true;
         fire_moved(db, st, uid_a, from, depth);
         fire_moved(db, st, uid_b, to, depth);
     } else {
         st.board[p][to.0][to.1] = Some(ua);
+        stamp_muted_if_stripped(db, st, p, to.0, to.1);
         st.moves_this_game[p] += 1;
         st.any_moved_this_round = true;
         fire_moved(db, st, uid_a, from, depth);
@@ -1978,10 +2012,7 @@ fn draw_from(
         }
         return None;
     }
-    while st.deck_delta[deck_player].len() < st.players[deck_player].deck.len() {
-        st.deck_delta[deck_player].push((0, 0));
-    }
-    st.deck_delta[deck_player].truncate(st.players[deck_player].deck.len());
+    pad_deck(st, deck_player);
     let idxs: Vec<usize> = st.players[deck_player]
         .deck
         .iter()
@@ -2006,6 +2037,11 @@ fn draw_from(
     } else {
         (0, 0)
     };
+    let muted = if i < st.deck_muted[deck_player].len() {
+        st.deck_muted[deck_player].swap_remove(i)
+    } else {
+        false
+    };
     // wouldBeDrawn (Pumpkin): burn instead of drawing, then run the ability.
     let burn = db.card(card).abilities.iter().any(|a| {
         matches!(a, Ability::Triggered { on: Trigger::WouldBeDrawn, zone: Some(Zone::Deck), .. })
@@ -2023,7 +2059,7 @@ fn draw_from(
         return None;
     }
     let delta = set_cost.map(|c| c as i32 - db.card(card).cost).unwrap_or(0);
-    let uid = add_to_hand(db, st, hand_player, card, delta, false, depth);
+    let uid = add_to_hand(db, st, hand_player, card, delta, false, muted, depth);
     if let Some(uid) = uid {
         if pd != 0 || hd != 0 {
             add_hand_delta(st, uid, pd, hd);
@@ -2033,12 +2069,21 @@ fn draw_from(
 }
 
 /// Returns the new hand uid, or None when the hand was full (the card vanishes).
-fn add_to_hand(db: &CardDb, st: &mut State, p: usize, card: CardId, cost_delta: i32, temporary: bool, depth: u32) -> Option<Uid> {
+fn add_to_hand(
+    db: &CardDb,
+    st: &mut State,
+    p: usize,
+    card: CardId,
+    cost_delta: i32,
+    temporary: bool,
+    muted: bool,
+    depth: u32,
+) -> Option<Uid> {
     if st.players[p].hand.len() >= HAND_LIMIT {
         return None;
     }
     let uid = st.alloc_uid();
-    st.players[p].hand.push(HandCard { uid, card, cost_delta, temporary, discard_before_combat: None });
+    st.players[p].hand.push(HandCard { uid, card, cost_delta, temporary, discard_before_combat: None, muted });
     fire_field_listeners(db, st, |t| matches!(t, Trigger::EntersHand { .. }), p, None, None, None, depth, false, None);
     Some(uid)
 }
@@ -2058,7 +2103,9 @@ fn subj_side_scope_filter(
         | Trigger::Filled { side, scope, filter, player } => {
             Some((*side, *scope, filter.as_ref(), player.as_deref()))
         }
-        Trigger::EntersPlay { side, scope, filter } => Some((*side, *scope, filter.as_ref(), None)),
+        Trigger::EntersPlay { side, scope, filter } | Trigger::Summoned { side, scope, filter } => {
+            Some((*side, *scope, filter.as_ref(), None))
+        }
         Trigger::EntersHand { player } => Some((None, None, None, player.as_deref())),
         Trigger::SurvivedDamage { side, scope, filter, player }
         | Trigger::Moved { side, scope, filter, player }
@@ -2559,6 +2606,12 @@ fn fire_enters_play(db: &CardDb, st: &mut State, entered: Uid, depth: u32) {
     fire_location_event(db, st, el, |t| matches!(t, Trigger::EntersPlay { .. }), Some(entered), None, ep, depth);
 }
 
+fn fire_summoned(db: &CardDb, st: &mut State, entered: Uid, depth: u32) {
+    let Some((ep, el, _)) = st.find_uid(entered) else { return };
+    fire_field_listeners(db, st, |t| matches!(t, Trigger::Summoned { .. }), ep, Some(el), Some(entered), None, depth, false, None);
+    fire_location_event(db, st, el, |t| matches!(t, Trigger::Summoned { .. }), Some(entered), None, ep, depth);
+}
+
 fn fire_played(db: &CardDb, st: &mut State, uid: Uid, p: usize, l: usize) {
     let card = st.find_uid(uid).and_then(|(a, b, c)| st.board[a][b][c].as_ref().map(|u| u.card));
     fire_field_listeners(db, st, |t| matches!(t, Trigger::Played { .. }), p, Some(l), Some(uid), None, 0, false, None);
@@ -2634,25 +2687,68 @@ fn fire_discard_triggers(db: &CardDb, st: &mut State, p: usize, card: CardId, de
     }
 }
 
-fn push_gy(st: &mut State, p: usize, card: CardId, pd: i32, hd: i32) {
+fn pad_gy(st: &mut State, p: usize) {
+    let n = st.players[p].graveyard.len();
+    while st.gy_delta[p].len() < n {
+        st.gy_delta[p].push((0, 0));
+    }
+    while st.gy_muted[p].len() < n {
+        st.gy_muted[p].push(false);
+    }
+    st.gy_delta[p].truncate(n);
+    st.gy_muted[p].truncate(n);
+}
+
+fn pad_deck(st: &mut State, p: usize) {
+    let n = st.players[p].deck.len();
+    while st.deck_delta[p].len() < n {
+        st.deck_delta[p].push((0, 0));
+    }
+    while st.deck_muted[p].len() < n {
+        st.deck_muted[p].push(false);
+    }
+    st.deck_delta[p].truncate(n);
+    st.deck_muted[p].truncate(n);
+}
+
+/// Steam v0.9.1: standing at a revealed Anti-Magic Vault stamps permanent mute.
+fn stamp_muted_if_stripped(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize) {
+    if unit_silenced(db, st, p, l, s) {
+        if let Some(u) = st.board[p][l][s].as_mut() {
+            u.muted = true;
+        }
+    }
+}
+
+fn stamp_location_mute(db: &CardDb, st: &mut State, l: usize) {
+    for p in 0..2 {
+        for s in 0..SPACES {
+            stamp_muted_if_stripped(db, st, p, l, s);
+        }
+    }
+}
+
+fn push_gy(st: &mut State, p: usize, card: CardId, pd: i32, hd: i32, muted: bool) {
     st.players[p].graveyard.push(card);
     st.gy_delta[p].push((pd, hd));
+    st.gy_muted[p].push(muted);
 }
 
-fn pop_gy(st: &mut State, p: usize) -> Option<(CardId, i32, i32)> {
+fn pop_gy(st: &mut State, p: usize) -> Option<(CardId, i32, i32, bool)> {
+    pad_gy(st, p);
     let c = st.players[p].graveyard.pop()?;
-    let d = if p < st.gy_delta.len() && !st.gy_delta[p].is_empty() { st.gy_delta[p].pop().unwrap_or((0, 0)) } else { (0, 0) };
-    Some((c, d.0, d.1))
+    let d = st.gy_delta[p].pop().unwrap_or((0, 0));
+    let muted = st.gy_muted[p].pop().unwrap_or(false);
+    Some((c, d.0, d.1, muted))
 }
 
-fn take_gy_card(st: &mut State, p: usize, card: CardId) -> Option<(i32, i32)> {
+fn take_gy_card(st: &mut State, p: usize, card: CardId) -> Option<(i32, i32, bool)> {
     let i = st.players[p].graveyard.iter().rposition(|&c| c == card)?;
+    pad_gy(st, p);
     st.players[p].graveyard.remove(i);
-    if i < st.gy_delta[p].len() {
-        Some(st.gy_delta[p].remove(i))
-    } else {
-        Some((0, 0))
-    }
+    let d = if i < st.gy_delta[p].len() { st.gy_delta[p].remove(i) } else { (0, 0) };
+    let muted = if i < st.gy_muted[p].len() { st.gy_muted[p].remove(i) } else { false };
+    Some((d.0, d.1, muted))
 }
 
 fn apply_hand_deltas(st: &mut State, unit_uid: Uid, hand_uid: Uid) {
@@ -2687,7 +2783,7 @@ fn discard_card(db: &CardDb, st: &mut State, p: usize, h: HandCard, fire: bool, 
         .map(|(_, a, b)| (a, b))
         .unwrap_or((0, 0));
     if !db.card(card).token {
-        push_gy(st, p, card, pd, hd);
+        push_gy(st, p, card, pd, hd, h.muted);
     }
     record_discard(db, p, card);
     if fire {
@@ -3237,6 +3333,14 @@ fn cond_ok(db: &CardDb, st: &mut State, cond: &Condition, ctx: &mut Ctx) -> bool
                 owner as usize == enemy && loc as usize == l && st.find_uid(uid).is_some()
             })
         }
+        Condition::DidNotPlayHereThisRound { player } => {
+            let Some(l) = ctx.loc else { return false };
+            let who = match player.as_deref() {
+                Some("opponent") => 1 - ctx.player,
+                _ => ctx.player,
+            };
+            !st.played_this_round[who][l]
+        }
         Condition::BoundMatches { reference, filter } => ctx
             .bindings
             .get(reference)
@@ -3419,17 +3523,10 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     }
                     Ref::Deck(q, i) => add_deck_delta(st, q, i, dp, dh),
                     Ref::Graveyard(q, i) => {
+                        pad_gy(st, q);
                         if i < st.gy_delta[q].len() {
                             st.gy_delta[q][i].0 += dp;
                             st.gy_delta[q][i].1 += dh;
-                        } else {
-                            while st.gy_delta[q].len() < st.players[q].graveyard.len() {
-                                st.gy_delta[q].push((0, 0));
-                            }
-                            if i < st.gy_delta[q].len() {
-                                st.gy_delta[q][i].0 += dp;
-                                st.gy_delta[q][i].1 += dh;
-                            }
                         }
                     }
                     _ => {}
@@ -3442,21 +3539,26 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 }
             }
         }
-        Effect::Grant { target, traits, until } => {
+        Effect::Grant { target, traits, until, random_of } => {
             let eor = until.as_deref() == Some("endOfRound");
+            let mut grant = traits.clone();
+            if !random_of.is_empty() {
+                let i = st.rng.below(random_of.len());
+                grant.merge(&trait_from_key(&random_of[i]));
+            }
             for r in select(db, st, target, ctx) {
                 match r {
                     Ref::Unit(q, l, s) => {
                         if let Some(u) = st.board[q][l][s].as_mut() {
                             if eor {
-                                grant_until_eor(u, traits);
+                                grant_until_eor(u, &grant);
                             } else {
-                                u.traits.merge(traits);
+                                u.traits.merge(&grant);
                             }
                         }
                     }
                     Ref::Barrier(q, l) => {
-                        if traits.shield {
+                        if grant.shield {
                             st.players[q].barriers[l].shield = true;
                         }
                     }
@@ -3502,15 +3604,16 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
         }
         Effect::AddToHand { card, random, count, cost_delta, traits, from_graveyard, bind } => {
             for _ in 0..count.unwrap_or(1) {
-                let (cid, pd, hd) = if let Some(sel) = from_graveyard {
+                let (cid, pd, hd, muted) = if let Some(sel) = from_graveyard {
                     match select(db, st, sel, ctx).first().copied() {
                         Some(Ref::Graveyard(q, i)) if i < st.players[q].graveyard.len() => {
-                            let card = st.players[q].graveyard[i];
+                            pad_gy(st, q);
+                            let card = st.players[q].graveyard.remove(i);
                             let d = if i < st.gy_delta[q].len() { st.gy_delta[q].remove(i) } else { (0, 0) };
-                            st.players[q].graveyard.remove(i);
-                            (Some(card), d.0, d.1)
+                            let muted = if i < st.gy_muted[q].len() { st.gy_muted[q].remove(i) } else { false };
+                            (Some(card), d.0, d.1, muted)
                         }
-                        _ => (None, 0, 0),
+                        _ => (None, 0, 0, false),
                     }
                 } else {
                     let cid = match (card, random) {
@@ -3528,11 +3631,11 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         }
                         _ => None,
                     };
-                    (cid, 0, 0)
+                    (cid, 0, 0, false)
                 };
                 let Some(cid) = cid else { continue };
                 let temp = traits.as_ref().is_some_and(|t| t.temporary);
-                if let Some(uid) = add_to_hand(db, st, p, cid, cost_delta.unwrap_or(0), temp, ctx.depth) {
+                if let Some(uid) = add_to_hand(db, st, p, cid, cost_delta.unwrap_or(0), temp, muted, ctx.depth) {
                     if pd != 0 || hd != 0 {
                         add_hand_delta(st, uid, pd, hd);
                     }
@@ -3699,7 +3802,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 refs.extend(extra);
             }
             if refs.is_empty() && matches!(target.pick, Pick::This) && ctx.self_uid.is_none() {
-                if let Some(uid) = add_to_hand(db, st, p, ctx.card, 0, false, ctx.depth) {
+                if let Some(uid) = add_to_hand(db, st, p, ctx.card, 0, false, false, ctx.depth) {
                     st.note_known_hand(p, uid, ctx.card);
                     ctx.spell_to_hand = true;
                     if let Some(b) = bind {
@@ -3711,6 +3814,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
             for r in refs {
                 match r {
                     Ref::Unit(q, l, s) => {
+                        stamp_muted_if_stripped(db, st, q, l, s);
                         let Some(u) = st.board[q][l][s].take() else { continue };
                         st.returned_to_hand_this_game = st.returned_to_hand_this_game.saturating_add(1);
                         let token = db.card(u.card).token;
@@ -3718,6 +3822,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         let hd = if keep_h { u.health - db.card(u.card).health } else { 0 };
                         let subject = u.uid;
                         let card = u.card;
+                        let muted = u.muted;
                         fire_field_listeners(
                             db,
                             st,
@@ -3731,7 +3836,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                             Some((l, s)),
                         );
                         if !token {
-                            if let Some(uid) = add_to_hand(db, st, q, card, 0, false, ctx.depth) {
+                            if let Some(uid) = add_to_hand(db, st, q, card, 0, false, muted, ctx.depth) {
                                 add_hand_delta(st, uid, pd, hd);
                                 st.note_known_hand(q, uid, card);
                                 ctx.self_uid = Some(uid);
@@ -3744,8 +3849,8 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     Ref::Graveyard(q, i) => {
                         if i < st.players[q].graveyard.len() {
                             let card = st.players[q].graveyard[i];
-                            if let Some((pd, hd)) = take_gy_card(st, q, card) {
-                                if let Some(uid) = add_to_hand(db, st, q, card, 0, false, ctx.depth) {
+                            if let Some((pd, hd, muted)) = take_gy_card(st, q, card) {
+                                if let Some(uid) = add_to_hand(db, st, q, card, 0, false, muted, ctx.depth) {
                                     add_hand_delta(st, uid, pd, hd);
                                     st.note_known_hand(q, uid, card);
                                     ctx.self_uid = Some(uid);
@@ -3839,6 +3944,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
             for w in who {
                 st.players[w].deck.clear();
                 st.deck_delta[w].clear();
+                st.deck_muted[w].clear();
                 st.known_deck[w].clear();
             }
         }
@@ -3878,8 +3984,10 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
             };
             for w in who {
                 for _ in 0..*count {
+                    pad_deck(st, w);
                     st.players[w].deck.push(cid);
                     st.deck_delta[w].push((0, 0));
+                    st.deck_muted[w].push(false);
                 }
                 st.note_known_deck(w, cid, *count as usize);
             }
@@ -3905,11 +4013,12 @@ struct SummonSpec {
     power: i32,
     health: i32,
     traits: Traits,
+    muted: bool,
 }
 
 fn spec_from_card(db: &CardDb, card: CardId) -> SummonSpec {
     let c = db.card(card);
-    SummonSpec { card, power: c.power, health: c.health, traits: c.traits.clone() }
+    SummonSpec { card, power: c.power, health: c.health, traits: c.traits.clone(), muted: false }
 }
 
 fn copy_spec(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, base: bool) -> Option<SummonSpec> {
@@ -3925,6 +4034,7 @@ fn copy_spec(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, base: b
                     power: power_from(v, st, q, l, s),
                     health: health_from(v, st, q, l, s),
                     traits: traits_from(v, db, st, q, l, s),
+                    muted: u.muted,
                 }))
             }
         }
@@ -3934,8 +4044,9 @@ fn copy_spec(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, base: b
                 Some(spec_from_card(db, card))
             } else {
                 let (pd, hd) = st.gy_delta[q].get(i).copied().unwrap_or((0, 0));
+                let muted = st.gy_muted[q].get(i).copied().unwrap_or(false);
                 let c = db.card(card);
-                Some(SummonSpec { card, power: c.power + pd, health: c.health + hd, traits: c.traits.clone() })
+                Some(SummonSpec { card, power: c.power + pd, health: c.health + hd, traits: c.traits.clone(), muted })
             }
         }
         Some(Ref::Hand(q, uid)) => {
@@ -3945,7 +4056,7 @@ fn copy_spec(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, base: b
             } else {
                 let (pd, hd) = st.hand_deltas.iter().find(|(u, _, _)| *u == uid).map(|(_, a, b)| (*a, *b)).unwrap_or((0, 0));
                 let c = db.card(h.card);
-                Some(SummonSpec { card: h.card, power: c.power + pd, health: c.health + hd, traits: c.traits.clone() })
+                Some(SummonSpec { card: h.card, power: c.power + pd, health: c.health + hd, traits: c.traits.clone(), muted: h.muted })
             }
         }
         None if matches!(sel.pick, Pick::EventSubject) => {
@@ -3957,8 +4068,9 @@ fn copy_spec(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, base: b
                 let p = ctx.player;
                 if let Some(i) = st.players[p].graveyard.iter().rposition(|&c| c == card) {
                     let (pd, hd) = st.gy_delta[p].get(i).copied().unwrap_or((0, 0));
+                    let muted = st.gy_muted[p].get(i).copied().unwrap_or(false);
                     let c = db.card(card);
-                    Some(SummonSpec { card, power: c.power + pd, health: c.health + hd, traits: c.traits.clone() })
+                    Some(SummonSpec { card, power: c.power + pd, health: c.health + hd, traits: c.traits.clone(), muted })
                 } else {
                     Some(spec_from_card(db, card))
                 }
@@ -3992,11 +4104,17 @@ fn deck_summon_spec(
             if i >= st.players[q].deck.len() {
                 return None;
             }
+            pad_deck(st, q);
             let card = st.players[q].deck.remove(i);
             let (pd, hd) = if i < st.deck_delta[q].len() {
                 st.deck_delta[q].remove(i)
             } else {
                 (0, 0)
+            };
+            let muted = if i < st.deck_muted[q].len() {
+                st.deck_muted[q].remove(i)
+            } else {
+                false
             };
             st.forget_known_deck_card(q, card);
             let c = db.card(card);
@@ -4005,6 +4123,7 @@ fn deck_summon_spec(
                 power: c.power + pd,
                 health: c.health + hd,
                 traits: c.traits.clone(),
+                muted,
             })
         }
         _ => None,
@@ -4018,18 +4137,20 @@ fn gy_summon_spec(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) ->
             if i >= st.players[q].graveyard.len() {
                 return None;
             }
+            pad_gy(st, q);
             let card = st.players[q].graveyard.remove(i);
             let (pd, hd) = if i < st.gy_delta[q].len() { st.gy_delta[q].remove(i) } else { (0, 0) };
+            let muted = if i < st.gy_muted[q].len() { st.gy_muted[q].remove(i) } else { false };
             let c = db.card(card);
-            Some(SummonSpec { card, power: c.power + pd, health: c.health + hd, traits: c.traits.clone() })
+            Some(SummonSpec { card, power: c.power + pd, health: c.health + hd, traits: c.traits.clone(), muted })
         }
         Ref::Unit(..) | _ => {
             // pick:self from a GY listener: take this card from GY.
             let card = ctx.card;
             let p = ctx.player;
-            let (pd, hd) = take_gy_card(st, p, card)?;
+            let (pd, hd, muted) = take_gy_card(st, p, card)?;
             let c = db.card(card);
-            Some(SummonSpec { card, power: c.power + pd, health: c.health + hd, traits: c.traits.clone() })
+            Some(SummonSpec { card, power: c.power + pd, health: c.health + hd, traits: c.traits.clone(), muted })
         }
     }
 }
@@ -4098,12 +4219,15 @@ fn place_copied(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, spec:
         u.health = spec.health;
         u.traits = spec.traits.clone();
         u.damage = 0;
+        u.muted = spec.muted;
     }
+    stamp_muted_if_stripped(db, st, p, l, s);
     uid
 }
 
 fn after_summon(db: &CardDb, st: &mut State, uid: Uid, p: usize, l: usize, from_gy: bool, depth: u32) {
     fire_enters_play(db, st, uid, depth);
+    fire_summoned(db, st, uid, depth);
     if from_gy {
         fire_own(db, st, uid, |t| matches!(t, Trigger::EnterFromGraveyard), depth);
         fire_location_event(db, st, l, |t| matches!(t, Trigger::EnterFromGraveyard), Some(uid), None, p, depth);
@@ -4191,13 +4315,30 @@ fn grant_until_eor(u: &mut Unit, g: &Traits) {
 }
 
 fn add_deck_delta(st: &mut State, p: usize, i: usize, dp: i32, dh: i32) {
-    while st.deck_delta[p].len() < st.players[p].deck.len() {
-        st.deck_delta[p].push((0, 0));
-    }
+    pad_deck(st, p);
     if i < st.deck_delta[p].len() {
         st.deck_delta[p][i].0 += dp;
         st.deck_delta[p][i].1 += dh;
     }
+}
+
+fn trait_from_key(k: &str) -> Traits {
+    let mut t = Traits::default();
+    match k {
+        "firstStrike" => t.first_strike = true,
+        "doubleAttack" => t.double_attack = true,
+        "trample" => t.trample = true,
+        "deathtouch" => t.deathtouch = true,
+        "defender" => t.defender = true,
+        "shield" => t.shield = true,
+        "rebirth" => t.rebirth = true,
+        "movable" => t.movable = true,
+        "stun" => t.stun = true,
+        "snipe" => t.snipe = Some(1),
+        "temporary" => t.temporary = true,
+        _ => {}
+    }
+    t
 }
 
 // ---------------------------------------------------------------- damage
@@ -4468,6 +4609,7 @@ fn settle(db: &CardDb, st: &mut State) {
             break;
         }
         for (p, l, s) in dead {
+            stamp_muted_if_stripped(db, st, p, l, s);
             let (silenced, death_off, rebirth) = with_view(db, st, |v| {
                 let muted = st.board[p][l][s].as_ref().is_some_and(|u| u.muted);
                 (muted || v.sil.unit[p][l][s], v.suppress_death[l], traits_from(v, db, st, p, l, s).rebirth)
@@ -4477,7 +4619,7 @@ fn settle(db: &CardDb, st: &mut State) {
             let pd = u.power - c.power;
             let hd = u.health - c.health;
             if !c.token {
-                push_gy(st, p, u.card, pd, hd);
+                push_gy(st, p, u.card, pd, hd, u.muted);
             }
             if !silenced && !death_off {
                 let extras = repeat_extras(db, st, "death", p, l);
@@ -4520,8 +4662,11 @@ fn settle(db: &CardDb, st: &mut State) {
                 r.health = u.health.max(1);
                 r.damage = r.health - 1;
                 r.traits.rebirth = false;
+                r.muted = u.muted;
+                stamp_muted_if_stripped(db, st, p, l, s);
                 fire_own(db, st, uid, |t| matches!(t, Trigger::EnterFromGraveyard), 0);
                 fire_location_event(db, st, l, |t| matches!(t, Trigger::EnterFromGraveyard), Some(uid), None, p, 0);
+                fire_summoned(db, st, uid, 0);
                 fire_filled(db, st, p, l, 0);
             }
         }

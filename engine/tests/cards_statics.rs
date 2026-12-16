@@ -295,11 +295,11 @@ fn loc_foot_race_power_equals_remaining_health() {
     assert_supported(&db, "loc-foot-race");
     let mut st = board(&db);
     loc(&db, &mut st, 0, "loc-foot-race");
-    put_named(&db, &mut st, 0, 0, 0, "roo"); // 2/4
-    st.board[0][0][0].as_mut().unwrap().damage = 3;
+    put_named(&db, &mut st, 0, 0, 0, "roo"); // 2/3
+    st.board[0][0][0].as_mut().unwrap().damage = 2;
     assert_eq!(power(&db, &st, 0, 0, 0), 1, "powerEqualsHealth uses remaining");
     st.board[0][0][0].as_mut().unwrap().damage = 0;
-    assert_eq!(power(&db, &st, 0, 0, 0), 4);
+    assert_eq!(power(&db, &st, 0, 0, 0), 3);
 
     let mut st = board(&db);
     loc(&db, &mut st, 0, "loc-foot-race");
@@ -318,10 +318,10 @@ fn loc_stats_foot_race_nursery_shoe_armory() {
     }
     let mut st = board(&db);
     loc(&db, &mut st, 0, "loc-foot-race");
-    put_named(&db, &mut st, 0, 0, 0, "roo"); // 2/4
-    assert_eq!(power(&db, &st, 0, 0, 0), 4, "powerEqualsHealth");
+    put_named(&db, &mut st, 0, 0, 0, "roo"); // 2/3
+    assert_eq!(power(&db, &st, 0, 0, 0), 3, "powerEqualsHealth");
     fight(&db, &mut st);
-    assert_eq!(hp(&st, 1, 0), 16, "unblocked 4 (health) not 2");
+    assert_eq!(hp(&st, 1, 0), 17, "unblocked 3 (health) not 2");
 
     let mut st = board(&db);
     loc(&db, &mut st, 0, "loc-the-nursery");
@@ -334,7 +334,7 @@ fn loc_stats_foot_race_nursery_shoe_armory() {
     fight(&db, &mut st);
     assert_eq!(unit(&st, 0, 0, 0).damage, 2);
     assert!(st.board[0][0][0].is_some());
-    assert_eq!(health(&db, &st, 0, 0, 0) - unit(&st, 0, 0, 0).damage, 3, "4+1-2 remaining");
+    assert_eq!(health(&db, &st, 0, 0, 0) - unit(&st, 0, 0, 0).damage, 2, "3+1-2 remaining");
 
     let mut st = board(&db);
     loc(&db, &mut st, 0, "loc-the-old-womans-shoe");
@@ -413,7 +413,7 @@ fn statics_switch_off_when_source_gone_or_ruined() {
     let mut st = board(&db);
     loc(&db, &mut st, 0, "loc-foot-race");
     put_named(&db, &mut st, 0, 0, 0, "roo");
-    assert_eq!(power(&db, &st, 0, 0, 0), 4);
+    assert_eq!(power(&db, &st, 0, 0, 0), 3);
     st.locations[0].ruined = true;
     assert_eq!(power(&db, &st, 0, 0, 0), 2, "ruined location statics stop");
 }
@@ -423,8 +423,8 @@ fn statics_cache_does_not_leak_across_states() {
     let db = load_sets();
     let mut a = board(&db);
     loc(&db, &mut a, 0, "loc-foot-race");
-    put_named(&db, &mut a, 0, 0, 0, "roo"); // 2/4
-    assert_eq!(power(&db, &a, 0, 0, 0), 4, "A: powerEqualsHealth");
+    put_named(&db, &mut a, 0, 0, 0, "roo"); // 2/3
+    assert_eq!(power(&db, &a, 0, 0, 0), 3, "A: powerEqualsHealth");
 
     let mut b = board(&db);
     put_named(&db, &mut b, 1, 0, 1, "little-pig");
@@ -450,7 +450,7 @@ fn statics_cache_does_not_leak_across_states() {
         eor_grant: Default::default(),
     });
     assert!(traits(&db, &b, 1, 0, 1).defender, "B sees quixote after a direct board write");
-    assert_eq!(power(&db, &a, 0, 0, 0), 4, "A still foot-race");
+    assert_eq!(power(&db, &a, 0, 0, 0), 3, "A still foot-race");
 }
 
 #[test]
@@ -463,7 +463,7 @@ fn statics_cache_sees_direct_mutation_of_same_state() {
     st.locations[0].id = db.loc_id("loc-foot-race").unwrap();
     st.locations[0].revealed = true;
     st.locations[0].ruined = false;
-    assert_eq!(power(&db, &st, 0, 0, 0), 4, "direct location write applies statics");
+    assert_eq!(power(&db, &st, 0, 0, 0), 3, "direct location write applies statics");
 
     st.locations[0].ruined = true;
     assert_eq!(power(&db, &st, 0, 0, 0), 2, "direct ruin drops statics");

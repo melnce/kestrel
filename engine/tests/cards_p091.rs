@@ -414,6 +414,45 @@ fn prince_charming_removes_abilities() {
     assert!(unit(&st, 1, 1, 0).muted);
 }
 
+#[test]
+fn prince_charming_mute_survives_glass_slipper_return_and_replay() {
+    let db = load_sets();
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    st.players[1].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "roo");
+    put_named(&db, &mut st, 1, 0, 0, "humpty");
+    let prince = into_hand(&mut st, 0, cid(&db, "prince-charming"));
+    let slip = into_hand(&mut st, 0, cid(&db, "glass-slipper"));
+    resolve(
+        &db,
+        &mut st,
+        &[
+            play_unit_t(prince, 0, 1, vec![Target::Char { p: 1, l: 0, s: 0 }]),
+            play_spell(slip, vec![Target::Char { p: 0, l: 0, s: 0 }]),
+        ],
+        &[],
+    );
+    let humpty = cid(&db, "humpty");
+    let bounced = st.players[1]
+        .hand
+        .iter()
+        .find(|h| h.card == humpty)
+        .expect("Humpty returned to hand");
+    assert!(bounced.muted, "permanent mute follows Humpty into hand");
+    let hand_uid = bounced.uid;
+    let hand_len = st.players[1].hand.len();
+    st.players[1].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "musketeer");
+    resolve(&db, &mut st, &[], &[play_unit(hand_uid, 0, 0)]);
+    assert!(st.board[1][0][0].is_none(), "Humpty died to Musketeer");
+    assert_eq!(
+        st.players[1].hand.len(),
+        hand_len,
+        "muted On Death did not add a card (play −1, round draw +1)"
+    );
+}
+
 fn board_legend(db: &CardDb, legend: &str) -> State {
     let leg = db.id(legend).unwrap();
     let other = db.id("king-arthur").unwrap();

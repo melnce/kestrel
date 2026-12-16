@@ -58,6 +58,9 @@ pub struct HandCard {
     pub temporary: bool,
     /// Discard before combat of round `n` (Impundulu's Lightning Strike).
     pub discard_before_combat: Option<u32>,
+    /// Permanent ability removal (Steam v0.9.1). Follows the card through zones.
+    #[serde(default)]
+    pub muted: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,7 +68,7 @@ pub struct Barrier {
     pub hp: i32,
     pub max: i32,
     pub respawned: bool,
-    /// Queen Guinevere: next damage instance is fully absorbed. [A56]
+    /// Queen Guinevere: next damage instance is fully absorbed. [A59]
     #[serde(default)]
     pub shield: bool,
 }
@@ -79,7 +82,7 @@ pub struct Player {
     pub mana: i32,
     pub max_mana: i32,
     pub bonus_next_round: i32,
-    /// Permanent mana offset that may exceed `MANA_CAP` (El Charro Negro, Piggy Bank). [A53]
+    /// Permanent mana offset that may exceed `MANA_CAP` (El Charro Negro, Piggy Bank). [A56]
     #[serde(default)]
     pub mana_perm: i32,
     pub barriers: [Barrier; LOCATIONS],
@@ -144,7 +147,7 @@ pub struct State {
     /// Any character moved this round (Moriarty). Survives the mover leaving play.
     #[serde(default)]
     pub any_moved_this_round: bool,
-    /// Characters returned from play to a hand this game (Cinderella). Global. [A51]
+    /// Characters returned from play to a hand this game (Cinderella). Global. [A54]
     #[serde(default)]
     pub returned_to_hand_this_game: u32,
     /// Players who discarded at least once this round (bit 0 = P0, bit 1 = P1).
@@ -168,9 +171,15 @@ pub struct State {
     /// Parallel to each player's graveyard: power/health deltas of those cards.
     #[serde(default)]
     pub gy_delta: [Vec<(i32, i32)>; 2],
+    /// Parallel to each player's graveyard: permanent mute (v0.9.1).
+    #[serde(default)]
+    pub gy_muted: [Vec<bool>; 2],
     /// Parallel to each player's deck: power/health deltas (Mary).
     #[serde(default)]
     pub deck_delta: [Vec<(i32, i32)>; 2],
+    /// Parallel to each player's deck: permanent mute (v0.9.1).
+    #[serde(default)]
+    pub deck_muted: [Vec<bool>; 2],
     /// Merlin's Prophecy: extra resolutions remaining for the next spell this round.
     #[serde(default)]
     pub repeat_next_spell: [u8; 2],

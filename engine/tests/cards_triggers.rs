@@ -26,8 +26,8 @@ fn baby_mama_papa_bear_barrier_damaged() {
     put_named(&db, &mut st, 0, 0, 1, "baby-bear");
     put_named(&db, &mut st, 0, 1, 1, "papa-bear");
     put_named(&db, &mut st, 0, 2, 1, "mama-bear");
-    put_named(&db, &mut st, 1, 0, 0, "roo"); // 2/4, unblocked into barrier
-    put_named(&db, &mut st, 1, 1, 0, "roo");
+    put_named(&db, &mut st, 1, 0, 0, "roo"); // 2/3, unblocked into barrier
+    put_named(&db, &mut st, 1, 1, 0, "shahrazad"); // 1/5 so Papa's 3 does not kill
     put_named(&db, &mut st, 1, 2, 0, "roo");
     fight(&db, &mut st);
     // Baby deals 1 to the attacker at loc 0.
@@ -112,7 +112,7 @@ fn spell_played_broomstick_glinda_queen_apprentice_closet() {
     assert_eq!(unit(&st, 0, 1, 0).power, 3, "glinda +1 to allies");
     assert_eq!(hp(&st, 1, 0), 18, "queen 2 to enemy barrier here");
     assert!(count_named(&db, &st, 0, "broomstick") >= 2, "apprentice summoned a broomstick");
-    assert_eq!(unit(&st, 0, 0, 1).power, 4, "closet +1/+1 here plus glinda");
+    assert_eq!(unit(&st, 0, 0, 1).power, 5, "closet +1/+1 here plus glinda");
 }
 
 #[test]
@@ -234,7 +234,7 @@ fn kanga_and_van_helsing_before_combat() {
     let roo = st.find_uid(r).unwrap();
     let u = st.board[roo.0][roo.1][roo.2].as_ref().unwrap();
     assert_eq!(u.power, 3);
-    assert_eq!(u.health, 5);
+    assert_eq!(u.health, 4);
     let _ = k;
     assert!(
         st.players[0].hand.iter().any(|h| db.card(h.card).id == "van-helsings-tools"),
@@ -458,7 +458,7 @@ fn location_played_first_only_grants() {
         } else if loc == "loc-godmothers-cottage" {
             let u = unit(&st, 0, 0, 0);
             assert_eq!(u.power, 5);
-            assert_eq!(u.health, 7);
+            assert_eq!(u.health, 6);
             let v = unit(&st, 0, 0, 1);
             assert_eq!(v.power, 2);
             assert_eq!(v.health, 5);
@@ -757,7 +757,7 @@ fn pegasus_moved_and_phuong_healed() {
     resolve(&db, &mut st, &[Play::Unit { hand: u, l: 0, s: 1, targets: vec![], choices: vec![] }], &[]);
     let ph = unit(&st, 0, 0, 0);
     assert_eq!(ph.power, 3);
-    assert_eq!(ph.health, 4);
+    assert_eq!(ph.health, 3);
 }
 
 #[test]

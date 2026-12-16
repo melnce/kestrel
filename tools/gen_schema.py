@@ -106,7 +106,9 @@ EFFECTS = [
     E("buff", {"target": ref("Selector"), "power": INT, "health": INT,
                "powerAmount": ref("Amount"), "healthAmount": ref("Amount"),
                "multiplyPower": POS, "until": UNTIL}, ["target"]),
-    E("grant", {"target": ref("Selector"), "traits": ref("Traits"), "until": UNTIL}, ["target", "traits"]),
+    E("grant", {"target": ref("Selector"), "traits": ref("Traits"), "until": UNTIL,
+               "randomOf": {"type": "array", "minItems": 1, "items": {"enum": list(TRAITS["properties"].keys())}}},
+      ["target", "traits"]),
     E("removeAbilities", {"target": ref("Selector")}, ["target"]),
     E("summon", {"card": STR, "copyOf": ref("Selector"), "fromGraveyard": ref("Selector"),
                  "fromDeck": ref("Selector"),
@@ -140,6 +142,7 @@ EFFECTS = [
 CONDITIONS = [
     tagged("is", "onMiddleSpace"),
     tagged("is", "enemyPlayedHereThisRound"),
+    tagged("is", "didNotPlayHereThisRound", {"player": PLAYER}),
     tagged("is", "inHand"),
     tagged("is", "targetSurvived"),
     tagged("is", "boundMatches", {"ref": STR, "filter": ref("Filter")}, ["ref", "filter"]),
@@ -158,7 +161,7 @@ TRIGGERS = [tagged("event", e) for e in [
     "attack", "damagesBarrier", "beforeCombat", "afterCombat", "roundStart",
     "enterFromGraveyard", "deathOrDiscarded", "wouldBeDrawn",
 ]] + [tagged("event", e, SUBJ) for e in [
-    "played", "spellPlayed", "discard", "entersHand", "entersPlay",
+    "played", "spellPlayed", "discard", "entersHand", "entersPlay", "summoned",
     "barrierDamaged", "healed", "allyAbility", "firstDiscardEachRound", "filled",
     "survivedDamage", "moved", "returnedToHand",
 ]] + [tagged("event", "atRound", {"round": POS}, ["round"])]

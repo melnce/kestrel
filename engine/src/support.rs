@@ -164,6 +164,7 @@ fn walk_trigger(v: &Value, on_location: bool) -> Option<String> {
         "discard",
         "entersHand",
         "entersPlay",
+        "summoned",
         "barrierDamaged",
         "healed",
         "firstDiscardEachRound",
@@ -218,6 +219,7 @@ fn walk_trigger(v: &Value, on_location: bool) -> Option<String> {
         "healed",
         "moved",
         "entersPlay",
+        "summoned",
         "attack",
         "damagesBarrier",
         "enterFromGraveyard",
@@ -413,6 +415,19 @@ fn walk_cond(v: &Value) -> Option<String> {
             }
             None
         }
+        Some("didNotPlayHereThisRound") => {
+            for k in obj.keys() {
+                if !["is", "player"].contains(&k.as_str()) {
+                    return Some(format!("field:{k}"));
+                }
+            }
+            if let Some(p) = obj.get("player").and_then(|p| p.as_str()) {
+                if !["self", "opponent", "both"].contains(&p) {
+                    return Some(format!("player:{p}"));
+                }
+            }
+            None
+        }
         Some(i) => Some(format!("is:{i}")),
         None => Some("condition".into()),
     }
@@ -568,7 +583,7 @@ fn walk_effect(v: &Value) -> Option<String> {
         "destroy" => &["target"],
         "heal" => &["target", "amount"],
         "buff" => &["target", "power", "health", "powerAmount", "healthAmount", "multiplyPower", "until"],
-        "grant" => &["target", "traits", "until"],
+        "grant" => &["target", "traits", "until", "randomOf"],
         "summon" => &["card", "copyOf", "fromGraveyard", "fromDeck", "where", "count", "traits", "base", "power", "health"],
         "addToHand" => &["card", "random", "count", "costDelta", "traits", "fromGraveyard"],
         "draw" => &["player", "count", "from", "filter", "pick", "setCost"],
@@ -650,6 +665,18 @@ fn walk_effect(v: &Value) -> Option<String> {
     if let Some(t) = obj.get("traits") {
         if let Some(r) = walk_traits(t) {
             return Some(r);
+        }
+    }
+    if let Some(arr) = obj.get("randomOf") {
+        let Some(a) = arr.as_array() else {
+            return Some("randomOf".into());
+        };
+        for x in a {
+            match x.as_str() {
+                Some(k) if TRAIT_KEYS.contains(&k) => {}
+                Some(k) => return Some(format!("randomOf:{k}")),
+                None => return Some("randomOf".into()),
+            }
         }
     }
     if let Some(r) = obj.get("random").and_then(walk_filter) {

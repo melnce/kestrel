@@ -107,7 +107,7 @@ fn deal_n_to_any_character_or_barrier() {
     for (id, n) in [
         ("silver-bullet", 1),
         ("lightning-strike", 3),
-        ("obliterate", 10),
+        ("obliterate", 9),
     ] {
         assert_supported(&db, id);
         let mut st = board(&db);
@@ -639,7 +639,7 @@ fn on_reveal_units() {
     assert_eq!(unit(&st, 0, 1, 0).power, 3);
     assert_eq!(unit(&st, 0, 1, 0).health, 2);
     assert_eq!(unit(&st, 0, 2, 0).power, 3);
-    assert_eq!(unit(&st, 0, 2, 0).health, 5);
+    assert_eq!(unit(&st, 0, 2, 0).health, 4);
     assert_eq!(
         unit(&st, 0, 0, 0).power,
         4,

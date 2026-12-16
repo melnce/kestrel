@@ -82,6 +82,24 @@ pub fn hand_card(
         "traits": traits_json(&c.traits),
         "temporary": temporary,
         "discardBeforeCombat": hand.and_then(|h| h.discard_before_combat),
+        "silenced": hand.map(|h| h.muted).unwrap_or(false),
+    })
+}
+
+/// Graveyard card for sandbox export: `"silenced": true` when permanently muted.
+pub fn graveyard_card(db: &CardDb, st: &State, player: usize, index: usize, text: &str) -> Value {
+    let card = st.players[player].graveyard[index];
+    let c = db.card(card);
+    let muted = st.gy_muted[player].get(index).copied().unwrap_or(false);
+    json!({
+        "id": c.id,
+        "name": c.name,
+        "kind": c.kind,
+        "cost": c.cost,
+        "power": c.power,
+        "health": c.health,
+        "text": text,
+        "silenced": muted,
     })
 }
 
@@ -255,7 +273,7 @@ mod tests {
             card: spell_id,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         });
         let h = &st.players[0].hand[0];
         let v = hand_card(&db, &st, 0, spell_id, Some(uid), Some(h), 0, false, "");
@@ -275,7 +293,7 @@ mod tests {
             card: spell_id,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: Some(3),
+            discard_before_combat: Some(3), muted: false,
         });
         let h = &st.players[0].hand[0];
         let v = hand_card(&db, &st, 0, spell_id, Some(uid), Some(h), 0, false, "");
@@ -293,7 +311,7 @@ mod tests {
             card: id,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         });
         st.hand_deltas.push((uid, 2, 2));
         let h = &st.players[0].hand[0];
@@ -315,7 +333,7 @@ mod tests {
             card: id,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         });
         st.hand_deltas.push((uid, 4, 4));
         let h = &st.players[0].hand[0];
@@ -339,7 +357,7 @@ mod tests {
             card: id,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None,
+            discard_before_combat: None, muted: false,
         });
         st.hand_deltas.push((uid, 2, 3));
         let h = &st.players[0].hand[0];
