@@ -1705,6 +1705,7 @@ fn prophecy_then_lightning_kill_fixture(
         cost_delta: 0,
         temporary: false,
         discard_before_combat: None,
+        muted: false,
     });
     st.players[0].hand.push(HandCard {
         uid: ls_uid,
@@ -1712,6 +1713,7 @@ fn prophecy_then_lightning_kill_fixture(
         cost_delta: 0,
         temporary: false,
         discard_before_combat: None,
+        muted: false,
     });
     (db, st, vec![well; 3], prop_uid, ls_uid)
 }
