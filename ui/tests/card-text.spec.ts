@@ -85,9 +85,10 @@ test.describe("formatCardText", () => {
     expect(rebirth).toContain('fill="#ffb02e"');
     expect(rebirth).toContain('fill="#ff7a1a"');
     expect(rebirth).toContain('fill="#ffd08a"');
-    expect(rebirth).toContain('d="M5.2 8.55');
-    expect(rebirth).toContain("<ellipse");
-    expect(trample).not.toContain('d="M5.2 8.55');
+    expect(rebirth).toContain('d="M8 7.2 C6.6 5.6');
+    expect(rebirth).toContain('cy="8.6"');
+    expect(rebirth).toContain('fill="#3a1500"');
+    expect(trample).not.toContain('fill="#3a1500"');
     const html = formatCardText("Rebirth", { cardNames: [] });
     expect(html).toContain("ct-kw-rebirth");
   });
