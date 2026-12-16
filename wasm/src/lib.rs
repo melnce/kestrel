@@ -504,8 +504,9 @@ fn sandbox_prior() -> &'static OppPrior {
 /// prior, not the true remaining list. Open: true remaining pooled, sorted, and
 /// redealt. `p`'s own deck is sorted. Unrevealed locations get a fixed
 /// placeholder id. The state's RNG is `Rng::new(seed)`. Public-knowledge
-/// opponent hand cards (tracker, temporary, cost-modified, non-zero
-/// `hand_deltas`) and known deck copies stay.
+/// opponent hand cards (`known_hand` tracker and non-zero `hand_deltas`)
+/// and known deck copies stay. Temporary / cost-modified cards are not
+/// pinned unless they are in the tracker.
 #[cfg(test)]
 fn mask_hidden(st: &State, p: usize, seed: u64) -> State {
     mask_hidden_with(st, p, seed, DeckInfo::Closed)
@@ -1577,6 +1578,58 @@ mod tests {
             unknown_changed,
             "Open mask must resample unknown hand cards (would fail if they were pinned)"
         );
+    }
+
+    #[test]
+    fn mask_hidden_closed_does_not_peek_morgan_or_shahryar() {
+        let a = deck_json("three-pigs.json");
+        let b = deck_json("king-arthur.json");
+        let mut g = Inner::new(1, &a, &b).unwrap();
+        g.mulligan(0, 0).unwrap();
+        g.mulligan(1, 0).unwrap();
+        let freeze = db().id("freeze").unwrap();
+        let rain = db().id("rain-of-arrows").unwrap();
+        let musk = db().id("musketeer").unwrap();
+        let wolf = db().id("big-bad-wolf").unwrap();
+        let uid_m = g.state.alloc_uid();
+        let uid_s = g.state.alloc_uid();
+        g.state.players[1].hand = vec![
+            HandCard {
+                uid: uid_m,
+                card: freeze,
+                cost_delta: -2,
+                temporary: false,
+                discard_before_combat: None,
+            },
+            HandCard {
+                uid: uid_s,
+                card: musk,
+                cost_delta: 0,
+                temporary: false,
+                discard_before_combat: Some(2),
+            },
+        ];
+        g.state.known_hand[1].clear();
+        g.state.hand_deltas.clear();
+        g.state.players[1].deck = vec![wolf, musk, wolf];
+        g.state.deck_delta[1].clear();
+
+        let mut alt = g.state.clone();
+        alt.players[1].hand[0].card = rain;
+        alt.players[1].hand[1].card = wolf;
+
+        for seed in 1u64..=80 {
+            let masked_a = mask_hidden(&g.state, 0, seed);
+            let masked_b = mask_hidden(&alt, 0, seed);
+            assert_eq!(
+                masked_a.players[1].hand, masked_b.players[1].hand,
+                "seed {seed}: Closed mask must ignore Morgan/Shahryar ids"
+            );
+            assert_eq!(
+                masked_a.players[1].deck, masked_b.players[1].deck,
+                "seed {seed}: Closed mask deck"
+            );
+        }
     }
 
     #[test]

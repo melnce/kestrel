@@ -565,35 +565,10 @@ fn sample_opponent_cards_keeps_sizes_and_obeys_deck_rules() {
     let (db, decks, pool) = load();
     let me = 0;
     let opp = 1;
-    let mut st = opening(&db, decks, pool, 5);
-    let keep_card = st.players[opp].hand[0].card;
-    let uid_temp = st.alloc_uid();
-    let uid_cost = st.alloc_uid();
-    st.players[opp].hand.insert(
-        0,
-        HandCard {
-            uid: uid_temp,
-            card: keep_card,
-            cost_delta: 0,
-            temporary: true,
-            discard_before_combat: None,
-        },
-    );
-    st.players[opp].hand.insert(
-        1,
-        HandCard {
-            uid: uid_cost,
-            card: keep_card,
-            cost_delta: -2,
-            temporary: false,
-            discard_before_combat: None,
-        },
-    );
+    let st = opening(&db, decks, pool, 5);
     let me_before = st.players[me].clone();
     let hand_len = st.players[opp].hand.len();
     let total = st.players[opp].hand.len() + st.players[opp].deck.len();
-    let temp = st.players[opp].hand[0].clone();
-    let costed = st.players[opp].hand[1].clone();
     let prior = OppPrior::from_db(&db);
     let mut rng = Rng::new(77);
     let out = sample_opponent_cards(&st, &db, me, &prior, &mut rng);
@@ -603,8 +578,6 @@ fn sample_opponent_cards_keeps_sizes_and_obeys_deck_rules() {
         out.players[opp].hand.len() + out.players[opp].deck.len(),
         total
     );
-    assert_eq!(out.players[opp].hand[0], temp);
-    assert_eq!(out.players[opp].hand[1], costed);
     assert_eq!(out.players[me], me_before);
     assert_eq!(out.board, st.board);
     assert_eq!(out.locations, st.locations);
@@ -884,6 +857,68 @@ fn sample_does_not_pin_unknown_hand_cards() {
         open_changed,
         "Open must resample the unknown hand card (would fail if it were pinned)"
     );
+}
+
+/// Morgan le Fay's random cost-2-less spell and King Shahryar's extra draw
+/// are hidden: Closed masking of two states that differ only in that card id
+/// must match. Would fail if `temporary` / `cost_delta` still counted as known.
+#[test]
+fn sample_closed_does_not_peek_morgan_or_shahryar_cards() {
+    let (db, decks, pool) = load();
+    let me = 0;
+    let opp = 1;
+    let mut st = opening(&db, decks, pool, 5);
+    let freeze = db.id("freeze").unwrap();
+    let rain = db.id("rain-of-arrows").unwrap();
+    let musk = db.id("musketeer").unwrap();
+    let wolf = db.id("big-bad-wolf").unwrap();
+    let uid_m = st.alloc_uid();
+    let uid_s = st.alloc_uid();
+    st.players[opp].hand = vec![
+        HandCard {
+            uid: uid_m,
+            card: freeze,
+            cost_delta: -2,
+            temporary: false,
+            discard_before_combat: None,
+        },
+        HandCard {
+            uid: uid_s,
+            card: musk,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: Some(2),
+        },
+    ];
+    st.known_hand[opp].clear();
+    st.hand_deltas.clear();
+    st.players[opp].deck = vec![wolf, musk, wolf];
+    st.deck_delta[opp].clear();
+    assert!(unknown_hand_card(&st, opp, &st.players[opp].hand[0]));
+    assert!(unknown_hand_card(&st, opp, &st.players[opp].hand[1]));
+    assert!(known_hand(&st, me, opp).is_empty());
+
+    let mut alt = st.clone();
+    alt.players[opp].hand[0].card = rain;
+    alt.players[opp].hand[1].card = wolf;
+
+    let prior = OppPrior::from_db(&db);
+    for seed in 1u64..=80 {
+        let mut rng = Rng::new(seed);
+        let a = sample_opponent_cards(&st, &db, me, &prior, &mut rng);
+        let mut rng = Rng::new(seed);
+        let b = sample_opponent_cards(&alt, &db, me, &prior, &mut rng);
+        assert_eq!(
+            a.players[opp].hand, b.players[opp].hand,
+            "seed {seed}: Morgan/Shahryar ids must not leak into Closed hand"
+        );
+        assert_eq!(
+            a.players[opp].deck, b.players[opp].deck,
+            "seed {seed}: Morgan/Shahryar ids must not leak into Closed deck"
+        );
+        assert_eq!(a.players[opp].hand[0].cost_delta, -2);
+        assert_eq!(a.players[opp].hand[1].discard_before_combat, Some(2));
+    }
 }
 
 #[test]

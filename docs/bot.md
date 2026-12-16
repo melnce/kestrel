@@ -56,7 +56,7 @@ Both modes are supported; Origins tournament decklist rules are not yet known.
 - One-round lookahead: `resolve_round` includes combat and the next start-of-round.
 - Hand-written logistic eval (`EvalWeights`); unblocked power is “no unit at the facing space (l, s)”. Defenders that intercept from another space are ignored.
 - The greedy candidate scores as if the opponent passes.
-- Closed sampling pins public-knowledge cards (`known_hand` / `known_deck`: bounced/returned to hand, named `addToHand`, named shuffle-into-deck). Hand-limit overflow (the card never enters a zone) and random creates (Genie) stay untracked.
+- Closed sampling pins public-knowledge cards (`known_hand` / `known_deck`: bounced/returned to hand, named `addToHand`, named shuffle-into-deck). Hand-limit overflow (the card never enters a zone) and random creates (Genie, Morgan le Fay's discounted spell, King Shahryar / Sultan's Court draws) stay untracked, even when they are temporary or cost-modified.
 
 ## Gates (release, `--seed 1`, starter decks)
 

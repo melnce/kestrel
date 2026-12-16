@@ -3,8 +3,10 @@
 //! Public-knowledge cards (bounced/returned to hand, named `addToHand`, named
 //! shuffle-into-deck) are pinned via `State::known_hand` / `known_deck`.
 //! Hand-limit overflow (the card never enters a zone) and random creates
-//! (Genie) stay unknown. Closed sampling reconstructs a legal remainder from
-//! the Legendary, public board/graveyard, the tracker, and `OppPrior`.
+//! (Genie, Morgan le Fay's discounted spell) stay unknown, including
+//! temporary / cost-modified cards that were never public. Closed sampling
+//! reconstructs a legal remainder from the Legendary, public board/graveyard,
+//! the tracker, and `OppPrior`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -110,12 +112,11 @@ impl OppPrior {
 }
 
 /// Opponent hand card `me` cannot identify: not in the public-knowledge
-/// tracker, not temporary, not cost-modified, and without a non-zero
-/// `hand_deltas` entry.
+/// tracker and without a non-zero `hand_deltas` entry (public returns).
+/// Temporary and `cost_delta` alone are not knowledge — Morgan's random
+/// discounted spell and similar hidden creates stay unknown.
 pub fn unknown_hand_card(st: &State, owner: usize, h: &HandCard) -> bool {
-    !h.temporary
-        && h.cost_delta == 0
-        && !nonzero_hand_delta(&st.hand_deltas, h.uid)
+    !nonzero_hand_delta(&st.hand_deltas, h.uid)
         && !st.known_hand[owner].iter().any(|&(u, _)| u == h.uid)
 }
 
@@ -127,7 +128,7 @@ fn nonzero_hand_delta(hand_deltas: &[(Uid, i32, i32)], uid: Uid) -> bool {
 
 /// Cards in `owner`'s hand that `viewer` can identify.
 /// Own hand is fully known; the opponent's is the public-knowledge tracker
-/// (plus temporary / cost-modified / non-zero `hand_deltas` cards).
+/// (and non-zero `hand_deltas` cards from public returns).
 pub fn known_hand(st: &State, viewer: usize, owner: usize) -> Vec<(Uid, CardId)> {
     if viewer == owner {
         return st.players[owner]
