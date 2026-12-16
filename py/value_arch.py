@@ -23,6 +23,10 @@ HAND_DENSE_V2 = 4
 HAND_DENSE = 6
 HAND_POWER_DELTA = 4
 HAND_HEALTH_DELTA = 5
+OPP_HAND_DENSE = 3
+OPP_HAND_PRESENT = 0
+OPP_HAND_POWER_DELTA = 1
+OPP_HAND_HEALTH_DELTA = 2
 GLOBAL_DENSE_V1 = 18
 N_ALIGN = 3
 N_BOARD_TRIG = 5
@@ -42,8 +46,15 @@ SYNERGY_DENSE = (
 GLOBAL_DENSE = GLOBAL_DENSE_V1 + SYNERGY_DENSE
 DENSE_LEN_V1 = N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE_V2 + GLOBAL_DENSE_V1
 DENSE_LEN_V2 = N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE_V2 + GLOBAL_DENSE
-DENSE_LEN = N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE + GLOBAL_DENSE
-IDS_LEN = N_BOARD + N_LOC + N_HAND + N_DECK + N_GY + N_GY + N_LEG
+DENSE_LEN = (
+    N_BOARD * SLOT_DENSE
+    + N_LOC * LOC_DENSE
+    + N_HAND * HAND_DENSE
+    + N_HAND * OPP_HAND_DENSE
+    + GLOBAL_DENSE
+)
+IDS_LEN_V2 = N_BOARD + N_LOC + N_HAND + N_DECK + N_GY + N_GY + N_LEG
+IDS_LEN = N_BOARD + N_LOC + N_HAND + N_HAND + N_DECK + N_GY + N_GY + N_LEG
 LAYOUT_VERSION = 3
 LAYOUT_VERSION_V1 = 1
 LAYOUT_VERSION_V2 = 2
@@ -52,10 +63,18 @@ FORMAT_VERSION = 1
 ID_BOARD = 0
 ID_LOC = N_BOARD
 ID_HAND = ID_LOC + N_LOC
-ID_DECK = ID_HAND + N_HAND
+ID_OPP_HAND = ID_HAND + N_HAND
+ID_DECK_V2 = ID_HAND + N_HAND
+ID_DECK = ID_OPP_HAND + N_HAND
+ID_OWN_GY_V2 = ID_DECK_V2 + N_DECK
 ID_OWN_GY = ID_DECK + N_DECK
+ID_OPP_GY_V2 = ID_OWN_GY_V2 + N_GY
 ID_OPP_GY = ID_OWN_GY + N_GY
+ID_LEG_V2 = ID_OPP_GY_V2 + N_GY
 ID_LEG = ID_OPP_GY + N_GY
+DENSE_HAND = N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE
+DENSE_OPP_HAND = DENSE_HAND + N_HAND * HAND_DENSE
+DENSE_GLOBAL = DENSE_OPP_HAND + N_HAND * OPP_HAND_DENSE
 
 
 def hand_dense_for(layout: int) -> int:
@@ -63,6 +82,22 @@ def hand_dense_for(layout: int) -> int:
         return HAND_DENSE_V2
     if layout == LAYOUT_VERSION:
         return HAND_DENSE
+    raise ValueError(f"unknown layout_version {layout}")
+
+
+def opp_hand_dense_for(layout: int) -> int:
+    if layout in (LAYOUT_VERSION_V1, LAYOUT_VERSION_V2):
+        return 0
+    if layout == LAYOUT_VERSION:
+        return OPP_HAND_DENSE
+    raise ValueError(f"unknown layout_version {layout}")
+
+
+def n_opp_hand_for(layout: int) -> int:
+    if layout in (LAYOUT_VERSION_V1, LAYOUT_VERSION_V2):
+        return 0
+    if layout == LAYOUT_VERSION:
+        return N_HAND
     raise ValueError(f"unknown layout_version {layout}")
 
 
@@ -76,11 +111,28 @@ def dense_len_for(layout: int) -> int:
     raise ValueError(f"unknown layout_version {layout}")
 
 
+def ids_len_for(layout: int) -> int:
+    if layout in (LAYOUT_VERSION_V1, LAYOUT_VERSION_V2):
+        return IDS_LEN_V2
+    if layout == LAYOUT_VERSION:
+        return IDS_LEN
+    raise ValueError(f"unknown layout_version {layout}")
+
+
 def global_dense_for(layout: int) -> int:
     if layout == LAYOUT_VERSION_V1:
         return GLOBAL_DENSE_V1
     if layout in (LAYOUT_VERSION_V2, LAYOUT_VERSION):
         return GLOBAL_DENSE
+    raise ValueError(f"unknown layout_version {layout}")
+
+
+def id_offsets(layout: int) -> tuple[int, int | None, int, int, int, int]:
+    """hand, opp_hand (None if absent), deck, own_gy, opp_gy, leg."""
+    if layout == LAYOUT_VERSION:
+        return ID_HAND, ID_OPP_HAND, ID_DECK, ID_OWN_GY, ID_OPP_GY, ID_LEG
+    if layout in (LAYOUT_VERSION_V1, LAYOUT_VERSION_V2):
+        return ID_HAND, None, ID_DECK_V2, ID_OWN_GY_V2, ID_OPP_GY_V2, ID_LEG_V2
     raise ValueError(f"unknown layout_version {layout}")
 
 
@@ -91,33 +143,40 @@ def uses_features(layout: int) -> bool:
 def in_dim(e: int, layout: int = LAYOUT_VERSION) -> int:
     g = global_dense_for(layout)
     hd = hand_dense_for(layout)
+    n_opp = n_opp_hand_for(layout)
+    ohd = opp_hand_dense_for(layout)
     return (
         N_BOARD * (e + SLOT_DENSE)
         + N_LOC * (e + LOC_DENSE)
         + N_HAND * (e + hd)
+        + n_opp * (e + ohd)
         + N_BAGS * e
         + g
     )
 
 
 def v3_inserted_x_cols(e: int) -> list[int]:
-    """Concatenated-x indices of the new v3 hand power/health delta columns."""
+    """Concatenated-x indices of the new v3 own-hand deltas and opp-hand block."""
     hd = HAND_DENSE
+    ohd = OPP_HAND_DENSE
     base = N_BOARD * (e + SLOT_DENSE) + N_LOC * (e + LOC_DENSE)
     cols: list[int] = []
     for i in range(N_HAND):
         slot = base + i * (e + hd)
         cols.append(slot + e + HAND_POWER_DELTA)
         cols.append(slot + e + HAND_HEALTH_DELTA)
+    opp0 = base + N_HAND * (e + hd)
+    cols.extend(range(opp0, opp0 + N_HAND * (e + ohd)))
     return cols
 
 
 def expand_w1_v2_to_v3(weight: np.ndarray, e: int) -> np.ndarray:
-    """Insert zero input columns into the first linear layer at the new hand fields.
+    """Insert zero input columns into the first linear layer at the new v3 fields.
 
-    `weight` is `[out, in_v2]`. The result is `[out, in_v3]`. All other weights
-    are copied, so a migrated net matches the v2 net on any state (the new
-    columns contribute 0).
+    `weight` is `[out, in_v2]`. The result is `[out, in_v3]`. New columns are
+    own-hand power/health deltas and the whole opponent-hand block (embeddings
+    plus present/delta dense). All other weights are copied, so a migrated net
+    matches the v2 net on any state (the new columns contribute 0).
     """
     w = np.asarray(weight, dtype=np.float32)
     if w.ndim != 2:
@@ -141,21 +200,32 @@ def expand_w1_v2_to_v3(weight: np.ndarray, e: int) -> np.ndarray:
 
 
 def dense_v2_to_v3(dense_v2: np.ndarray) -> np.ndarray:
-    """Insert two zero columns after each v2 hand slot (power/health deltas)."""
+    """Insert own-hand delta zeros and a zero opponent-hand block."""
     d = np.asarray(dense_v2, dtype=np.float32)
     if d.ndim != 2 or d.shape[1] != DENSE_LEN_V2:
         raise ValueError(f"v2 dense shape {d.shape}, expected (*, {DENSE_LEN_V2})")
     n = d.shape[0]
     out = np.zeros((n, DENSE_LEN), dtype=np.float32)
-    hand0 = N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE
+    hand0 = DENSE_HAND
     out[:, :hand0] = d[:, :hand0]
     for i in range(N_HAND):
         src = hand0 + i * HAND_DENSE_V2
         dst = hand0 + i * HAND_DENSE
         out[:, dst : dst + HAND_DENSE_V2] = d[:, src : src + HAND_DENSE_V2]
     g2 = hand0 + N_HAND * HAND_DENSE_V2
-    g3 = hand0 + N_HAND * HAND_DENSE
+    g3 = DENSE_GLOBAL
     out[:, g3:] = d[:, g2:]
+    return out
+
+
+def ids_v2_to_v3(ids_v2: np.ndarray) -> np.ndarray:
+    """Insert ten zero opponent-hand id slots after own hand."""
+    d = np.asarray(ids_v2)
+    if d.ndim != 2 or d.shape[1] != IDS_LEN_V2:
+        raise ValueError(f"v2 ids shape {d.shape}, expected (*, {IDS_LEN_V2})")
+    out = np.zeros((d.shape[0], IDS_LEN), dtype=d.dtype)
+    out[:, :ID_OPP_HAND] = d[:, :ID_DECK_V2]
+    out[:, ID_DECK:] = d[:, ID_DECK_V2:]
     return out
 
 
@@ -314,18 +384,35 @@ class ValueNet(nn.Module):
             feat_d = dense[:, d : d + LOC_DENSE]
             d += LOC_DENSE
             parts.append(torch.cat([e, feat_d], dim=1))
+        id_hand, id_opp_hand, id_deck, id_own_gy, id_opp_gy, id_leg = id_offsets(self.layout_version)
         hd = hand_dense_for(self.layout_version)
         for s in range(N_HAND):
-            feat = _feat_rows(self.card_feat_table, orig[:, ID_HAND + s]) if use_card else None
+            feat = _feat_rows(self.card_feat_table, orig[:, id_hand + s]) if use_card else None
             e = self._slot(
                 self.emb_hand,
-                dropped[:, ID_HAND + s],
+                dropped[:, id_hand + s],
                 feat if feat is not None else dropped.new_zeros(dropped.size(0), 1),
                 self.W_f_card if use_card else None,
             )
             feat_d = dense[:, d : d + hd]
             d += hd
             parts.append(torch.cat([e, feat_d], dim=1))
+        n_opp = n_opp_hand_for(self.layout_version)
+        ohd = opp_hand_dense_for(self.layout_version)
+        if n_opp and id_opp_hand is not None:
+            for s in range(n_opp):
+                feat = (
+                    _feat_rows(self.card_feat_table, orig[:, id_opp_hand + s]) if use_card else None
+                )
+                e = self._slot(
+                    self.emb_hand,
+                    dropped[:, id_opp_hand + s],
+                    feat if feat is not None else dropped.new_zeros(dropped.size(0), 1),
+                    self.W_f_card if use_card else None,
+                )
+                feat_d = dense[:, d : d + ohd]
+                d += ohd
+                parts.append(torch.cat([e, feat_d], dim=1))
         parts.append(
             self._bag(
                 self.emb_deck,
@@ -333,7 +420,7 @@ class ValueNet(nn.Module):
                 orig,
                 self.card_feat_table,
                 self.W_f_card if use_card else None,
-                slice(ID_DECK, ID_DECK + N_DECK),
+                slice(id_deck, id_deck + N_DECK),
             )
         )
         parts.append(
@@ -343,7 +430,7 @@ class ValueNet(nn.Module):
                 orig,
                 self.card_feat_table,
                 self.W_f_card if use_card else None,
-                slice(ID_OWN_GY, ID_OWN_GY + N_GY),
+                slice(id_own_gy, id_own_gy + N_GY),
             )
         )
         parts.append(
@@ -353,7 +440,7 @@ class ValueNet(nn.Module):
                 orig,
                 self.card_feat_table,
                 self.W_f_card if use_card else None,
-                slice(ID_OPP_GY, ID_OPP_GY + N_GY),
+                slice(id_opp_gy, id_opp_gy + N_GY),
             )
         )
         parts.append(
@@ -363,7 +450,7 @@ class ValueNet(nn.Module):
                 orig,
                 self.card_feat_table,
                 self.W_f_card if use_card else None,
-                slice(ID_LEG, ID_LEG + N_LEG),
+                slice(id_leg, id_leg + N_LEG),
             )
         )
         parts.append(dense[:, d:])
@@ -395,35 +482,44 @@ def layout_dict(layout_version: int = LAYOUT_VERSION) -> dict:
     g = global_dense_for(layout_version)
     dlen = dense_len_for(layout_version)
     hd = hand_dense_for(layout_version)
-    dense_hand = N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE
-    return {
+    n_opp = n_opp_hand_for(layout_version)
+    ohd = opp_hand_dense_for(layout_version)
+    _, id_opp_hand, id_deck, id_own_gy, id_opp_gy, id_leg = id_offsets(layout_version)
+    dense_hand = DENSE_HAND
+    out = {
         "layout_version": layout_version,
         "dense_len": dlen,
-        "ids_len": IDS_LEN,
+        "ids_len": ids_len_for(layout_version),
         "n_board": N_BOARD,
         "n_loc": N_LOC,
         "n_hand": N_HAND,
+        "n_opp_hand": n_opp,
         "n_deck": N_DECK,
         "n_gy": N_GY,
         "n_leg": N_LEG,
         "n_bags": N_BAGS,
-        "n_slots": N_BOARD + N_LOC + N_HAND,
+        "n_slots": N_BOARD + N_LOC + N_HAND + n_opp,
         "slot_dense": SLOT_DENSE,
         "loc_dense": LOC_DENSE,
         "hand_dense": hd,
+        "opp_hand_dense": ohd,
         "global_dense": g,
         "id_board": ID_BOARD,
         "id_loc": ID_LOC,
         "id_hand": ID_HAND,
-        "id_deck": ID_DECK,
-        "id_own_gy": ID_OWN_GY,
-        "id_opp_gy": ID_OPP_GY,
-        "id_leg": ID_LEG,
+        "id_deck": id_deck,
+        "id_own_gy": id_own_gy,
+        "id_opp_gy": id_opp_gy,
+        "id_leg": id_leg,
         "dense_board": 0,
         "dense_loc": N_BOARD * SLOT_DENSE,
         "dense_hand": dense_hand,
-        "dense_global": dense_hand + N_HAND * hd,
+        "dense_global": dense_hand + N_HAND * hd + n_opp * ohd,
     }
+    if id_opp_hand is not None:
+        out["id_opp_hand"] = id_opp_hand
+        out["dense_opp_hand"] = DENSE_OPP_HAND
+    return out
 
 
 def export_json(model: ValueNet, vocab: list[str], meta: dict, path: Path) -> None:

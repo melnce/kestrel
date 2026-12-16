@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use kestrel_engine::bot::encode::{Obs, DENSE_LEN, IDS_LEN};
+use kestrel_engine::bot::encode::{Obs, DENSE_LEN};
 use kestrel_engine::bot::net::{logit_prob, sigmoid, ValueNet};
 use kestrel_engine::db::CardDb;
 use kestrel_engine::game::{self, Setup};
@@ -42,7 +42,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db = CardDb::load_dir(&cards).ok();
     let net = ValueNet::load_with_db(&net_path, db.as_ref())?;
     let net_dense = net.dense_len();
-    let loaded = load_first_rows(&data, rows, net_dense, net.residual);
+    let net_ids = net.ids_len();
+    let loaded = load_first_rows(&data, rows, net_dense, net_ids, net.residual);
     let (dense, ids, hand, shard_dense) = match loaded {
         Ok(t) => t,
         Err(e) if bench => {
@@ -62,8 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let src = &dense[r * shard_dense..(r + 1) * shard_dense];
         let take = src.len().min(DENSE_LEN).min(net_dense);
         obs.dense[..take].copy_from_slice(&src[..take]);
-        obs.ids
-            .copy_from_slice(&ids[r * IDS_LEN..(r + 1) * IDS_LEN]);
+        obs.ids[..net_ids].copy_from_slice(&ids[r * net_ids..(r + 1) * net_ids]);
         if net.residual {
             preds.push(sigmoid(net.logit(&obs) + logit_prob(hand[r])));
         } else {
@@ -79,7 +79,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if n > 0 {
             let take = shard_dense.min(DENSE_LEN).min(net_dense);
             obs.dense[..take].copy_from_slice(&dense[..take]);
-            obs.ids.copy_from_slice(&ids[..IDS_LEN]);
+            obs.ids[..net_ids].copy_from_slice(&ids[..net_ids]);
         }
         {
             for _ in 0..200 {
@@ -134,6 +134,7 @@ fn load_first_rows(
     dir: &Path,
     rows: usize,
     expect_dense: usize,
+    expect_ids: usize,
     want_hand: bool,
 ) -> Result<(Vec<f32>, Vec<u16>, Vec<f32>, usize), Box<dyn std::error::Error>> {
     let mut shards: Vec<PathBuf> = std::fs::read_dir(dir)?
@@ -164,12 +165,12 @@ fn load_first_rows(
             .into());
         }
         let (nr2, ni, id) = npy::read_u16_2d(sh.join("ids.npy"))?;
-        if nr2 != nr || ni != IDS_LEN {
+        if nr2 != nr || ni != expect_ids {
             return Err(format!("{} ids shape mismatch", sh.display()).into());
         }
         let take = (rows - got).min(nr);
         dense.extend_from_slice(&d[..take * nc]);
-        ids.extend_from_slice(&id[..take * IDS_LEN]);
+        ids.extend_from_slice(&id[..take * expect_ids]);
         if want_hand {
             let hp = sh.join("hand_eval.npy");
             if !hp.is_file() {

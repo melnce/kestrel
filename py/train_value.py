@@ -20,7 +20,10 @@ from torch.utils.data import DataLoader, Dataset
 from value_arch import (
     DENSE_LEN,
     DENSE_LEN_V2,
+    DENSE_OPP_HAND,
     IDS_LEN,
+    IDS_LEN_V2,
+    ID_OPP_HAND,
     LAYOUT_VERSION,
     LAYOUT_VERSION_V1,
     LAYOUT_VERSION_V2,
@@ -29,6 +32,8 @@ from value_arch import (
     brier,
     dense_len_for,
     dense_v2_to_v3,
+    ids_len_for,
+    ids_v2_to_v3,
     export_json,
     load_init,
     log_loss,
@@ -76,10 +81,11 @@ def load_shards(paths: list[Path]):
                 "(a net refuses shards from a different layout)"
             )
         want_dense = dense_len_for(layout)
-        if enc.get("dense_len") != want_dense or enc.get("ids_len") != IDS_LEN:
+        want_ids = ids_len_for(layout)
+        if enc.get("dense_len") != want_dense or enc.get("ids_len") != want_ids:
             raise SystemExit(
                 f"{p}: encoding lengths dense={enc.get('dense_len')} ids={enc.get('ids_len')} "
-                f"do not match layout v{layout} (dense {want_dense}, ids {IDS_LEN})"
+                f"do not match layout v{layout} (dense {want_dense}, ids {want_ids})"
             )
         v = meta["vocab"]
         if vocab is None:
@@ -394,11 +400,16 @@ def migrate_v2_v3_selftest() -> float:
     rng = np.random.RandomState(1)
     dense_v2 = rng.randn(16, DENSE_LEN_V2).astype(np.float32)
     dense_v3 = dense_v2_to_v3(dense_v2)
-    # Non-zero new hand fields must not change the migrated output (zero W1 cols).
+    # Non-zero new fields must not change the migrated output (zero W1 cols).
     dense_v3_noise = dense_v3.copy()
     dense_v3_noise[:, 348 + 4] = 0.7
     dense_v3_noise[:, 348 + 5] = -1.2
-    ids = rng.randint(0, vocab_n, size=(16, IDS_LEN), dtype=np.int64)
+    dense_v3_noise[:, DENSE_OPP_HAND] = 1.0
+    dense_v3_noise[:, DENSE_OPP_HAND + 1] = 0.4
+    ids_v2 = rng.randint(0, vocab_n, size=(16, IDS_LEN_V2), dtype=np.int64)
+    ids_v3 = ids_v2_to_v3(ids_v2)
+    ids_v3_noise = ids_v3.copy()
+    ids_v3_noise[:, ID_OPP_HAND] = 3
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         v2_path = tmp / "v2.json"
@@ -432,10 +443,14 @@ def migrate_v2_v3_selftest() -> float:
     model_v2.eval()
     model_v3.eval()
     with torch.no_grad():
-        p2 = model_v2.predict_proba(torch.from_numpy(dense_v2), torch.from_numpy(ids)).cpu().numpy()
-        p3 = model_v3.predict_proba(torch.from_numpy(dense_v3), torch.from_numpy(ids)).cpu().numpy()
+        p2 = model_v2.predict_proba(
+            torch.from_numpy(dense_v2), torch.from_numpy(ids_v2)
+        ).cpu().numpy()
+        p3 = model_v3.predict_proba(
+            torch.from_numpy(dense_v3), torch.from_numpy(ids_v3)
+        ).cpu().numpy()
         p3n = model_v3.predict_proba(
-            torch.from_numpy(dense_v3_noise), torch.from_numpy(ids)
+            torch.from_numpy(dense_v3_noise), torch.from_numpy(ids_v3_noise)
         ).cpu().numpy()
     diff = float(np.max(np.abs(p2 - p3)))
     diff_n = float(np.max(np.abs(p2 - p3n)))
@@ -498,8 +513,12 @@ def migrate_v2_v3_datagen_selftest() -> float | None:
         dense3 = np.concatenate([np.asarray(a) for a in data3["dense"]], axis=0)[:n]
         ids2 = np.concatenate([np.asarray(a) for a in data2["ids"]], axis=0)[:n]
         ids3 = np.concatenate([np.asarray(a) for a in data3["ids"]], axis=0)[:n]
-        if not np.array_equal(ids2, ids3):
-            raise ParityError("datagen migrate: layout 2/3 ids diverged (same seed)")
+        mapped = ids_v2_to_v3(ids2)
+        # Opp-hand id slots may be filled on v3 (public cards); bags must match.
+        if not np.array_equal(mapped[:, :ID_OPP_HAND], ids3[:, :ID_OPP_HAND]):
+            raise ParityError("datagen migrate: layout 2/3 own-side ids diverged (same seed)")
+        if not np.array_equal(mapped[:, ID_OPP_HAND + 10 :], ids3[:, ID_OPP_HAND + 10 :]):
+            raise ParityError("datagen migrate: layout 2/3 bag ids diverged (same seed)")
         vocab = data2["vocab"]
         f_card = int(data2["card_features"].shape[1]) if data2["card_features"] is not None else 0
         f_loc = int(data2["loc_features"].shape[1]) if data2["loc_features"] is not None else 0

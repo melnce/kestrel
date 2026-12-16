@@ -343,6 +343,8 @@ fn migrated_v2_v3_net_matches_on_encoded_state() {
     let uid = common::into_hand(&mut st, 0, db.id("koschei").unwrap());
     st.hand_deltas.push((uid, 2, 2));
     common::put_named(&db, &mut st, 0, 0, 0, "musketeer");
+    let opp_uid = common::into_hand(&mut st, 1, db.id("koschei").unwrap());
+    st.hand_deltas.push((opp_uid, 3, 1));
 
     let mut obs2 = Obs::default();
     encode_layout(&st, &db, 0, &net_v2.vocab, &mut obs2, LAYOUT_VERSION_V2);

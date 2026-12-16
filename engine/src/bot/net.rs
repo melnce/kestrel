@@ -10,10 +10,10 @@ use std::sync::Arc;
 use serde_json::Value as Json;
 
 use crate::bot::encode::{
-    dense_len_for, encode_layout, in_dim_for, layout_json_for, x_col_bag_for, x_col_for_dense_for,
-    x_col_slot_emb_for, Obs, Vocab, IDS_LEN, ID_DECK, ID_LEG, ID_OPP_GY, ID_OWN_GY, LAYOUT_VERSION,
-    LAYOUT_VERSION_V1, LAYOUT_VERSION_V2, N_BAGS, N_DECK, N_GY, N_LEG, N_SLOTS, VOCAB_EMPTY,
-    VOCAB_EMPTY_STR, VOCAB_UNKNOWN_STR, VOCAB_UNREVEALED_STR,
+    dense_len_for, encode_layout, id_deck_for, id_leg_for, id_opp_gy_for, id_own_gy_for,
+    ids_len_for, in_dim_for, layout_json_for, n_slots_for, x_col_bag_for, x_col_for_dense_for,
+    x_col_slot_emb_for, Obs, Vocab, LAYOUT_VERSION, LAYOUT_VERSION_V1, LAYOUT_VERSION_V2, N_BAGS,
+    N_DECK, N_GY, N_LEG, VOCAB_EMPTY, VOCAB_EMPTY_STR, VOCAB_UNKNOWN_STR, VOCAB_UNREVEALED_STR,
 };
 use crate::bot::features::{map_features_by_name, FeatureLayout};
 use crate::db::CardDb;
@@ -69,6 +69,12 @@ pub struct ValueNet {
     vocab_n: usize,
     h1: usize,
     dense_len: usize,
+    ids_len: usize,
+    n_slots: usize,
+    id_deck: usize,
+    id_own_gy: usize,
+    id_opp_gy: usize,
+    id_leg: usize,
 }
 
 impl std::fmt::Debug for ValueNet {
@@ -140,11 +146,12 @@ impl ValueNet {
             .into());
         }
         let expect_dense = dense_len_for(layout);
+        let expect_ids = ids_len_for(layout);
         let dense_len = as_usize(enc.get("dense_len"), "encoding.dense_len")?;
         let ids_len = as_usize(enc.get("ids_len"), "encoding.ids_len")?;
-        if dense_len != expect_dense || ids_len != IDS_LEN {
+        if dense_len != expect_dense || ids_len != expect_ids {
             return Err(format!(
-                "net encoding lengths dense={dense_len} ids={ids_len}, compiled dense={expect_dense} ids={IDS_LEN} for layout {layout}"
+                "net encoding lengths dense={dense_len} ids={ids_len}, compiled dense={expect_dense} ids={expect_ids} for layout {layout}"
             )
             .into());
         }
@@ -301,9 +308,14 @@ impl ValueNet {
 
         let h1 = hidden[0];
         let w1 = &parsed_w[0];
+        let n_slots = n_slots_for(layout);
+        let id_deck = id_deck_for(layout);
+        let id_own_gy = id_own_gy_for(layout);
+        let id_opp_gy = id_opp_gy_for(layout);
+        let id_leg = id_leg_for(layout);
         // Fold embeddings into W1.
-        let mut slot_table = vec![0.0f32; N_SLOTS * vn * h1];
-        for slot in 0..N_SLOTS {
+        let mut slot_table = vec![0.0f32; n_slots * vn * h1];
+        for slot in 0..n_slots {
             let table = slot_emb_table(slot, &emb_tables);
             let col0 = x_col_slot_emb_for(slot, emb, layout);
             for vid in 0..vn {
@@ -360,6 +372,12 @@ impl ValueNet {
             vocab_n: vn,
             h1,
             dense_len,
+            ids_len,
+            n_slots,
+            id_deck,
+            id_own_gy,
+            id_opp_gy,
+            id_leg,
         })
     }
 
@@ -388,6 +406,10 @@ impl ValueNet {
         self.dense_len
     }
 
+    pub fn ids_len(&self) -> usize {
+        self.ids_len
+    }
+
     pub fn logit(&self, obs: &Obs) -> f32 {
         let vn = self.vocab_n;
         let h1 = self.h1;
@@ -402,7 +424,7 @@ impl ValueNet {
                 acc[h] += self.dense_w[base + h] * x;
             }
         }
-        for slot in 0..N_SLOTS {
+        for slot in 0..self.n_slots {
             let vid = obs.ids[slot] as usize;
             let vid = if vid < vn { vid } else { 1 }; // unknown
             let base = (slot * vn + vid) * h1;
@@ -416,7 +438,7 @@ impl ValueNet {
             vn,
             h1,
             0,
-            &obs.ids[ID_DECK..ID_DECK + N_DECK],
+            &obs.ids[self.id_deck..self.id_deck + N_DECK],
         );
         add_bag(
             &mut acc,
@@ -424,7 +446,7 @@ impl ValueNet {
             vn,
             h1,
             1,
-            &obs.ids[ID_OWN_GY..ID_OWN_GY + N_GY],
+            &obs.ids[self.id_own_gy..self.id_own_gy + N_GY],
         );
         add_bag(
             &mut acc,
@@ -432,7 +454,7 @@ impl ValueNet {
             vn,
             h1,
             2,
-            &obs.ids[ID_OPP_GY..ID_OPP_GY + N_GY],
+            &obs.ids[self.id_opp_gy..self.id_opp_gy + N_GY],
         );
         add_bag(
             &mut acc,
@@ -440,7 +462,7 @@ impl ValueNet {
             vn,
             h1,
             3,
-            &obs.ids[ID_LEG..ID_LEG + N_LEG],
+            &obs.ids[self.id_leg..self.id_leg + N_LEG],
         );
 
         relu_inplace(&mut acc);

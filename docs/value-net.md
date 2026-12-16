@@ -6,37 +6,39 @@ The matrix bot’s one-round lookahead scores each leaf with a hand-written logi
 
 Layout version **3** (v1 and v2 nets still load and play). Perspective-masked: only what `me` can see at `Phase::Plan`. Terminal positions are not used as net inputs in the bot (they are scored exactly). A net is always fed the layout it was trained on.
 
-**v2→v3 is a lossless fine-tune.** `train_value.py --init` of a v2 net on v3 shards inserts zero-initialised input columns into the first layer at the new hand power/health-delta indices; every other weight is copied, so the migrated net matches the v2 net on any state. **Retrain from scratch when switching from v1** (`--init` of a v1 net into v2 or v3 is refused). A net refuses shards from a different layout (mixed shard dirs are refused). `--residual --init` of a non-residual net is still refused.
+**v2→v3 is a lossless fine-tune.** `train_value.py --init` of a v2 net on v3 shards inserts zero-initialised input columns into the first layer at the new own-hand power/health-delta indices and the whole opponent-hand block (id embeddings + present/delta dense); every other weight is copied, so the migrated net matches the v2 net on any state. **Retrain from scratch when switching from v1** (`--init` of a v1 net into v2 or v3 is refused). A net refuses shards from a different layout (mixed shard dirs are refused). `--residual --init` of a non-residual net is still refused.
 
 Default datagen / `loop.py` layout stays **2** so a running v2 training queue is not surprised. Pass `--layout 3` to emit v3 shards; `loop.py --layout 3` will migrate a v2 `gen{K-1}` checkpoint. The first v3 generation should use `--window 1` (or only v3 shard dirs) until the window is all v3.
 
 | const | value |
 |---|---|
-| `DENSE_LEN` / `DENSE_LEN_V2` / `DENSE_LEN_V1` | **480** / 460 / 406 |
-| `IDS_LEN` | **143** |
+| `DENSE_LEN` / `DENSE_LEN_V2` / `DENSE_LEN_V1` | **510** / 460 / 406 |
+| `IDS_LEN` / `IDS_LEN_V2` | **153** / 143 |
 | `N_BOARD` / `N_LOC` / `N_HAND` / `N_DECK` / `N_GY` / `N_LEG` | 18 / 3 / 10 / 30 / 40 / 2 |
-| `SLOT_DENSE` / `LOC_DENSE` / `HAND_DENSE` / `GLOBAL_DENSE` | 18 / 8 / **6** (v1/v2: 4) / **72** (v1: 18) |
+| `SLOT_DENSE` / `LOC_DENSE` / `HAND_DENSE` / `OPP_HAND_DENSE` / `GLOBAL_DENSE` | 18 / 8 / **6** (v1/v2: 4) / **3** (v3 only) / **72** (v1: 18) |
 | `SYNERGY_DENSE` | **54** |
 
-**Ids** (u16 vocab indices, 0 = empty):
+**Ids** (u16 vocab indices, 0 = empty). v1/v2 omit the opponent-hand block (deck starts at 31; `IDS_LEN_V2` = 143):
 
 - `[0, 18)` board units, me then opponent, location-major then space
 - `[18, 21)` location ids (revealed string id, or token `2` = unrevealed)
 - `[21, 31)` own hand (table order, padded)
-- `[31, 61)` own remaining deck, **sorted by vocab index** (multiset; order is not information)
-- `[61, 101)` own graveyard, sorted
-- `[101, 141)` opponent graveyard, sorted
-- `[141, 143)` legendaries, me then opponent
+- `[31, 41)` opponent hand (v3; table order with holes). Known public cards get their vocab id; unknown slots stay 0
+- `[41, 71)` own remaining deck, **sorted by vocab index** (multiset; order is not information)
+- `[71, 111)` own graveyard, sorted
+- `[111, 151)` opponent graveyard, sorted
+- `[151, 153)` legendaries, me then opponent
 
 **Dense** (f32, roughly `[0, 1]` or a small multiple):
 
 - Board, 18 slots × 18: present, power/10, remaining/10, damage/10, doomed, muted, stun, defender, trample, first_strike, double_attack, deathtouch, shield, rebirth, movable, snipe/5, moved_this_round, temporary. Power / remaining / traits are **effective** (`game::unit_power`, `unit_remaining`, `unit_traits`).
 - Locations, 3 × 8: revealed, ruined, my barrier hp/max/respawned, opp hp/max/respawned (hp scaled by 40).
 - Own hand, 10 × 6 (v3; v1/v2: 4): present, effective cost/10, cost_delta/5, temporary, then **power_delta/10** and **health_delta/10** from `st.hand_deltas` for that hand uid (0 when absent). Same `/10` divisor as board power/remaining. v2 ignores `hand_deltas` and stays 4-wide.
+- Opponent hand, 10 × 3 (v3 only): **present**, **power_delta/10**, **health_delta/10**. Filled only for cards that are public knowledge (temporary, nonzero `cost_delta`, or a nonzero `hand_deltas` row; later `known_hand`). Unknown slots are all zero — including present. Opponent hand **count** stays a global, as in v1/v2.
 - Globals, first 18 as in v1, **me then opponent**: round/20, priority==me, mana/10, max_mana/10, bonus_next_round/5, hand sizes/10, deck sizes/25, fatigue/10, destroyed/2, emblem counts/4.
-- Layout v2 appends **synergy counts** (54): own board units by alignment (3, /9) and with death/reveal/moved/damaged/barrierDamaged triggers (5, /9); opponent board the same (public); own hand discard/destroy/move enablers (3, /10) and every trigger event including spell/game-start (30, /10); own remaining deck by alignment (3, /25) and kind unit/spell (2, /25). Own side may use own hand/deck; opponent hand/deck contents are not used.
+- Layout v2 appends **synergy counts** (54): own board units by alignment (3, /9) and with death/reveal/moved/damaged/barrierDamaged triggers (5, /9); opponent board the same (public); own hand discard/destroy/move enablers (3, /10) and every trigger event including spell/game-start (30, /10); own remaining deck by alignment (3, /25) and kind unit/spell (2, /25). Own side may use own hand/deck; unknown opponent hand/deck contents are not used.
 
-**Not encoded:** opponent hand contents, opponent deck contents/order, unrevealed location ids, `st.rng`. Opponent hand **size** and deck **size** are globals.
+**Not encoded:** unknown opponent-hand identities, opponent deck contents/order, unrevealed location ids, `st.rng`. Opponent hand **size** and deck **size** are globals. Two states that differ only in the identity of an unknown opponent hand card encode identically.
 
 **Vocabulary:** `""` (0), `"<unknown>"` (1), `"<unrevealed>"` (2), then every card and location **string** id in the db, sorted. A string the net has not seen maps to 1. Stored in each shard and in `net.json`.
 
@@ -71,19 +73,20 @@ Shared embedding dim `E` (default 16). **Separate embedding tables** for board, 
 
 **v2:** every id slot/bag is `emb(id) + W_f · feat(id)` (one `W_f` for cards, one for locations; same `E`). Empty id 0 has zero features. Training uses **id dropout** (`--id-dropout`, default **0.2**): replace the slot id by `<unknown>` but still add `W_f · feat(original id)` so the net cannot rely on memorizing ids.
 
-Concatenated vector `x` (length `in_dim(E) = 35E + 480`, so **1040** at `E=16`; v2 was `35E + 460` = 1020; v1 was `35E + 406` = 966):
+Concatenated vector `x` (length `in_dim(E) = 45E + 510`, so **1230** at `E=16`; v2 was `35E + 460` = 1020; v1 was `35E + 406` = 966):
 
 1. For each of 18 board slots: `emb_board[id] ∥ slot_dense` (E+18)
 2. For each of 3 locations: `emb_loc[id] ∥ loc_dense` (E+8)
-3. For each of 10 hand slots: `emb_hand[id] ∥ hand_dense` (E+6; v1/v2: E+4)
-4. Four bags of dim E: sum of embeddings with **id 0 skipped** (own deck, own gy, opp gy, legendaries)
-5. Global dense (72; v1: 18)
+3. For each of 10 own-hand slots: `emb_hand[id] ∥ hand_dense` (E+6; v1/v2: E+4)
+4. For each of 10 opponent-hand slots (v3): `emb_hand[id] ∥ opp_hand_dense` (E+3). Unknown slots are id 0 and dense 0
+5. Four bags of dim E: sum of embeddings with **id 0 skipped** (own deck, own gy, opp gy, legendaries)
+6. Global dense (72; v1: 18)
 
 Then MLP: `ReLU` hidden layers (default **256, 128**) → 1 logit → **sigmoid** = `P(me wins)`. Draw labels are 0.5.
 
 **Residual** (`--residual`): the exported logit is `logit(clamp(hand_eval, 1e-4, 1−1e-4)) + net(x)`. The last layer is initialised to zero so an untrained residual net equals the hand-written eval. `net.json` stores `"residual": true`. At Rust inference, `try_resolve_eval` adds `logit(evaluate_weighted(...))` for that same leaf state and seat. A net without the flag behaves as today.
 
-Python (`py/value_arch.py`) and Rust (`engine/src/bot/net.rs`) implement this function. At Rust load time, features are folded into the embedding tables **indexed by the current db vocabulary**: a card the net was trained on gets `emb[its trained index] + W_f·feat`; a card the net never saw gets `emb[<unknown>] + W_f·feat(card)`. Then each embedding row is multiplied by the matching `W1` slice so eval is still **row lookups + `dense × W1_dense` + the remaining layers** (inference cost stays ~the same as v1). v1 nets skip `W_f` and encode with the v1 dense layout. v2 nets encode with 4-wide hand slots. v3 adds the two hand-delta dense fields.
+Python (`py/value_arch.py`) and Rust (`engine/src/bot/net.rs`) implement this function. At Rust load time, features are folded into the embedding tables **indexed by the current db vocabulary**: a card the net was trained on gets `emb[its trained index] + W_f·feat`; a card the net never saw gets `emb[<unknown>] + W_f·feat(card)`. Then each embedding row is multiplied by the matching `W1` slice so eval is still **row lookups + `dense × W1_dense` + the remaining layers** (inference cost stays ~the same as v1). v1 nets skip `W_f` and encode with the v1 dense layout. v2 nets encode with 4-wide hand slots and no opponent-hand block. v3 adds own-hand deltas and reserved opponent-hand slots (same `emb_hand` table).
 
 ## `net.json`
 
@@ -143,7 +146,7 @@ cargo run --release --bin matchup -- --a matrix-net:nets/smoke.json --b matrix -
 
 `datagen` also: `--decks starter|random|mix` (default mix), `--deck-mix meta=W,themed=W,random=W[,starter=W]` (overrides `--decks`), `--same-category P` (default 0.8: both seats share a mix category; otherwise independent), `--deck-pool DIR` (default `decks/meta`), `--coverage FILE` (previous `report.json`; weights random/themed cards by `1/sqrt(1+seen)`), `--min-card-count N` (default 500; list cards below that many hand/board positions), `--print-tags`, `--deck-info closed|open`, `--max-rounds R`, `--layout 1|2|3` (default 2), `--worlds/--cands` (defaults 8×12). Truncated games (hit `--max-rounds` with no outcome) get label 0.5 and `truncated=1`.
 
-`--layout 1|2|3` (default **2**) selects the encoder. Layout 1 writes v1 dense (406) and skips feature matrices so `--decks mix --layout 1` stays byte-identical to main's `.npy`. Layout 2 writes v2 dense (460) plus `card_features.npy` / `loc_features.npy`. Layout 3 writes v3 dense (480, 6-wide hand slots) and the same feature matrices. Old shards still train a net of that layout. Mixed-layout shard dirs are refused.
+`--layout 1|2|3` (default **2**) selects the encoder. Layout 1 writes v1 dense (406) and skips feature matrices so `--decks mix --layout 1` stays byte-identical to main's `.npy`. Layout 2 writes v2 dense (460) plus `card_features.npy` / `loc_features.npy`. Layout 3 writes v3 dense (510: 6-wide own-hand slots plus 3-wide opponent-hand slots) and the same feature matrices. Old shards still train a net of that layout. Mixed-layout shard dirs are refused.
 
 `--decks mix` is still 50% both-starter / 50% both-random (legacy, byte-identical `.npy` with `--layout 1`). `--deck-mix` is the training mix: community lists, themed random, and fully random. Per game the first seat is drawn from the mix weights; with probability `--same-category` the second seat uses the same category.
 

@@ -3,10 +3,12 @@
 mod common;
 
 use kestrel_engine::bot::encode::{
-    encode, encode_layout, encode_v1, encode_v2, layout_json_for, Obs, Vocab, DENSE_GLOBAL,
-    DENSE_GLOBAL_V2, DENSE_HAND, DENSE_LEN, DENSE_LEN_V1, DENSE_LEN_V2, HAND_DENSE, HAND_DENSE_V2,
-    HAND_HEALTH_DELTA, HAND_POWER_DELTA, IDS_LEN, ID_HAND, ID_LOC, LAYOUT_VERSION,
-    LAYOUT_VERSION_V2, N_HAND, VOCAB_UNREVEALED,
+    encode, encode_layout, encode_v1, encode_v2, layout_json_for, opp_hand_card_known, Obs, Vocab,
+    DENSE_GLOBAL, DENSE_GLOBAL_V2, DENSE_HAND, DENSE_LEN, DENSE_LEN_V1, DENSE_LEN_V2,
+    DENSE_OPP_HAND, HAND_DENSE, HAND_DENSE_V2, HAND_HEALTH_DELTA, HAND_POWER_DELTA, IDS_LEN,
+    IDS_LEN_V2, ID_HAND, ID_LOC, ID_OPP_HAND, LAYOUT_VERSION, LAYOUT_VERSION_V2, N_HAND, N_SLOTS,
+    N_SLOTS_V2, OPP_HAND_DENSE, OPP_HAND_HEALTH_DELTA, OPP_HAND_POWER_DELTA, OPP_HAND_PRESENT,
+    VOCAB_UNREVEALED,
 };
 use kestrel_engine::bot::features::{N_ALIGN, N_BOARD_TRIG, N_ENABLER, N_TRIG, SYNERGY_DENSE};
 use kestrel_engine::db::{CardDb, CardId, LocId};
@@ -54,7 +56,7 @@ fn remaining_unknown(st: &State, opp: usize) -> Vec<CardId> {
     let mut v: Vec<CardId> = st.players[opp]
         .hand
         .iter()
-        .filter(|h| !h.temporary && h.cost_delta == 0)
+        .filter(|h| !opp_hand_card_known(h, &st.hand_deltas))
         .map(|h| h.card)
         .collect();
     v.extend_from_slice(&st.players[opp].deck);
@@ -73,7 +75,7 @@ fn replace_opp_remaining(st: &mut State, db: &CardDb, opp: usize) {
     assert!(others.len() >= 8, "need other collectibles to swap in");
     let mut k = 0;
     for h in st.players[opp].hand.iter_mut() {
-        if !h.temporary && h.cost_delta == 0 {
+        if !opp_hand_card_known(h, &st.hand_deltas) {
             h.card = others[k % others.len()];
             k += 1;
         }
@@ -95,12 +97,16 @@ fn layout_lengths_are_fixed() {
     assert_eq!(DENSE_LEN_V2, DENSE_LEN_V1 + SYNERGY_DENSE);
     assert_eq!(
         DENSE_LEN,
-        DENSE_LEN_V2 + N_HAND * (HAND_DENSE - HAND_DENSE_V2)
+        DENSE_LEN_V2 + N_HAND * (HAND_DENSE - HAND_DENSE_V2) + N_HAND * OPP_HAND_DENSE
     );
-    assert_eq!(DENSE_LEN, 480);
-    assert_eq!(IDS_LEN, 143);
+    assert_eq!(DENSE_LEN, 510);
+    assert_eq!(IDS_LEN_V2, 143);
+    assert_eq!(IDS_LEN, 153);
+    assert_eq!(N_SLOTS_V2, 31);
+    assert_eq!(N_SLOTS, 41);
     assert_eq!(DENSE_GLOBAL_V2, 388);
-    assert_eq!(DENSE_GLOBAL, 408);
+    assert_eq!(DENSE_GLOBAL, 438);
+    assert_eq!(DENSE_OPP_HAND, 408);
 }
 
 #[test]
@@ -269,10 +275,18 @@ fn v2_encoding_is_byte_identical_to_pre_v3_layout() {
     let meta = layout_json_for(LAYOUT_VERSION_V2);
     assert_eq!(meta["layout_version"], 2);
     assert_eq!(meta["dense_len"], 460);
+    assert_eq!(meta["ids_len"], 143);
     assert_eq!(meta["hand_dense"], 4);
+    assert_eq!(meta["n_opp_hand"], 0);
+    assert_eq!(meta["n_slots"], 31);
     assert_eq!(meta["dense_global"], DENSE_GLOBAL_V2);
     // Hand slots are 4-wide: globals start at 388, same as v1.
     assert_eq!(DENSE_GLOBAL_V2, DENSE_HAND + N_HAND * HAND_DENSE_V2);
+    let v3_meta = layout_json_for(LAYOUT_VERSION);
+    assert_eq!(v3_meta["dense_len"], 510);
+    assert_eq!(v3_meta["ids_len"], 153);
+    assert_eq!(v3_meta["n_opp_hand"], 10);
+    assert_eq!(v3_meta["id_opp_hand"], ID_OPP_HAND);
 }
 
 #[test]
@@ -317,4 +331,73 @@ fn v3_encodes_hand_power_health_deltas_v2_ignores_them() {
     assert_eq!(v3_clear.dense[d0 + HAND_POWER_DELTA], 0.0);
     assert_eq!(v3_clear.dense[d0 + HAND_HEALTH_DELTA], 0.0);
     assert_ne!(bits(&v3, DENSE_LEN), bits(&v3_clear, DENSE_LEN));
+}
+
+#[test]
+fn v3_unknown_opponent_hand_identity_does_not_leak() {
+    let db = common::load_sets();
+    let vocab = Vocab::from_db(&db);
+    let musk = db.id("musketeer").unwrap();
+    let bear = db.id("baby-bear").unwrap();
+    let roo = db.id("roo").unwrap();
+    let mut a = common::board(&db);
+    let mut b = a.clone();
+    common::into_hand(&mut a, 1, musk);
+    common::into_hand(&mut a, 1, bear);
+    common::into_hand(&mut b, 1, bear);
+    common::into_hand(&mut b, 1, roo);
+    assert_ne!(a.players[1].hand[0].card, b.players[1].hand[0].card);
+    let ea = enc(&a, &db, 0, &vocab);
+    let eb = enc(&b, &db, 0, &vocab);
+    assert_eq!(ea, eb, "unknown opponent hand identity must not leak");
+    assert!(
+        ea.ids[ID_OPP_HAND..ID_OPP_HAND + N_HAND]
+            .iter()
+            .all(|&id| id == 0),
+        "unknown opp-hand id slots must stay empty"
+    );
+    assert!(
+        ea.dense[DENSE_OPP_HAND..DENSE_OPP_HAND + N_HAND * OPP_HAND_DENSE]
+            .iter()
+            .all(|&x| x == 0.0),
+        "unknown opp-hand dense must stay zero"
+    );
+}
+
+#[test]
+fn v3_encodes_known_opponent_hand_card() {
+    let db = common::load_sets();
+    let vocab = Vocab::from_db(&db);
+    let koschei = db.id("koschei").unwrap();
+    let musk = db.id("musketeer").unwrap();
+    let mut st = common::board(&db);
+    let uid = common::into_hand(&mut st, 1, koschei);
+    st.hand_deltas.push((uid, 2, 2));
+    common::into_hand(&mut st, 1, musk);
+
+    let mut v3 = Obs::default();
+    encode(&st, &db, 0, &vocab, &mut v3);
+    assert_eq!(v3.ids[ID_OPP_HAND], vocab.card(&db, koschei));
+    assert_eq!(v3.ids[ID_OPP_HAND + 1], 0);
+    let d0 = DENSE_OPP_HAND;
+    assert_eq!(v3.dense[d0 + OPP_HAND_PRESENT], 1.0);
+    assert!((v3.dense[d0 + OPP_HAND_POWER_DELTA] - 0.2).abs() < 1e-6);
+    assert!((v3.dense[d0 + OPP_HAND_HEALTH_DELTA] - 0.2).abs() < 1e-6);
+    assert_eq!(v3.dense[d0 + OPP_HAND_DENSE], 0.0);
+
+    let mut other = st.clone();
+    other.players[1].hand[0].card = musk;
+    let mut leaked = Obs::default();
+    encode(&other, &db, 0, &vocab, &mut leaked);
+    assert_ne!(
+        v3.ids[ID_OPP_HAND], leaked.ids[ID_OPP_HAND],
+        "known opponent card identity must be visible"
+    );
+
+    let mut v2 = Obs::default();
+    encode_layout(&st, &db, 0, &vocab, &mut v2, LAYOUT_VERSION_V2);
+    let mut v2_other = Obs::default();
+    encode_layout(&other, &db, 0, &vocab, &mut v2_other, LAYOUT_VERSION_V2);
+    assert_eq!(bits(&v2, DENSE_LEN_V2), bits(&v2_other, DENSE_LEN_V2));
+    assert_eq!(v2.ids, v2_other.ids);
 }

@@ -423,7 +423,7 @@ def main() -> None:
         type=int,
         choices=(1, 2, 3),
         default=2,
-        help="encoder layout passed to datagen (1=v1, 2=v2, 3=v3 hand deltas; default 2)",
+        help="encoder layout passed to datagen (1=v1, 2=v2, 3=v3 hand deltas + opp-hand slots; default 2)",
     )
     ap.add_argument(
         "--id-dropout",
