@@ -100,6 +100,14 @@ fn net_label(net: &ValueNet, json_len: usize) -> String {
     {
         return name.to_string();
     }
+    if let Some(gen) = net.meta.get("gen") {
+        if let Some(s) = gen.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            return s.to_string();
+        }
+        if let Some(n) = gen.as_u64() {
+            return format!("gen{n}");
+        }
+    }
     let mb = json_len as f64 / 1_000_000.0;
     format!("({mb:.1} MB)")
 }
@@ -1293,8 +1301,13 @@ mod tests {
         }
         let desc = v.as_array().unwrap()[0]["description"].as_str().unwrap();
         assert!(desc.contains("double oracle"), "{desc}");
-        assert!(desc.contains("16 worlds"), "{desc}");
-        assert!(desc.contains("16 candidates"), "{desc}");
+        if strongest_net().is_some() {
+            assert!(desc.contains("value net"), "{desc}");
+            assert!(desc.contains("16x16"), "{desc}");
+        } else {
+            assert!(desc.contains("16 worlds"), "{desc}");
+            assert!(desc.contains("16 candidates"), "{desc}");
+        }
     }
 
     #[test]
@@ -1755,7 +1768,10 @@ mod tests {
                     &g.strongest_plan(0, plan_seed, Some(net.clone())).unwrap(),
                 )
                 .unwrap();
-                let without = g.bot_plan("strongest", 0, plan_seed).unwrap();
+                let without = serde_json::to_string(
+                    &g.strongest_plan(0, plan_seed, None).expect("no-net strongest"),
+                )
+                .unwrap();
                 if with == without {
                     matched += 1;
                 } else {
