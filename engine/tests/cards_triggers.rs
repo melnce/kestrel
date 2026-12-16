@@ -644,16 +644,67 @@ fn treasure_cave_at_round_7_winning_here() {
     assert_supported(&db, "loc-treasure-cave");
     let mut st = board(&db);
     st.locations[0].id = db.loc_id("loc-treasure-cave").unwrap();
-    put_named(&db, &mut st, 0, 0, 0, "paul-bunyan"); // 10 power
-    put_named(&db, &mut st, 1, 0, 0, "musketeer");
+    // p1 has more Power (Paul 10 vs Musketeer 2); p0 has the healthier barrier.
+    put_named(&db, &mut st, 0, 0, 0, "musketeer");
+    put_named(&db, &mut st, 1, 0, 0, "paul-bunyan");
+    st.board[0][0][0].as_mut().unwrap().traits.stun = true;
+    st.board[1][0][0].as_mut().unwrap().traits.stun = true;
+    st.players[0].barriers[0].hp = 20;
+    st.players[1].barriers[0].hp = 6;
     st.round = 6;
     st.players[0].max_mana = 7;
     st.players[1].max_mana = 7;
     fight(&db, &mut st);
     assert_eq!(st.round, 7);
-    // begin_round: max_mana 8, refill 8, then +7 now for the winner.
-    assert_eq!(st.players[0].mana, 15, "winner got +7 mana now");
-    assert_eq!(st.players[1].mana, 8, "loser only the round-7 refill");
+    // begin_round: max_mana 8, refill 8, then +7 now for the healthier barrier.
+    assert_eq!(st.players[0].mana, 15, "healthier barrier got +7 mana now");
+    assert_eq!(st.players[1].mana, 8, "more Power but weaker barrier: only the round-7 refill");
+}
+
+/// Owner ruling 2026-12-16: winningHere is the healthier barrier, not more Power.
+/// Stun so round-6 combat cannot change which side is healthier (or the tie).
+#[test]
+fn treasure_cave_winning_here_is_healthier_barrier_not_power() {
+    let db = load_sets();
+    assert_supported(&db, "loc-treasure-cave");
+
+    // p0 has more Power here (Paul 10 vs Musketeer 2) but a weaker barrier.
+    let mut st = board(&db);
+    st.locations[0].id = db.loc_id("loc-treasure-cave").unwrap();
+    put_named(&db, &mut st, 0, 0, 0, "paul-bunyan");
+    put_named(&db, &mut st, 1, 0, 0, "musketeer");
+    st.board[0][0][0].as_mut().unwrap().traits.stun = true;
+    st.board[1][0][0].as_mut().unwrap().traits.stun = true;
+    st.players[0].barriers[0].hp = 6;
+    st.players[1].barriers[0].hp = 20;
+    st.round = 6;
+    st.players[0].max_mana = 7;
+    st.players[1].max_mana = 7;
+    fight(&db, &mut st);
+    assert_eq!(st.round, 7);
+    assert_eq!(hp(&st, 0, 0), 6, "combat must not flip barrier health");
+    assert_eq!(hp(&st, 1, 0), 20, "combat must not flip barrier health");
+    assert_eq!(st.players[1].mana, 15, "healthier barrier gets +7");
+    assert_eq!(st.players[0].mana, 8, "more Power but weaker barrier: no +7");
+
+    // Tie: equal barrier HP, p0 still has more Power → nobody gets +7.
+    let mut st = board(&db);
+    st.locations[0].id = db.loc_id("loc-treasure-cave").unwrap();
+    put_named(&db, &mut st, 0, 0, 0, "paul-bunyan");
+    put_named(&db, &mut st, 1, 0, 0, "musketeer");
+    st.board[0][0][0].as_mut().unwrap().traits.stun = true;
+    st.board[1][0][0].as_mut().unwrap().traits.stun = true;
+    st.players[0].barriers[0].hp = 20;
+    st.players[1].barriers[0].hp = 20;
+    st.round = 6;
+    st.players[0].max_mana = 7;
+    st.players[1].max_mana = 7;
+    fight(&db, &mut st);
+    assert_eq!(st.round, 7);
+    assert_eq!(hp(&st, 0, 0), 20);
+    assert_eq!(hp(&st, 1, 0), 20);
+    assert_eq!(st.players[0].mana, 8, "tie: neither gets +7");
+    assert_eq!(st.players[1].mana, 8, "tie: neither gets +7");
 }
 
 #[test]

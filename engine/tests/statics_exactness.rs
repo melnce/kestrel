@@ -9,7 +9,7 @@ use kestrel_engine::snapshot;
 use kestrel_engine::state::State;
 
 /// FNV-1a of `snapshot::save` for each seed `0..300`.
-/// Regenerated: Temporary cards discarded before combat (owner 2026-12-16).
+/// Regenerated: winningHere = healthier barrier / Treasure Cave (owner 2026-12-16).
 /// Dump: `tests/statics_exactness.expected`.
 const EXPECTED: [u64; 300] = [
     0xa15860cbf490bf07, 0x1ada5ba52869fc9b, 0xa81ad421a7f57604, 0x088415ee67ef9638,
@@ -19,7 +19,7 @@ const EXPECTED: [u64; 300] = [
     0x65aef3625e868b4a, 0xe27a396ff6debd3a, 0x7e43d88c7491769b, 0xf652710106f9d735,
     0x24f02fa268c619b2, 0xe5b9bb62487bf6c8, 0x567d1e62553af0d1, 0x6deed7ba8a16d9ed,
     0x4b15e0782e0779ac, 0xf7824cd8627e023e, 0xfd7c947cd52f7c2d, 0xc19a2e5cf60c6c26,
-    0x94abafd715771df6, 0xefd7bb84fdc8849f, 0x60b4fa449d4dbc74, 0x548ee5c2700c2625,
+    0x94abafd715771df6, 0xefd7bb84fdc8849f, 0x60b4fa449d4dbc74, 0xdec74279d23cc77a,
     0x66481dabe98ffd73, 0x73fc1ad3242ff71f, 0x2057c311ce279928, 0xe4101bfa0e1d35ed,
     0x2e73a0ff7cc66087, 0x7cc765efd96718d2, 0x796b03bdc192e787, 0x863bc626445448e8,
     0xd35a7ab13bdfd522, 0x05d05ab6af5d931b, 0x538e1ed42b935df4, 0x8c81ef62a41f0982,
@@ -32,13 +32,13 @@ const EXPECTED: [u64; 300] = [
     0x06940d79ededbea0, 0xe378118ab786e38d, 0x5f9bf09ff9aaaa04, 0xfa9faa172f6bf665,
     0x25ecf7c2e0f07609, 0x9aefe04e8427f970, 0x82e0eebc944aa58a, 0xe6514a09fe80ce8a,
     0x2ace1f40e3994f75, 0x88a6de012a6b84dc, 0x949286266b6a4dd5, 0xa380779534dbcb12,
-    0x8079248cc396166c, 0x0eefebdd84e8deff, 0xb56d8fc8d84b1a22, 0x9fff82dc3af8fc51,
+    0xa2c0d0d88eaeed31, 0x0eefebdd84e8deff, 0xb56d8fc8d84b1a22, 0x9fff82dc3af8fc51,
     0x40c2698fcf4262fd, 0xb7b73740190d6fd8, 0x356117ffeb308d28, 0x7dffb35ee2b2ae55,
     0x9b6a581c98ab0e14, 0x95c0401efa0dc2f5, 0x315226b0ae9c4afc, 0xf6181a8480fb8fa8,
     0xb631673363b8a7d7, 0x7f3ba9a21afc8789, 0x26c6e924416eedc0, 0xf6e907ed3a691716,
     0xf0f22cdc478548b9, 0x1c2e9d42c752731a, 0x78b1176531785357, 0x9777a3200336aa56,
     0x668ad7cdce3c43b4, 0xc941336cfab76f44, 0xbba8b0e6c46cea06, 0x70ed5a5f28df2d4a,
-    0x5883a943cbd45331, 0x1f1c17a22a2688dc, 0x92e7863bef34b3ff, 0x70ec429f8eb10cad,
+    0x5883a943cbd45331, 0xe42ac55f5201f277, 0x92e7863bef34b3ff, 0x70ec429f8eb10cad,
     0xaac6d2931f7f2f77, 0x379e6fdf11a81586, 0xbc2ac74ffbc6832b, 0xacf4c4ba1034f947,
     0x9377cb4b3452d744, 0xd66a643689968da4, 0xccd0e3031f4479cf, 0x2b384acabc1d7bb6,
     0x61738722a214b139, 0x8e6e791b3c94da63, 0x7602cdcd3671544b, 0x31f615f099e08168,
@@ -62,7 +62,7 @@ const EXPECTED: [u64; 300] = [
     0xa2991a7b34ef1cbf, 0x500b1eb4c8c18d02, 0x848e9e6a8ecf9dff, 0xc0e7b4e13eb6ef46,
     0x25814e0e96ef6fbd, 0x0b26816613f85227, 0x79f1e0cb18df8a5e, 0x7976a7240d3bd13c,
     0xce0faa759268343e, 0xded00b6e470005cc, 0x0a91d57b8233ae59, 0x58b0c362d0f654a6,
-    0xb7e09954fb7dcbd7, 0x284db84c80b2daf9, 0x1dc84a42e8b41d69, 0x66d13b1b7dcff5f8,
+    0xb7e09954fb7dcbd7, 0x284db84c80b2daf9, 0x2f16163832d60006, 0x66d13b1b7dcff5f8,
     0xdd7d3ec533b1228f, 0x2a9930bf628366dd, 0xb1a1ccff03e5cbf1, 0x0a6a0aa351fefffb,
     0x0b367bcd2117a0af, 0xff2c592fccdad3b0, 0xda14bf16ded04968, 0x22479c48100e10da,
     0x288d2a92deba98e3, 0x1e2cf19085949ed5, 0x4d65dc89cdce271f, 0xadc43ab21bbf147e,
@@ -80,12 +80,12 @@ const EXPECTED: [u64; 300] = [
     0xd7cfc1ae636895eb, 0x7704a66820a4883a, 0xd0b3f99a093f685a, 0xa3a44a474e0e039a,
     0x8aa40185fac53550, 0xf86a7ca657843a58, 0xc1568526f71dd7ea, 0xa3a49d50e1d0c90a,
     0xb71b278808fe20ca, 0x72598557fc800978, 0xf3fd02911ccc6cdd, 0x0fc9faa2934709fa,
-    0x0255c9c8021e407f, 0xe8f310921774d2df, 0x56cdd8235f8cd5bf, 0xa18a1bec09bc087f,
+    0x0255c9c8021e407f, 0x22509fec2a528ea2, 0x56cdd8235f8cd5bf, 0xa18a1bec09bc087f,
     0x70101bad21717129, 0xdd4be59e95deb813, 0xa018f308223b6d71, 0xf25616bf78112969,
     0x77201f270876ebd7, 0x2fc603c5063a753c, 0x9786dfa52ed56897, 0xf8d5486e00e93f7b,
     0x916e3b0a77e7e1e3, 0x6d2b8e89581941ba, 0xd94aaa16a3410097, 0x2190d72bcc5d2e1e,
     0x5952484beb31cb1e, 0xc5dc3621cafff525, 0xfb683df310bb2299, 0x66af27e615c86c4c,
-    0x6999c6c27d779faa, 0x42ef1bc14f16df5a, 0x097b87d55b5fd45b, 0x054a6303befc1daf,
+    0x6999c6c27d779faa, 0x42ef1bc14f16df5a, 0x097b87d55b5fd45b, 0xc1a4b2f0694ec194,
     0x3b47f8a8535ca635, 0x83935648c1d22a33, 0xe99dda554fb2bc93, 0x55e59ad65c40b53e,
 ];
 fn load_sets() -> CardDb {

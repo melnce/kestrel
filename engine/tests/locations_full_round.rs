@@ -347,7 +347,10 @@ fn first_only(loc: &str, f: fn(&kestrel_engine::card::Traits)->bool) {
 }
 #[test] fn l59_treasure_cave() {
     let db = load_sets(); let mut st = setup(&db, 0, "loc-treasure-cave"); st.round = 6; st.players[0].max_mana = 6; st.players[1].max_mana = 6;
-    put_named(&db,&mut st,0,0,0,"roo");
+    put_named(&db,&mut st,0,0,0,"roo"); put_named(&db,&mut st,1,0,0,"paul-bunyan");
+    st.board[0][0][0].as_mut().unwrap().traits.stun = true;
+    st.board[1][0][0].as_mut().unwrap().traits.stun = true;
+    st.players[0].barriers[0].hp = 20; st.players[1].barriers[0].hp = 6;
     fight(&db,&mut st); assert_eq!(st.round, 7); assert_eq!(st.players[0].mana, 14); assert_eq!(st.players[1].mana, 7);
 }
 #[test] fn l60_treasurer() {
