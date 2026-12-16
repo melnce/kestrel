@@ -4456,6 +4456,33 @@ fn combat_pair_label(db: &CardDb, l: usize, s: usize, attackers: &[usize], befor
     }
 }
 
+/// Put ` (Double Attack)` immediately after the `combat L{l} S{s}` head.
+fn with_double_attack_head(label: String) -> String {
+    match label.split_once(": ") {
+        Some((head, rest)) => format!("{head} (Double Attack): {rest}"),
+        None => format!("{label} (Double Attack)"),
+    }
+}
+
+fn push_combat_pair(
+    db: &CardDb,
+    st: &State,
+    steps: &mut Option<&mut Vec<Step>>,
+    l: usize,
+    s: usize,
+    snap: Option<&(State, Vec<usize>)>,
+    extra: bool,
+) {
+    let Some((before, atts)) = snap else { return };
+    let label = combat_pair_label(db, l, s, atts, before, st);
+    let label = if extra {
+        with_double_attack_head(label)
+    } else {
+        label
+    };
+    push_labeled(steps, label, st);
+}
+
 /// 7: location by location, space by space; at each space both sides attack.
 fn combat(db: &CardDb, st: &mut State, steps: &mut Option<&mut Vec<Step>>) {
     for l in 0..LOCATIONS {
@@ -4512,9 +4539,7 @@ fn combat(db: &CardDb, st: &mut State, steps: &mut Option<&mut Vec<Step>>) {
             }
             if let [a] = attackers.as_slice() {
                 if attack_from_space(db, st, *a, l, s) {
-                    if let Some((before, atts)) = snapshot.as_ref() {
-                        push_labeled(steps, combat_pair_label(db, l, s, atts, before, st), st);
-                    }
+                    push_combat_pair(db, st, steps, l, s, snapshot.as_ref(), false);
                     return;
                 }
             }
@@ -4528,28 +4553,35 @@ fn combat(db: &CardDb, st: &mut State, steps: &mut Option<&mut Vec<Step>>) {
                 }
                 settle(db, st);
                 if st.is_over() {
-                    if let Some((before, atts)) = snapshot.as_ref() {
-                        push_labeled(steps, combat_pair_label(db, l, s, atts, before, st), st);
-                    }
+                    push_combat_pair(db, st, steps, l, s, snapshot.as_ref(), false);
                     return;
                 }
             }
             // Double Attack: a second attack right after (A13). A redirected
             // Double Attack is a new pair, so the Defender strikes back again.
+            // Reveal/history only: flush the first strike as its own step before
+            // each extra attack so the UI can play a second lunge. `pair_snap`
+            // is None when `steps` is None (selfplay/bot), so this is free there.
+            let mut pair_snap = snapshot;
+            let mut extra = false;
             for p in attackers {
                 let go = with_view(db, st, |v| {
                     alive_from(v, st, p, l, s) && traits_from(v, db, st, p, l, s).double_attack
                 });
-                if go && attack_from_space(db, st, p, l, s) {
-                    if let Some((before, atts)) = snapshot.as_ref() {
-                        push_labeled(steps, combat_pair_label(db, l, s, atts, before, st), st);
-                    }
+                if !go {
+                    continue;
+                }
+                if let Some((before, atts)) = pair_snap.take() {
+                    push_combat_pair(db, st, steps, l, s, Some(&(before, atts.clone())), extra);
+                    pair_snap = Some((st.clone(), atts));
+                    extra = true;
+                }
+                if attack_from_space(db, st, p, l, s) {
+                    push_combat_pair(db, st, steps, l, s, pair_snap.as_ref(), extra);
                     return;
                 }
             }
-            if let Some((before, atts)) = snapshot.as_ref() {
-                push_labeled(steps, combat_pair_label(db, l, s, atts, before, st), st);
-            }
+            push_combat_pair(db, st, steps, l, s, pair_snap.as_ref(), extra);
         }
     }
 }
