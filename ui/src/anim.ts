@@ -102,7 +102,7 @@ function ownerFromLetter(ch: string): 0 | 1 | null {
  * identified — never guess the wrong card.
  */
 export function parseCombatLunge(label: string): CombatLunge | null {
-  const head = /^combat L(\d) S(\d)(?:: (.*))?$/.exec(label);
+  const head = /^combat L(\d) S(\d)(?: \(Double Attack\))?(?:: (.*))?$/.exec(label);
   if (!head) return null;
   const l = Number(head[1]);
   const s = Number(head[2]);

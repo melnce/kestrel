@@ -7,6 +7,7 @@ import {
   playFirstLegalUnit,
   readyEmpty,
 } from "./helpers.ts";
+import { loadSnapshot } from "./stat-seeds.ts";
 
 function boxClose(
   a: { x: number; y: number; width: number; height: number },
@@ -97,7 +98,22 @@ test("parseCombatLunge reads attacker, across-unit, and barrier targets", () => 
     attackers: [0, 1],
     target: null,
   });
+  expect(parseCombatLunge("combat L0 S1 (Double Attack): Mulan (A) hits B's barrier for 2")).toEqual({
+    l: 0,
+    s: 1,
+    attackers: [0],
+    target: { kind: "barrier", p: 1, l: 0 },
+  });
+  expect(
+    parseCombatLunge("combat L0 S0 (Double Attack): Mulan (A) hits Cowardly Lion (B) for 2"),
+  ).toEqual({
+    l: 0,
+    s: 0,
+    attackers: [0],
+    target: { kind: "unit", p: 1 },
+  });
   expect(parseCombatLunge("combat L0 S0")).toBeNull();
+  expect(parseCombatLunge("combat L0 S0 (Double Attack)")).toBeNull();
   expect(parseCombatLunge("combat")).toBeNull();
   expect(parseCombatLunge("A plays Vanilla at L0 S0")).toBeNull();
 });
@@ -169,4 +185,143 @@ test("planning still fits 1920x1080 without page scroll", async ({ page }) => {
     return { scrollHeight: se.scrollHeight, innerHeight: window.innerHeight };
   });
   expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.innerHeight + 1);
+});
+
+async function buildDoubleAttackSnapshot(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const k = window.__kestrel!;
+    const cat = k.catalog;
+    const Game = k.Game;
+    const deckJson = (d: (typeof cat.decks)[0]) =>
+      JSON.stringify({ name: d.name, legendary: d.legendary, cards: d.cards });
+    const da = deckJson(cat.decks[0]!);
+    const db = deckJson(cat.decks[1] ?? cat.decks[0]!);
+    const g = new Game("4", da, db);
+    for (let p = 0; p < 2; p++) {
+      try {
+        g.mulligan(p, g.botMulligan("eager", p, 4 + p));
+      } catch {
+        g.mulligan(p, 0);
+      }
+    }
+    const snap = JSON.parse(g.snapshot()) as {
+      cards: string[];
+      locations: string[];
+      state: {
+        round: number;
+        phase: string;
+        priority: number;
+        next_uid: number;
+        board: unknown[][][];
+        locations: { id: number; revealed: boolean; ruined: boolean }[];
+        players: { hand: unknown[]; mana: number; max_mana: number }[];
+      };
+    };
+    g.free();
+
+    const emptyTraits = {
+      firstStrike: false,
+      doubleAttack: false,
+      trample: false,
+      deathtouch: false,
+      defender: false,
+      shield: false,
+      rebirth: false,
+      movable: false,
+      stun: false,
+      temporary: false,
+    };
+    const idx = (id: string) => {
+      const i = snap.cards.indexOf(id);
+      if (i < 0) throw new Error(`card id ${id}`);
+      return i;
+    };
+    const def = (id: string) => {
+      const c = cat.cards.find((x) => x.id === id);
+      if (!c) throw new Error(`catalog ${id}`);
+      return c;
+    };
+    const makeUnit = (uid: number, id: string, owner: number) => {
+      const c = def(id);
+      return {
+        uid,
+        card: idx(id),
+        owner,
+        power: c.power,
+        health: c.health,
+        damage: 0,
+        traits: { ...emptyTraits, ...c.traits },
+        moved_this_round: false,
+      };
+    };
+    const emptyLane = () => [null, null, null];
+    const well = snap.locations.indexOf("loc-the-well");
+    if (well < 0) throw new Error("loc-the-well");
+    snap.state.round = 1;
+    snap.state.phase = "Plan";
+    snap.state.priority = 0;
+    let uid = snap.state.next_uid;
+    const mulan = makeUnit(uid++, "mulan", 0);
+    const lion = makeUnit(uid++, "cowardly-lion", 1);
+    snap.state.next_uid = uid;
+    snap.state.board = [
+      [[mulan, null, null], emptyLane(), emptyLane()],
+      [[lion, null, null], emptyLane(), emptyLane()],
+    ];
+    snap.state.locations = [
+      { id: well, revealed: true, ruined: false },
+      { id: well, revealed: true, ruined: false },
+      { id: well, revealed: true, ruined: false },
+    ];
+    snap.state.players[0]!.hand = [];
+    snap.state.players[1]!.hand = [];
+    snap.state.players[0]!.mana = 10;
+    snap.state.players[0]!.max_mana = 10;
+    snap.state.players[1]!.mana = 10;
+    snap.state.players[1]!.max_mana = 10;
+    return JSON.stringify(snap);
+  });
+}
+
+async function spaceHasRunningAnim(page: Page, p: number, l: number, s: number): Promise<boolean> {
+  return page.evaluate(
+    ({ p, l, s }) => {
+      const el = document.querySelector(`[data-act="space"][data-p="${p}"][data-l="${l}"][data-s="${s}"]`);
+      if (!(el instanceof HTMLElement)) return false;
+      return el.getAnimations().some((a) => a.playState === "running" || a.playState === "pending");
+    },
+    { p, l, s },
+  );
+}
+
+test("Double Attack vs a unit plays two lunges and lists both combat steps", async ({ page }) => {
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  const snapshot = await buildDoubleAttackSnapshot(page);
+  await loadSnapshot(page, snapshot);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible();
+  await expect(page.locator("#animToggleLive")).toBeChecked();
+  await readyEmpty(page);
+  await readyEmpty(page);
+  await expect(page.locator("#revealBar")).toBeVisible({ timeout: 10_000 });
+
+  const labels = await page.locator("#stepList button").allTextContents();
+  const combat = labels.filter((t) => t.includes("combat L0 S0"));
+  expect(combat).toHaveLength(2);
+  expect(combat[0]).toContain("combat L0 S0: Mulan (A) hits Cowardly Lion (B) for 2");
+  expect(combat[0]).not.toContain("(Double Attack)");
+  expect(combat[1]).toContain("combat L0 S0 (Double Attack): Mulan (A) hits Cowardly Lion (B) for 2");
+  await expect(page.locator("#stepList")).toContainText("(Double Attack)");
+
+  const firstIdx = labels.findIndex((t) => t.includes("combat L0 S0:") && !t.includes("(Double Attack)"));
+  const secondIdx = labels.findIndex((t) => t.includes("combat L0 S0 (Double Attack)"));
+  expect(firstIdx).toBeGreaterThanOrEqual(0);
+  expect(secondIdx).toBe(firstIdx + 1);
+
+  await page.locator("#stepList button").nth(firstIdx).click();
+  await expect.poll(() => spaceHasRunningAnim(page, 0, 0, 0)).toBeTruthy();
+
+  await page.locator("#stepList button").nth(secondIdx).click();
+  await expect.poll(() => spaceHasRunningAnim(page, 0, 0, 0)).toBeTruthy();
 });
