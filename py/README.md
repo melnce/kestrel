@@ -21,7 +21,7 @@ python py\loop.py --gen 0 --games 4000 --threads 12 --device cuda
 python py\loop.py --gen 1 --games 4000 --threads 12 --device cuda
 ```
 
-`loop.py` writes shards under `data\genK\`, the net to `nets\genK.json`, and appends `nets\ladder.csv`. Self-play defaults to `--deck-mix meta=0.5,themed=0.33,random=0.17` from `decks\meta` with `--same-category 0.8`, `--layout 2`, and `--id-dropout 0.2`. `--target` / `--mix` / `--lambda` / `--residual` pass through to `train_value.py` (defaults: outcome labels, no residual). `--datagen-a-opts` / `--datagen-b-opts` append a PolicySpec `@` suffix per seat. Gen K>0 passes the previous generation's `report.json` as `--coverage`. Fine-tunes use `--finetune-lr 3e-4`. `--init` of a v1 net into a v2 run, or `--residual --init` of a non-residual net, is refused (retrain from scratch). Data is gitignored; commit a net only after it has been gated.
+`loop.py` writes shards under `data\genK\`, the net to `nets\genK.json`, and appends `nets\ladder.csv`. Self-play defaults to `--deck-mix meta=0.5,themed=0.33,random=0.17` from `decks\meta` with `--same-category 0.8`, `--layout 2`, and `--id-dropout 0.2`. `--layout 3` emits v3 shards (own-hand power/health deltas and reserved opponent-hand slots) and migrates a v2 `--init` net. `--target` / `--mix` / `--lambda` / `--residual` pass through to `train_value.py` (defaults: outcome labels, no residual). `--datagen-a-opts` / `--datagen-b-opts` append a PolicySpec `@` suffix per seat. Gen K>0 passes the previous generation's `report.json` as `--coverage`. Fine-tunes use `--finetune-lr 3e-4`. `--init` of a v1 net into a v2/v3 run, or `--residual --init` of a non-residual net, is refused (retrain from scratch). Data is gitignored; commit a net only after it has been gated.
 
 ## Manual pieces
 
@@ -36,9 +36,9 @@ cargo run --release --bin matchup -- --a matrix-net:nets\smoke.json --b matrix -
 
 `train_value.py` exports `net.json` then runs `netcheck` (if `cargo` is on PATH) and fails if Rust and Python disagree by more than `1e-4`.
 
-Layout v2 shards include `card_features.npy` / `loc_features.npy`. Retrain from scratch when switching to v2 (do not `--init` a v1 net). `--id-dropout` (default 0.2) replaces slot ids with `<unknown>` while still applying `W_f · feat`.
+Layout v2/v3 shards include `card_features.npy` / `loc_features.npy`. Retrain from scratch when switching from v1 (do not `--init` a v1 net). A v2 net may `--init` into v3 shards: new own-hand-delta and opponent-hand input columns of the first layer start at zero. `--id-dropout` (default 0.2) replaces slot ids with `<unknown>` while still applying `W_f · feat`.
 
-Init from a previous net (same layout only):
+Init from a previous net (same layout, or v2→v3):
 
 ```powershell
 python py\train_value.py --data data\gen1 data\gen0 --out nets\gen1.json --init nets\gen0.json --device cuda
