@@ -12,6 +12,7 @@ import {
   historyNext as stepHistoryNext,
   historyPrev as stepHistoryPrev,
   lastRoundCursor,
+  lastRoundCursorAtEnd,
   popLastRound,
   previousHistoryStep,
   rebuildHistoryFromRecord,
@@ -260,6 +261,14 @@ function hideAll(): void {
   setAdvanceMode("plan");
 }
 
+function canStepBackToLastRound(): boolean {
+  if (!gameHistory.length || historyFrom || !game) return false;
+  if (pass || reveal) return false;
+  const v = god();
+  if (v.phase !== "Plan" || !isHuman(acting)) return false;
+  return true;
+}
+
 function setAdvanceMode(kind: "plan" | "reveal" | "history"): void {
   $("planBody").hidden = kind !== "plan";
   $("clearPlanBtn").hidden = kind !== "plan";
@@ -267,6 +276,7 @@ function setAdvanceMode(kind: "plan" | "reveal" | "history"): void {
   $("revealPrev").hidden = kind === "plan";
   $("revealNext").hidden = kind === "plan";
   $("revealAuto").hidden = kind !== "reveal";
+  $("lastRoundBtn").hidden = kind !== "plan" || !canStepBackToLastRound();
   $("revealSkip").hidden = kind !== "reveal";
   $("historyBackBtn").hidden = kind !== "history";
   $("historyRoundRow").hidden = kind !== "history";
@@ -775,6 +785,9 @@ function syncHistoryBtn(): void {
   const disabled = gameHistory.length === 0;
   ($("historyBtn") as HTMLButtonElement).disabled = disabled;
   ($("outcomeHistoryBtn") as HTMLButtonElement).disabled = disabled;
+  if (!historyFrom && !reveal && !$("planPanel").hidden) {
+    $("lastRoundBtn").hidden = !canStepBackToLastRound();
+  }
 }
 
 function rememberResolvedRound(start: string, committed: [Plan, Plan], result: ResolveResult, round: number): void {
@@ -823,14 +836,17 @@ function showHistoryStep(): void {
   fillStepList($("stepList"), steps, historyCursor.stepIndex, round.round, botMaskOwner());
 }
 
-function openHistory(): void {
+function openHistory(opts?: { at?: "start" | "end" }): void {
   if (!gameHistory.length || historyFrom) return;
   stopRevealAuto();
   if (!$("outcomeScreen").hidden) historyFrom = "outcome";
   else if (reveal && !$("revealBar").hidden) historyFrom = "reveal";
   else if (mode === "watch" && $("planPanel").hidden) historyFrom = "watch";
   else historyFrom = "plan";
-  historyCursor = lastRoundCursor(gameHistory);
+  historyCursor =
+    opts?.at === "end"
+      ? lastRoundCursorAtEnd(gameHistory)
+      : lastRoundCursor(gameHistory);
   $("outcomeScreen").hidden = true;
   $("table").hidden = false;
   $("planPanel").hidden = false;
@@ -1386,8 +1402,9 @@ function bind(): void {
   $("revealNext").addEventListener("click", onRevealNext);
   $("revealSkip").addEventListener("click", finishReveal);
   $("historyBackBtn").addEventListener("click", closeHistory);
-  $("historyBtn").addEventListener("click", openHistory);
-  $("outcomeHistoryBtn").addEventListener("click", openHistory);
+  $("historyBtn").addEventListener("click", () => openHistory());
+  $("outcomeHistoryBtn").addEventListener("click", () => openHistory());
+  $("lastRoundBtn").addEventListener("click", () => openHistory({ at: "end" }));
   $("historyRoundSelect").addEventListener("change", () => {
     if (!viewingHistory()) return;
     historyCursor = historyJumpRound(gameHistory, Number(($("historyRoundSelect") as HTMLSelectElement).value));
@@ -1433,10 +1450,12 @@ function bind(): void {
     const hist = viewingHistory() && !$("revealBar").hidden;
     const live = !hist && reveal && !$("revealBar").hidden;
     const rec = replayPlayback && !$("replayRevealBar").hidden;
-    if (!hist && !live && !rec) return;
+    const planLast = !hist && !live && !rec && ev.key === "ArrowLeft" && canStepBackToLastRound();
+    if (!hist && !live && !rec && !planLast) return;
     ev.preventDefault();
     if (ev.key === "ArrowLeft") {
-      if (hist) onRevealPrev();
+      if (planLast) openHistory({ at: "end" });
+      else if (hist) onRevealPrev();
       else if (live) revealPrev();
       else replayRevealPrev();
     } else if (hist) {

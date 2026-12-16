@@ -67,6 +67,13 @@ export function lastRoundCursor(history: HistoryRound[]): HistoryCursor | null {
   return { roundIndex: history.length - 1, stepIndex: 0 };
 }
 
+export function lastRoundCursorAtEnd(history: HistoryRound[]): HistoryCursor | null {
+  if (!history.length) return null;
+  const roundIndex = history.length - 1;
+  const steps = history[roundIndex]!.steps;
+  return { roundIndex, stepIndex: Math.max(0, steps.length - 1) };
+}
+
 export function atHistoryStart(_history: HistoryRound[], c: HistoryCursor): boolean {
   return c.roundIndex <= 0 && c.stepIndex <= 0;
 }
