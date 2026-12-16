@@ -1460,21 +1460,21 @@ mod tests {
                 card: koschei,
                 cost_delta: 0,
                 temporary: false,
-                discard_before_combat: None,
+                discard_before_combat: None, muted: false,
             },
             HandCard {
                 uid: uid_a,
                 card: musk,
                 cost_delta: 0,
                 temporary: false,
-                discard_before_combat: None,
+                discard_before_combat: None, muted: false,
             },
             HandCard {
                 uid: uid_b,
                 card: wolf,
                 cost_delta: 0,
                 temporary: false,
-                discard_before_combat: None,
+                discard_before_combat: None, muted: false,
             },
         ];
         g.state.hand_deltas = vec![(uid_k, 2, 2)];
@@ -1530,14 +1530,14 @@ mod tests {
                 card: musk,
                 cost_delta: 0,
                 temporary: false,
-                discard_before_combat: None,
+                discard_before_combat: None, muted: false,
             },
             HandCard {
                 uid: uid_u,
                 card: wolf,
                 cost_delta: 0,
                 temporary: false,
-                discard_before_combat: None,
+                discard_before_combat: None, muted: false,
             },
         ];
         g.state.known_hand[1] = vec![(uid_k, musk)];
@@ -1592,14 +1592,14 @@ mod tests {
                 card: freeze,
                 cost_delta: -2,
                 temporary: false,
-                discard_before_combat: None,
+                discard_before_combat: None, muted: false,
             },
             HandCard {
                 uid: uid_s,
                 card: musk,
                 cost_delta: 0,
                 temporary: false,
-                discard_before_combat: Some(2),
+                discard_before_combat: Some(2), muted: false,
             },
         ];
         g.state.known_hand[1].clear();

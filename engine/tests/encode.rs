@@ -382,7 +382,7 @@ fn v3_does_not_peek_morgan_cost_delta_spell() {
         card: freeze,
         cost_delta: -2,
         temporary: false,
-        discard_before_combat: None,
+        discard_before_combat: None, muted: false,
     }];
     st.known_hand[1].clear();
     st.hand_deltas.clear();

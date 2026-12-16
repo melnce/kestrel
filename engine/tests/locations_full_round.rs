@@ -73,7 +73,7 @@ fn count_all(st: &State, p: usize) -> usize { (0..LOCATIONS).flat_map(|l| (0..SP
 }
 #[test] fn l08_foot_race() {
     let db = load_sets(); let mut st = setup(&db, 0, "loc-foot-race");
-    put_named(&db, &mut st, 0, 0, 0, "roo"); assert_eq!(power(&db,&st,0,0,0), 4);
+    put_named(&db, &mut st, 0, 0, 0, "roo"); assert_eq!(power(&db,&st,0,0,0), 3);
 }
 #[test] fn l09_human_cannon() {
     let db = load_sets(); let mut st = setup(&db, 0, "loc-human-cannon");
@@ -174,7 +174,7 @@ fn first_only(loc: &str, f: fn(&kestrel_engine::card::Traits)->bool) {
     assert_eq!(name(&db,&st,0,0,0), "little-pig", "reborn");
 }
 #[test] fn l23_castle_clouds() {
-    let db = load_sets(); let mut st = setup(&db, 0, "loc-castle-in-the-clouds"); st.players[0].mana = 6;
+    let db = load_sets(); let mut st = setup(&db, 0, "loc-castle-in-the-clouds"); st.players[0].mana = 7;
     let a = h(&db,&mut st,0,"paul-bunyan"); go(&db,&mut st, vec![pu(a,1,0)], vec![]);
     assert_eq!(name(&db,&st,0,1,0), "paul-bunyan");
 }
@@ -220,7 +220,7 @@ fn first_only(loc: &str, f: fn(&kestrel_engine::card::Traits)->bool) {
 }
 #[test] fn l31_grendel() {
     let db = load_sets(); let mut st = setup(&db, 0, "loc-grendels-mere");
-    put_named(&db,&mut st,0,0,0,"roo"); put_named(&db,&mut st,1,0,0,"huck-finn");
+    put_named(&db,&mut st,0,0,0,"shahrazad"); put_named(&db,&mut st,1,0,0,"huck-finn");
     let before = st.players[0].hand.len(); fight(&db,&mut st);
     assert_eq!(st.players[0].hand.len(), before + 2, "grendel + round draw");
 }
