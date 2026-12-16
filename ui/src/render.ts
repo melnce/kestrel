@@ -1,7 +1,7 @@
 import { alignmentFaceChip, alignmentForId, alignmentTitle } from "./alignment.ts";
 import { artImgHtml } from "./art.ts";
 import { esc, FIELD_EXTRA_ICONS, formatCardText, hasOngoingTrigger, KEYWORD_ICONS, keywordSlug } from "./cardText.ts";
-import type { CardView, Catalog, CatalogCard, GameView, Plan, Traits, UnitView } from "./types.ts";
+import type { CardView, Catalog, CatalogCard, GameView, LocView, Plan, Traits, UnitView } from "./types.ts";
 import { handCards, handCount, playHandUid, traitBadges } from "./types.ts";
 import { describePlay, type Highlight as HL } from "./plan.ts";
 
@@ -180,6 +180,28 @@ function ownerLetter(owner: number): "A" | "B" {
   return owner === 0 ? "A" : "B";
 }
 
+function locUsedMarkup(loc: LocView): { cls: string; title: string; tags: string } {
+  if (!loc.revealed) return { cls: "", title: "", tags: "" };
+  if (loc.usedUp) {
+    const ruined = Boolean(loc.ruined);
+    const label = ruined ? "Ruined" : "Used";
+    return {
+      cls: "used-up",
+      title: ruined ? "Ruined" : "One-time effect already happened",
+      tags: `<span class="loc-used-tag">${esc(label)}</span>`,
+    };
+  }
+  const usedBy = loc.usedBy ?? [false, false];
+  const tags: string[] = [];
+  if (usedBy[0]) {
+    tags.push(`<span class="loc-used-tag owner-a">Used by ${ownerLetter(0)}</span>`);
+  }
+  if (usedBy[1]) {
+    tags.push(`<span class="loc-used-tag owner-b">Used by ${ownerLetter(1)}</span>`);
+  }
+  return { cls: "", title: "", tags: tags.join("") };
+}
+
 type FieldIcon = { label: string; slug: string; icon: string };
 
 const ATK_SLOT: { label: (t: Traits) => string | null }[] = [
@@ -349,8 +371,9 @@ export function renderBoard(
   const lanes: string[] = [];
   for (let l = 0; l < 3; l++) {
     const loc = view.locations[l]!;
+    const used = locUsedMarkup(loc);
     const locBody = loc.revealed
-      ? `<span class="card-name">${esc(loc.name ?? "Location")}</span><span class="loc-text">${formatCardText(loc.text ?? "", { selfName: loc.name, cardNames })}</span>`
+      ? `<span class="loc-heading"><span class="card-name">${esc(loc.name ?? "Location")}</span>${used.tags}</span><span class="loc-text">${formatCardText(loc.text ?? "", { selfName: loc.name, cardNames })}</span>`
       : `<span class="card-name">Unrevealed (reveals round ${l + 1})</span>`;
     const spaces = (p: 0 | 1): string => {
       const bits: string[] = [];
@@ -406,10 +429,12 @@ export function renderBoard(
       }
       return `<div class="spaces">${bits.join("")}</div>`;
     };
+    const locCls = ["loc-card", loc.revealed ? "" : "hidden", used.cls].filter(Boolean).join(" ");
+    const locTitle = used.title ? ` title="${esc(used.title)}"` : "";
     lanes.push(`<div class="lane">
       ${barrierHtml(view, top, l, opts.bottom, opts.highlights, changed)}
       ${spaces(top)}
-      <div class="loc-card ${loc.revealed ? "" : "hidden"}">${locBody}</div>
+      <div class="${locCls}"${locTitle}>${locBody}</div>
       ${spaces(opts.bottom)}
       ${barrierHtml(view, opts.bottom, l, opts.bottom, opts.highlights, changed)}
     </div>`);

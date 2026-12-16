@@ -1,6 +1,6 @@
 //! JSON fragments for sandbox UI: effective stats include continuous statics.
 
-use crate::card::Traits;
+use crate::card::{Ability, LocationDef, Traits, Trigger};
 use crate::db::{CardDb, CardId};
 use crate::game::{self};
 use crate::state::{HandCard, State, Unit};
@@ -12,7 +12,15 @@ pub fn board_unit(db: &CardDb, st: &State, p: usize, l: usize, s: usize, text: &
     board_unit_from(db, st, p, l, s, u, text)
 }
 
-pub fn board_unit_from(db: &CardDb, st: &State, p: usize, l: usize, s: usize, u: &Unit, text: &str) -> Value {
+pub fn board_unit_from(
+    db: &CardDb,
+    st: &State,
+    p: usize,
+    l: usize,
+    s: usize,
+    u: &Unit,
+    text: &str,
+) -> Value {
     let def = db.card(u.card);
     json!({
         "uid": u.uid,
@@ -80,6 +88,67 @@ fn traits_json(t: &Traits) -> Value {
     serde_json::to_value(t).expect("traits json")
 }
 
+/// Same predicate `fire_location_event` uses when recording `loc_first_only`.
+fn loc_ability_global(first_only: bool, on: &Trigger) -> bool {
+    first_only && matches!(on, Trigger::Filled { .. })
+}
+
+fn loc_used_up(def: &LocationDef, ruined: bool, bits: u8) -> bool {
+    if ruined {
+        return true;
+    }
+    if def.abilities.is_empty() {
+        return false;
+    }
+    let mut any_triggered = false;
+    for ab in &def.abilities {
+        match ab {
+            Ability::Static { .. } => return false,
+            Ability::Triggered { first_only, on, .. } => {
+                any_triggered = true;
+                if !*first_only {
+                    return false;
+                }
+                let exhausted = if loc_ability_global(true, on) {
+                    bits & 0x80 != 0
+                } else {
+                    bits & 0b11 == 0b11
+                };
+                if !exhausted {
+                    return false;
+                }
+            }
+        }
+    }
+    any_triggered
+}
+
+fn loc_used_by(def: &LocationDef, bits: u8) -> [bool; 2] {
+    let per_player = def.abilities.iter().any(|ab| {
+        matches!(ab, Ability::Triggered { first_only: true, on, .. } if !loc_ability_global(true, on))
+    });
+    if !per_player {
+        return [false, false];
+    }
+    [bits & 1 != 0, bits & 2 != 0]
+}
+
+/// One location for export: printed text plus whether a one-time effect is spent.
+pub fn location(db: &CardDb, st: &State, l: usize, text: &str) -> Value {
+    let slot = &st.locations[l];
+    let def = db.location(slot.id);
+    let bits = st.loc_first_only[l];
+    json!({
+        "id": def.id,
+        "name": def.name,
+        "text": text,
+        "revealed": slot.revealed,
+        "ruined": slot.ruined,
+        "usedUp": loc_used_up(def, slot.ruined, bits),
+        "usedBy": loc_used_by(def, bits),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,7 +163,9 @@ mod tests {
         use crate::state::Phase;
         let leg = db.id("king-arthur").unwrap();
         let v = db.id("musketeer").unwrap();
-        let deck: Vec<u16> = std::iter::once(leg).chain(std::iter::repeat(v).take(24)).collect();
+        let deck: Vec<u16> = std::iter::once(leg)
+            .chain(std::iter::repeat(v).take(24))
+            .collect();
         let blank = db.loc_id("loc-the-well").unwrap();
         let mut st = game::new_game(
             db,
@@ -275,5 +346,93 @@ mod tests {
         assert_eq!(v["health"], 4);
         assert_eq!(v["basePower"], 2);
         assert_eq!(v["baseHealth"], 1);
+    }
+
+    fn loc_json(db: &CardDb, st: &State, l: usize) -> Value {
+        location(db, st, l, "")
+    }
+
+    #[test]
+    fn export_overloaded_circuit_used_up_after_global_fire() {
+        let db = load();
+        let mut st = blank_game(&db);
+        loc(&db, &mut st, 0, "loc-overloaded-circuit");
+        let before = loc_json(&db, &st, 0);
+        assert_eq!(before["usedUp"], false);
+        assert_eq!(before["usedBy"], json!([false, false]));
+        assert_eq!(before["ruined"], false);
+
+        st.loc_first_only[0] = 0x80;
+        let after = loc_json(&db, &st, 0);
+        assert_eq!(
+            after["usedUp"], true,
+            "global firstOnly is spent when 0x80 is set"
+        );
+        assert_eq!(after["usedBy"], json!([false, false]));
+        assert_eq!(after["ruined"], false);
+
+        st.loc_first_only[0] = 0b11;
+        let player_bits = loc_json(&db, &st, 0);
+        assert_eq!(
+            player_bits["usedUp"], false,
+            "player bits do not exhaust a Filled firstOnly"
+        );
+    }
+
+    #[test]
+    fn export_per_player_first_only_used_by() {
+        let db = load();
+        let mut st = blank_game(&db);
+        loc(&db, &mut st, 0, "loc-wall-of-dumpty");
+        st.loc_first_only[0] = 1;
+        let one = loc_json(&db, &st, 0);
+        assert_eq!(one["usedUp"], false);
+        assert_eq!(one["usedBy"], json!([true, false]));
+        assert_eq!(one["ruined"], false);
+
+        st.loc_first_only[0] = 0b10;
+        let other = loc_json(&db, &st, 0);
+        assert_eq!(other["usedUp"], false);
+        assert_eq!(other["usedBy"], json!([false, true]));
+
+        st.loc_first_only[0] = 0b11;
+        let both = loc_json(&db, &st, 0);
+        assert_eq!(both["usedUp"], true);
+        assert_eq!(both["usedBy"], json!([true, true]));
+    }
+
+    #[test]
+    fn export_ruined_location_is_used_up() {
+        let db = load();
+        let mut st = blank_game(&db);
+        loc(&db, &mut st, 0, "loc-the-well");
+        st.locations[0].ruined = true;
+        let v = loc_json(&db, &st, 0);
+        assert_eq!(v["usedUp"], true);
+        assert_eq!(v["ruined"], true);
+    }
+
+    #[test]
+    fn export_ongoing_location_never_used_up() {
+        let db = load();
+        let mut st = blank_game(&db);
+        loc(&db, &mut st, 0, "loc-the-well");
+        st.loc_first_only[0] = 0x80 | 0b11;
+        let triggered = loc_json(&db, &st, 0);
+        assert_eq!(
+            triggered["usedUp"], false,
+            "repeatable played trigger is never usedUp"
+        );
+        assert_eq!(triggered["ruined"], false);
+        assert_eq!(triggered["usedBy"], json!([false, false]));
+
+        loc(&db, &mut st, 1, "loc-foot-race");
+        st.loc_first_only[1] = 0x80 | 0b11;
+        let static_loc = loc_json(&db, &st, 1);
+        assert_eq!(
+            static_loc["usedUp"], false,
+            "static/ongoing location is never usedUp"
+        );
+        assert_eq!(static_loc["ruined"], false);
     }
 }
