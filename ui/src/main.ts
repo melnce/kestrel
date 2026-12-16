@@ -64,7 +64,7 @@ const $ = <T extends HTMLElement>(id: string): T => {
 let cat: Catalog;
 let version = "dev";
 let game: Game | null = null;
-let mode: Mode = "hotseat";
+let mode: Mode = "vs-bot";
 let seed = 1;
 let deckJson: [string, string] = ["", ""];
 let human: 0 | 1 | null = null;

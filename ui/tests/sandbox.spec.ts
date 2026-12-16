@@ -125,11 +125,27 @@ test("save game, reload, scrub to round 2, play from here", async ({ page }) => 
   await expect(page.locator("#readyBtn")).toBeVisible();
 });
 
+test("start screen defaults to play vs bot with policy fields visible", async ({ page }) => {
+  await boot(page);
+  await expect(page.locator("#modeSelect")).toHaveValue("vs-bot");
+  await expect(page.locator("#vsBotFields")).toBeVisible();
+  await expect(page.locator("#watchFields")).toBeHidden();
+  await expect(page.locator("#vsBotPolicy")).toHaveValue("strongest");
+  await page.locator("#humanSideSelect").selectOption("a");
+  await page.locator("#vsBotPolicy").selectOption("eager");
+  await page.locator("#seedInput").fill("3");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("#modeLabel")).toHaveText("vs-bot");
+});
+
 test("play vs bot defaults to strongest and completes two rounds", async ({ page }) => {
   test.setTimeout(180_000);
   page.on("pageerror", (e) => console.log(`pageerror: ${e.message}`));
   await boot(page);
-  await page.locator("#modeSelect").selectOption("vs-bot");
+  await expect(page.locator("#modeSelect")).toHaveValue("vs-bot");
   await expect(page.locator("#vsBotPolicy")).toHaveValue("strongest");
   await page.screenshot({ path: "/opt/cursor/artifacts/vs-bot-strongest-select.png" });
   await page.locator("#humanSideSelect").selectOption("a");
