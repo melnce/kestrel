@@ -434,5 +434,13 @@ test.describe("board field keyword icons", () => {
     const tip = page.locator("#cardTip");
     await expect(tip).toBeVisible();
     await expect(tip).toContainText(/First Strike/);
+    await expect(tip.locator(".ct-kw-move svg")).toBeVisible();
+    await expect(tip.locator(".ct-kw-move svg path[fill='#fff']")).toHaveCount(1);
+    const tipShot = test.info().outputPath("hare-tooltip-move.png");
+    await tip.screenshot({ path: tipShot });
+    await fs.copyFile(tipShot, "/opt/cursor/artifacts/hare-tooltip-move.png");
+    const moveShot = test.info().outputPath("hare-move-icon.png");
+    await hare.locator(".kw-icon.kw-move").screenshot({ path: moveShot });
+    await fs.copyFile(moveShot, "/opt/cursor/artifacts/hare-move-icon.png");
   });
 });

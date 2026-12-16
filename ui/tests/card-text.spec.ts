@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { formatCardText, hasOngoingTrigger } from "../src/cardText.ts";
+import { formatCardText, hasOngoingTrigger, KEYWORD_ICONS } from "../src/cardText.ts";
 import { boot } from "./helpers.ts";
 import { loadSnapshot } from "./stat-seeds.ts";
 
@@ -76,6 +76,18 @@ test.describe("formatCardText", () => {
     const html = formatCardText("First Strike, Move", { cardNames: [] });
     expect(html).toContain("ct-kw-first-strike");
     expect(html).toContain("ct-kw-move");
+  });
+
+  test("Move icon is a side-view sneaker", () => {
+    const icon = KEYWORD_ICONS.move;
+    expect(icon).toContain("<svg");
+    expect(icon).toContain('fill="#4aa3ff"');
+    expect(icon).toContain('fill="#8cc4ff"');
+    expect(icon).toContain('fill="#fff"');
+    expect(icon).toContain("stroke-linecap");
+    expect(icon).not.toContain("4.7 3.6-4.9 3.2");
+    const html = formatCardText("First Strike, Move", { cardNames: [] });
+    expect(html).toContain('fill="#fff"');
   });
 
   test("Shield Maiden name is not double-wrapped with Shield keyword", () => {
