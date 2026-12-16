@@ -148,4 +148,95 @@ test.describe("Koschei hand buff and discard log", () => {
     await expect(page.locator("#stepList")).toContainText("A discarded: Koschei, Axe Throw");
     await expect(page.locator("#stepList")).toContainText("Koschei returned to A's hand +2/+2");
   });
+
+  test("stacked hand deltas show 7/7 and tooltip +4", async ({ page }) => {
+    await boot(page);
+    const fix = await page.evaluate(() => {
+      const k = window.__kestrel!;
+      const cat = k.catalog;
+      const Game = k.Game;
+      const deckJson = (d: (typeof cat.decks)[0]) =>
+        JSON.stringify({ name: d.name, legendary: d.legendary, cards: d.cards });
+      const da = deckJson(cat.decks[0]!);
+      const db = deckJson(cat.decks[1] ?? cat.decks[0]!);
+      const g = new Game("4", da, db);
+      for (let p = 0; p < 2; p++) {
+        try {
+          g.mulligan(p, g.botMulligan("eager", p, 4 + p));
+        } catch {
+          g.mulligan(p, 0);
+        }
+      }
+      const snap = JSON.parse(g.snapshot()) as {
+        cards: string[];
+        state: {
+          round: number;
+          phase: string;
+          next_uid: number;
+          players: {
+            hand: {
+              uid: number;
+              card: number;
+              cost_delta: number;
+              temporary: boolean;
+              discard_before_combat: number | null;
+            }[];
+            mana: number;
+            max_mana: number;
+          }[];
+          board: unknown;
+          hand_deltas: [number, number, number][];
+        };
+      };
+      g.free();
+      const idx = (id: string) => {
+        const i = snap.cards.indexOf(id);
+        if (i < 0) throw new Error(`card id ${id}`);
+        return i;
+      };
+      let uid = snap.state.next_uid;
+      const koschei = uid++;
+      snap.state.next_uid = uid;
+      snap.state.round = 2;
+      snap.state.phase = "Plan";
+      const pl0 = snap.state.players[0]!;
+      pl0.hand = [
+        { uid: koschei, card: idx("koschei"), cost_delta: 0, temporary: false, discard_before_combat: null },
+      ];
+      pl0.mana = 10;
+      pl0.max_mana = 10;
+      snap.state.players[1]!.hand = [];
+      snap.state.hand_deltas = [[koschei, 4, 4]];
+      const emptyLane = () => [null, null, null];
+      snap.state.board = [
+        [emptyLane(), emptyLane(), emptyLane()],
+        [emptyLane(), emptyLane(), emptyLane()],
+      ];
+      return { snapshot: JSON.stringify(snap), uid: koschei };
+    });
+
+    await page.locator("#modeSelect").selectOption("vs-bot");
+    await page.locator("#humanSideSelect").selectOption("a");
+    await page.locator("#vsBotPolicy").selectOption("eager");
+    await loadSnapshot(page, fix.snapshot);
+    await passIfNeeded(page);
+
+    const koschei = page.locator(`#bottomHand button.card[data-uid="${fix.uid}"]`);
+    await expect(koschei).toBeVisible();
+    const pow = koschei.locator(".stats .pow");
+    const hp = koschei.locator(".stats .hp");
+    await expect(pow).toHaveClass(/stat-buffed/);
+    await expect(hp).toHaveClass(/stat-buffed/);
+    await expect(pow).toContainText("7");
+    await expect(hp).toContainText("7");
+    await expect(pow.locator(".stat-marker")).toHaveText("▲");
+    await expect(hp.locator(".stat-marker")).toHaveText("▲");
+
+    await koschei.hover();
+    const tip = page.locator("#cardTip");
+    await expect(tip).toBeVisible();
+    await expect.poll(async () => (await tip.innerText()).replace(/\s+/g, " ")).toContain(
+      "Attack 7 (base 3, +4)",
+    );
+  });
 });
