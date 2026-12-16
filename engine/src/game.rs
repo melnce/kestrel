@@ -1486,11 +1486,13 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
     st.face_down = Default::default();
     let fight = !st.is_over();
     if fight {
-        // "Discard it before combat" cards.
+        // "Discard it before combat" cards, plus Temporary cards not played. [A40]
         for p in order {
             let round = st.round;
             let (gone, keep): (Vec<HandCard>, Vec<HandCard>) =
-                std::mem::take(&mut st.players[p].hand).into_iter().partition(|h| h.discard_before_combat == Some(round));
+                std::mem::take(&mut st.players[p].hand).into_iter().partition(|h| {
+                    h.discard_before_combat == Some(round) || h.temporary
+                });
             st.players[p].hand = keep;
             for h in gone {
                 discard_card(db, st, p, h, true, 0);
@@ -1729,6 +1731,9 @@ fn swap_units(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (
 
 fn end_round(db: &CardDb, st: &mut State) {
     for p in 0..2 {
+        // Fallback: a Temporary card can still enter hand after the pre-combat
+        // discard (after-combat addToHand with temporary). Those never saw the
+        // 5.5 discard window, so drop them here without going through discard_card.
         st.players[p].hand.retain(|h| !h.temporary);
         st.players[p].emblems.retain(|e| !e.until_end_of_round);
         for l in 0..LOCATIONS {

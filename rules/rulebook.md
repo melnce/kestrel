@@ -52,7 +52,7 @@ Each round runs these steps in order.
 5.4a **Face-down planned characters.** At the start of reveal, every planned character of both players sits face-down on its destination space. A face-down card occupies that space: summons, moves, and random spawns may not use it. It counts as a character of its owner for `count` / "for each … here" / `filled` / `exists` selectors of the matching side and scope. Face-down cards have no alignment, cost, name, stats, or abilities: they cannot be targeted, damaged, buffed, moved, or destroyed, and a count with a filter on alignment, cost, or name does not include them. Combat and Defender ignore them. When that play resolves the character enters as a normal unit and the face-down mark is removed; if the play fizzles the mark is removed. A play whose own space was taken by a summon before it resolves still uses A8. ASSUMED. [A38] [C]
 5.4b **Targeting a unit planned earlier in the same plan.** A character target chosen on an own space that holds a unit planned earlier in the same plan refers to the character that play puts into play. Once that unit enters, the target tracks it by uid like any other character target (so A8 relocation to another space at that location still hits it). If that planned unit fizzles (not played, back to hand, no space), or is gone by the time the later play resolves, the later play's target fizzles, as today. ASSUMED. [A39]
 5.5 **Combat.** One continuous wave, location by location, left to right; within a location, space 0 to 2. [W][S] See section 7.
-5.6 **End of round.** After-combat abilities and location effects (Big Bad Wolf, Burnturn Arena, Conveyor Belt, The Hill); "discard before combat" cards from Impundulu/Sultan's Court/King Shahryar are discarded before 5.5 instead. Temporary cards leave hand. Priority passes to the other player. [W][T]
+5.6 **End of round.** After-combat abilities and location effects (Big Bad Wolf, Burnturn Arena, Conveyor Belt, The Hill). Cards marked to discard before combat (Impundulu, Sultan's Court, King Shahryar) and Temporary cards that were not played are discarded after both reveals and before 5.5, through discard (on-discard triggers fire). [C 2026-12-16][T][W] Priority passes to the other player.
 
 There is no round cap; a planning timer exists but does not bind the bot. [C]
 
@@ -110,6 +110,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.13 Unit- and emblem-sourced `repeatAbilities` repeat the controller's allied abilities; location-sourced ones repeat every matching ability in scope. Repeats skip `firstOnly`/`oncePerRound` gates. ASSUMED. [A35]
 10.14 `healBecomesDamage` replaces a heal on a matching side (relative to the source) with that much damage. ASSUMED. [A36]
 10.15 `setTo` on a cost modifier replaces the cost after other deltas have been applied. ASSUMED. [A37]
+10.16 Temporary cards not played are discarded before combat together with "discard before combat" cards, after both reveals and before `beforeCombat` (A23). They go through discard, so on-discard triggers fire; they are not silently removed at end of round. Source: in-game Temporary tooltip ("This will be discarded before combat if it is not played"); owner ruling 2026-12-16. [A40] [C]
 
 ## Open questions
 
@@ -156,3 +157,4 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A37 | Cost `setTo` vs delta | deltas first, then `setTo` replaces |
 | A38 | Face-down planned characters during reveal | occupy their spaces and count for unfiltered `count`/`exists`/`filled`; cannot be targeted, damaged, buffed, moved, or destroyed; no alignment/cost/name for filters |
 | A39 | Character target on an own space reserved by an earlier planned unit | refers to that unit once it enters; tracks by uid (A8); fizzles if the unit never enters or is gone |
+| A40 | Temporary cards not played | discarded before combat with "discard before combat" cards; on-discard triggers fire (in-game tooltip; owner 2026-12-16) |
