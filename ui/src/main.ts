@@ -1141,6 +1141,15 @@ function startFromForm(): void {
 }
 
 function bootGame(g: Game, opts?: { keepHistory?: boolean }): void {
+  stopRevealAuto();
+  reveal = null;
+  $("revealBar").hidden = true;
+  $("droppedNote").hidden = true;
+  $("droppedNote").textContent = "";
+  replayPlayback = null;
+  $("replayRevealBar").hidden = true;
+  pass = null;
+  mulliganBits = 0;
   historyFrom = null;
   historyCursor = null;
   if (!opts?.keepHistory) gameHistory = [];
