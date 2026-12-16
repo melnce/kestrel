@@ -1,5 +1,6 @@
 import init, { Game, catalog as catalogFn, version as versionFn, botPolicies as botPoliciesFn } from "../pkg/kestrel_wasm.js";
-import { initAlignments, alignmentTipChip, kindTitle, normalizeAlignment } from "./alignment.ts";
+import { initAlignments, alignmentTitle, kindTitle, normalizeAlignment } from "./alignment.ts";
+import { formatCardText } from "./cardText.ts";
 import { artEnabled, artImgHtml, markArtFailed, setArtEnabled } from "./art.ts";
 import { workerBot, type Bot } from "./bot.ts";
 import {
@@ -1596,19 +1597,19 @@ function bind(): void {
     if (!same) {
       tip.dataset.tipKey = key;
       const art = artImgHtml(t.dataset.cardId ?? "", "tip-art");
+      const cardName = t.dataset.cardName ?? "";
+      const nameBlock = cardName ? `<div class="tip-name">${esc(cardName)}</div>` : "";
       const header =
         kind && align
-          ? `<div class="tip-header"><span class="tip-kind">${esc(kindTitle(kind))}</span><span class="tip-sep" aria-hidden="true">·</span>${alignmentTipChip(align)}</div>`
+          ? `<div class="tip-header"><span class="tip-kind">${esc(kindTitle(kind))}</span><span class="tip-align-band align-${esc(align)}">${esc(alignmentTitle(align))}</span></div>`
           : "";
       const tempBlock = tipTemp
         ? `<div class="tip-temp-block"><strong>Temporary card</strong><br>${esc(tipTemp)}</div>`
         : "";
-      tip.innerHTML = `${art}${header}${tempBlock}<span class="tip-text"></span>`;
-      const textEl = tip.querySelector(".tip-text");
-      if (textEl) {
-        const body = t.dataset.text ?? "";
-        textEl.textContent = tipStats ? `${body}\n\n${tipStats}` : body;
-      }
+      const cardNames = cat.cards.map((c) => c.name);
+      const body = formatCardText(t.dataset.text ?? "", { selfName: cardName || undefined, cardNames });
+      const statsBlock = tipStats ? `<div class="tip-stats">${esc(tipStats)}</div>` : "";
+      tip.innerHTML = `${art}${nameBlock}${header}${tempBlock}<div class="tip-text">${body}</div>${statsBlock}`;
       const img = tip.querySelector("img.card-art");
       if (img) {
         img.addEventListener("load", () => layoutTip(tip));

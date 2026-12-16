@@ -1,8 +1,11 @@
 import { alignmentFaceChip, alignmentForId, alignmentTitle } from "./alignment.ts";
 import { artImgHtml } from "./art.ts";
+import { esc, formatCardText } from "./cardText.ts";
 import type { CardView, Catalog, CatalogCard, GameView, Plan, UnitView } from "./types.ts";
 import { handCards, handCount, playHandUid, traitBadges } from "./types.ts";
 import { describePlay, type Highlight as HL } from "./plan.ts";
+
+export { esc };
 
 export function baseStatsForId(
   cat: Catalog | undefined,
@@ -161,10 +164,6 @@ function isChanged(changed: CellChange[], kind: CellChange["kind"], p: number, l
   });
 }
 
-export function esc(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-}
-
 function isHl(hls: HL[], kind: HL["kind"], p: number, l: number, s?: number): HL | undefined {
   return hls.find((h) => {
     if (h.kind !== kind || h.p !== p || h.l !== l) return false;
@@ -254,13 +253,14 @@ export function renderBoard(
   },
 ): void {
   const cat = opts.catalog;
+  const cardNames = cat?.cards.map((c) => c.name) ?? [];
   const top = (1 - opts.bottom) as 0 | 1;
   const changed = opts.changed ?? [];
   const lanes: string[] = [];
   for (let l = 0; l < 3; l++) {
     const loc = view.locations[l]!;
     const locBody = loc.revealed
-      ? `<span class="card-name">${esc(loc.name ?? "Location")}</span><span class="loc-text">${esc(loc.text ?? "")}</span>`
+      ? `<span class="card-name">${esc(loc.name ?? "Location")}</span><span class="loc-text">${formatCardText(loc.text ?? "", { selfName: loc.name, cardNames })}</span>`
       : `<span class="card-name">Unrevealed (reveals round ${l + 1})</span>`;
     const spaces = (p: 0 | 1): string => {
       const bits: string[] = [];

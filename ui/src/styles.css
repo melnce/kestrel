@@ -446,14 +446,54 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
 }
 .card-tip .tip-header {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 0.35rem;
-  align-items: center;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 0.18rem;
+  align-items: stretch;
   font-weight: 700;
-  margin-bottom: 0.35rem;
+  margin: 0;
+  padding: 0 0.7rem 0.28rem;
+  position: relative;
 }
-.card-tip .tip-kind { color: var(--muted); font-weight: 650; }
-.card-tip .tip-sep { color: var(--muted); }
+.card-tip .tip-kind {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.card-tip .tip-sep { display: none; }
+.card-tip .tip-align-band {
+  display: block;
+  text-align: center;
+  font-weight: 800;
+  font-size: 0.78rem;
+  line-height: 1.2;
+  padding: 0.06rem 0.2rem;
+  border-radius: 2px;
+}
+.card-tip .tip-align-band.align-good {
+  background: #165e5c;
+  color: #5ee0c8;
+}
+.card-tip .tip-align-band.align-evil {
+  background: #7a2030;
+  color: #ff6b7a;
+}
+.card-tip .tip-align-band.align-neutral {
+  background: transparent;
+  color: transparent;
+  font-size: 0;
+  line-height: 0;
+  padding: 0;
+  height: 0;
+  border-bottom: 2px dashed #6b4d8a;
+  border-radius: 0;
+}
 .cost-badge {
   position: absolute;
   top: 0.18rem;
@@ -550,7 +590,7 @@ body.kestrel-anim-on .card.temp:not(.back) {
   line-height: 1;
 }
 .card-tip .tip-temp-block {
-  margin-bottom: 0.45rem;
+  margin: 0 0.55rem 0.35rem;
   padding: 0.35rem 0.45rem;
   border-left: 3px solid #e040a0;
   background: rgba(224, 64, 160, 0.12);
@@ -675,6 +715,12 @@ body.kestrel-anim-on .card.temp:not(.back) {
   overflow: hidden;
   font-size: 0.68rem;
   color: var(--muted);
+}
+.loc-text .ct-kw svg,
+.loc-text .ct-icon-atk svg,
+.loc-text .ct-icon-hp svg {
+  width: 0.85em;
+  height: 0.85em;
 }
 .loc-card.hidden { color: var(--muted); font-style: italic; }
 .barrier {
@@ -962,27 +1008,82 @@ body.kestrel-anim-on .card.temp:not(.back) {
   z-index: 50;
   max-width: 320px;
   width: max-content;
-  background: #0e1118;
+  background: #161022;
   border: 1px solid var(--gold);
-  padding: 0.5rem 0.7rem;
-  border-radius: 6px;
+  padding: 0;
+  border-radius: 8px;
   pointer-events: none;
-  white-space: pre-wrap;
+  white-space: normal;
   overflow-wrap: anywhere;
   box-sizing: border-box;
+  overflow: hidden;
+  font-family: Nunito, "Nunito Sans", "Trebuchet MS", "Segoe UI", "Gill Sans", system-ui, sans-serif;
 }
 .card-tip .tip-art {
   position: relative;
   inset: auto;
   display: block;
-  width: calc(100% + 1.4rem);
+  width: 100%;
   height: 10rem;
-  margin: -0.5rem -0.7rem 0.45rem;
-  border-radius: 5px 5px 0 0;
+  margin: 0;
+  border-radius: 7px 7px 0 0;
   object-fit: cover;
   object-position: top center;
 }
-.card-tip .tip-text { display: block; }
+.card-tip .tip-name {
+  display: block;
+  text-align: center;
+  font-weight: 800;
+  color: #fff;
+  font-size: 0.95rem;
+  line-height: 1.2;
+  padding: 0.4rem 0.55rem 0.12rem;
+}
+.card-tip .tip-text {
+  display: block;
+  background: #2a1f3d;
+  color: #fff;
+  text-align: center;
+  font-weight: 600;
+  font-size: 0.86rem;
+  line-height: 1.35;
+  padding: 0.45rem 0.6rem;
+}
+.card-tip .tip-stats {
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.35;
+  padding: 0.35rem 0.6rem 0.45rem;
+  white-space: pre-wrap;
+  text-align: left;
+  font-weight: 500;
+}
+.ct-kw {
+  font-weight: 800;
+  color: #fff;
+  white-space: nowrap;
+}
+.ct-kw svg {
+  width: 0.95em;
+  height: 0.95em;
+  vertical-align: -0.15em;
+  margin-right: 0.18em;
+}
+.ct-trigger { font-weight: 800; color: #fff; }
+.ct-any { font-style: italic; font-weight: 400; }
+.ct-dmg { font-weight: 800; color: #ff3b3b; }
+.ct-heal,
+.ct-mana,
+.ct-stat { font-weight: 800; color: #3ee07a; }
+.ct-name { font-weight: 800; color: #fff; }
+.ct-icon-atk,
+.ct-icon-hp { display: inline; }
+.ct-icon-atk svg,
+.ct-icon-hp svg {
+  width: 0.9em;
+  height: 0.9em;
+  vertical-align: -0.12em;
+}
 .dropped { color: #e07a6a; font-weight: 650; }
 #outcomeScreen .winner { font-size: 1.3rem; margin: 1rem 0; }
 .err { color: #e07a6a; }
