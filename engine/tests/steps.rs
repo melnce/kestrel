@@ -278,6 +278,133 @@ fn combat_substeps_two_v_one_labels() {
     );
 }
 
+fn space_combat_labels(steps: &[game::Step], l: usize, s: usize) -> Vec<&str> {
+    let head = format!("combat L{l} S{s}");
+    steps
+        .iter()
+        .map(|st| st.label.as_str())
+        .filter(|lab| {
+            *lab == head || lab.starts_with(&format!("{head}:")) || lab.starts_with(&format!("{head} ("))
+        })
+        .collect()
+}
+
+fn assert_logged_equals_quiet(db: &CardDb, st: &State) {
+    let mut logged = st.clone();
+    let mut quiet = st.clone();
+    let empty: Vec<Play> = vec![];
+    let _ = game::resolve_round_steps(db, &mut logged, [&empty, &empty]);
+    game::resolve_round(db, &mut quiet, [&empty, &empty]);
+    assert_eq!(logged, quiet, "recording steps must not change the game");
+    assert_eq!(snapshot::save(db, &logged), snapshot::save(db, &quiet));
+}
+
+/// Double Attack vs a unit: two consecutive combat steps, second tagged, one
+/// attack of damage each, final state matches a run that does not record steps.
+#[test]
+fn double_attack_vs_unit_is_two_combat_steps() {
+    let db = live_db();
+    let mut st = live_blank_board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "mulan"); // 2/4 Double Attack
+    put_named(&db, &mut st, 1, 0, 0, "cowardly-lion"); // 2/5
+    assert_logged_equals_quiet(&db, &st);
+
+    let empty: Vec<Play> = vec![];
+    let (_, steps) = game::resolve_round_steps(&db, &mut st, [&empty, &empty]);
+    let combat = space_combat_labels(&steps, 0, 0);
+    assert_eq!(
+        combat,
+        [
+            "combat L0 S0: Mulan (A) hits Cowardly Lion (B) for 2; Cowardly Lion (B) hits Mulan (A) for 2",
+            "combat L0 S0 (Double Attack): Mulan (A) hits Cowardly Lion (B) for 2",
+        ],
+        "{combat:?}"
+    );
+    let i = steps.iter().position(|s| s.label == combat[0]).unwrap();
+    assert_eq!(steps[i + 1].label, combat[1], "Double Attack step is consecutive");
+    assert_eq!(steps[i].state.board[1][0][0].as_ref().unwrap().damage, 2);
+    assert_eq!(steps[i].state.board[0][0][0].as_ref().unwrap().damage, 2);
+    assert_eq!(steps[i + 1].state.board[1][0][0].as_ref().unwrap().damage, 4);
+    assert_eq!(steps[i + 1].state.board[0][0][0].as_ref().unwrap().damage, 2);
+}
+
+/// Double Attack into an empty space: two barrier hits of one attack each.
+#[test]
+fn double_attack_vs_barrier_is_two_combat_steps() {
+    let db = live_db();
+    let mut st = live_blank_board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "mulan"); // 2/4 Double Attack
+    assert_logged_equals_quiet(&db, &st);
+
+    let empty: Vec<Play> = vec![];
+    let (_, steps) = game::resolve_round_steps(&db, &mut st, [&empty, &empty]);
+    let combat = space_combat_labels(&steps, 0, 0);
+    assert_eq!(
+        combat,
+        [
+            "combat L0 S0: Mulan (A) hits B's barrier for 2",
+            "combat L0 S0 (Double Attack): Mulan (A) hits B's barrier for 2",
+        ],
+        "{combat:?}"
+    );
+    let i = steps.iter().position(|s| s.label == combat[0]).unwrap();
+    assert_eq!(steps[i + 1].label, combat[1]);
+    assert_eq!(steps[i].state.players[1].barriers[0].hp, 18);
+    assert_eq!(steps[i + 1].state.players[1].barriers[0].hp, 16);
+    assert_eq!(st.players[1].barriers[0].hp, 16);
+}
+
+/// One extra step per extra attack, in the order they happen — including a
+/// redirected Double Attack and both sides of a pair having the trait.
+#[test]
+fn double_attack_redirected_and_both_sides_extra_steps() {
+    let db = live_db();
+    let mut st = live_blank_board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "mulan");
+    put_named(&db, &mut st, 1, 0, 2, "cowardly-lion");
+    assert_logged_equals_quiet(&db, &st);
+    let empty: Vec<Play> = vec![];
+    let (_, steps) = game::resolve_round_steps(&db, &mut st, [&empty, &empty]);
+    let combat = space_combat_labels(&steps, 0, 0);
+    assert_eq!(
+        combat,
+        [
+            "combat L0 S0: Mulan (A) hits Cowardly Lion (B) for 2",
+            "combat L0 S0 (Double Attack): Mulan (A) hits Cowardly Lion (B) for 2",
+        ],
+        "{combat:?}"
+    );
+    assert!(st.board[0][0][0].is_none(), "Lion strikes back twice");
+    assert_eq!(st.board[1][0][2].as_ref().unwrap().damage, 4);
+
+    let mut st = live_blank_board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "paul-bunyan");
+    put_named(&db, &mut st, 1, 0, 0, "paul-bunyan");
+    for p in 0..2 {
+        if let Some(u) = st.board[p][0][0].as_mut() {
+            u.power = 1;
+            u.traits.double_attack = true;
+        }
+    }
+    assert_logged_equals_quiet(&db, &st);
+    let (_, steps) = game::resolve_round_steps(&db, &mut st, [&empty, &empty]);
+    let combat = space_combat_labels(&steps, 0, 0);
+    assert_eq!(
+        combat,
+        [
+            "combat L0 S0: Paul Bunyan (A) hits Paul Bunyan (B) for 1; Paul Bunyan (B) hits Paul Bunyan (A) for 1",
+            "combat L0 S0 (Double Attack): Paul Bunyan (A) hits Paul Bunyan (B) for 1",
+            "combat L0 S0 (Double Attack): Paul Bunyan (B) hits Paul Bunyan (A) for 1",
+        ],
+        "{combat:?}"
+    );
+    let i = steps.iter().position(|s| s.label == combat[0]).unwrap();
+    assert_eq!(steps[i + 1].label, combat[1]);
+    assert_eq!(steps[i + 2].label, combat[2]);
+    assert_eq!(st.board[0][0][0].as_ref().unwrap().damage, 2);
+    assert_eq!(st.board[1][0][0].as_ref().unwrap().damage, 2);
+}
+
 #[test]
 fn records_replay_identically() {
     let db = live_db();

@@ -1590,7 +1590,8 @@ function bind(): void {
     const align = normalizeAlignment(t.dataset.alignment);
     const tipStats = t.dataset.tipStats ?? "";
     const tipTemp = t.dataset.tipTemp ?? "";
-    const key = `${t.dataset.cardId ?? ""}:${t.dataset.text}:${tipStats}:${tipTemp}:${kind}:${align}`;
+    const silenced = t.dataset.silenced === "true";
+    const key = `${t.dataset.cardId ?? ""}:${t.dataset.text}:${tipStats}:${tipTemp}:${kind}:${align}:${silenced}`;
     const same = !tip.hidden && tip.dataset.tipKey === key;
     tipAnchor = t;
     tip.hidden = false;
@@ -1608,8 +1609,10 @@ function bind(): void {
         : "";
       const cardNames = cat.cards.map((c) => c.name);
       const body = formatCardText(t.dataset.text ?? "", { selfName: cardName || undefined, cardNames });
+      const textClass = silenced ? "tip-text silenced" : "tip-text";
+      const silencedNote = silenced ? `<div class="tip-abilities-removed">Abilities removed</div>` : "";
       const statsBlock = tipStats ? `<div class="tip-stats">${esc(tipStats)}</div>` : "";
-      tip.innerHTML = `${art}${nameBlock}${header}${tempBlock}<div class="tip-text">${body}</div>${statsBlock}`;
+      tip.innerHTML = `${art}${nameBlock}${header}${tempBlock}<div class="${textClass}">${body}</div>${silencedNote}${statsBlock}`;
       const img = tip.querySelector("img.card-art");
       if (img) {
         img.addEventListener("load", () => layoutTip(tip));

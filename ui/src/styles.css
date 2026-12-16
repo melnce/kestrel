@@ -1220,6 +1220,19 @@ body.kestrel-anim-on .kw-stun {
   line-height: 1.35;
   padding: 0.45rem 0.6rem;
 }
+.card-tip .tip-text.silenced {
+  color: #b8b0c8;
+  font-weight: 500;
+  text-decoration: line-through;
+}
+.card-tip .tip-abilities-removed {
+  background: #2a1f3d;
+  color: #e8d48a;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-align: center;
+  padding: 0 0.6rem 0.4rem;
+}
 .card-tip .tip-stats {
   color: var(--muted);
   font-size: 0.78rem;
