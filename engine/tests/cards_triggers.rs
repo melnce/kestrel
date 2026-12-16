@@ -263,6 +263,43 @@ fn koschei_returns_from_death_with_buff() {
 }
 
 #[test]
+fn genie_discards_koschei_hand_view_and_step_label() {
+    let db = load_sets();
+    assert_supported(&db, "genie");
+    assert_supported(&db, "koschei");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let koschei = db.id("koschei").unwrap();
+    let axe = db.id("axe-throw").unwrap();
+    let _ = into_hand(&mut st, 0, koschei);
+    let _ = into_hand(&mut st, 0, axe);
+    let genie = into_hand(&mut st, 0, db.id("genie").unwrap());
+    stun_blockers(&db, &mut st);
+    let p0 = vec![Play::Unit { hand: genie, l: 0, s: 0, targets: vec![], choices: vec![] }];
+    let p1: Vec<Play> = vec![];
+    let (_, steps) = kestrel_engine::game::resolve_round_steps(&db, &mut st, [&p0, &p1]);
+
+    let h = st.players[0].hand.iter().find(|h| h.card == koschei).expect("Koschei returned to hand");
+    let v = kestrel_engine::view::hand_card(&db, &st, 0, h.card, Some(h.uid), Some(h), h.cost_delta, h.temporary, "");
+    assert_eq!(v["power"], 5, "hand view includes Koschei +2/+2");
+    assert_eq!(v["health"], 5);
+    assert_eq!(v["basePower"], 3);
+    assert_eq!(v["baseHealth"], 3);
+
+    let genie_step = steps.iter().find(|s| s.label.contains("Genie")).expect("Genie play step");
+    assert!(
+        genie_step.label.contains("A discarded: Koschei, Axe Throw"),
+        "discard names in label: {}",
+        genie_step.label
+    );
+    assert!(
+        genie_step.label.contains("Koschei returned to A's hand +2/+2"),
+        "return in label: {}",
+        genie_step.label
+    );
+}
+
+#[test]
 fn little_john_enemy_played_here_this_round() {
     let db = load_sets();
     assert_supported(&db, "little-john");

@@ -875,6 +875,8 @@ body.kestrel-anim-on .card.temp:not(.back) {
   padding: 0.2rem 0.45rem;
   font-size: 0.82rem;
   background: #161b26;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .step-list button.current {
   outline: 2px solid var(--gold);
