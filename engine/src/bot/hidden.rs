@@ -1,8 +1,10 @@
 //! Opponent hidden cards: open decklists vs a Closed prior over the card pool.
 //!
-//! Cards that left the game unseen (hand-limit overflow, bounced to hand) are
-//! not tracked yet; Closed sampling reconstructs a legal 25-card remainder from
-//! the Legendary, public board/graveyard, and `OppPrior`.
+//! Public-knowledge cards (bounced/returned to hand, named `addToHand`, named
+//! shuffle-into-deck) are pinned via `State::known_hand` / `known_deck`.
+//! Hand-limit overflow (the card never enters a zone) and random creates
+//! (Genie) stay unknown. Closed sampling reconstructs a legal remainder from
+//! the Legendary, public board/graveyard, the tracker, and `OppPrior`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,8 +36,8 @@ pub static SAMPLE_OPPONENT_PAD_EVENTS: AtomicU64 = AtomicU64::new(0);
 /// the board and cards in the graveyard. Each id is capped at 2 copies (a copy
 /// effect can put a third on the board).
 ///
-/// Cards that left the game unseen (hand-limit overflow, bounced to hand) are
-/// not tracked yet. Collectible ids that effects can create (`OppPrior::generated`)
+/// Cards that left the game unseen (hand-limit overflow) are not in this list.
+/// Collectible ids that effects can create (`OppPrior::generated`)
 /// are skipped — they may be on the board without coming from the decklist.
 pub fn seen_cards(st: &State, db: &CardDb, p: usize, prior: &OppPrior) -> Vec<CardId> {
     let mut counts: HashMap<CardId, usize> = HashMap::new();
@@ -107,11 +109,14 @@ impl OppPrior {
     }
 }
 
-/// Opponent hand card `me` cannot identify: not temporary, not cost-modified,
-/// and without a non-zero `hand_deltas` entry (Koschei returning to hand, a
-/// unit bounced from the board that keeps its buffs).
-pub fn unknown_hand_card(h: &HandCard, hand_deltas: &[(Uid, i32, i32)]) -> bool {
-    !h.temporary && h.cost_delta == 0 && !nonzero_hand_delta(hand_deltas, h.uid)
+/// Opponent hand card `me` cannot identify: not in the public-knowledge
+/// tracker, not temporary, not cost-modified, and without a non-zero
+/// `hand_deltas` entry.
+pub fn unknown_hand_card(st: &State, owner: usize, h: &HandCard) -> bool {
+    !h.temporary
+        && h.cost_delta == 0
+        && !nonzero_hand_delta(&st.hand_deltas, h.uid)
+        && !st.known_hand[owner].iter().any(|&(u, _)| u == h.uid)
 }
 
 fn nonzero_hand_delta(hand_deltas: &[(Uid, i32, i32)], uid: Uid) -> bool {
@@ -120,12 +125,58 @@ fn nonzero_hand_delta(hand_deltas: &[(Uid, i32, i32)], uid: Uid) -> bool {
         .any(|&(u, p, h)| u == uid && (p != 0 || h != 0))
 }
 
+/// Cards in `owner`'s hand that `viewer` can identify.
+/// Own hand is fully known; the opponent's is the public-knowledge tracker
+/// (plus temporary / cost-modified / non-zero `hand_deltas` cards).
+pub fn known_hand(st: &State, viewer: usize, owner: usize) -> Vec<(Uid, CardId)> {
+    if viewer == owner {
+        return st.players[owner]
+            .hand
+            .iter()
+            .map(|h| (h.uid, h.card))
+            .collect();
+    }
+    st.players[owner]
+        .hand
+        .iter()
+        .filter(|h| !unknown_hand_card(st, owner, h))
+        .map(|h| (h.uid, h.card))
+        .collect()
+}
+
+/// Copies of public deck cards still physically in `owner`'s deck, as `viewer`
+/// knows them (own deck is the true list; opponent's is the tracker ∩ deck).
+pub fn known_deck(st: &State, viewer: usize, owner: usize) -> Vec<CardId> {
+    if viewer == owner {
+        return st.players[owner].deck.clone();
+    }
+    known_deck_present(st, owner)
+}
+
+/// Tracker copies that still exist in `owner`'s deck (min of tracked vs actual).
+pub fn known_deck_present(st: &State, owner: usize) -> Vec<CardId> {
+    let mut counts: HashMap<CardId, usize> = HashMap::new();
+    for &id in &st.players[owner].deck {
+        *counts.entry(id).or_insert(0) += 1;
+    }
+    let mut out = Vec::new();
+    for &id in &st.known_deck[owner] {
+        if let Some(c) = counts.get_mut(&id) {
+            if *c > 0 {
+                out.push(id);
+                *c -= 1;
+            }
+        }
+    }
+    out
+}
+
 fn unknown_hand_indices(st: &State, opp: usize) -> Vec<usize> {
     st.players[opp]
         .hand
         .iter()
         .enumerate()
-        .filter(|(_, h)| unknown_hand_card(h, &st.hand_deltas))
+        .filter(|(_, h)| unknown_hand_card(st, opp, h))
         .map(|(i, _)| i)
         .collect()
 }
@@ -141,17 +192,30 @@ fn drop_hand_deltas_for_resampled(st: &mut State, opp: usize, unknown_idx: &[usi
     st.hand_deltas.retain(|(u, _, _)| !uids.contains(u));
 }
 
-/// Public `hand_deltas` cards are still in the decklist remainder until we
-/// subtract them; leaving them in would deal a second copy into the unknown pool.
-fn subtract_public_hand_delta_cards(remaining: &mut Vec<CardId>, st: &State, opp: usize) {
+/// Known hand cards are still in the decklist remainder until we subtract
+/// them; leaving them in would deal a second copy into the unknown pool.
+fn subtract_known_hand_from_remaining(remaining: &mut Vec<CardId>, st: &State, opp: usize) {
     for h in &st.players[opp].hand {
-        if !nonzero_hand_delta(&st.hand_deltas, h.uid) {
+        if unknown_hand_card(st, opp, h) {
             continue;
         }
         if let Some(i) = remaining.iter().position(|&id| id == h.card) {
             remaining.swap_remove(i);
         }
     }
+}
+
+fn deck_without_known(deck: &[CardId], known: &[CardId]) -> Vec<CardId> {
+    let mut skip = known.to_vec();
+    let mut rest = Vec::new();
+    for &id in deck {
+        if let Some(i) = skip.iter().position(|&k| k == id) {
+            skip.swap_remove(i);
+        } else {
+            rest.push(id);
+        }
+    }
+    rest
 }
 
 /// Copy of `st` in which the opponent's unknown hand entries
@@ -183,13 +247,15 @@ fn sample_opponent_cards_inner(
     let opp = 1 - me;
     let unknown_idx = unknown_hand_indices(&out, opp);
     let n_unknown = unknown_idx.len();
-    let n_need = n_unknown + out.players[opp].deck.len();
+    let known_d = known_deck_present(&out, opp);
+    let n_unknown_deck = out.players[opp].deck.len().saturating_sub(known_d.len());
+    let n_need = n_unknown + n_unknown_deck;
 
     let seen = seen_cards(&out, db, opp, prior);
     let legendary = out.players[opp].legendary;
     let decklist = sample_decklist(db, legendary, &seen, prior, rng);
     let mut remaining = remaining_from_decklist(&decklist, &seen, legendary, &out, opp);
-    subtract_public_hand_delta_cards(&mut remaining, &out, opp);
+    subtract_known_hand_from_remaining(&mut remaining, &out, opp);
 
     // Size mismatches vs n_unknown+deck.len() are expected when unseen
     // discards, tokens, or copy effects drift from 25 cards. Drop or pad;
@@ -222,11 +288,13 @@ fn sample_opponent_cards_inner(
             out.players[opp].hand[idx].card = remaining[k];
         }
     }
-    out.players[opp].deck = if remaining.len() > n_unknown {
+    let mut deck = if remaining.len() > n_unknown {
         remaining[n_unknown..].to_vec()
     } else {
         Vec::new()
     };
+    deck.extend_from_slice(&known_d);
+    out.players[opp].deck = deck;
     out.deck_delta[opp].clear();
     drop_hand_deltas_for_resampled(&mut out, opp, &unknown_idx);
     out
@@ -347,11 +415,12 @@ pub fn resample_open_split(st: &State, me: usize, rng: &mut Rng) -> State {
     let mut out = st.clone();
     let opp = 1 - me;
     let unknown_idx = unknown_hand_indices(&out, opp);
+    let known_d = known_deck_present(&out, opp);
     let mut pool: Vec<CardId> = unknown_idx
         .iter()
         .map(|&i| out.players[opp].hand[i].card)
         .collect();
-    pool.extend_from_slice(&out.players[opp].deck);
+    pool.extend(deck_without_known(&out.players[opp].deck, &known_d));
     // Canonical order so the true hand/deck split cannot leak through Fisher–Yates.
     pool.sort_unstable();
     for i in 0..unknown_idx.len() {
@@ -362,7 +431,13 @@ pub fn resample_open_split(st: &State, me: usize, rng: &mut Rng) -> State {
         pool.swap(i, j);
         out.players[opp].hand[unknown_idx[i]].card = pool[i];
     }
-    out.players[opp].deck = pool[unknown_idx.len()..].to_vec();
+    let mut deck = if pool.len() > unknown_idx.len() {
+        pool[unknown_idx.len()..].to_vec()
+    } else {
+        Vec::new()
+    };
+    deck.extend_from_slice(&known_d);
+    out.players[opp].deck = deck;
     drop_hand_deltas_for_resampled(&mut out, opp, &unknown_idx);
     out
 }

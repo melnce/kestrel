@@ -4,10 +4,10 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use kestrel_engine::bot::{
-    determinize, evaluate, pad_from_decklist, play_game, prune_plan, regret_matching,
-    resample_chance, sample_hidden_hand, sample_opponent_cards, seen_cards, unknown_hand_card,
-    DeckInfo, GreedyPolicy, MatrixPolicy, OppPrior, Policy, RandomPolicy, Solve,
-    SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
+    determinize, evaluate, known_deck, known_deck_present, known_hand, pad_from_decklist,
+    play_game, prune_plan, regret_matching, resample_chance, sample_hidden_hand,
+    sample_opponent_cards, seen_cards, unknown_hand_card, DeckInfo, GreedyPolicy, MatrixPolicy,
+    OppPrior, Policy, RandomPolicy, Solve, SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
 };
 use kestrel_engine::card::{Effect, Of, Pick, Side};
 use kestrel_engine::db::{CardDb, CardId, LocId};
@@ -115,7 +115,7 @@ fn determinize_preserves_visible_fields() {
     assert_eq!(b.mulliganed, a.mulliganed);
     for (h0, h1) in a.hand.iter().zip(b.hand.iter()) {
         assert_eq!(h0.uid, h1.uid);
-        if !unknown_hand_card(h0, &st.hand_deltas) {
+        if !unknown_hand_card(&st, opp, h0) {
             assert_eq!(h0, h1);
         }
     }
@@ -184,7 +184,7 @@ fn remaining_unknown(st: &State, opp: usize) -> Vec<CardId> {
     let mut v: Vec<CardId> = st.players[opp]
         .hand
         .iter()
-        .filter(|h| unknown_hand_card(h, &st.hand_deltas))
+        .filter(|h| unknown_hand_card(st, opp, h))
         .map(|h| h.card)
         .collect();
     v.extend_from_slice(&st.players[opp].deck);
@@ -209,17 +209,26 @@ fn replace_opp_remaining_with_other_collectibles(st: &mut State, db: &CardDb, op
         .hand
         .iter()
         .enumerate()
-        .filter(|(_, h)| unknown_hand_card(h, &st.hand_deltas))
+        .filter(|(_, h)| unknown_hand_card(st, opp, h))
         .map(|(i, _)| i)
         .collect();
     for i in unknown {
         st.players[opp].hand[i].card = others[k % others.len()];
         k += 1;
     }
-    for c in st.players[opp].deck.iter_mut() {
-        *c = others[k % others.len()];
-        k += 1;
+    let reserved = known_deck_present(st, opp);
+    let mut skip = reserved.clone();
+    let mut new_deck = Vec::new();
+    for &c in &st.players[opp].deck {
+        if let Some(i) = skip.iter().position(|&id| id == c) {
+            skip.swap_remove(i);
+            new_deck.push(c);
+        } else {
+            new_deck.push(others[k % others.len()]);
+            k += 1;
+        }
     }
+    st.players[opp].deck = new_deck;
     st.deck_delta[opp].clear();
 }
 
@@ -343,15 +352,23 @@ fn scramble_hidden(st: &mut State, opp: usize, loc_pool: &[LocId], seed: u64) {
     let n_unknown = st.players[opp]
         .hand
         .iter()
-        .filter(|h| unknown_hand_card(h, &st.hand_deltas))
+        .filter(|h| unknown_hand_card(st, opp, h))
         .count();
+    let reserved = known_deck_present(st, opp);
     let mut pool: Vec<CardId> = st.players[opp]
         .hand
         .iter()
-        .filter(|h| unknown_hand_card(h, &st.hand_deltas))
+        .filter(|h| unknown_hand_card(st, opp, h))
         .map(|h| h.card)
         .collect();
-    pool.extend_from_slice(&st.players[opp].deck);
+    let mut skip = reserved.clone();
+    for &c in &st.players[opp].deck {
+        if let Some(i) = skip.iter().position(|&id| id == c) {
+            skip.swap_remove(i);
+        } else {
+            pool.push(c);
+        }
+    }
     if pool.len() > 1 {
         let rot = n_unknown.min(pool.len() - 1).max(1);
         pool.rotate_left(rot);
@@ -361,14 +378,16 @@ fn scramble_hidden(st: &mut State, opp: usize, loc_pool: &[LocId], seed: u64) {
         .hand
         .iter()
         .enumerate()
-        .filter(|(_, h)| unknown_hand_card(h, &st.hand_deltas))
+        .filter(|(_, h)| unknown_hand_card(st, opp, h))
         .map(|(i, _)| i)
         .collect();
     for idx in unknown {
         st.players[opp].hand[idx].card = pool[i];
         i += 1;
     }
-    st.players[opp].deck = pool[n_unknown..].to_vec();
+    let mut deck = pool[n_unknown..].to_vec();
+    deck.extend_from_slice(&reserved);
+    st.players[opp].deck = deck;
     let revealed: Vec<LocId> = st
         .locations
         .iter()
@@ -650,6 +669,7 @@ fn sample_keeps_public_hand_delta_card() {
         },
     ];
     st.hand_deltas = vec![(uid_k, 2, 2)];
+    st.known_hand[opp] = vec![(uid_k, koschei)];
     // Deck of other cards so a leaked Koschei would usually be overwritten.
     st.players[opp].deck = vec![musk, wolf, musk, wolf, musk];
     st.deck_delta[opp].clear();
@@ -691,7 +711,179 @@ fn sample_keeps_public_hand_delta_card() {
             got, expected_unknown,
             "seed {seed}: Open remaining unknown multiset"
         );
+        assert_eq!(
+            known_hand(&closed, me, opp),
+            vec![(uid_k, koschei)],
+            "seed {seed}: accessor"
+        );
     }
+}
+
+/// Public-knowledge deck copies (Pumpkins) stay in the sampled deck; bounced
+/// and named addToHand tokens stay at their uids.
+#[test]
+fn sample_pins_known_hand_and_deck() {
+    let (db, decks, pool) = load();
+    let me = 0;
+    let opp = 1;
+    let mut st = opening(&db, decks, pool, 5);
+    let musk = db.id("musketeer").unwrap();
+    let wolf = db.id("big-bad-wolf").unwrap();
+    let zombie = db.id("zombie").unwrap();
+    let pumpkin = db.id("pumpkin").unwrap();
+    let uid_b = st.alloc_uid();
+    let uid_z = st.alloc_uid();
+    let uid_u = st.alloc_uid();
+    st.players[opp].hand = vec![
+        HandCard {
+            uid: uid_b,
+            card: musk,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+        },
+        HandCard {
+            uid: uid_z,
+            card: zombie,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+        },
+        HandCard {
+            uid: uid_u,
+            card: wolf,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+        },
+    ];
+    st.known_hand[opp] = vec![(uid_b, musk), (uid_z, zombie)];
+    st.players[opp].deck = vec![musk, wolf, pumpkin, pumpkin, pumpkin, musk];
+    st.known_deck[opp] = vec![pumpkin, pumpkin, pumpkin];
+    st.deck_delta[opp].clear();
+    let prior = OppPrior::from_db(&db);
+
+    for seed in 1u64..=80 {
+        for info in [DeckInfo::Closed, DeckInfo::Open] {
+            let mut rng = Rng::new(seed);
+            let out = sample_hidden_hand(&st, &db, me, &mut rng, info, Some(&prior));
+            let bounced = out.players[opp]
+                .hand
+                .iter()
+                .find(|h| h.uid == uid_b)
+                .unwrap();
+            assert_eq!(bounced.card, musk, "{info:?} seed {seed}: bounced id");
+            let tok = out.players[opp]
+                .hand
+                .iter()
+                .find(|h| h.uid == uid_z)
+                .unwrap();
+            assert_eq!(tok.card, zombie, "{info:?} seed {seed}: zombie id");
+            let n_pump = out.players[opp]
+                .deck
+                .iter()
+                .filter(|&&c| c == pumpkin)
+                .count();
+            assert_eq!(n_pump, 3, "{info:?} seed {seed}: three known Pumpkins");
+            assert_eq!(
+                known_deck(&out, me, opp)
+                    .iter()
+                    .filter(|&&c| c == pumpkin)
+                    .count(),
+                3,
+                "{info:?} seed {seed}: accessor"
+            );
+        }
+    }
+}
+
+/// Unknown opponent cards must be resampled. Pinning uid_u would keep wolf
+/// on that slot every seed and this test would fail.
+#[test]
+fn sample_does_not_pin_unknown_hand_cards() {
+    let (db, decks, pool) = load();
+    let me = 0;
+    let opp = 1;
+    let mut st = opening(&db, decks, pool, 5);
+    let musk = db.id("musketeer").unwrap();
+    let wolf = db.id("big-bad-wolf").unwrap();
+    let pig = db.id("little-pig").unwrap();
+    let uid_k = st.alloc_uid();
+    let uid_u = st.alloc_uid();
+    st.players[opp].hand = vec![
+        HandCard {
+            uid: uid_k,
+            card: musk,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+        },
+        HandCard {
+            uid: uid_u,
+            card: wolf,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+        },
+    ];
+    st.known_hand[opp] = vec![(uid_k, musk)];
+    st.players[opp].deck = vec![pig, pig, pig, pig, pig];
+    st.deck_delta[opp].clear();
+    let prior = OppPrior::from_db(&db);
+
+    let mut closed_changed = false;
+    let mut open_changed = false;
+    let mut closed_deck_changed = false;
+    for seed in 1u64..=80 {
+        let mut rng = Rng::new(seed);
+        let closed = sample_opponent_cards(&st, &db, me, &prior, &mut rng);
+        assert_eq!(
+            closed.players[opp]
+                .hand
+                .iter()
+                .find(|h| h.uid == uid_k)
+                .unwrap()
+                .card,
+            musk
+        );
+        if closed.players[opp]
+            .hand
+            .iter()
+            .find(|h| h.uid == uid_u)
+            .unwrap()
+            .card
+            != wolf
+        {
+            closed_changed = true;
+        }
+        if closed.players[opp].deck != st.players[opp].deck {
+            closed_deck_changed = true;
+        }
+        let mut rng = Rng::new(seed);
+        let open = sample_hidden_hand(&st, &db, me, &mut rng, DeckInfo::Open, None);
+        if open.players[opp]
+            .hand
+            .iter()
+            .find(|h| h.uid == uid_u)
+            .unwrap()
+            .card
+            != wolf
+        {
+            open_changed = true;
+        }
+    }
+    assert!(
+        closed_changed,
+        "Closed must resample the unknown hand card (would fail if it were pinned)"
+    );
+    assert!(
+        closed_deck_changed,
+        "Closed must resample the unknown deck (would fail if true deck cards were pinned)"
+    );
+    assert!(
+        open_changed,
+        "Open must resample the unknown hand card (would fail if it were pinned)"
+    );
 }
 
 #[test]

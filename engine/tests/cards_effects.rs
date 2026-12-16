@@ -343,7 +343,46 @@ fn old_macdonald_shuffles_pumpkins_on_first_discard() {
     let pumpkin = db.id("pumpkin").unwrap();
     let extra = st.players[1].deck.iter().chain(st.players[1].hand.iter().map(|h| &h.card)).filter(|&&c| c == pumpkin).count();
     assert_eq!(extra, 3, "three Pumpkins, one of which may have been the round-2 draw");
+    let in_deck = st.players[1].deck.iter().filter(|&&c| c == pumpkin).count();
+    assert_eq!(
+        st.known_deck[1].iter().filter(|&&c| c == pumpkin).count(),
+        in_deck,
+        "Pumpkins still in the deck are public knowledge"
+    );
+    assert!(in_deck >= 2, "at least the unburned Pumpkins remain");
     let _ = deck1;
+}
+
+#[test]
+fn stroke_of_midnight_bounced_unit_is_known_hand() {
+    let db = load_sets();
+    assert_supported(&db, "stroke-of-midnight");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 1, 0, 0, "roo");
+    let h = into_hand(&mut st, 0, db.id("stroke-of-midnight").unwrap());
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(h, vec![Target::Char { p: 1, l: 0, s: 0 }], vec![])],
+        &[],
+    );
+    let roo = db.id("roo").unwrap();
+    assert!(st.board[1][0][0].is_none());
+    let bounced = st.players[1].hand.iter().find(|c| c.card == roo).expect("bounced Roo in hand");
+    assert!(
+        st.known_hand[1].iter().any(|&(u, c)| u == bounced.uid && c == roo),
+        "bounced unit is public knowledge"
+    );
+    for c in &st.players[1].hand {
+        if c.card != roo {
+            assert!(
+                !st.known_hand[1].iter().any(|&(u, _)| u == c.uid),
+                "unseen draws stay unknown"
+            );
+        }
+    }
 }
 
 #[test]

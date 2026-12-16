@@ -6,13 +6,14 @@ use crate::rng::Rng;
 use crate::state::State;
 
 /// Copy of `st` in which hidden information is redrawn from `me`'s information
-/// set. `DeckInfo::Open`: the opponent's remaining cards (unknown hand + deck)
-/// are treated as known — the bot knows the remaining multiset but not the
-/// split (the pool is sorted so the true split cannot leak). `DeckInfo::Closed`:
-/// only the opponent Legendary and seen public cards are known; the rest is
-/// sampled from `prior` (uniform over the collectible pool, or a known deck).
-/// Unrevealed locations are redrawn from `loc_pool` minus revealed ids;
-/// `st.rng` is reseeded.
+/// set. Public-knowledge hand/deck cards (`st.known_hand` / `st.known_deck`)
+/// are pinned. `DeckInfo::Open`: the opponent's remaining unknown cards
+/// (unknown hand + unknown deck) are treated as known — the bot knows the
+/// remaining multiset but not the split (the pool is sorted so the true split
+/// cannot leak). `DeckInfo::Closed`: only the opponent Legendary, seen public
+/// cards, and the public-knowledge tracker are known; the rest is sampled from
+/// `prior`. Unrevealed locations are redrawn from `loc_pool` minus revealed
+/// ids; `st.rng` is reseeded.
 pub fn determinize(
     st: &State,
     db: &CardDb,

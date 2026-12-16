@@ -1,8 +1,8 @@
 //! Thin WASM wrapper. JSON strings in and out — the client has no game logic.
 
 use kestrel_engine::bot::{
-    sample_opponent_cards, unknown_hand_card, DeckInfo, GreedyPolicy, MatrixPolicy, OppPrior,
-    Policy, PolicySpec, ValueNet,
+    known_deck_present, sample_opponent_cards, unknown_hand_card, DeckInfo, GreedyPolicy,
+    MatrixPolicy, OppPrior, Policy, PolicySpec, ValueNet,
 };
 use kestrel_engine::db::{CardDb, CardId, Deck, LocId};
 use kestrel_engine::game::{self, Setup};
@@ -503,8 +503,9 @@ fn sandbox_prior() -> &'static OppPrior {
 /// Closed (default): opponent unknown hand + deck are sampled from the bundle
 /// prior, not the true remaining list. Open: true remaining pooled, sorted, and
 /// redealt. `p`'s own deck is sorted. Unrevealed locations get a fixed
-/// placeholder id. The state's RNG is `Rng::new(seed)`. Temporary,
-/// cost-modified, or non-zero `hand_deltas` opponent hand cards stay.
+/// placeholder id. The state's RNG is `Rng::new(seed)`. Public-knowledge
+/// opponent hand cards (tracker, temporary, cost-modified, non-zero
+/// `hand_deltas`) and known deck copies stay.
 #[cfg(test)]
 fn mask_hidden(st: &State, p: usize, seed: u64) -> State {
     mask_hidden_with(st, p, seed, DeckInfo::Closed)
@@ -521,18 +522,30 @@ fn mask_hidden_with(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> Sta
                 .hand
                 .iter()
                 .enumerate()
-                .filter(|(_, h)| unknown_hand_card(h, &out.hand_deltas))
+                .filter(|(_, h)| unknown_hand_card(&out, opp, h))
                 .map(|(i, _)| i)
                 .collect();
             let n_unknown = unknown_idx.len();
+            let known_d = known_deck_present(&out, opp);
+            let mut skip = known_d.clone();
             let mut pool: Vec<(CardId, (i32, i32))> = unknown_idx
                 .iter()
                 .map(|&i| (out.players[opp].hand[i].card, (0, 0)))
                 .collect();
-            pool.extend(out.players[opp].deck.iter().enumerate().map(|(i, &c)| {
-                let d = out.deck_delta[opp].get(i).copied().unwrap_or((0, 0));
-                (c, d)
-            }));
+            pool.extend(
+                out.players[opp]
+                    .deck
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, &c)| {
+                        if let Some(k) = skip.iter().position(|&id| id == c) {
+                            skip.swap_remove(k);
+                            return None;
+                        }
+                        let d = out.deck_delta[opp].get(i).copied().unwrap_or((0, 0));
+                        Some((c, d))
+                    }),
+            );
             pool.sort_unstable();
             if n_unknown > 0 && !pool.is_empty() {
                 for i in 0..n_unknown {
@@ -541,8 +554,12 @@ fn mask_hidden_with(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> Sta
                     out.players[opp].hand[unknown_idx[i]].card = pool[i].0;
                 }
             }
-            out.players[opp].deck = pool[n_unknown..].iter().map(|(c, _)| *c).collect();
-            let rest_delta: Vec<(i32, i32)> = pool[n_unknown..].iter().map(|(_, d)| *d).collect();
+            let mut deck: Vec<CardId> = pool[n_unknown..].iter().map(|(c, _)| *c).collect();
+            let mut rest_delta: Vec<(i32, i32)> =
+                pool[n_unknown..].iter().map(|(_, d)| *d).collect();
+            deck.extend_from_slice(&known_d);
+            rest_delta.extend(std::iter::repeat((0, 0)).take(known_d.len()));
+            out.players[opp].deck = deck;
             if rest_delta.iter().all(|&d| d == (0, 0)) {
                 out.deck_delta[opp].clear();
             } else {
@@ -1241,7 +1258,7 @@ mod tests {
         let deck_n = st.players[opp].deck.len();
         'swap: for hi in 0..hand_n {
             let h = &st.players[opp].hand[hi];
-            if !unknown_hand_card(h, &st.hand_deltas) {
+            if !unknown_hand_card(st, opp, h) {
                 continue;
             }
             for di in 0..deck_n {
@@ -1346,7 +1363,7 @@ mod tests {
         let used: std::collections::HashSet<CardId> = st.players[opp]
             .hand
             .iter()
-            .filter(|h| unknown_hand_card(h, &st.hand_deltas))
+            .filter(|h| unknown_hand_card(st, opp, h))
             .map(|h| h.card)
             .chain(st.players[opp].deck.iter().copied())
             .collect();
@@ -1361,17 +1378,26 @@ mod tests {
             .hand
             .iter()
             .enumerate()
-            .filter(|(_, h)| unknown_hand_card(h, &st.hand_deltas))
+            .filter(|(_, h)| unknown_hand_card(st, opp, h))
             .map(|(i, _)| i)
             .collect();
         for i in unknown {
             st.players[opp].hand[i].card = others[k % others.len()];
             k += 1;
         }
-        for c in st.players[opp].deck.iter_mut() {
-            *c = others[k % others.len()];
-            k += 1;
+        let reserved = known_deck_present(st, opp);
+        let mut skip = reserved.clone();
+        let mut new_deck = Vec::new();
+        for &c in &st.players[opp].deck {
+            if let Some(i) = skip.iter().position(|&id| id == c) {
+                skip.swap_remove(i);
+                new_deck.push(c);
+            } else {
+                new_deck.push(others[k % others.len()]);
+                k += 1;
+            }
         }
+        st.players[opp].deck = new_deck;
         st.deck_delta[opp].clear();
     }
 
@@ -1384,7 +1410,7 @@ mod tests {
                 let n_hidden = g.state.players[1]
                     .hand
                     .iter()
-                    .filter(|h| unknown_hand_card(h, &g.state.hand_deltas))
+                    .filter(|h| unknown_hand_card(&g.state, 1, h))
                     .count()
                     + g.state.players[1].deck.len();
                 if n_hidden == 0 {
@@ -1458,6 +1484,7 @@ mod tests {
             },
         ];
         g.state.hand_deltas = vec![(uid_k, 2, 2)];
+        g.state.known_hand[1] = vec![(uid_k, koschei)];
         g.state.players[1].deck = vec![musk, wolf, musk, wolf, musk];
         g.state.deck_delta[1].clear();
 
@@ -1488,6 +1515,68 @@ mod tests {
                 "seed {seed}: resampled uids must not keep a delta"
             );
         }
+    }
+
+    #[test]
+    fn mask_hidden_open_pins_known_deck_and_not_unknown_hand() {
+        let a = deck_json("three-pigs.json");
+        let b = deck_json("king-arthur.json");
+        let mut g = Inner::new(1, &a, &b).unwrap();
+        g.mulligan(0, 0).unwrap();
+        g.mulligan(1, 0).unwrap();
+        let musk = db().id("musketeer").unwrap();
+        let wolf = db().id("big-bad-wolf").unwrap();
+        let pumpkin = db().id("pumpkin").unwrap();
+        let pig = db().id("little-pig").unwrap();
+        let uid_k = g.state.alloc_uid();
+        let uid_u = g.state.alloc_uid();
+        g.state.players[1].hand = vec![
+            HandCard {
+                uid: uid_k,
+                card: musk,
+                cost_delta: 0,
+                temporary: false,
+                discard_before_combat: None,
+            },
+            HandCard {
+                uid: uid_u,
+                card: wolf,
+                cost_delta: 0,
+                temporary: false,
+                discard_before_combat: None,
+            },
+        ];
+        g.state.known_hand[1] = vec![(uid_k, musk)];
+        g.state.players[1].deck = vec![pig, pig, pumpkin, pumpkin, pumpkin];
+        g.state.known_deck[1] = vec![pumpkin, pumpkin, pumpkin];
+        g.state.deck_delta[1].clear();
+
+        let mut unknown_changed = false;
+        for seed in 1u64..=80 {
+            let out = mask_hidden_with(&g.state, 0, seed, DeckInfo::Open);
+            let k = out.players[1].hand.iter().find(|h| h.uid == uid_k).unwrap();
+            assert_eq!(k.card, musk, "seed {seed}: known hand pinned");
+            let n_pump = out.players[1]
+                .deck
+                .iter()
+                .filter(|&&c| c == pumpkin)
+                .count();
+            assert_eq!(n_pump, 3, "seed {seed}: known Pumpkins stay in the deck");
+            if out.players[1]
+                .hand
+                .iter()
+                .find(|h| h.uid == uid_u)
+                .unwrap()
+                .card
+                != wolf
+            {
+                unknown_changed = true;
+            }
+        }
+        assert!(
+            unknown_changed,
+            "Open mask must resample unknown hand cards (would fail if they were pinned)"
+        );
     }
 
     #[test]

@@ -40,8 +40,8 @@ fn win_rate_line(text: &str) -> &str {
         .unwrap_or_else(|| panic!("no win-rate line in:\n{text}"))
 }
 
-/// Golden from origin/main: `matchup --a greedy --b random --games 20 --seed 1 --threads 1`.
-/// `--pairing off` must reproduce those counts (deal seed `seed + g`).
+/// `matchup --a greedy --b random --games 20 --seed 1 --threads 1 --pairing off`
+/// (deal seed `seed + g`). Counts move when greedy's information set changes.
 #[test]
 fn pairing_off_matches_unpaired_main() {
     let text = stdout_text(&[
@@ -59,11 +59,11 @@ fn pairing_off_matches_unpaired_main() {
         "off",
     ]);
     assert!(
-        text.contains("20 games; A (greedy) 18  B (random) 2  draws 0  capped 0"),
+        text.contains("20 games; A (greedy) 19  B (random) 1  draws 0  capped 0"),
         "{text}"
     );
     assert!(
-        text.contains("A win rate 0.9000  95% Wilson [0.6990, 0.9721]"),
+        text.contains("A win rate 0.9500  95% Wilson [0.7639, 0.9911]"),
         "{text}"
     );
     assert!(text.contains("pairing off"), "{text}");
