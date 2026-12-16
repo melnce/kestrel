@@ -1,4 +1,31 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+
+type Box = { x: number; y: number; width: number; height: number };
+
+function boxesIntersect(a: Box, b: Box): boolean {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
+export async function assertNamesClearOfAlignmentChips(cards: Locator): Promise<void> {
+  const count = await cards.count();
+  expect(count).toBeGreaterThan(0);
+  for (let i = 0; i < count; i++) {
+    const card = cards.nth(i);
+    const name = card.locator(".card-name");
+    const chip = card.locator(".align-face");
+    await expect(name).toBeVisible();
+    await expect(chip).toBeVisible();
+    const nb = await name.boundingBox();
+    const cb = await chip.boundingBox();
+    expect(nb, `name bounding box for card ${i}`).toBeTruthy();
+    expect(cb, `alignment chip bounding box for card ${i}`).toBeTruthy();
+    const nameLabel = (await name.textContent())?.trim() ?? `#${i}`;
+    expect(
+      boxesIntersect(nb!, cb!),
+      `“${nameLabel}” overlaps its alignment chip (1366×768 layout)`,
+    ).toBeFalsy();
+  }
+}
 
 /** One known slug that tests serve as a 1×1 PNG; every other art URL 404s. */
 export const ART_OK_ID = "ali-baba";

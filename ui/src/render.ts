@@ -327,7 +327,24 @@ export function renderBoard(
   el.innerHTML = lanes.join("");
 }
 
-function cardFace(c: CardView, extra: string, owner: 0 | 1 | null, selected: boolean): string {
+export function isTempHandCard(c: CardView): boolean {
+  return Boolean(c.temporary) || c.discardBeforeCombat != null;
+}
+
+export function tempHandTooltipLine(c: CardView, round: number): string | null {
+  if (!isTempHandCard(c)) return null;
+  const d = c.discardBeforeCombat;
+  if (d != null && d > round) return "Discarded before combat next round if not played.";
+  return "Discarded before combat if not played.";
+}
+
+function cardFace(
+  c: CardView,
+  extra: string,
+  owner: 0 | 1 | null,
+  selected: boolean,
+  round: number,
+): string {
   const badges = traitBadges(c.traits)
     .map((b) => `<span class="badge">${esc(b)}</span>`)
     .join("");
@@ -344,12 +361,16 @@ function cardFace(c: CardView, extra: string, owner: 0 | 1 | null, selected: boo
   const align = alignmentForId(c.id, c.alignment);
   const art = artImgHtml(c.id);
   const hasArt = art ? "has-art" : "";
-  return `<button type="button" class="card ${ownerClass} ${hasArt} ${selected ? "highlight" : ""}" ${extra}
+  const temp = isTempHandCard(c);
+  const tempLine = tempHandTooltipLine(c, round);
+  const tempAttr = tempLine ? ` data-tip-temp="${esc(tempLine)}"` : "";
+  return `<button type="button" class="card ${ownerClass} ${hasArt} ${temp ? "temp" : ""} ${selected ? "highlight" : ""}" ${extra}
       data-card-name="${esc(c.name)}" data-card-id="${esc(c.id)}" data-kind="${esc(c.kind)}" data-alignment="${esc(align)}"
-      data-text="${esc(c.text)}" data-tip-stats="${esc(tipStats)}"
+      data-text="${esc(c.text)}" data-tip-stats="${esc(tipStats)}"${tempAttr}
       aria-label="${esc(c.name)}, ${esc(alignmentTitle(align))}, ${costLabel} ${c.cost}, ${c.kind === "unit" ? `${c.power} power ${c.health} health` : "spell"}">
       ${art}
       <span class="${costClass}" title="${esc(costLabel)}">${c.cost}</span>
+      ${temp ? `<span class="temp-badge" aria-hidden="true">TEMP</span>` : ""}
       <span class="align-face">${alignmentFaceChip(align)}</span>
       <span class="card-name">${esc(c.name)}</span>
       <span class="stats">${stats}</span>
@@ -377,7 +398,7 @@ export function renderHand(
     .map((c) => {
       const used = opts.used.includes(c.uid ?? -1);
       const extra = `data-act="hand" data-uid="${c.uid ?? ""}" data-owner="${player}" ${used ? "disabled" : ""}`;
-      return cardFace(c, extra, player, (c.uid ?? null) === opts.selectedUid);
+      return cardFace(c, extra, player, (c.uid ?? null) === opts.selectedUid, view.round);
     })
     .join("")}</div>`;
 }

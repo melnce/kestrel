@@ -505,6 +505,64 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
   grid-column: 1 / -1;
   grid-row: 4;
 }
+.card.temp:not(.back) {
+  border-color: #e879f9 !important;
+  box-shadow:
+    0 0 0 2px #e040a0,
+    0 0 10px 2px rgba(224, 64, 160, 0.65),
+    0 0 18px 4px rgba(192, 27, 214, 0.35),
+    inset 0 0 6px 1px rgba(224, 64, 160, 0.15);
+}
+body.kestrel-anim-on .card.temp:not(.back) {
+  animation: temp-card-glow 1.35s ease-in-out infinite;
+}
+@keyframes temp-card-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px #e040a0,
+      0 0 10px 2px rgba(224, 64, 160, 0.55),
+      0 0 16px 3px rgba(192, 27, 214, 0.3),
+      inset 0 0 6px 1px rgba(224, 64, 160, 0.12);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px #f472d0,
+      0 0 14px 4px rgba(244, 114, 208, 0.85),
+      0 0 22px 6px rgba(192, 27, 214, 0.5),
+      inset 0 0 8px 2px rgba(244, 114, 208, 0.2);
+  }
+}
+.temp-badge {
+  position: absolute;
+  bottom: 0.14rem;
+  left: 0.14rem;
+  z-index: 2;
+  font-size: 0.5rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 0.06rem 0.22rem;
+  border-radius: 3px;
+  color: #1a0614;
+  background: linear-gradient(135deg, #f472d0, #e040a0);
+  border: 1px solid #fbcfe8;
+  pointer-events: none;
+  line-height: 1;
+}
+.card-tip .tip-temp-block {
+  margin-bottom: 0.45rem;
+  padding: 0.35rem 0.45rem;
+  border-left: 3px solid #e040a0;
+  background: rgba(224, 64, 160, 0.12);
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+.card-tip .tip-temp-block strong {
+  display: block;
+  color: #f9a8d4;
+  margin-bottom: 0.15rem;
+  font-size: 0.82rem;
+}
 .owner-tag {
   position: absolute;
   top: 0.12rem;

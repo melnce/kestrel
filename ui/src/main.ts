@@ -22,6 +22,7 @@ import {
 } from "./history.ts";
 import { emptyPick, ghostSpaces, highlights, nextPick, type PickState } from "./plan.ts";
 import {
+  animationsEnabled,
   animationsPref,
   cancelBoardAnimations,
   playBoardAnimations,
@@ -142,9 +143,10 @@ function paintBoard(
 }
 
 function syncAnimToggles(): void {
-  const on = animationsPref();
-  ($("animToggle") as HTMLInputElement).checked = on;
-  ($("animToggleLive") as HTMLInputElement).checked = on;
+  const on = animationsEnabled();
+  ($("animToggle") as HTMLInputElement).checked = animationsPref();
+  ($("animToggleLive") as HTMLInputElement).checked = animationsPref();
+  document.body.classList.toggle("kestrel-anim-on", on);
 }
 
 function expose(): void {
@@ -1357,7 +1359,15 @@ function bind(): void {
     const json: unknown = JSON.parse(text);
     if (isRecordJson(json)) openRecord(json);
     else if (isSnapshotJson(json)) {
-      mode = "hotseat";
+      const m = ($("modeSelect") as HTMLSelectElement).value as Mode;
+      mode = m;
+      if (m === "vs-bot") {
+        let side = ($("humanSideSelect") as HTMLSelectElement).value;
+        if (side === "coin") side = seed % 2 === 0 ? "a" : "b";
+        human = side === "b" ? 1 : 0;
+      } else {
+        human = null;
+      }
       bootGame(Game.fromSnapshot(text));
     } else err("Not a kestrel record or snapshot.");
     (ev.target as HTMLInputElement).value = "";
@@ -1559,7 +1569,8 @@ function bind(): void {
     const kind = t.dataset.kind ?? "";
     const align = normalizeAlignment(t.dataset.alignment);
     const tipStats = t.dataset.tipStats ?? "";
-    const key = `${t.dataset.cardId ?? ""}:${t.dataset.text}:${tipStats}:${kind}:${align}`;
+    const tipTemp = t.dataset.tipTemp ?? "";
+    const key = `${t.dataset.cardId ?? ""}:${t.dataset.text}:${tipStats}:${tipTemp}:${kind}:${align}`;
     const same = !tip.hidden && tip.dataset.tipKey === key;
     tipAnchor = t;
     tip.hidden = false;
@@ -1570,7 +1581,10 @@ function bind(): void {
         kind && align
           ? `<div class="tip-header"><span class="tip-kind">${esc(kindTitle(kind))}</span><span class="tip-sep" aria-hidden="true">·</span>${alignmentTipChip(align)}</div>`
           : "";
-      tip.innerHTML = `${art}${header}<span class="tip-text"></span>`;
+      const tempBlock = tipTemp
+        ? `<div class="tip-temp-block"><strong>Temporary card</strong><br>${esc(tipTemp)}</div>`
+        : "";
+      tip.innerHTML = `${art}${header}${tempBlock}<span class="tip-text"></span>`;
       const textEl = tip.querySelector(".tip-text");
       if (textEl) {
         const body = t.dataset.text ?? "";

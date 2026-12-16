@@ -46,6 +46,7 @@ export type CardView = {
   text: string;
   traits: Traits;
   temporary?: boolean;
+  discardBeforeCombat?: number | null;
 };
 
 export type UnitView = {

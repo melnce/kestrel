@@ -63,6 +63,7 @@ pub fn hand_card(
         "text": text,
         "traits": traits_json(&c.traits),
         "temporary": temporary,
+        "discardBeforeCombat": hand.and_then(|h| h.discard_before_combat),
     })
 }
 
@@ -178,5 +179,24 @@ mod tests {
         let v = hand_card(&db, &st, 0, spell_id, Some(uid), Some(h), 0, false, "");
         assert_eq!(v["cost"], 2);
         assert_eq!(v["printedCost"], 3);
+        assert!(v["discardBeforeCombat"].is_null());
+    }
+
+    #[test]
+    fn export_hand_discard_before_combat_round() {
+        let db = load();
+        let mut st = blank_game(&db);
+        let spell_id = db.id("mind-palace").unwrap();
+        let uid = st.alloc_uid();
+        st.players[0].hand.push(HandCard {
+            uid,
+            card: spell_id,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: Some(3),
+        });
+        let h = &st.players[0].hand[0];
+        let v = hand_card(&db, &st, 0, spell_id, Some(uid), Some(h), 0, false, "");
+        assert_eq!(v["discardBeforeCombat"], 3);
     }
 }
