@@ -54,6 +54,12 @@ pub struct MatrixOptions {
     pub purify: Option<f32>,
     pub hands: usize,
     pub chance: usize,
+    /// Repeat-enabler-before-spell candidate injection and prune reorder.
+    /// Default on; `order=0` is the historical climb.
+    pub order: bool,
+    /// Score `max_mana` / `bonus_next_round` in the hand-written eval.
+    /// Default on; `mana=0` zeros those weights.
+    pub mana: bool,
 }
 
 impl Default for MatrixOptions {
@@ -69,6 +75,8 @@ impl Default for MatrixOptions {
             purify: None,
             hands: 4,
             chance: 2,
+            order: true,
+            mana: true,
         }
     }
 }
@@ -117,6 +125,8 @@ impl MatrixOptions {
                 "cands" => opts.cands = Some(parse_usize(k, v)?.max(1)),
                 "hands" => opts.hands = parse_usize(k, v)?.max(1),
                 "chance" => opts.chance = parse_usize(k, v)?.max(1),
+                "order" => opts.order = parse_bool(k, v)?,
+                "mana" => opts.mana = parse_bool(k, v)?,
                 other => return Err(format!("unknown matrix option {other}")),
             }
         }
@@ -159,6 +169,12 @@ impl fmt::Display for MatrixOptions {
         if self.chance != 2 {
             parts.push(format!("chance={}", self.chance));
         }
+        if !self.order {
+            parts.push("order=0".into());
+        }
+        if !self.mana {
+            parts.push("mana=0".into());
+        }
         write!(f, "{}", parts.join(","))
     }
 }
@@ -200,6 +216,7 @@ pub struct MatrixPolicy {
     pub purify: Option<f32>,
     pub hands: usize,
     pub chance: usize,
+    pub order: bool,
     /// `pᵀ A q` of the last solved root, from `me`'s view, in `[0, 1]`.
     last_root_value: Option<f32>,
 }
@@ -225,6 +242,7 @@ impl MatrixPolicy {
             purify: None,
             hands: 4,
             chance: 2,
+            order: true,
             last_root_value: None,
         }
     }
@@ -249,6 +267,11 @@ impl MatrixPolicy {
         self.purify = opts.purify;
         self.hands = opts.hands.max(1);
         self.chance = opts.chance.max(1);
+        self.order = opts.order;
+        if !opts.mana {
+            self.weights.max_mana = 0.0;
+            self.weights.bonus_next_round = 0.0;
+        }
     }
 
     fn ensure_prior(&mut self, db: &CardDb) {
@@ -326,9 +349,11 @@ impl Policy for MatrixPolicy {
                 &mut self.rng,
                 &self.weights,
                 cand_net,
+                self.order,
             ),
             &self.weights,
             cand_net,
+            self.order,
         );
         let mut theirs: Vec<Vec<Plan>> = Vec::with_capacity(worlds.len());
         if chance_n > 1 {
@@ -342,6 +367,7 @@ impl Policy for MatrixPolicy {
                     &mut self.rng,
                     &self.weights,
                     cand_net,
+                    self.order,
                 );
                 for _ in 0..chance_n {
                     theirs.push(cands.clone());
@@ -357,6 +383,7 @@ impl Policy for MatrixPolicy {
                     &mut self.rng,
                     &self.weights,
                     cand_net,
+                    self.order,
                 ));
             }
         }
@@ -418,7 +445,7 @@ impl MatrixPolicy {
         let idx = pick_row(&mut self.rng, &p_me, self.deterministic, self.purify);
         let chosen = mine[idx.min(mine.len() - 1)].clone();
         log_decision(mine.len(), cols, 0, self.oracle_iters, value, value, t0);
-        prune_plan(st, db, me, chosen, |pl| {
+        prune_plan(st, db, me, chosen, self.order, |pl| {
             mean_row(&payoff_row(
                 worlds,
                 db,
@@ -515,7 +542,7 @@ impl MatrixPolicy {
         let chosen = mine[idx.min(mine.len() - 1)].clone();
         let q = solved.q;
         match self.solve {
-            Solve::PerWorld | Solve::PerHand => prune_plan(st, db, me, chosen, |pl| {
+            Solve::PerWorld | Solve::PerHand => prune_plan(st, db, me, chosen, self.order, |pl| {
                 expected_vs_q_per_world(
                     &worlds,
                     db,
@@ -529,7 +556,7 @@ impl MatrixPolicy {
             }),
             Solve::Pooled => {
                 let cols = theirs.iter().map(|c| c.len()).max().unwrap_or(1);
-                prune_plan(st, db, me, chosen, |pl| {
+                prune_plan(st, db, me, chosen, self.order, |pl| {
                     mean_row(&payoff_row(
                         &worlds,
                         db,
@@ -593,7 +620,7 @@ impl MatrixPolicy {
                 )
             })
         };
-        let br_us = prune_plan(&worlds[0], db, me, br_us, |pl| {
+        let br_us = prune_plan(&worlds[0], db, me, br_us, self.order, |pl| {
             score_vs_pass(&worlds[0], db, me, pl, weights, leaf_net)
         });
         let q_for_score = match self.solve {
@@ -1560,6 +1587,9 @@ mod tests {
             "solve=world,purify=0.6",
             "oracle_worlds=2,oracle_support=3",
             "worlds=4,cands=8",
+            "order=0,mana=0",
+            "order=0",
+            "mana=0",
         ] {
             let opts = MatrixOptions::parse(s).unwrap();
             let shown = opts.to_string();

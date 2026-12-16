@@ -6,6 +6,7 @@
 //!     [--threads N] [--a matrix-net:PATH]
 //!     [--pairing on|off] [--sprt ELO0,ELO1] [--alpha A] [--beta B]
 //!     [--max-games N] [--chunk PAIRS] [--results-csv PATH]
+//!     [--vs-deck PATH] [--vs-pool DIR] [--card-stats on|off]
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -19,8 +20,10 @@ use kestrel_engine::bot::decks::{
 use kestrel_engine::bot::{
     build_policy, parallel_map, play_game, DeckInfo, OppPrior, Policy, PolicySpec, ValueNet,
 };
+use kestrel_engine::card::Kind;
 use kestrel_engine::db::{CardDb, LocId};
-use kestrel_engine::plan::Plan;
+use kestrel_engine::game;
+use kestrel_engine::plan::{Plan, Play};
 use kestrel_engine::state::{Outcome, State};
 use kestrel_engine::stats::{
     deal_seed, expected_score, sprt_bounds, sprt_decide, sprt_llr, summarize_pairs, SprtVerdict,
@@ -49,6 +52,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut max_games_set = false;
     let mut chunk_pairs = 100u64;
     let mut results_csv: Option<PathBuf> = None;
+    let mut vs_deck: Option<PathBuf> = None;
+    let mut vs_pool: Option<PathBuf> = None;
+    let mut card_stats = false;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < args.len() {
@@ -95,6 +101,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--chunk" => chunk_pairs = v.parse::<u64>()?.max(1),
             "--results-csv" => results_csv = Some(PathBuf::from(&v)),
+            "--vs-deck" => vs_deck = Some(PathBuf::from(&v)),
+            "--vs-pool" => vs_pool = Some(PathBuf::from(&v)),
+            "--card-stats" => {
+                card_stats = match v.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => return Err(format!("--card-stats {other}: want on|off").into()),
+                }
+            }
             flag => return Err(format!("unknown argument {flag}").into()),
         }
         i += 2;
@@ -115,17 +130,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
+    let load_deck = |p: &PathBuf| -> Result<Vec<u16>, Box<dyn std::error::Error>> {
+        let d: kestrel_engine::db::Deck = serde_json::from_str(&std::fs::read_to_string(p)?)?;
+        Ok(db.deck(&d)?)
+    };
+    if vs_deck.is_some() && vs_pool.is_some() {
+        return Err("--vs-deck and --vs-pool cannot be combined".into());
+    }
+    let vs_cards: Option<Vec<u16>> = if let Some(path) = &vs_deck {
+        if pool_decks.is_none() {
+            return Err("--vs-deck requires --deck-pool".into());
+        }
+        Some(load_deck(path)?)
+    } else {
+        None
+    };
+    let vs_pool_decks: Option<Arc<Vec<Vec<u16>>>> = if let Some(dir) = vs_pool {
+        if pool_decks.is_none() {
+            return Err("--vs-pool requires --deck-pool".into());
+        }
+        let dir = resolve_pool_dir(&dir);
+        let loaded = load_deck_pool(&db, &dir)?;
+        Some(Arc::new(loaded.into_iter().map(|d| d.cards).collect()))
+    } else {
+        None
+    };
     let (deck0, deck1) = if pool_decks.is_some() {
         (Vec::new(), Vec::new())
     } else {
         if decks.len() < 2 {
             return Err("need two deck files".into());
         }
-        let load = |p: &PathBuf| -> Result<Vec<u16>, Box<dyn std::error::Error>> {
-            let d: kestrel_engine::db::Deck = serde_json::from_str(&std::fs::read_to_string(p)?)?;
-            Ok(db.deck(&d)?)
-        };
-        (load(&decks[0])?, load(&decks[1])?)
+        (load_deck(&decks[0])?, load_deck(&decks[1])?)
     };
     let prior = if deck_info == DeckInfo::Closed {
         let mut p = OppPrior::from_db(&db);
@@ -135,6 +171,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 for s in load_starter_decks(&db)? {
                     if !p.known_decks.iter().any(|d| d == &s.cards) {
                         p.known_decks.push(s.cards);
+                    }
+                }
+                if let Some(vs) = vs_cards.as_ref() {
+                    if !p.known_decks.iter().any(|d| d == vs) {
+                        p.known_decks.push(vs.clone());
+                    }
+                }
+                if let Some(vp) = vs_pool_decks.as_ref() {
+                    for d in vp.iter() {
+                        if !p.known_decks.iter().any(|x| x == d) {
+                            p.known_decks.push(d.clone());
+                        }
                     }
                 }
             } else {
@@ -166,6 +214,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         deck_info,
         seed,
         pairing,
+        vs_cards: vs_cards.clone(),
+        vs_pool_decks: vs_pool_decks.clone(),
+        card_stats,
+        prophecy: db.id("merlins-prophecy").ok(),
+        piggy: db.id("piggy-bank").ok(),
     };
 
     let mut sprt_verdict: Option<SprtVerdict> = None;
@@ -245,6 +298,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     print_times(&a_name, &times_a);
     print_times(&b_name, &times_b);
+    if card_stats {
+        print_card_stats("A", &a_name, &results, true, games);
+        print_card_stats("B", &b_name, &results, false, games);
+    }
     println!("threads {threads}");
     println!("pairing {}", if pairing { "on" } else { "off" });
     if let Some(v) = sprt_verdict {
@@ -292,6 +349,11 @@ struct GameCtx {
     deck_info: DeckInfo,
     seed: u64,
     pairing: bool,
+    vs_cards: Option<Vec<u16>>,
+    vs_pool_decks: Option<Arc<Vec<Vec<u16>>>>,
+    card_stats: bool,
+    prophecy: Option<u16>,
+    piggy: Option<u16>,
 }
 
 fn play_games(ctx: &GameCtx, start: usize, n: usize, threads: usize) -> Vec<GameOut> {
@@ -308,11 +370,24 @@ fn play_games(ctx: &GameCtx, start: usize, n: usize, threads: usize) -> Vec<Game
     let deck_info = ctx.deck_info;
     let seed = ctx.seed;
     let pairing = ctx.pairing;
+    let vs_cards = ctx.vs_cards.clone();
+    let vs_pool_decks = ctx.vs_pool_decks.clone();
+    let card_stats = ctx.card_stats;
+    let prophecy = ctx.prophecy;
+    let piggy = ctx.piggy;
     parallel_map(n, threads, move |i| {
         let g = (start + i) as u64;
         let (d0, d1) = if let Some(pool) = pool_decks.as_ref() {
             let (i0, i1) = matchup_pool_pair(seed, g, pool.len());
-            (pool[i0].clone(), pool[i1].clone())
+            if let Some(vs) = vs_cards.as_ref() {
+                (pool[i0].clone(), vs.clone())
+            } else if let Some(vp) = vs_pool_decks.as_ref() {
+                let (j0, _) =
+                    matchup_pool_pair(seed.wrapping_add(0xA5A5_5A5A_A5A5_5A5A), g, vp.len());
+                (pool[i0].clone(), vp[j0].clone())
+            } else {
+                (pool[i0].clone(), pool[i1].clone())
+            }
         } else {
             (deck0.clone(), deck1.clone())
         };
@@ -330,6 +405,9 @@ fn play_games(ctx: &GameCtx, start: usize, n: usize, threads: usize) -> Vec<Game
             &d0,
             &d1,
             &loc_pool,
+            card_stats,
+            prophecy,
+            piggy,
         )
     })
 }
@@ -389,6 +467,16 @@ struct GameOut {
     kind: u8,
     times_a: Vec<f64>,
     times_b: Vec<f64>,
+    stats_a: SeatCardStats,
+    stats_b: SeatCardStats,
+}
+
+#[derive(Clone, Default)]
+struct SeatCardStats {
+    prophecy_plays: u32,
+    piggy_plays: u32,
+    hold_sum: u32,
+    hold_n: u32,
 }
 
 fn run_one(
@@ -405,6 +493,9 @@ fn run_one(
     deck0: &[u16],
     deck1: &[u16],
     pool: &[LocId],
+    card_stats: bool,
+    prophecy: Option<u16>,
+    piggy: Option<u16>,
 ) -> GameOut {
     let mut pa = build_policy(
         a_spec,
@@ -428,13 +519,25 @@ fn run_one(
     .expect("policy B");
     let mut times_a = Vec::new();
     let mut times_b = Vec::new();
+    let mut stats_a = SeatCardStats::default();
+    let mut stats_b = SeatCardStats::default();
+    let mut pending_a = 0u32;
+    let mut pending_b = 0u32;
     let mut ta = Timed {
         inner: &mut *pa,
         times: &mut times_a,
+        stats: card_stats.then_some(&mut stats_a),
+        pending: &mut pending_a,
+        prophecy,
+        piggy,
     };
     let mut tb = Timed {
         inner: &mut *pb,
         times: &mut times_b,
+        stats: card_stats.then_some(&mut stats_b),
+        pending: &mut pending_b,
+        prophecy,
+        piggy,
     };
     let a_is_p0 = g % 2 == 0;
     let deal = deal_seed(seed, g, pairing);
@@ -467,6 +570,8 @@ fn run_one(
         kind,
         times_a,
         times_b,
+        stats_a,
+        stats_b,
     }
 }
 
@@ -496,6 +601,10 @@ fn default_threads() -> usize {
 struct Timed<'a> {
     inner: &'a mut dyn Policy,
     times: &'a mut Vec<f64>,
+    stats: Option<&'a mut SeatCardStats>,
+    pending: &'a mut u32,
+    prophecy: Option<u16>,
+    piggy: Option<u16>,
 }
 
 impl Policy for Timed<'_> {
@@ -508,11 +617,86 @@ impl Policy for Timed<'_> {
     }
 
     fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Plan {
+        if self.stats.is_some()
+            && hand_has(st, me, self.prophecy)
+            && other_spell_castable(st, db, me, self.prophecy)
+        {
+            *self.pending += 1;
+        }
         let t = Instant::now();
         let p = self.inner.plan(st, db, me, loc_pool);
         self.times.push(t.elapsed().as_secs_f64() * 1000.0);
+        if let Some(stats) = self.stats.as_mut() {
+            if plan_plays(&p, st, me, self.prophecy) {
+                stats.prophecy_plays += 1;
+                if *self.pending > 0 {
+                    stats.hold_sum += *self.pending;
+                    stats.hold_n += 1;
+                    *self.pending = 0;
+                }
+            }
+            if plan_plays(&p, st, me, self.piggy) {
+                stats.piggy_plays += 1;
+            }
+        }
         p
     }
+}
+
+fn hand_has(st: &State, me: usize, id: Option<u16>) -> bool {
+    let Some(id) = id else {
+        return false;
+    };
+    st.players[me].hand.iter().any(|h| h.card == id)
+}
+
+fn other_spell_castable(st: &State, db: &CardDb, me: usize, skip: Option<u16>) -> bool {
+    let mana = st.players[me].mana;
+    st.players[me].hand.iter().any(|h| {
+        let c = db.card(h.card);
+        c.kind == Kind::Spell && Some(h.card) != skip && game::card_cost(st, db, me, h) <= mana
+    })
+}
+
+fn plan_plays(plan: &Plan, st: &State, me: usize, id: Option<u16>) -> bool {
+    let Some(id) = id else {
+        return false;
+    };
+    plan.iter().any(|play| {
+        let hand = match play {
+            Play::Spell { hand, .. } | Play::Unit { hand, .. } => *hand,
+            Play::Move { .. } => return false,
+        };
+        st.players[me]
+            .hand
+            .iter()
+            .any(|h| h.uid == hand && h.card == id)
+    })
+}
+
+fn print_card_stats(seat: &str, name: &str, results: &[GameOut], a: bool, games: u64) {
+    let n = games.max(1) as f64;
+    let mut prophecy = 0u32;
+    let mut piggy = 0u32;
+    let mut hold_sum = 0u32;
+    let mut hold_n = 0u32;
+    for r in results {
+        let s = if a { &r.stats_a } else { &r.stats_b };
+        prophecy += s.prophecy_plays;
+        piggy += s.piggy_plays;
+        hold_sum += s.hold_sum;
+        hold_n += s.hold_n;
+    }
+    let hold = if hold_n == 0 {
+        0.0
+    } else {
+        hold_sum as f64 / hold_n as f64
+    };
+    println!(
+        "card stats  {seat} ({name})  merlins-prophecy plays/game {:.3}  hold {hold:.2} (n={hold_n})  piggy-bank plays/game {:.3}",
+        prophecy as f64 / n,
+        piggy as f64 / n
+    );
 }
 
 fn print_times(name: &str, xs: &[f64]) {

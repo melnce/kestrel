@@ -21,6 +21,8 @@ from value_arch import (
     DENSE_LEN,
     DENSE_LEN_V2,
     DENSE_OPP_HAND,
+    EVAL_V1,
+    EVAL_V2,
     IDS_LEN,
     IDS_LEN_V2,
     ID_OPP_HAND,
@@ -67,10 +69,19 @@ def load_shards(paths: list[Path]):
     has_origin = True
     vocab = None
     layout = None
+    eval_version = None
     card_feat = loc_feat = None
     card_names = loc_names = None
     for p in paths:
         meta = json.loads((p / "shard.json").read_text(encoding="utf-8"))
+        ev = shard_eval_version(meta)
+        if eval_version is None:
+            eval_version = ev
+        elif ev != eval_version:
+            raise SystemExit(
+                f"{p}: eval {ev} != {eval_version} of the first shard "
+                "(a residual net refuses shards from a different eval version)"
+            )
         enc = meta["encoding"]
         lv = int(enc.get("layout_version", LAYOUT_VERSION_V1))
         if layout is None:
@@ -146,6 +157,7 @@ def load_shards(paths: list[Path]):
         "n_shards": len(paths),
         "n": int(sum(a.shape[0] for a in dense)),
         "has_origin": has_origin and len(own_o) == len(paths),
+        "eval": eval_version or EVAL_V1,
     }
     if out["has_origin"]:
         out["deck_origin"] = own_o
@@ -373,12 +385,30 @@ def check_parity_must_fail(py, rs) -> float:
     return diff
 
 
+def shard_eval_version(meta: dict) -> str:
+    """Eval that produced `hand_eval.npy`. Missing field is eval_v1 (old shards)."""
+    v = meta.get("eval") or meta.get("residual_base")
+    if v is None:
+        return EVAL_V1
+    if not isinstance(v, str) or v not in (EVAL_V1, EVAL_V2):
+        raise SystemExit(f"unknown eval version {v!r} (want {EVAL_V1} or {EVAL_V2})")
+    return v
+
+
 def refuse_residual_from_nonresidual(init_is_residual: bool, want_residual: bool, init_path: str) -> None:
     """Like the v1/v2 layout refusal: do not silently convert a plain net into a residual."""
     if want_residual and not init_is_residual:
         raise SystemExit(
             f"--init {init_path} is not a residual net; "
             "retrain from scratch when switching to residual (no --init from a non-residual net)"
+        )
+
+
+def refuse_residual_eval_mismatch(init_base: str, shard_eval: str, init_path: str) -> None:
+    if init_base != shard_eval:
+        raise SystemExit(
+            f"--init {init_path} residual_base {init_base} != shard eval {shard_eval}; "
+            "retrain from scratch when switching eval versions"
         )
 
 
@@ -679,6 +709,15 @@ def selftest() -> None:
             raise ParityError(str(e)) from e
     refuse_residual_from_nonresidual(True, True, "nets/res.json")
     refuse_residual_from_nonresidual(False, False, "nets/gen0.json")
+    refuse_residual_eval_mismatch("eval_v1", "eval_v1", "nets/res.json")
+    try:
+        refuse_residual_eval_mismatch("eval_v1", "eval_v2", "nets/res.json")
+        raise ParityError("selftest broken: residual_base mismatch refusal did not fire")
+    except SystemExit as e:
+        if "residual_base" not in str(e):
+            raise ParityError(str(e)) from e
+    if shard_eval_version({}) != EVAL_V1 or shard_eval_version({"eval": "eval_v2"}) != EVAL_V2:
+        raise ParityError("selftest shard_eval_version")
     mig = migrate_v2_v3_selftest()
     cargo_mig = migrate_v2_v3_datagen_selftest()
     extra = f"  v2→v3 max abs diff {mig:.3e}"
@@ -961,6 +1000,15 @@ def main() -> None:
         ).to(device)
     residual = bool(args.residual or init_residual)
     model.residual = residual
+    if residual:
+        shard_eval = data["eval"]
+        if args.init:
+            refuse_residual_eval_mismatch(
+                getattr(model, "residual_base", None) or EVAL_V1,
+                shard_eval,
+                args.init,
+            )
+        model.residual_base = shard_eval
     if residual and not init_residual:
         model.zero_last_layer()
     if uses_features(layout):
@@ -1064,6 +1112,7 @@ def main() -> None:
         "mix": args.mix,
         "lambda": args.td_lambda,
         "residual": residual,
+        "residual_base": model.residual_base if residual else None,
         "init": str(args.init) if args.init else None,
         "finetune_lr": args.finetune_lr,
         "val": {"net": net_m, "hand_eval": hand_m},

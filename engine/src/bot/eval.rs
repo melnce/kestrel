@@ -4,7 +4,10 @@ use crate::db::CardDb;
 use crate::game::{self};
 use crate::state::{Barrier, Outcome, State, BARRIERS_TO_LOSE, BARRIER_START, LOCATIONS, SPACES};
 
-/// Named weights on the linear advantage. Tune later; `Default` is the v1 bot.
+/// Named weights on the linear advantage.
+///
+/// `Default` is [`EvalWeights::v2`] (mana terms). Residual nets pin a version via
+/// `residual_base` in `net.json` so a Default change cannot silently shift them.
 #[derive(Debug, Clone)]
 pub struct EvalWeights {
     /// Per enemy destroyed barrier, minus own.
@@ -27,10 +30,18 @@ pub struct EvalWeights {
     pub fatigue: f32,
     /// Cards left in deck, own minus enemy.
     pub deck: f32,
+    /// Permanent mana cap, own minus enemy. Default ≈ one average hand card
+    /// (`hand`), slightly above so spending a card for +1 max_mana is a small plus.
+    pub max_mana: f32,
+    /// Mana granted for next round, own minus enemy. Default ≈ one third of
+    /// `max_mana` (a one-shot bump is worth less than a cap increase).
+    pub bonus_next_round: f32,
 }
 
-impl Default for EvalWeights {
-    fn default() -> Self {
+impl EvalWeights {
+    /// Weights before the mana terms. Residual nets without `residual_base`
+    /// use this (the eval they were trained against).
+    pub fn v1() -> Self {
         EvalWeights {
             destroyed: 2.2,
             barrier_hp: 0.035,
@@ -42,7 +53,76 @@ impl Default for EvalWeights {
             hand: 0.035,
             fatigue: 0.25,
             deck: 0.015,
+            max_mana: 0.0,
+            bonus_next_round: 0.0,
         }
+    }
+
+    /// Current default: [`EvalWeights::v1`] plus own−opp `max_mana` (0.04) and
+    /// `bonus_next_round` (0.013). Plain matrix / greedy use this.
+    pub fn v2() -> Self {
+        let mut w = Self::v1();
+        w.max_mana = 0.04;
+        w.bonus_next_round = 0.013;
+        w
+    }
+}
+
+impl Default for EvalWeights {
+    fn default() -> Self {
+        Self::v2()
+    }
+}
+
+/// Which [`EvalWeights`] a residual net was trained against.
+/// Missing `residual_base` in `net.json` is [`EvalVersion::V1`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvalVersion {
+    V1,
+    V2,
+}
+
+impl EvalVersion {
+    /// The version [`EvalWeights::default`] currently is.
+    pub const CURRENT: Self = Self::V2;
+
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s {
+            "eval_v1" => Ok(Self::V1),
+            "eval_v2" => Ok(Self::V2),
+            other => Err(format!(
+                "unknown residual_base {other:?} (want eval_v1 or eval_v2)"
+            )),
+        }
+    }
+
+    /// CLI `--hand-eval v1|v2`.
+    pub fn parse_cli(s: &str) -> Result<Self, String> {
+        match s {
+            "v1" | "eval_v1" => Ok(Self::V1),
+            "v2" | "eval_v2" => Ok(Self::V2),
+            other => Err(format!("--hand-eval {other}: want v1|v2")),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::V1 => "eval_v1",
+            Self::V2 => "eval_v2",
+        }
+    }
+
+    pub fn weights(self) -> EvalWeights {
+        match self {
+            Self::V1 => EvalWeights::v1(),
+            Self::V2 => EvalWeights::v2(),
+        }
+    }
+}
+
+impl std::fmt::Display for EvalVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -141,6 +221,9 @@ pub fn evaluate_weighted(st: &State, db: &CardDb, me: usize, w: &EvalWeights) ->
     x += w.hand * (st.players[me].hand.len() as f32 - st.players[opp].hand.len() as f32);
     x += w.fatigue * (st.players[opp].fatigue as f32 - st.players[me].fatigue as f32);
     x += w.deck * (st.players[me].deck.len() as f32 - st.players[opp].deck.len() as f32);
+    x += w.max_mana * (st.players[me].max_mana as f32 - st.players[opp].max_mana as f32);
+    x += w.bonus_next_round
+        * (st.players[me].bonus_next_round as f32 - st.players[opp].bonus_next_round as f32);
 
     logistic(x).clamp(0.0, 1.0)
 }

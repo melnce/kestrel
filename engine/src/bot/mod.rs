@@ -27,7 +27,7 @@ pub use candidates::{candidates, greedy_plan, prune_candidates, prune_plan};
 pub use decks::{themed_deck, DeckMix, NamedDeck, ThemedPick};
 pub use determinize::{determinize, resample_chance, sample_hidden_hand};
 pub use encode::{encode, Obs, Vocab, DENSE_LEN, IDS_LEN, LAYOUT_VERSION};
-pub use eval::{evaluate, EvalWeights};
+pub use eval::{evaluate, evaluate_weighted, EvalVersion, EvalWeights};
 pub use hidden::{
     known_deck, known_deck_present, known_hand, pad_from_decklist, sample_opponent_cards,
     seen_cards, unknown_hand_card, DeckInfo, OppPrior, SAMPLE_OPPONENT_CALLS,
@@ -175,7 +175,11 @@ pub(crate) fn try_resolve_eval(
     leaf_value(&fork, db, me, weights, net)
 }
 
-pub(crate) fn leaf_value(
+/// Score a leaf. Residual nets use the eval version in `residual_base`
+/// (`eval_v1` when the json omitted it), not `weights`, so a Default eval
+/// change cannot silently shift an existing residual net. Non-residual nets
+/// and no-net leaves still use `weights` (plain matrix / greedy: eval_v2).
+pub fn leaf_value(
     st: &State,
     db: &CardDb,
     me: usize,
@@ -197,7 +201,7 @@ pub(crate) fn leaf_value(
     }
     if let Some(n) = net {
         if n.residual {
-            let h = eval::evaluate_weighted(st, db, me, weights);
+            let h = eval::evaluate_weighted(st, db, me, &n.residual_base.weights());
             return n.value_residual(st, db, me, h);
         }
         return n.value(st, db, me);
@@ -371,6 +375,33 @@ mod policy_spec_tests {
         round_trip("matrix@worlds=4,cands=8");
         round_trip("matrix-net:nets/a.json@solve=world");
         round_trip("matrix@oracle_worlds=2,oracle_support=3");
+        round_trip("matrix@order=0,mana=0");
+        round_trip("matrix@order=0");
+        round_trip("matrix@mana=0");
+    }
+
+    #[test]
+    fn parse_order_mana_defaults_on() {
+        let spec = PolicySpec::parse("matrix").unwrap();
+        let opts = spec.matrix_options().unwrap();
+        assert!(opts.order);
+        assert!(opts.mana);
+        assert_eq!(spec.to_string(), "matrix");
+    }
+
+    #[test]
+    fn mana_zero_clears_eval_weights() {
+        let spec = PolicySpec::parse("matrix@mana=0").unwrap();
+        let p = build_policy(&spec, 1, DeckInfo::Closed, None, None, 8, 12).unwrap();
+        assert_eq!(p.name(), "matrix");
+        let spec_on = PolicySpec::parse("matrix").unwrap();
+        match (spec.matrix_options(), spec_on.matrix_options()) {
+            (Some(off), Some(on)) => {
+                assert!(!off.mana);
+                assert!(on.mana);
+            }
+            _ => panic!("expected matrix options"),
+        }
     }
 
     #[test]

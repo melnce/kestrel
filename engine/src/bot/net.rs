@@ -15,6 +15,7 @@ use crate::bot::encode::{
     x_col_slot_emb_for, Obs, Vocab, LAYOUT_VERSION, LAYOUT_VERSION_V1, LAYOUT_VERSION_V2, N_BAGS,
     N_DECK, N_GY, N_LEG, VOCAB_EMPTY, VOCAB_EMPTY_STR, VOCAB_UNKNOWN_STR, VOCAB_UNREVEALED_STR,
 };
+use crate::bot::eval::EvalVersion;
 use crate::bot::features::{map_features_by_name, FeatureLayout};
 use crate::db::CardDb;
 use crate::state::State;
@@ -52,6 +53,9 @@ pub struct ValueNet {
     pub layout_version: u32,
     /// When true, inference logit is `net(x) + logit(hand_eval)`.
     pub residual: bool,
+    /// Eval version used as `hand_eval` for a residual net. Missing json field
+    /// is [`EvalVersion::V1`] so existing nets stay pinned to the pre-mana eval.
+    pub residual_base: EvalVersion,
     /// Folded first-layer contribution of each vocab id at each board/loc/hand slot.
     /// Index: `(slot * V + vid) * H1 + h`.
     slot_table: Vec<f32>,
@@ -84,6 +88,7 @@ impl std::fmt::Debug for ValueNet {
             .field("hidden", &self.hidden)
             .field("vocab_n", &self.vocab_n)
             .field("residual", &self.residual)
+            .field("residual_base", &self.residual_base)
             .finish()
     }
 }
@@ -219,6 +224,15 @@ impl ValueNet {
             .and_then(|x| x.as_bool())
             .or_else(|| arch.get("residual").and_then(|x| x.as_bool()))
             .unwrap_or(false);
+        let residual_base = match v.get("residual_base").or_else(|| arch.get("residual_base")) {
+            None => EvalVersion::V1,
+            Some(x) => {
+                let s = x
+                    .as_str()
+                    .ok_or_else(|| NetError("residual_base must be a string".into()))?;
+                EvalVersion::parse(s)?
+            }
+        };
 
         let weights = v
             .get("weights")
@@ -358,6 +372,7 @@ impl ValueNet {
             hidden,
             layout_version: layout,
             residual,
+            residual_base,
             slot_table,
             bag_table,
             dense_w,
