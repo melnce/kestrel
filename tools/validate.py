@@ -85,6 +85,8 @@ def main(argv):
             for a, b in (("cost", "cost"), ("power", "power"), ("health", "health")):
                 fv = fact.get(b)
                 fv = None if fv in ("$undefined", "None") else fv  # OriginsMeta's empty marker
+                if fv is None:
+                    continue  # unpublished cost/power/health (e.g. Billy Goat Gruff token)
                 if o.get(a) != fv:
                     errors += 1
                     print(f"ERROR {where}: {a}={o.get(a)} but data says {fact.get(b)}")

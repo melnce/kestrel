@@ -424,7 +424,7 @@ fn trigger_tag(t: &Trigger) -> &'static str {
         Trigger::Attack => "trig_attack",
         Trigger::AfterCombat => "trig_after_combat",
         Trigger::RoundStart => "trig_round_start",
-        Trigger::SurvivedDamage => "trig_survived_damage",
+        Trigger::SurvivedDamage { .. } => "trig_survived_damage",
         Trigger::DamagesBarrier => "trig_damages_barrier",
         Trigger::EntersHand { .. } => "trig_enters_hand",
         Trigger::EntersPlay { .. } | Trigger::Summoned { .. } => "trig_enters_play",
@@ -437,7 +437,8 @@ fn trigger_tag(t: &Trigger) -> &'static str {
         Trigger::Damaged => "trig_damaged",
         Trigger::Healed { .. } => "trig_healed",
         Trigger::Kill => "trig_kill",
-        Trigger::Moved => "trig_moved",
+        Trigger::Moved { .. } => "trig_moved",
+        Trigger::ReturnedToHand { .. } => "trig_enters_hand",
         Trigger::BeforeCombat => "trig_before_combat",
         Trigger::BarrierDamaged { .. } => "trig_barrier_damaged",
         Trigger::AtRound { .. } => "trig_at_round",
@@ -637,8 +638,11 @@ fn fill_cond(acc: &mut Acc, c: &Condition) {
             acc.one("cond_exists");
             fill_sel(acc, what);
         }
-        Condition::WinningHere => acc.one("cond_winning_here"),
-        Condition::EnemyPlayedHereThisRound | Condition::DidNotPlayHereThisRound { .. } => {
+        Condition::WinningHere | Condition::LosingHere => acc.one("cond_winning_here"),
+        Condition::AnyMovedThisRound => acc.one("cond_exists"),
+        Condition::EnemyPlayedHereThisRound
+        | Condition::EnemyPlayedHerePresent
+        | Condition::DidNotPlayHereThisRound { .. } => {
             acc.one("cond_enemy_played_here")
         }
         Condition::BoundMatches { filter, .. } => {
@@ -779,7 +783,7 @@ fn fill_effect(acc: &mut Acc, e: &Effect) {
             acc.one("op_move");
             fill_sel(acc, target);
         }
-        Effect::ReturnToHand { target } => {
+        Effect::ReturnToHand { target, .. } => {
             acc.one("op_return");
             fill_sel(acc, target);
         }
@@ -917,6 +921,7 @@ fn fill_mod(acc: &mut Acc, m: &Modifier) {
             fill_traits(acc, "grant", traits);
         }
         Modifier::RepeatFirstSpellEachRound => acc.one("mod_repeat_first_spell"),
+        Modifier::PreventDamage { .. } => acc.one("mod_unknown"),
         Modifier::Unknown => acc.one("mod_unknown"),
     }
 }

@@ -442,6 +442,7 @@ fn statics_cache_does_not_leak_across_states() {
         damage: 0,
         traits: qc.traits,
         moved_this_round: false,
+        played_this_round: false,
         doomed: false,
         muted: false,
         eor_power: 0,

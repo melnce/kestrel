@@ -225,6 +225,7 @@ mod tests {
             damage: 0,
             traits: c.traits,
             moved_this_round: false,
+            played_this_round: false,
             doomed: false,
             muted: false,
             eor_power: 0,

@@ -1,0 +1,521 @@
+//! v0.9.1 Chaos/Bounce cards. One or more tests per card; exact values.
+
+mod common;
+
+use common::*;
+use kestrel_engine::db::CardDb;
+use kestrel_engine::game::{self, Setup};
+use kestrel_engine::plan::{self, PlanState, Play, Target};
+use kestrel_engine::state::*;
+
+fn assert_supported(db: &CardDb, id: &str) {
+    let cid = db.id(id).expect(id);
+    assert!(
+        db.unsupported.get(&cid).is_none(),
+        "{id} unsupported: {:?}",
+        db.unsupported.get(&cid)
+    );
+}
+
+fn play_unit(hand: Uid, l: u8, s: u8) -> Play {
+    Play::Unit { hand, l, s, targets: vec![], choices: vec![] }
+}
+
+fn play_unit_t(hand: Uid, l: u8, s: u8, targets: Vec<Target>) -> Play {
+    Play::Unit { hand, l, s, targets, choices: vec![] }
+}
+
+fn play_spell(hand: Uid, targets: Vec<Target>) -> Play {
+    Play::Spell { hand, targets, choices: vec![] }
+}
+
+fn cid(db: &CardDb, name: &str) -> kestrel_engine::db::CardId {
+    db.id(name).expect(name)
+}
+
+fn hand_has(st: &State, p: usize, card: kestrel_engine::db::CardId) -> bool {
+    st.players[p].hand.iter().any(|h| h.card == card)
+}
+
+fn hand_power(db: &CardDb, st: &State, p: usize, card: kestrel_engine::db::CardId) -> i32 {
+    let h = st.players[p].hand.iter().find(|h| h.card == card).expect("hand card");
+    let printed = db.card(h.card).power;
+    let d = st.hand_deltas.iter().find(|(u, _, _)| *u == h.uid).map(|(_, p, _)| *p).unwrap_or(0);
+    printed + d
+}
+
+fn name_at(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> String {
+    st.board[p][l][s].as_ref().map(|u| db.card(u.card).id.clone()).unwrap_or_else(|| "-".into())
+}
+
+#[test]
+fn phantom_survives_and_moves_right_including_edge_cross() {
+    let db = load_sets();
+    assert_supported(&db, "phantom-of-the-opera");
+    assert_supported(&db, "phantoms-mask");
+
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let uid = put_named(&db, &mut st, 0, 0, 0, "phantom-of-the-opera");
+    let h = into_hand(&mut st, 0, cid(&db, "silver-bullet"));
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(h, vec![Target::Char { p: 0, l: 0, s: 0 }])],
+        &[],
+    );
+    assert_eq!(st.find_uid(uid), Some((0, 0, 1)), "survives 1 damage and steps right");
+    assert_eq!(unit(&st, 0, 0, 1).damage, 1);
+
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let uid = put_named(&db, &mut st, 0, 0, 2, "phantom-of-the-opera");
+    let h = into_hand(&mut st, 0, cid(&db, "silver-bullet"));
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(h, vec![Target::Char { p: 0, l: 0, s: 2 }])],
+        &[],
+    );
+    assert_eq!(st.find_uid(uid), Some((0, 1, 0)), "space 2 crosses into the next location");
+    assert_eq!(unit(&st, 0, 1, 0).damage, 1);
+}
+
+#[test]
+fn balor_damages_enemy_moved_by_phantoms_mask() {
+    let db = load_sets();
+    assert_supported(&db, "balor");
+    assert_supported(&db, "phantoms-mask");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "balor");
+    let enemy = put_named(&db, &mut st, 1, 1, 0, "paul-bunyan");
+    let h = into_hand(&mut st, 0, cid(&db, "phantoms-mask"));
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(h, vec![Target::Char { p: 1, l: 1, s: 0 }])],
+        &[],
+    );
+    let Some((q, l, s)) = st.find_uid(enemy) else { panic!("enemy left play") };
+    assert_eq!(q, 1);
+    assert_ne!((l, s), (1, 0), "mask must move the target");
+    assert!(
+        unit(&st, q, l, s).damage >= 3,
+        "Balor deals current ⚔️ after the move (combat may add more), got {}",
+        unit(&st, q, l, s).damage
+    );
+}
+
+#[test]
+fn jabberwock_pulls_two_enemies_played_this_round() {
+    let db = load_sets();
+    assert_supported(&db, "jabberwock");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    st.players[1].mana = 10;
+    st.priority = 1;
+    let a = into_hand(&mut st, 1, cid(&db, "roo"));
+    let b = into_hand(&mut st, 1, cid(&db, "musketeer"));
+    let j = into_hand(&mut st, 0, cid(&db, "jabberwock"));
+    resolve(
+        &db,
+        &mut st,
+        &[play_unit(j, 0, 2)],
+        &[play_unit(a, 1, 0), play_unit(b, 1, 1)],
+    );
+    assert_eq!(name_at(&db, &st, 0, 0, 2), "jabberwock");
+    let at_here: Vec<String> = (0..SPACES).map(|s| name_at(&db, &st, 1, 0, s)).collect();
+    assert!(
+        at_here.contains(&"roo".into()) && at_here.contains(&"musketeer".into()),
+        "both enemies pulled here: {at_here:?}"
+    );
+}
+
+#[test]
+fn sherlock_on_reveal_ends_at_4_4_after_drawing_2() {
+    let db = load_sets();
+    assert_supported(&db, "sherlock");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    st.players[1].mana = 10;
+    st.priority = 1;
+    let enemy = into_hand(&mut st, 1, cid(&db, "musketeer"));
+    let sh = into_hand(&mut st, 0, cid(&db, "sherlock"));
+    let hand0 = st.players[0].hand.len();
+    let (_, steps) = game::resolve_round_steps(
+        &db,
+        &mut st,
+        [&vec![play_unit(sh, 0, 0)], &vec![play_unit(enemy, 0, 1)]],
+    );
+    let after_combat = steps.iter().find(|s| s.label == "combat").expect("combat");
+    assert_eq!(
+        after_combat.state.players[0].hand.len(),
+        hand0 - 1 + 2,
+        "drew 2 from On Reveal"
+    );
+    assert_eq!(power(&db, &after_combat.state, 0, 0, 0), 4);
+    assert_eq!(health(&db, &after_combat.state, 0, 0, 0), 4);
+}
+
+#[test]
+fn cinderella_counts_glass_slipper_return_of_both_units() {
+    let db = load_sets();
+    assert_supported(&db, "cinderella");
+    assert_supported(&db, "glass-slipper");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 1, 0, "cinderella");
+    put_named(&db, &mut st, 0, 0, 0, "roo");
+    put_named(&db, &mut st, 1, 0, 0, "musketeer");
+    assert_eq!(power(&db, &st, 0, 1, 0), 2);
+    let h = into_hand(&mut st, 0, cid(&db, "glass-slipper"));
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(h, vec![Target::Char { p: 0, l: 0, s: 0 }])],
+        &[],
+    );
+    assert_eq!(st.returned_to_hand_this_game, 2);
+    assert_eq!(power(&db, &st, 0, 1, 0), 4, "+1/+1 per return");
+    assert_eq!(health(&db, &st, 0, 1, 0), 4);
+    assert!(hand_has(&st, 0, cid(&db, "roo")));
+    assert!(hand_has(&st, 1, cid(&db, "musketeer")));
+}
+
+#[test]
+fn el_charro_negro_plus_2_mana_next_round_and_minus_2_on_death() {
+    let db = load_sets();
+    assert_supported(&db, "el-charro-negro");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let h = into_hand(&mut st, 0, cid(&db, "el-charro-negro"));
+    resolve(&db, &mut st, &[play_unit(h, 0, 0)], &[]);
+    assert_eq!(st.players[0].mana_perm, 2);
+    assert_eq!(st.round, 2);
+    assert_eq!(st.players[0].max_mana, 3);
+    assert_eq!(st.players[0].mana, 5, "+2 permanent on the round-2 increment");
+    assert_eq!(name_at(&db, &st, 0, 0, 0), "el-charro-negro");
+
+    put_named(&db, &mut st, 1, 0, 0, "paul-bunyan");
+    fight(&db, &mut st);
+    assert!(st.board[0][0][0].is_none(), "El Charro died");
+    assert_eq!(st.players[0].mana_perm, 0);
+    assert_eq!(st.round, 3);
+    assert_eq!(st.players[0].mana, 4, "round-3 increment with mana_perm back at 0");
+}
+
+#[test]
+fn queen_guinevere_shield_absorbs_one_barrier_hit() {
+    let db = load_sets();
+    assert_supported(&db, "queen-guinevere");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    st.players[1].mana = 10;
+    let g = into_hand(&mut st, 0, cid(&db, "queen-guinevere"));
+    let a = into_hand(&mut st, 1, cid(&db, "musketeer"));
+    let b = into_hand(&mut st, 1, cid(&db, "roo"));
+    resolve(&db, &mut st, &[play_unit(g, 1, 0)], &[play_unit(a, 0, 0), play_unit(b, 0, 1)]);
+    // Two unblocked enemy hits at loc 0: first instance absorbed, Roo's 2 lands.
+    assert_eq!(hp(&st, 0, 0), 18);
+    assert!(!st.players[0].barriers[0].shield);
+    assert!(st.players[0].barriers[2].shield, "untouched barrier keeps its shield");
+}
+
+#[test]
+fn tigger_returns_with_2_then_4() {
+    let db = load_sets();
+    assert_supported(&db, "tigger");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let t = into_hand(&mut st, 0, cid(&db, "tigger"));
+    resolve(&db, &mut st, &[play_unit(t, 0, 0)], &[]);
+    assert!(st.board[0][0][0].is_none());
+    assert!(hand_has(&st, 0, cid(&db, "tigger")));
+    assert_eq!(hand_power(&db, &st, 0, cid(&db, "tigger")), 2);
+    assert_eq!(st.returned_to_hand_this_game, 1);
+
+    st.players[0].mana = 10;
+    let t2 = st.players[0].hand.iter().find(|h| h.card == cid(&db, "tigger")).unwrap().uid;
+    resolve(&db, &mut st, &[play_unit(t2, 0, 0)], &[]);
+    assert_eq!(hand_power(&db, &st, 0, cid(&db, "tigger")), 4);
+}
+
+#[test]
+fn little_miss_muffet_summons_spider_when_tigger_returns() {
+    let db = load_sets();
+    assert_supported(&db, "little-miss-muffet");
+    assert_supported(&db, "tigger");
+    assert_supported(&db, "itsy-bitsy-spider");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 1, "little-miss-muffet");
+    let t = into_hand(&mut st, 0, cid(&db, "tigger"));
+    resolve(&db, &mut st, &[play_unit(t, 0, 0)], &[]);
+    assert_eq!(name_at(&db, &st, 0, 0, 0), "itsy-bitsy-spider");
+    assert!(hand_has(&st, 0, cid(&db, "tigger")));
+}
+
+#[test]
+fn barry_returns_a_damaged_survivor() {
+    let db = load_sets();
+    assert_supported(&db, "barry");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 1, "barry");
+    put_named(&db, &mut st, 0, 0, 0, "roo"); // 2/4
+    put_named(&db, &mut st, 1, 0, 0, "musketeer"); // 2, first strike
+    fight(&db, &mut st);
+    assert!(st.board[0][0][0].is_none(), "Roo returned after surviving 2");
+    assert!(hand_has(&st, 0, cid(&db, "roo")));
+    assert_eq!(name_at(&db, &st, 0, 0, 1), "barry");
+}
+
+#[test]
+fn butch_returns_when_an_ally_is_played_here() {
+    let db = load_sets();
+    assert_supported(&db, "butch-cassidy");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "butch-cassidy");
+    let ally = into_hand(&mut st, 0, cid(&db, "musketeer"));
+    resolve(&db, &mut st, &[play_unit(ally, 0, 1)], &[]);
+    assert!(st.board[0][0][0].is_none());
+    assert!(hand_has(&st, 0, cid(&db, "butch-cassidy")));
+    assert_eq!(name_at(&db, &st, 0, 0, 1), "musketeer");
+}
+
+#[test]
+fn buffalo_bill_deals_1_to_barrier_per_ally_played() {
+    let db = load_sets();
+    assert_supported(&db, "buffalo-bill");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "buffalo-bill");
+    stun_blockers(&db, &mut st);
+    let a = into_hand(&mut st, 0, cid(&db, "roo"));
+    let b = into_hand(&mut st, 0, cid(&db, "musketeer"));
+    let before1 = hp(&st, 1, 1);
+    let before2 = hp(&st, 1, 2);
+    resolve(&db, &mut st, &[play_unit(a, 1, 0), play_unit(b, 2, 0)], &[]);
+    assert_eq!(hp(&st, 1, 1), before1 - 1);
+    assert_eq!(hp(&st, 1, 2), before2 - 1);
+}
+
+#[test]
+fn lil_billy_goat_gruff_ignores_defender_damage() {
+    let db = load_sets();
+    assert_supported(&db, "lil-billy-goat-gruff");
+    assert_supported(&db, "billy-goat-gruff");
+
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "lil-billy-goat-gruff");
+    put_named(&db, &mut st, 1, 0, 0, "cowardly-lion");
+    fight(&db, &mut st);
+    assert_eq!(unit(&st, 0, 0, 0).damage, 0, "Defender combat damage prevented");
+    assert_eq!(unit(&st, 1, 0, 0).damage, 4);
+
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "lil-billy-goat-gruff");
+    put_named(&db, &mut st, 1, 0, 0, "roo"); // 2, not Defender
+    fight(&db, &mut st);
+    assert!(st.board[0][0][0].is_none(), "non-Defender 2 damage kills the 1-health goat");
+}
+
+#[test]
+fn pied_piper_takes_a_card_out_of_the_opponents_deck() {
+    let db = load_sets();
+    assert_supported(&db, "pied-piper");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let before = st.players[1].deck.len();
+    let h = into_hand(&mut st, 0, cid(&db, "pied-piper"));
+    resolve(&db, &mut st, &[play_unit(h, 0, 0)], &[]);
+    assert!(
+        st.players[1].deck.len() < before,
+        "opponent deck lost the summoned character (and then the round-2 draw)"
+    );
+    assert_eq!(count_named(&db, &st, 0, "musketeer"), 1, "summoned onto our side");
+    assert_eq!(name_at(&db, &st, 0, 0, 0), "pied-piper");
+}
+
+#[test]
+fn gargoyle_damages_characters_that_enter_here() {
+    let db = load_sets();
+    assert_supported(&db, "gargoyle");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "gargoyle");
+    let ally = into_hand(&mut st, 0, cid(&db, "roo"));
+    resolve(&db, &mut st, &[play_unit(ally, 0, 1)], &[]);
+    assert_eq!(unit(&st, 0, 0, 1).damage, 1);
+}
+
+#[test]
+fn blue_knight_buffs_when_losing_here() {
+    let db = load_sets();
+    assert_supported(&db, "blue-knight");
+    let mut st = board(&db);
+    st.players[0].barriers[0].hp = 10;
+    st.players[1].barriers[0].hp = 20;
+    put_named(&db, &mut st, 0, 0, 0, "blue-knight");
+    fight(&db, &mut st);
+    assert_eq!(power(&db, &st, 0, 0, 0), 6);
+    assert_eq!(health(&db, &st, 0, 0, 0), 6);
+}
+
+#[test]
+fn moriarty_buffs_if_any_card_moved_this_round() {
+    let db = load_sets();
+    assert_supported(&db, "moriarty");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 1, 0, "moriarty");
+    let g = put_named(&db, &mut st, 0, 0, 0, "roo");
+    resolve(&db, &mut st, &[Play::Move { unit: g, l: 0, s: 1 }], &[]);
+    assert_eq!(power(&db, &st, 0, 1, 0), 4);
+    assert_eq!(health(&db, &st, 0, 1, 0), 4);
+}
+
+#[test]
+fn watson_draws_if_no_enemy_played_here() {
+    let db = load_sets();
+    assert_supported(&db, "watson");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "watson");
+    fight(&db, &mut st);
+    assert_eq!(st.players[0].hand.len(), 2, "after-combat draw plus the round-2 draw");
+}
+
+#[test]
+fn bass_reeves_taxes_opponent_spells() {
+    let db = load_sets();
+    assert_supported(&db, "bass-reeves");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "bass-reeves");
+    into_hand(&mut st, 1, cid(&db, "axe-throw"));
+    let h = st.players[1].hand.iter().find(|h| h.card == cid(&db, "axe-throw")).unwrap();
+    assert_eq!(game::card_cost(&st, &db, 1, h), db.card(cid(&db, "axe-throw")).cost + 2);
+}
+
+#[test]
+fn prince_charming_removes_abilities() {
+    let db = load_sets();
+    assert_supported(&db, "prince-charming");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 1, 1, 0, "rumple");
+    let h = into_hand(&mut st, 0, cid(&db, "prince-charming"));
+    resolve(
+        &db,
+        &mut st,
+        &[play_unit_t(h, 0, 0, vec![Target::Char { p: 1, l: 1, s: 0 }])],
+        &[],
+    );
+    assert!(unit(&st, 1, 1, 0).muted);
+}
+
+#[test]
+fn prince_charming_mute_survives_glass_slipper_return_and_replay() {
+    let db = load_sets();
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    st.players[1].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "roo");
+    put_named(&db, &mut st, 1, 0, 0, "humpty");
+    let prince = into_hand(&mut st, 0, cid(&db, "prince-charming"));
+    let slip = into_hand(&mut st, 0, cid(&db, "glass-slipper"));
+    resolve(
+        &db,
+        &mut st,
+        &[
+            play_unit_t(prince, 0, 1, vec![Target::Char { p: 1, l: 0, s: 0 }]),
+            play_spell(slip, vec![Target::Char { p: 0, l: 0, s: 0 }]),
+        ],
+        &[],
+    );
+    let humpty = cid(&db, "humpty");
+    let bounced = st.players[1]
+        .hand
+        .iter()
+        .find(|h| h.card == humpty)
+        .expect("Humpty returned to hand");
+    assert!(bounced.muted, "permanent mute follows Humpty into hand");
+    let hand_uid = bounced.uid;
+    let hand_len = st.players[1].hand.len();
+    st.players[1].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "musketeer");
+    resolve(&db, &mut st, &[], &[play_unit(hand_uid, 0, 0)]);
+    assert!(st.board[1][0][0].is_none(), "Humpty died to Musketeer");
+    assert_eq!(
+        st.players[1].hand.len(),
+        hand_len,
+        "muted On Death did not add a card (play −1, round draw +1)"
+    );
+}
+
+fn board_legend(db: &CardDb, legend: &str) -> State {
+    let leg = db.id(legend).unwrap();
+    let other = db.id("king-arthur").unwrap();
+    let v = db.id("musketeer").unwrap();
+    let d0: Vec<u16> = std::iter::once(leg).chain(std::iter::repeat(v).take(24)).collect();
+    let d1: Vec<u16> = std::iter::once(other).chain(std::iter::repeat(v).take(24)).collect();
+    let blank = db.loc_id("loc-the-well").unwrap();
+    let mut st = game::new_game(db, &Setup { decks: [d0, d1], location_pool: vec![blank; 3], seed: 7 });
+    game::mulligan(db, &mut st, 0, 0);
+    game::mulligan(db, &mut st, 1, 0);
+    st.priority = 0;
+    for l in st.locations.iter_mut() {
+        l.id = blank;
+        l.revealed = true;
+    }
+    st
+}
+
+#[test]
+fn game_start_adds_mask_and_slipper() {
+    let db = load_sets();
+    let st = board_legend(&db, "phantom-of-the-opera");
+    assert!(hand_has(&st, 0, cid(&db, "phantoms-mask")));
+    let st = board_legend(&db, "cinderella");
+    assert!(hand_has(&st, 0, cid(&db, "glass-slipper")));
+}
+
+#[test]
+fn targeted_spells_and_prince_are_legal_plays() {
+    let db = load_sets();
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "roo");
+    put_named(&db, &mut st, 1, 0, 0, "musketeer");
+    let mask = into_hand(&mut st, 0, cid(&db, "phantoms-mask"));
+    let slip = into_hand(&mut st, 0, cid(&db, "glass-slipper"));
+    let prince = into_hand(&mut st, 0, cid(&db, "prince-charming"));
+    let legal = plan::legal_plays(&st, &db, 0, &PlanState::new(&st, 0));
+    assert!(legal.iter().any(|p| matches!(
+        p,
+        Play::Spell { hand, targets, .. }
+            if *hand == mask && targets.iter().any(|t| matches!(t, Target::Char { .. }))
+    )));
+    assert!(legal.iter().any(|p| matches!(
+        p,
+        Play::Spell { hand, targets, .. }
+            if *hand == slip && targets.iter().any(|t| matches!(t, Target::Char { p: 0, .. }))
+    )));
+    assert!(legal.iter().any(|p| matches!(
+        p,
+        Play::Unit { hand, targets, .. }
+            if *hand == prince && targets.iter().any(|t| matches!(t, Target::Char { .. }))
+    )));
+}
+
+#[test]
+fn billy_goat_gruff_is_a_token() {
+    let db = load_sets();
+    assert_supported(&db, "billy-goat-gruff");
+    assert!(db.card(cid(&db, "billy-goat-gruff")).token);
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let h = into_hand(&mut st, 0, cid(&db, "lil-billy-goat-gruff"));
+    resolve(&db, &mut st, &[play_unit(h, 0, 0)], &[]);
+    assert!(hand_has(&st, 0, cid(&db, "billy-goat-gruff")));
+}

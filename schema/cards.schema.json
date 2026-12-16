@@ -356,6 +356,12 @@
     "movedThisRound": {
      "type": "boolean"
     },
+    "playedThisRound": {
+     "type": "boolean"
+    },
+    "changedLocation": {
+     "type": "boolean"
+    },
     "legendary": {
      "type": "boolean"
     },
@@ -523,7 +529,8 @@
       "counter": {
        "enum": [
         "alliesMovedThisGame",
-        "timesDiscardedThisGame"
+        "timesDiscardedThisGame",
+        "returnedToHandThisGame"
        ]
       },
       "times": {
@@ -816,6 +823,9 @@
       "fromGraveyard": {
        "$ref": "#/$defs/Selector"
       },
+      "fromDeck": {
+       "$ref": "#/$defs/Selector"
+      },
       "where": {
        "$ref": "#/$defs/Where"
       },
@@ -987,7 +997,9 @@
         "anotherLocation",
         "left",
         "right",
-        "anySpaceSwap"
+        "anySpaceSwap",
+        "randomSpace",
+        "leftmostHere"
        ]
       },
       "printed": {
@@ -1014,6 +1026,12 @@
       },
       "target": {
        "$ref": "#/$defs/Selector"
+      },
+      "keepHealth": {
+       "type": "boolean"
+      },
+      "andAcross": {
+       "type": "boolean"
       },
       "printed": {
        "type": "string",
@@ -1546,6 +1564,42 @@
      "required": [
       "is"
      ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "is": {
+       "const": "losingHere"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "is"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "is": {
+       "const": "anyMovedThisRound"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "is"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "is": {
+       "const": "enemyPlayedHerePresent"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "is"
+     ]
     }
    ]
   },
@@ -1592,18 +1646,6 @@
      "properties": {
       "event": {
        "const": "discarded"
-      }
-     },
-     "additionalProperties": false,
-     "required": [
-      "event"
-     ]
-    },
-    {
-     "type": "object",
-     "properties": {
-      "event": {
-       "const": "survivedDamage"
       }
      },
      "additionalProperties": false,
@@ -1700,18 +1742,6 @@
      "properties": {
       "event": {
        "const": "enterFromGraveyard"
-      }
-     },
-     "additionalProperties": false,
-     "required": [
-      "event"
-     ]
-    },
-    {
-     "type": "object",
-     "properties": {
-      "event": {
-       "const": "moved"
       }
      },
      "additionalProperties": false,
@@ -2143,6 +2173,114 @@
      "type": "object",
      "properties": {
       "event": {
+       "const": "survivedDamage"
+      },
+      "side": {
+       "enum": [
+        "ally",
+        "enemy",
+        "any"
+       ]
+      },
+      "scope": {
+       "enum": [
+        "here",
+        "otherLocations",
+        "everywhere"
+       ]
+      },
+      "filter": {
+       "$ref": "#/$defs/Filter"
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "moved"
+      },
+      "side": {
+       "enum": [
+        "ally",
+        "enemy",
+        "any"
+       ]
+      },
+      "scope": {
+       "enum": [
+        "here",
+        "otherLocations",
+        "everywhere"
+       ]
+      },
+      "filter": {
+       "$ref": "#/$defs/Filter"
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
+       "const": "returnedToHand"
+      },
+      "side": {
+       "enum": [
+        "ally",
+        "enemy",
+        "any"
+       ]
+      },
+      "scope": {
+       "enum": [
+        "here",
+        "otherLocations",
+        "everywhere"
+       ]
+      },
+      "filter": {
+       "$ref": "#/$defs/Filter"
+      },
+      "player": {
+       "enum": [
+        "self",
+        "opponent",
+        "both"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "event"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "event": {
        "const": "atRound"
       },
       "round": {
@@ -2445,6 +2583,28 @@
      "properties": {
       "mod": {
        "const": "repeatFirstSpellEachRound"
+      }
+     },
+     "additionalProperties": false,
+     "required": [
+      "mod"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "mod": {
+       "const": "preventDamage"
+      },
+      "from": {
+       "enum": [
+        "ally",
+        "enemy",
+        "any"
+       ]
+      },
+      "filter": {
+       "$ref": "#/$defs/Filter"
       }
      },
      "additionalProperties": false,

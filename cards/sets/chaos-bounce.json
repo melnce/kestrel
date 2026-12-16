@@ -1,0 +1,426 @@
+[
+ {
+  "id": "phantom-of-the-opera",
+  "name": "Phantom of the Opera",
+  "kind": "unit",
+  "legendary": true,
+  "cost": 4,
+  "power": 1,
+  "health": 7,
+  "alignment": "neutral",
+  "text": "Deathtouch\nWhen I survive damage, I move one space to the right.",
+  "traits": {"deathtouch": true},
+  "abilities": [
+   {
+    "on": {"event": "survivedDamage"},
+    "printed": "When I survive damage, I move one space to the right.",
+    "do": [{"op": "move", "target": {"pick": "self"}, "to": "right"}]
+   }
+  ],
+  "gameStart": {
+   "printed": "Game Start: Add Phantom's Mask to your hand.",
+   "do": [{"op": "addToHand", "card": "phantoms-mask"}]
+  }
+ },
+ {
+  "id": "phantoms-mask",
+  "name": "Phantom's Mask",
+  "kind": "spell",
+  "cost": 1,
+  "alignment": "neutral",
+  "text": "Move ANY character to a random space.",
+  "spell": {
+   "printed": "Move ANY character to a random space.",
+   "do": [{"op": "move", "target": {"pick": "chosen", "side": "any", "of": "character", "scope": "everywhere"}, "to": "randomSpace"}]
+  }
+ },
+ {
+  "id": "gargoyle",
+  "name": "Gargoyle",
+  "kind": "unit",
+  "cost": 2,
+  "power": 1,
+  "health": 4,
+  "alignment": "good",
+  "text": "Move\nWhen another character enters here, deal 1 damage to it.",
+  "traits": {"movable": true},
+  "abilities": [
+   {
+    "on": {"event": "entersPlay", "side": "any", "scope": "here", "filter": {"other": true}},
+    "printed": "When another character enters here, deal 1 damage to it.",
+    "do": [{"op": "damage", "target": {"pick": "eventSubject"}, "amount": 1}]
+   },
+   {
+    "on": {"event": "moved", "side": "any", "scope": "here", "filter": {"other": true, "changedLocation": true}},
+    "printed": "When another character enters here, deal 1 damage to it.",
+    "do": [{"op": "damage", "target": {"pick": "eventSubject"}, "amount": 1}]
+   }
+  ]
+ },
+ {
+  "id": "balor",
+  "name": "Balor",
+  "kind": "unit",
+  "cost": 4,
+  "power": 3,
+  "health": 6,
+  "alignment": "evil",
+  "text": "When an enemy moves, deal damage to it equal to my ⚔️.",
+  "abilities": [
+   {
+    "on": {"event": "moved", "side": "enemy", "scope": "everywhere"},
+    "printed": "When an enemy moves, deal damage to it equal to my ⚔️.",
+    "do": [{"op": "damage", "target": {"pick": "eventSubject"}, "amount": {"stat": "power", "of": {"pick": "self"}}}]
+   }
+  ]
+ },
+ {
+  "id": "blue-knight",
+  "name": "Blue Knight",
+  "kind": "unit",
+  "cost": 5,
+  "power": 4,
+  "health": 4,
+  "alignment": "good",
+  "text": "Before combat, if you are losing here, I get +2⚔️/+2❤️.",
+  "abilities": [
+   {
+    "on": {"event": "beforeCombat"},
+    "printed": "Before combat, if you are losing here, I get +2⚔️/+2❤️.",
+    "do": [{"op": "if", "cond": {"is": "losingHere"}, "then": [{"op": "buff", "target": {"pick": "self"}, "power": 2, "health": 2, "until": "permanent"}]}]
+   }
+  ]
+ },
+ {
+  "id": "moriarty",
+  "name": "Moriarty",
+  "kind": "unit",
+  "cost": 3,
+  "power": 2,
+  "health": 2,
+  "alignment": "evil",
+  "text": "Before combat, if ANY card moved this round, I get +2⚔️/+2❤️.",
+  "abilities": [
+   {
+    "on": {"event": "beforeCombat"},
+    "printed": "Before combat, if ANY card moved this round, I get +2⚔️/+2❤️.",
+    "do": [{"op": "if", "cond": {"is": "anyMovedThisRound"}, "then": [{"op": "buff", "target": {"pick": "self"}, "power": 2, "health": 2, "until": "permanent"}]}]
+   }
+  ]
+ },
+ {
+  "id": "sherlock",
+  "name": "Sherlock",
+  "kind": "unit",
+  "cost": 4,
+  "power": 2,
+  "health": 2,
+  "alignment": "good",
+  "text": "On Reveal: If an enemy was played here this round, draw 2 cards.\nWhen a card enters your hand, I get +1⚔️/+1❤️.",
+  "abilities": [
+   {
+    "on": {"event": "reveal"},
+    "printed": "On Reveal: If an enemy was played here this round, draw 2 cards.",
+    "do": [{"op": "if", "cond": {"is": "enemyPlayedHerePresent"}, "then": [{"op": "draw", "count": 2}]}]
+   },
+   {
+    "on": {"event": "entersHand", "player": "self"},
+    "printed": "When a card enters your hand, I get +1⚔️/+1❤️.",
+    "do": [{"op": "buff", "target": {"pick": "self"}, "power": 1, "health": 1, "until": "permanent"}]
+   }
+  ]
+ },
+ {
+  "id": "watson",
+  "name": "Watson",
+  "kind": "unit",
+  "cost": 3,
+  "power": 3,
+  "health": 3,
+  "alignment": "good",
+  "text": "After combat, if an enemy wasn't played here this round, draw a card.",
+  "abilities": [
+   {
+    "on": {"event": "afterCombat"},
+    "printed": "After combat, if an enemy wasn't played here this round, draw a card.",
+    "do": [{"op": "if", "cond": {"is": "enemyPlayedHereThisRound"}, "then": [], "else": [{"op": "draw", "count": 1}]}]
+   }
+  ]
+ },
+ {
+  "id": "jabberwock",
+  "name": "Jabberwock",
+  "kind": "unit",
+  "cost": 6,
+  "power": 8,
+  "health": 8,
+  "alignment": "evil",
+  "text": "On Reveal: Enemies played this round move here.",
+  "abilities": [
+   {
+    "on": {"event": "reveal"},
+    "printed": "On Reveal: Enemies played this round move here.",
+    "do": [{"op": "move", "target": {"pick": "all", "side": "enemy", "of": "character", "scope": "everywhere", "filter": {"playedThisRound": true}}, "to": "leftmostHere"}]
+   }
+  ]
+ },
+ {
+  "id": "bass-reeves",
+  "name": "Bass Reeves",
+  "kind": "unit",
+  "cost": 4,
+  "power": 4,
+  "health": 4,
+  "alignment": "good",
+  "text": "Your opponent's spells cost 2 more to play.",
+  "abilities": [
+   {
+    "static": {"mod": "cost", "cards": {"kind": "spell"}, "delta": 2, "player": "opponent"},
+    "printed": "Your opponent's spells cost 2 more to play."
+   }
+  ]
+ },
+ {
+  "id": "cinderella",
+  "name": "Cinderella",
+  "kind": "unit",
+  "legendary": true,
+  "cost": 3,
+  "power": 2,
+  "health": 2,
+  "alignment": "good",
+  "text": "On Reveal: Add a Glass Slipper to your hand.\nI have +1⚔️/+1❤️ for each character returned from play to a hand this game.",
+  "abilities": [
+   {
+    "on": {"event": "reveal"},
+    "printed": "On Reveal: Add a Glass Slipper to your hand.",
+    "do": [{"op": "addToHand", "card": "glass-slipper"}]
+   },
+   {
+    "static": {
+     "mod": "stats",
+     "target": {"pick": "self"},
+     "powerAmount": {"counter": "returnedToHandThisGame"},
+     "healthAmount": {"counter": "returnedToHandThisGame"}
+    },
+    "printed": "I have +1⚔️/+1❤️ for each character returned from play to a hand this game."
+   }
+  ],
+  "gameStart": {
+   "printed": "Game Start: Add a Glass Slipper to your hand.",
+   "do": [{"op": "addToHand", "card": "glass-slipper"}]
+  }
+ },
+ {
+  "id": "glass-slipper",
+  "name": "Glass Slipper",
+  "kind": "spell",
+  "cost": 1,
+  "alignment": "neutral",
+  "text": "Return an ally and the enemy across from it to their owners' hands.",
+  "spell": {
+   "printed": "Return an ally and the enemy across from it to their owners' hands.",
+   "do": [{"op": "returnToHand", "target": {"pick": "chosen", "side": "ally", "of": "character", "scope": "everywhere"}, "andAcross": true}]
+  }
+ },
+ {
+  "id": "el-charro-negro",
+  "name": "El Charro Negro",
+  "kind": "unit",
+  "cost": 5,
+  "power": 5,
+  "health": 3,
+  "alignment": "evil",
+  "text": "On Reveal: You get +2 mana permanently.\nOn Death: You get -2 mana permanently.",
+  "abilities": [
+   {
+    "on": {"event": "reveal"},
+    "printed": "On Reveal: You get +2 mana permanently.",
+    "do": [
+     {"op": "mana", "amount": 2, "when": "permanent"},
+     {"op": "mana", "amount": 2, "when": "now"}
+    ]
+   },
+   {
+    "on": {"event": "death"},
+    "printed": "On Death: You get -2 mana permanently.",
+    "do": [
+     {"op": "mana", "amount": -2, "when": "permanent"},
+     {"op": "mana", "amount": -2, "when": "now"}
+    ]
+   }
+  ]
+ },
+ {
+  "id": "lil-billy-goat-gruff",
+  "name": "Li'l Billy Goat Gruff",
+  "kind": "unit",
+  "cost": 3,
+  "power": 4,
+  "health": 1,
+  "alignment": "neutral",
+  "text": "I can't be damaged by enemies with Defender.\nOn Reveal: Add Billy Goat Gruff [6⚔️/2❤️] to your hand.",
+  "abilities": [
+   {
+    "static": {"mod": "preventDamage", "from": "enemy", "filter": {"hasTrait": "defender"}},
+    "printed": "I can't be damaged by enemies with Defender."
+   },
+   {
+    "on": {"event": "reveal"},
+    "printed": "On Reveal: Add Billy Goat Gruff [6⚔️/2❤️] to your hand.",
+    "do": [{"op": "addToHand", "card": "billy-goat-gruff"}]
+   }
+  ]
+ },
+ {
+  "id": "billy-goat-gruff",
+  "name": "Billy Goat Gruff",
+  "kind": "unit",
+  "token": true,
+  "cost": 3,
+  "power": 6,
+  "health": 2,
+  "alignment": "neutral",
+  "text": ""
+ },
+ {
+  "id": "queen-guinevere",
+  "name": "Queen Guinevere",
+  "kind": "unit",
+  "cost": 5,
+  "power": 2,
+  "health": 3,
+  "alignment": "good",
+  "text": "On Reveal: Give all your barriers Shield.",
+  "abilities": [
+   {
+    "on": {"event": "reveal"},
+    "printed": "On Reveal: Give all your barriers Shield.",
+    "do": [{"op": "grant", "target": {"pick": "all", "side": "ally", "of": "barrier", "scope": "everywhere"}, "traits": {"shield": true}}]
+   }
+  ]
+ },
+ {
+  "id": "prince-charming",
+  "name": "Prince Charming",
+  "kind": "unit",
+  "cost": 3,
+  "power": 3,
+  "health": 1,
+  "alignment": "good",
+  "text": "On Reveal: Remove abilities from ANY other character.",
+  "abilities": [
+   {
+    "on": {"event": "reveal"},
+    "printed": "On Reveal: Remove abilities from ANY other character.",
+    "do": [{"op": "removeAbilities", "target": {"pick": "chosen", "side": "any", "of": "character", "scope": "everywhere", "filter": {"other": true}}}]
+   }
+  ]
+ },
+ {
+  "id": "tigger",
+  "name": "Tigger",
+  "kind": "unit",
+  "cost": 3,
+  "power": 1,
+  "health": 3,
+  "alignment": "good",
+  "text": "After combat, I return to your hand and double my ⚔️.",
+  "abilities": [
+   {
+    "on": {"event": "afterCombat"},
+    "printed": "After combat, I return to your hand and double my ⚔️.",
+    "do": [
+     {"op": "returnToHand", "target": {"pick": "self"}, "keepHealth": false, "as": "t"},
+     {"op": "buff", "target": {"pick": "bound", "ref": "t", "zone": "hand"}, "multiplyPower": 2, "until": "permanent"}
+    ]
+   }
+  ]
+ },
+ {
+  "id": "little-miss-muffet",
+  "name": "Little Miss Muffet",
+  "kind": "unit",
+  "cost": 2,
+  "power": 1,
+  "health": 4,
+  "alignment": "neutral",
+  "text": "When an ally is returned to your hand, summon an Itsy Bitsy Spider [1⚔️/1❤️] on its space.",
+  "abilities": [
+   {
+    "on": {"event": "returnedToHand", "side": "ally", "scope": "everywhere", "filter": {"other": true}},
+    "printed": "When an ally is returned to your hand, summon an Itsy Bitsy Spider [1⚔️/1❤️] on its space.",
+    "do": [{"op": "summon", "card": "itsy-bitsy-spider", "where": {"space": "previous", "side": "ally"}}]
+   }
+  ]
+ },
+ {
+  "id": "barry",
+  "name": "Barry",
+  "kind": "unit",
+  "cost": 3,
+  "power": 2,
+  "health": 3,
+  "alignment": "good",
+  "text": "When ANY other character survives damage here, return it to its owner's hand.",
+  "abilities": [
+   {
+    "on": {"event": "survivedDamage", "side": "any", "scope": "here", "filter": {"other": true}},
+    "printed": "When ANY other character survives damage here, return it to its owner's hand.",
+    "do": [{"op": "returnToHand", "target": {"pick": "eventSubject"}}]
+   }
+  ]
+ },
+ {
+  "id": "butch-cassidy",
+  "name": "Butch Cassidy",
+  "kind": "unit",
+  "cost": 3,
+  "power": 4,
+  "health": 4,
+  "alignment": "evil",
+  "text": "When you play an ally here, return me to your hand.",
+  "abilities": [
+   {
+    "on": {"event": "played", "side": "ally", "scope": "here", "filter": {"other": true}},
+    "printed": "When you play an ally here, return me to your hand.",
+    "do": [{"op": "returnToHand", "target": {"pick": "self"}}]
+   }
+  ]
+ },
+ {
+  "id": "buffalo-bill",
+  "name": "Buffalo Bill",
+  "kind": "unit",
+  "cost": 5,
+  "power": 4,
+  "health": 5,
+  "alignment": "neutral",
+  "text": "Snipe 1\nWhen you play an ally, I deal 1 damage to the enemy barrier there.",
+  "traits": {"snipe": 1},
+  "abilities": [
+   {
+    "on": {"event": "played", "side": "ally", "scope": "everywhere", "filter": {"other": true}},
+    "printed": "When you play an ally, I deal 1 damage to the enemy barrier there.",
+    "do": [{"op": "damage", "target": {"pick": "eventSubject", "side": "enemy", "of": "barrier"}, "amount": 1}]
+   }
+  ]
+ },
+ {
+  "id": "pied-piper",
+  "name": "Pied Piper",
+  "kind": "unit",
+  "cost": 5,
+  "power": 2,
+  "health": 2,
+  "alignment": "evil",
+  "text": "On Reveal: Summon a random character from the opponent's deck here, but on your side.",
+  "abilities": [
+   {
+    "on": {"event": "reveal"},
+    "printed": "On Reveal: Summon a random character from the opponent's deck here, but on your side.",
+    "do": [{"op": "summon", "fromDeck": {"pick": "random", "side": "enemy", "of": "character", "zone": "deck", "filter": {"kind": "character"}}, "where": {"space": "random", "location": "here", "side": "ally"}}]
+   }
+  ]
+ }
+]

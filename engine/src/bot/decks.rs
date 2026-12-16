@@ -201,6 +201,7 @@ pub const EVENT_ENABLERS: &[(&str, &[&str])] = &[
     ("enterFromGraveyard", &["summon"]),
     ("wouldBeDrawn", &["draw"]),
     ("filled", &["summon"]),
+    ("returnedToHand", &["returnToHand"]),
 ];
 
 pub fn is_payoff_event(tag: &str) -> bool {
@@ -412,7 +413,7 @@ fn trigger_tag(t: &Trigger) -> Option<&'static str> {
         Trigger::Attack => "attack",
         Trigger::AfterCombat => "afterCombat",
         Trigger::RoundStart => "roundStart",
-        Trigger::SurvivedDamage => "survivedDamage",
+        Trigger::SurvivedDamage { .. } => "survivedDamage",
         Trigger::DamagesBarrier => "damagesBarrier",
         Trigger::EntersHand { .. } => "entersHand",
         Trigger::EntersPlay { .. } | Trigger::Summoned { .. } => "entersPlay",
@@ -425,7 +426,8 @@ fn trigger_tag(t: &Trigger) -> Option<&'static str> {
         Trigger::Damaged => "damaged",
         Trigger::Healed { .. } => "healed",
         Trigger::Kill => "kill",
-        Trigger::Moved => "moved",
+        Trigger::Moved { .. } => "moved",
+        Trigger::ReturnedToHand { .. } => "returnedToHand",
         Trigger::BeforeCombat => "beforeCombat",
         Trigger::BarrierDamaged { .. } => "barrierDamaged",
         Trigger::AtRound { .. } => "atRound",
@@ -446,7 +448,10 @@ fn walk_trigger_filters(t: &Trigger, out: &mut BTreeSet<String>) {
         | Trigger::FirstDiscardEachRound { filter, .. }
         | Trigger::Healed { filter, .. }
         | Trigger::BarrierDamaged { filter, .. }
-        | Trigger::Filled { filter, .. } => filter.as_ref(),
+        | Trigger::Filled { filter, .. }
+        | Trigger::SurvivedDamage { filter, .. }
+        | Trigger::Moved { filter, .. }
+        | Trigger::ReturnedToHand { filter, .. } => filter.as_ref(),
         _ => None,
     };
     if let Some(f) = filter {
@@ -502,7 +507,7 @@ fn walk_effect(e: &Effect, out: &mut BTreeSet<String>) {
             }
         }
         Effect::Destroy { target, .. }
-        | Effect::ReturnToHand { target }
+        | Effect::ReturnToHand { target, .. }
         | Effect::RuinLocation { target }
         | Effect::RemoveAbilities { target } => walk_selector(target, out),
         Effect::Heal { target, amount } => {
@@ -1198,10 +1203,16 @@ fn hard_drop_unsatisfied(
             else {
                 continue;
             };
-            let Some(j) = rest
+            // Prefer a rest card with no payoffs so swapping does not
+            // introduce a different unsatisfied event (the pool grew).
+            let j = rest
                 .iter()
-                .position(|&id| !roles[id as usize].payoffs.contains(&event))
-            else {
+                .position(|&id| roles[id as usize].payoffs.is_empty())
+                .or_else(|| {
+                    rest.iter()
+                        .position(|&id| !roles[id as usize].payoffs.contains(&event))
+                });
+            let Some(j) = j else {
                 continue;
             };
             std::mem::swap(&mut picks[i], &mut rest[j]);
