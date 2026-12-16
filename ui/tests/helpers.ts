@@ -52,11 +52,16 @@ export async function installArtRoute(page: Page): Promise<void> {
   });
 }
 
-export async function boot(page: Page): Promise<void> {
+export type BootOpts = { mode?: "hotseat" | "watch" | "vs-bot" };
+
+export async function boot(page: Page, opts?: BootOpts): Promise<void> {
   await installArtRoute(page);
   await page.goto("/");
   await expect(page.locator("#engineVersion")).not.toHaveText("…", { timeout: 30_000 });
   await expect(page.locator("#startScreen")).toBeVisible();
+  if (opts?.mode) {
+    await page.locator("#modeSelect").selectOption(opts.mode);
+  }
 }
 
 export async function passIfNeeded(page: Page): Promise<void> {
