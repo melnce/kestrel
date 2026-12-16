@@ -307,7 +307,8 @@ def build_train_cmd(
         assert prev_net is not None
         prev_obj = json.loads(prev_net.read_text(encoding="utf-8"))
         prev_layout = int(prev_obj.get("encoding", {}).get("layout_version", 1))
-        if prev_layout != layout:
+        migrate_v2_to_v3 = prev_layout == 2 and layout == 3
+        if prev_layout != layout and not migrate_v2_to_v3:
             raise SystemExit(
                 f"--init {prev_net} is layout v{prev_layout} but this run is layout v{layout}; "
                 "retrain from scratch when switching to v2 (no --init from a v1 net)"
@@ -328,6 +329,8 @@ def build_train_cmd(
             if weight_decay is None and n_wd is not None:
                 weight_decay = n_wd
         init_line = f"training: initializing weights from {prev_net}"
+        if migrate_v2_to_v3:
+            init_line += " (v2→v3 W1 zero-column migrate)"
     else:
         if (
             no_init
@@ -418,15 +421,15 @@ def main() -> None:
     ap.add_argument(
         "--layout",
         type=int,
-        choices=(1, 2),
+        choices=(1, 2, 3),
         default=2,
-        help="encoder layout passed to datagen (1=v1 dense, 2=v2 features; default 2)",
+        help="encoder layout passed to datagen (1=v1, 2=v2, 3=v3 hand deltas + opp-hand slots; default 2)",
     )
     ap.add_argument(
         "--id-dropout",
         type=float,
         default=0.2,
-        help="passed to train_value.py (v2 only; default 0.2)",
+        help="passed to train_value.py (v2/v3; default 0.2)",
     )
     ap.add_argument(
         "--datagen-a-opts",

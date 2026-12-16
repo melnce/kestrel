@@ -3,15 +3,18 @@
 mod common;
 
 use kestrel_engine::bot::encode::{
-    encode, Obs, Vocab, DENSE_GLOBAL, DENSE_LEN, DENSE_LEN_V1, IDS_LEN, ID_HAND, ID_LOC,
-    LAYOUT_VERSION, VOCAB_UNREVEALED,
+    encode, encode_layout, encode_v1, encode_v2, layout_json_for, Obs, Vocab, DENSE_GLOBAL,
+    DENSE_GLOBAL_V2, DENSE_HAND, DENSE_LEN, DENSE_LEN_V1, DENSE_LEN_V2, DENSE_OPP_HAND, HAND_DENSE,
+    HAND_DENSE_V2, HAND_HEALTH_DELTA, HAND_POWER_DELTA, IDS_LEN, IDS_LEN_V2, ID_HAND, ID_LOC,
+    ID_OPP_HAND, LAYOUT_VERSION, LAYOUT_VERSION_V2, N_HAND, N_SLOTS, N_SLOTS_V2, OPP_HAND_DENSE,
+    OPP_HAND_HEALTH_DELTA, OPP_HAND_POWER_DELTA, OPP_HAND_PRESENT, VOCAB_UNREVEALED,
 };
 use kestrel_engine::bot::features::{N_ALIGN, N_BOARD_TRIG, N_ENABLER, N_TRIG, SYNERGY_DENSE};
-use kestrel_engine::bot::unknown_hand_card;
+use kestrel_engine::bot::{known_hand, unknown_hand_card};
 use kestrel_engine::db::{CardDb, CardId, LocId};
 use kestrel_engine::game::{self, Setup};
 use kestrel_engine::rng::Rng;
-use kestrel_engine::state::{Phase, State, HAND_LIMIT};
+use kestrel_engine::state::{HandCard, Phase, State, HAND_LIMIT};
 
 fn load() -> (CardDb, [Vec<CardId>; 2], Vec<LocId>) {
     let db = common::load_sets();
@@ -90,10 +93,25 @@ fn replace_opp_remaining(st: &mut State, db: &CardDb, opp: usize) {
 
 #[test]
 fn layout_lengths_are_fixed() {
-    assert_eq!(LAYOUT_VERSION, 2);
+    assert_eq!(LAYOUT_VERSION, 3);
+    assert_eq!(LAYOUT_VERSION_V2, 2);
+    assert_eq!(HAND_DENSE_V2, 4);
+    assert_eq!(HAND_DENSE, 6);
     assert_eq!(DENSE_LEN_V1, 406);
-    assert_eq!(DENSE_LEN, DENSE_LEN_V1 + SYNERGY_DENSE);
-    assert_eq!(IDS_LEN, 143);
+    assert_eq!(DENSE_LEN_V2, 460);
+    assert_eq!(DENSE_LEN_V2, DENSE_LEN_V1 + SYNERGY_DENSE);
+    assert_eq!(
+        DENSE_LEN,
+        DENSE_LEN_V2 + N_HAND * (HAND_DENSE - HAND_DENSE_V2) + N_HAND * OPP_HAND_DENSE
+    );
+    assert_eq!(DENSE_LEN, 510);
+    assert_eq!(IDS_LEN_V2, 143);
+    assert_eq!(IDS_LEN, 153);
+    assert_eq!(N_SLOTS_V2, 31);
+    assert_eq!(N_SLOTS, 41);
+    assert_eq!(DENSE_GLOBAL_V2, 388);
+    assert_eq!(DENSE_GLOBAL, 438);
+    assert_eq!(DENSE_OPP_HAND, 408);
 }
 
 #[test]
@@ -235,4 +253,195 @@ fn vocab_is_sorted_and_stable() {
     sorted.sort();
     assert_eq!(rest, sorted.as_slice());
     assert_eq!(v.get("no-such-card-zzzz"), 1);
+}
+
+fn bits(o: &Obs, n: usize) -> Vec<u32> {
+    o.dense[..n].iter().map(|x| x.to_bits()).collect()
+}
+
+#[test]
+fn v2_encoding_is_byte_identical_to_pre_v3_layout() {
+    let (db, decks, pool) = load();
+    let vocab = Vocab::from_db(&db);
+    let st = opening(&db, decks, pool, 1);
+    let mut v1 = Obs::default();
+    let mut v2 = Obs::default();
+    let mut v2b = Obs::default();
+    encode_v1(&st, &db, 0, &vocab, &mut v1);
+    encode_v2(&st, &db, 0, &vocab, &mut v2);
+    encode_layout(&st, &db, 0, &vocab, &mut v2b, LAYOUT_VERSION_V2);
+    assert_eq!(bits(&v2, DENSE_LEN_V2), bits(&v2b, DENSE_LEN_V2));
+    assert_eq!(v2.ids, v2b.ids);
+    assert_eq!(bits(&v1, DENSE_LEN_V1), bits(&v2, DENSE_LEN_V1));
+    assert!(
+        v2.dense[DENSE_LEN_V2..].iter().all(|&x| x == 0.0),
+        "v2 must not write past DENSE_LEN_V2=460"
+    );
+    let meta = layout_json_for(LAYOUT_VERSION_V2);
+    assert_eq!(meta["layout_version"], 2);
+    assert_eq!(meta["dense_len"], 460);
+    assert_eq!(meta["ids_len"], 143);
+    assert_eq!(meta["hand_dense"], 4);
+    assert_eq!(meta["n_opp_hand"], 0);
+    assert_eq!(meta["n_slots"], 31);
+    assert_eq!(meta["dense_global"], DENSE_GLOBAL_V2);
+    // Hand slots are 4-wide: globals start at 388, same as v1.
+    assert_eq!(DENSE_GLOBAL_V2, DENSE_HAND + N_HAND * HAND_DENSE_V2);
+    let v3_meta = layout_json_for(LAYOUT_VERSION);
+    assert_eq!(v3_meta["dense_len"], 510);
+    assert_eq!(v3_meta["ids_len"], 153);
+    assert_eq!(v3_meta["n_opp_hand"], 10);
+    assert_eq!(v3_meta["id_opp_hand"], ID_OPP_HAND);
+}
+
+#[test]
+fn v3_encodes_hand_power_health_deltas_v2_ignores_them() {
+    let db = common::load_sets();
+    let vocab = Vocab::from_db(&db);
+    let mut st = common::board(&db);
+    let uid = common::into_hand(&mut st, 0, db.id("koschei").unwrap());
+    st.hand_deltas.push((uid, 2, 2));
+
+    let mut v3 = Obs::default();
+    encode(&st, &db, 0, &vocab, &mut v3);
+    let d0 = DENSE_HAND;
+    assert_eq!(v3.dense[d0], 1.0);
+    assert!(
+        (v3.dense[d0 + HAND_POWER_DELTA] - 0.2).abs() < 1e-6,
+        "power_delta 2/10, got {}",
+        v3.dense[d0 + HAND_POWER_DELTA]
+    );
+    assert!(
+        (v3.dense[d0 + HAND_HEALTH_DELTA] - 0.2).abs() < 1e-6,
+        "health_delta 2/10, got {}",
+        v3.dense[d0 + HAND_HEALTH_DELTA]
+    );
+
+    let mut v2 = Obs::default();
+    encode_layout(&st, &db, 0, &vocab, &mut v2, LAYOUT_VERSION_V2);
+    assert_eq!(v2.dense[DENSE_HAND], 1.0);
+    // v2 hand slot is 4-wide; the next 4 values are the empty second slot.
+    assert_eq!(v2.dense[DENSE_HAND + HAND_DENSE_V2], 0.0);
+    assert_eq!(v2.dense[DENSE_HAND + HAND_POWER_DELTA], 0.0);
+
+    let mut cleared = st.clone();
+    cleared.hand_deltas.clear();
+    let mut v2_clear = Obs::default();
+    encode_layout(&cleared, &db, 0, &vocab, &mut v2_clear, LAYOUT_VERSION_V2);
+    assert_eq!(bits(&v2, DENSE_LEN_V2), bits(&v2_clear, DENSE_LEN_V2));
+    assert_eq!(v2.ids, v2_clear.ids);
+
+    let mut v3_clear = Obs::default();
+    encode(&cleared, &db, 0, &vocab, &mut v3_clear);
+    assert_eq!(v3_clear.dense[d0 + HAND_POWER_DELTA], 0.0);
+    assert_eq!(v3_clear.dense[d0 + HAND_HEALTH_DELTA], 0.0);
+    assert_ne!(bits(&v3, DENSE_LEN), bits(&v3_clear, DENSE_LEN));
+}
+
+#[test]
+fn v3_unknown_opponent_hand_identity_does_not_leak() {
+    let db = common::load_sets();
+    let vocab = Vocab::from_db(&db);
+    let musk = db.id("musketeer").unwrap();
+    let bear = db.id("baby-bear").unwrap();
+    let roo = db.id("roo").unwrap();
+    let mut a = common::board(&db);
+    let mut b = a.clone();
+    common::into_hand(&mut a, 1, musk);
+    common::into_hand(&mut a, 1, bear);
+    common::into_hand(&mut b, 1, bear);
+    common::into_hand(&mut b, 1, roo);
+    assert_ne!(a.players[1].hand[0].card, b.players[1].hand[0].card);
+    let ea = enc(&a, &db, 0, &vocab);
+    let eb = enc(&b, &db, 0, &vocab);
+    assert_eq!(ea, eb, "unknown opponent hand identity must not leak");
+    assert!(
+        ea.ids[ID_OPP_HAND..ID_OPP_HAND + N_HAND]
+            .iter()
+            .all(|&id| id == 0),
+        "unknown opp-hand id slots must stay empty"
+    );
+    assert!(
+        ea.dense[DENSE_OPP_HAND..DENSE_OPP_HAND + N_HAND * OPP_HAND_DENSE]
+            .iter()
+            .all(|&x| x == 0.0),
+        "unknown opp-hand dense must stay zero"
+    );
+}
+
+#[test]
+fn v3_does_not_peek_morgan_cost_delta_spell() {
+    let db = common::load_sets();
+    let vocab = Vocab::from_db(&db);
+    let freeze = db.id("freeze").unwrap();
+    let rain = db.id("rain-of-arrows").unwrap();
+    let mut st = common::board(&db);
+    let uid = st.alloc_uid();
+    st.players[1].hand = vec![HandCard {
+        uid,
+        card: freeze,
+        cost_delta: -2,
+        temporary: false,
+        discard_before_combat: None,
+    }];
+    st.known_hand[1].clear();
+    st.hand_deltas.clear();
+    assert!(unknown_hand_card(&st, 1, &st.players[1].hand[0]));
+    assert!(known_hand(&st, 0, 1).is_empty());
+
+    let mut alt = st.clone();
+    alt.players[1].hand[0].card = rain;
+    let a = enc(&st, &db, 0, &vocab);
+    let b = enc(&alt, &db, 0, &vocab);
+    assert_eq!(
+        a, b,
+        "Morgan's random discounted spell identity must not leak"
+    );
+    assert!(a.ids[ID_OPP_HAND..ID_OPP_HAND + N_HAND]
+        .iter()
+        .all(|&id| id == 0));
+    assert!(
+        a.dense[DENSE_OPP_HAND..DENSE_OPP_HAND + N_HAND * OPP_HAND_DENSE]
+            .iter()
+            .all(|&x| x == 0.0)
+    );
+}
+
+#[test]
+fn v3_encodes_known_opponent_hand_card() {
+    let db = common::load_sets();
+    let vocab = Vocab::from_db(&db);
+    let koschei = db.id("koschei").unwrap();
+    let musk = db.id("musketeer").unwrap();
+    let mut st = common::board(&db);
+    let uid = common::into_hand(&mut st, 1, koschei);
+    st.known_hand[1].push((uid, koschei));
+    st.hand_deltas.push((uid, 2, 2));
+    common::into_hand(&mut st, 1, musk);
+
+    let mut v3 = Obs::default();
+    encode(&st, &db, 0, &vocab, &mut v3);
+    assert_eq!(v3.ids[ID_OPP_HAND], vocab.card(&db, koschei));
+    assert_eq!(v3.ids[ID_OPP_HAND + 1], 0);
+    let d0 = DENSE_OPP_HAND;
+    assert_eq!(v3.dense[d0 + OPP_HAND_PRESENT], 1.0);
+    assert!((v3.dense[d0 + OPP_HAND_POWER_DELTA] - 0.2).abs() < 1e-6);
+    assert!((v3.dense[d0 + OPP_HAND_HEALTH_DELTA] - 0.2).abs() < 1e-6);
+    assert_eq!(v3.dense[d0 + OPP_HAND_DENSE], 0.0);
+
+    let mut other = st.clone();
+    other.players[1].hand[0].card = musk;
+    let mut leaked = Obs::default();
+    encode(&other, &db, 0, &vocab, &mut leaked);
+    assert_ne!(
+        v3.ids[ID_OPP_HAND], leaked.ids[ID_OPP_HAND],
+        "known opponent card identity must be visible"
+    );
+
+    let mut v2 = Obs::default();
+    encode_layout(&st, &db, 0, &vocab, &mut v2, LAYOUT_VERSION_V2);
+    let mut v2_other = Obs::default();
+    encode_layout(&other, &db, 0, &vocab, &mut v2_other, LAYOUT_VERSION_V2);
+    assert_eq!(bits(&v2, DENSE_LEN_V2), bits(&v2_other, DENSE_LEN_V2));
+    assert_eq!(v2.ids, v2_other.ids);
 }

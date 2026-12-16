@@ -538,3 +538,20 @@ fn static_sees_move_counter_later_in_the_same_play() {
     assert_eq!(power(&db, &st, 0, 0, 1), 4, "Dorothy's static saw the move");
     assert_eq!(unit(&st, 1, 0, 1).damage, 4, "En Passant damage used post-move power");
 }
+
+#[test]
+fn rebirth_returns_damaged_not_with_lower_max_health() {
+    // In the client a reborn unit's Health shows red (damaged), so the lost
+    // Health is damage that heals can restore, not a lowered max.
+    let db = load_sets();
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 1, 0, "franken-bride"); // 4/4 rebirth
+    put_named(&db, &mut st, 1, 1, 0, "paul-bunyan");
+    fight(&db, &mut st);
+    let u = unit(&st, 0, 1, 0);
+    assert_eq!(db.card(u.card).name, "Franken Bride");
+    assert_eq!(u.health, 4, "max health stays");
+    assert_eq!(u.damage, 3, "returns at 1 health as damage");
+    assert_eq!(kestrel_engine::game::unit_remaining(&db, &st, 0, 1, 0), 1);
+    assert!(!u.traits.rebirth, "rebirth is spent");
+}
