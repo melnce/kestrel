@@ -3093,12 +3093,7 @@ fn cond_ok(db: &CardDb, st: &mut State, cond: &Condition, ctx: &mut Ctx) -> bool
         Condition::Exists { what } => !select(db, st, what, ctx).is_empty() || count_face_down(st, what, ctx) > 0,
         Condition::WinningHere => {
             let Some(l) = ctx.loc else { return false };
-            with_view(db, st, |v| {
-                let power = |pl: usize| {
-                    (0..SPACES).filter(|&s| st.board[pl][l][s].is_some()).map(|s| power_from(v, st, pl, l, s)).sum::<i32>()
-                };
-                power(ctx.player) > power(1 - ctx.player)
-            })
+            st.players[ctx.player].barriers[l].hp > st.players[1 - ctx.player].barriers[l].hp
         }
         Condition::EnemyPlayedHereThisRound => {
             let Some(l) = ctx.loc else { return false };

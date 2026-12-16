@@ -29,3 +29,7 @@ Chris's answers, verbatim where short. Newest last. A ruling supersedes printed 
 ## 2026-12-16 (Temporary discard)
 
 - **Temporary cards are discarded before combat (Chris, 2026-12-16):** follow the in-game tooltip: "This will be discarded before combat if it is not played." An unplayed Temporary card is discarded after both reveals and before combat, together with Impundulu / Sultan's Court / King Shahryar "discard before combat" cards, so on-discard triggers fire. It is not silently removed at end of round.
+
+## 2026-12-16 (`winningHere` / Treasure Cave)
+
+- **`winningHere` is the healthier barrier (Chris, 2026-12-16):** true for the player whose barrier in that lane has strictly more current HP than the opponent's. Equal HP means nobody is winning. Characters and Power play no part. Use the stored `hp` value (no special case for respawned barriers). Overrides the previous A25 assumption (strictly greater combined Power of characters here).

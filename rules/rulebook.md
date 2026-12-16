@@ -102,7 +102,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.5 `played` fires when a card is played from hand, not when it is summoned. `entersPlay` includes summons. ASSUMED. [A22]
 10.6 `beforeCombat` fires after both players' reveals, before combat, in priority order (same order as A7). ASSUMED. [A23]
 10.7 Discarding from a full-hand overdraw is not a discard: the card evaporates and on-discard triggers do not fire. [C] Recorded here as [A24].
-10.8 `winningHere` is true for the player whose characters at that location have strictly greater combined Power; a tie means neither is winning. ASSUMED. [A25]
+10.8 `winningHere` is true for the player whose barrier in that lane has strictly more current HP than the opponent's; a tie means nobody is winning. Owner ruling 2026-12-16. [A25] [C]
 10.9 `cast` resolves a spell without paying mana and without it being "played" (no `spellPlayed` triggers) unless the schema says otherwise. ASSUMED. [A29]
 10.10 **Ruin a location**: the location loses all its abilities for the rest of the game. ASSUMED. [A30]
 10.11 `delayed.at: beforeCombat` discards (or otherwise runs) in the same round, after both reveals and before combat. `beforeCombatNextRound` is the following round. ASSUMED. [A31]
@@ -142,7 +142,7 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A22 | `played` vs `entersPlay` | `played` = from hand; `entersPlay` includes summons |
 | A23 | When does `beforeCombat` fire? | after both reveals, before combat, priority order |
 | A24 | Is overdraw a discard? | no: the card evaporates; no on-discard triggers |
-| A25 | What is `winningHere`? | strictly greater combined Power of characters here |
+| A25 | What is `winningHere`? | strictly more current barrier HP in that lane; tie = nobody (owner ruling 2026-12-16) |
 | A26 | Transform | printed stats/traits/abilities of the new card; no buffs, no damage; no On Reveal / `entersPlay`; in hand, replace the card |
 | A27 | Copy (`copyOf`) | source's current power, max health and traits, undamaged; no On Reveal unless the effect says so |
 | A28 | How does `chance` roll? | the game's seeded RNG (`rng.chance`) |
