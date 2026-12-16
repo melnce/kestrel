@@ -6,7 +6,8 @@ use kestrel_engine::bot::encode::{
     encode, Obs, Vocab, DENSE_GLOBAL, DENSE_LEN, DENSE_LEN_V1, IDS_LEN, ID_HAND, ID_LOC,
     LAYOUT_VERSION, VOCAB_UNREVEALED,
 };
-use kestrel_engine::bot::features::{SYNERGY_DENSE, N_ALIGN, N_BOARD_TRIG, N_ENABLER, N_TRIG};
+use kestrel_engine::bot::features::{N_ALIGN, N_BOARD_TRIG, N_ENABLER, N_TRIG, SYNERGY_DENSE};
+use kestrel_engine::bot::unknown_hand_card;
 use kestrel_engine::db::{CardDb, CardId, LocId};
 use kestrel_engine::game::{self, Setup};
 use kestrel_engine::rng::Rng;
@@ -52,7 +53,7 @@ fn remaining_unknown(st: &State, opp: usize) -> Vec<CardId> {
     let mut v: Vec<CardId> = st.players[opp]
         .hand
         .iter()
-        .filter(|h| !h.temporary && h.cost_delta == 0)
+        .filter(|h| unknown_hand_card(st, opp, h))
         .map(|h| h.card)
         .collect();
     v.extend_from_slice(&st.players[opp].deck);
@@ -70,11 +71,16 @@ fn replace_opp_remaining(st: &mut State, db: &CardDb, opp: usize) {
         .collect();
     assert!(others.len() >= 8, "need other collectibles to swap in");
     let mut k = 0;
-    for h in st.players[opp].hand.iter_mut() {
-        if !h.temporary && h.cost_delta == 0 {
-            h.card = others[k % others.len()];
-            k += 1;
-        }
+    let unknown: Vec<usize> = st.players[opp]
+        .hand
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| unknown_hand_card(st, opp, h))
+        .map(|(i, _)| i)
+        .collect();
+    for i in unknown {
+        st.players[opp].hand[i].card = others[k % others.len()];
+        k += 1;
     }
     for c in st.players[opp].deck.iter_mut() {
         *c = others[k % others.len()];

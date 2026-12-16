@@ -306,6 +306,8 @@ pub fn new_game(db: &CardDb, setup: &Setup) -> State {
         repeat_next_spell: [0; 2],
         spells_this_round: [0; 2],
         face_down: Default::default(),
+        known_hand: [Vec::new(), Vec::new()],
+        known_deck: [Vec::new(), Vec::new()],
     };
     // The Legendary starts in the deck with the rest (it is a playable card).
     for p in 0..2 {
@@ -342,6 +344,7 @@ pub fn mulligan(db: &CardDb, st: &mut State, p: usize, mask: u8) {
     let mut n = 0;
     for (i, h) in hand.into_iter().enumerate() {
         if mask & (1 << i) != 0 {
+            st.forget_known_hand(p, h.uid);
             st.players[p].deck.push(h.card);
             n += 1;
         } else {
@@ -1682,6 +1685,7 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
             }
             st.players[p].mana -= cost;
             st.players[p].hand.remove(hi);
+            st.forget_known_hand(p, h.uid);
             let uid = place_unit(db, st, p, l, s, h.card);
             // A39: later Chosen targets on this own planned space bind to this uid.
             // Keep an existing snapshot entry (a character already stood there).
@@ -1707,6 +1711,7 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
             }
             st.players[p].mana -= cost;
             st.players[p].hand.remove(hi);
+            st.forget_known_hand(p, h.uid);
             let mut ctx = Ctx::new(p, h.card);
             ctx.targets = targets.clone();
             ctx.choices = choices.clone();
@@ -1849,6 +1854,8 @@ fn end_round(db: &CardDb, st: &mut State) {
                 true
             }
         });
+        let live: Vec<Uid> = st.players[p].hand.iter().map(|h| h.uid).collect();
+        st.known_hand[p].retain(|(u, _)| live.contains(u));
         st.players[p].emblems.retain(|e| !e.until_end_of_round);
         for l in 0..LOCATIONS {
             for s in 0..SPACES {
@@ -1954,6 +1961,7 @@ fn draw_from(
         idxs[st.rng.below(idxs.len())]
     };
     let card = st.players[deck_player].deck.swap_remove(i);
+    st.forget_known_deck_card(deck_player, card);
     let (pd, hd) = if i < st.deck_delta[deck_player].len() {
         st.deck_delta[deck_player].swap_remove(i)
     } else {
@@ -2576,6 +2584,7 @@ fn add_hand_delta(st: &mut State, uid: Uid, pd: i32, hd: i32) {
 }
 
 fn discard_card(db: &CardDb, st: &mut State, p: usize, h: HandCard, fire: bool, depth: u32) {
+    st.forget_known_hand(p, h.uid);
     let card = h.card;
     let (pd, hd) = st
         .hand_deltas
@@ -3379,6 +3388,10 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     if pd != 0 || hd != 0 {
                         add_hand_delta(st, uid, pd, hd);
                     }
+                    // Named or from-graveyard creates are public; random (Genie) is not.
+                    if card.is_some() || from_graveyard.is_some() {
+                        st.note_known_hand(p, uid, cid);
+                    }
                     if let Some(b) = bind {
                         ctx.bindings.insert(b.clone(), Bound::Hand(p, uid));
                     }
@@ -3511,7 +3524,8 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
         Effect::ReturnToHand { target } => {
             let refs = select(db, st, target, ctx);
             if refs.is_empty() && matches!(target.pick, Pick::This) && ctx.self_uid.is_none() {
-                if add_to_hand(db, st, p, ctx.card, 0, false, ctx.depth).is_some() {
+                if let Some(uid) = add_to_hand(db, st, p, ctx.card, 0, false, ctx.depth) {
+                    st.note_known_hand(p, uid, ctx.card);
                     ctx.spell_to_hand = true;
                 }
             }
@@ -3524,6 +3538,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                             let hd = u.health - db.card(u.card).health;
                             if let Some(uid) = add_to_hand(db, st, q, u.card, 0, false, ctx.depth) {
                                 add_hand_delta(st, uid, pd, hd);
+                                st.note_known_hand(q, uid, u.card);
                                 ctx.self_uid = Some(uid);
                             }
                         }
@@ -3534,6 +3549,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                             if let Some((pd, hd)) = take_gy_card(st, q, card) {
                                 if let Some(uid) = add_to_hand(db, st, q, card, 0, false, ctx.depth) {
                                     add_hand_delta(st, uid, pd, hd);
+                                    st.note_known_hand(q, uid, card);
                                     ctx.self_uid = Some(uid);
                                     ctx.listen_zone = Zone::Hand;
                                 }
@@ -3622,6 +3638,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
             for w in who {
                 st.players[w].deck.clear();
                 st.deck_delta[w].clear();
+                st.known_deck[w].clear();
             }
         }
         Effect::RuinLocation { target } => {
@@ -3663,6 +3680,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     st.players[w].deck.push(cid);
                     st.deck_delta[w].push((0, 0));
                 }
+                st.note_known_deck(w, cid, *count as usize);
             }
         }
         Effect::Cast { card } => {
@@ -3870,6 +3888,7 @@ fn transform_ref(db: &CardDb, st: &mut State, r: Ref, spec: SummonSpec) {
                 h.card = spec.card;
             }
             st.hand_deltas.retain(|(u, _, _)| *u != uid);
+            st.note_known_hand(q, uid, spec.card);
         }
         _ => {}
     }

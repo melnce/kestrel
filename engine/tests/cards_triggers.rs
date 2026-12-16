@@ -253,6 +253,11 @@ fn koschei_returns_from_death_with_buff() {
     assert!(st.board[0][0][0].is_none());
     let k = db.id("koschei").unwrap();
     assert!(st.players[0].hand.iter().any(|h| h.card == k));
+    let kh = st.players[0].hand.iter().find(|h| h.card == k).unwrap();
+    assert!(
+        st.known_hand[0].iter().any(|&(u, c)| u == kh.uid && c == k),
+        "Koschei returned to hand is public knowledge"
+    );
     // Replay: should be 5/5.
     st.players[0].mana = 10;
     let hand = st.players[0].hand.iter().find(|h| h.card == k).unwrap().uid;
@@ -668,7 +673,14 @@ fn necromancer_bound_matches() {
     let n = into_hand(&mut st, 0, db.id("necromancer").unwrap());
     into_hand(&mut st, 0, db.id("musketeer").unwrap()); // good
     resolve(&db, &mut st, &[Play::Unit { hand: n, l: 0, s: 0, targets: vec![], choices: vec![] }], &[]);
-    assert_eq!(st.players[0].hand.iter().filter(|h| db.card(h.card).id == "zombie").count(), 2);
+    let zombies: Vec<_> = st.players[0].hand.iter().filter(|h| db.card(h.card).id == "zombie").collect();
+    assert_eq!(zombies.len(), 2);
+    for z in &zombies {
+        assert!(
+            st.known_hand[0].iter().any(|&(u, c)| u == z.uid && c == z.card),
+            "named addToHand Zombies are public knowledge"
+        );
+    }
 }
 
 #[test]

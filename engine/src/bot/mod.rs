@@ -29,8 +29,9 @@ pub use determinize::{determinize, resample_chance, sample_hidden_hand};
 pub use encode::{encode, Obs, Vocab, DENSE_LEN, IDS_LEN, LAYOUT_VERSION};
 pub use eval::{evaluate, EvalWeights};
 pub use hidden::{
-    pad_from_decklist, sample_opponent_cards, seen_cards, DeckInfo, OppPrior,
-    SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
+    known_deck, known_deck_present, known_hand, pad_from_decklist, sample_opponent_cards,
+    seen_cards, unknown_hand_card, DeckInfo, OppPrior, SAMPLE_OPPONENT_CALLS,
+    SAMPLE_OPPONENT_PAD_EVENTS,
 };
 pub use matrix::{regret_matching, MatrixOptions, MatrixPolicy, Solve};
 pub use net::{SharedNet, ValueNet};
