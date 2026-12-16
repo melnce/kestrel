@@ -1244,3 +1244,74 @@ fn move_one_space_does_not_skip_occupied() {
     assert_eq!(st.find_uid(w), Some((0, 1, 0)), "occupied entry space: does not cross");
     assert_eq!(st.find_uid(roo), Some((0, 0, 2)));
 }
+
+fn mark_temporary(st: &mut State, p: usize, uid: Uid) {
+    st.players[p].hand.iter_mut().find(|h| h.uid == uid).expect("hand uid").temporary = true;
+}
+
+fn first_combat(steps: &[game::Step]) -> &game::Step {
+    steps.iter().find(|s| s.label.starts_with("combat")).expect("combat step")
+}
+
+/// A40: an unplayed Temporary card is discarded before combat, not deleted at
+/// end of round. Musketeer is a non-token, so `discard_card` puts it in the GY.
+#[test]
+fn temporary_unplayed_is_discarded_before_combat() {
+    let db = load_sets();
+    let musk = db.id("musketeer").unwrap();
+    assert!(!db.card(musk).token, "non-token so discard_card pushes GY");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "beast");
+    let uid = into_hand(&mut st, 0, musk);
+    mark_temporary(&mut st, 0, uid);
+    let empty: Vec<Play> = vec![];
+    let (_, steps) = game::resolve_round_steps(&db, &mut st, [&empty, &empty]);
+    let combat = first_combat(&steps);
+    assert!(
+        !combat.state.players[0].hand.iter().any(|h| h.uid == uid),
+        "gone from hand before combat"
+    );
+    assert!(
+        combat.state.players[0].graveyard.contains(&musk),
+        "discarded into GY, not silently deleted"
+    );
+    assert!(!st.players[0].hand.iter().any(|h| h.uid == uid));
+    assert!(st.players[0].graveyard.contains(&musk));
+}
+
+/// A40: discarding a Temporary Esmeralda before combat fires "When I'm discarded".
+#[test]
+fn temporary_esmeralda_grants_shield_during_combat() {
+    let db = load_sets();
+    assert_supported(&db, "esmeralda");
+    let esm = db.id("esmeralda").unwrap();
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "beast");
+    let uid = into_hand(&mut st, 0, esm);
+    mark_temporary(&mut st, 0, uid);
+    let empty: Vec<Play> = vec![];
+    let (_, steps) = game::resolve_round_steps(&db, &mut st, [&empty, &empty]);
+    let combat = first_combat(&steps);
+    let shielded = combat.state.board[0][0][0].as_ref().is_some_and(|u| u.traits.shield);
+    assert!(shielded, "ally has Shield during combat from Esmeralda discard");
+    assert!(combat.state.players[0].graveyard.contains(&esm));
+}
+
+/// A40: a Temporary card that is played is not discarded unused.
+#[test]
+fn played_temporary_card_resolves_normally() {
+    let db = load_sets();
+    let musk = db.id("musketeer").unwrap();
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let uid = into_hand(&mut st, 0, musk);
+    mark_temporary(&mut st, 0, uid);
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_unit(uid, 0, 0)], &[]);
+    assert_eq!(
+        st.board[0][0][0].as_ref().map(|u| u.card),
+        Some(musk),
+        "played Temporary unit entered the board"
+    );
+    assert!(!st.players[0].hand.iter().any(|h| h.uid == uid));
+}
