@@ -14,6 +14,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# When --gate-pool is set (default decks/meta), the main vs-matrix gate is the
+# meta-pool matchup; vs_matrix_meta_* stay empty on new rows and
+# vs_matrix_starter_* holds the 400-game starter-deck check. --gate-pool ""
+# restores the old starter main gate + vs_matrix_meta_* extra matchup.
 LADDER_HEADER = [
     "gen",
     "games",
@@ -41,6 +45,21 @@ LADDER_HEADER = [
     "vs_matrix_elo_lo",
     "vs_matrix_elo_hi",
     "vs_matrix_sprt",
+    "gate_pool",
+    "gate_opts",
+    "vs_matrix_starter_wr",
+    "vs_matrix_starter_lo",
+    "vs_matrix_starter_hi",
+    "best_net",
+    "vs_best_pair_score",
+    "vs_best_pair_lo",
+    "vs_best_pair_hi",
+    "vs_best_elo",
+    "vs_best_elo_lo",
+    "vs_best_elo_hi",
+    "vs_best_sprt",
+    "val_fixed_logloss",
+    "val_fixed_auc",
 ]
 
 DATAGEN_SPECS_HEADER = ["gen", "timestamp", "a_spec", "b_spec"]
@@ -291,6 +310,7 @@ def build_train_cmd(
     emb: int | None,
     hidden: str | None,
     weight_decay: float | None,
+    val_data: list[str] | None = None,
 ) -> tuple[list[str], str]:
     """Assemble train_value.py argv and a one-line init summary (for logging)."""
     train_cmd = [
@@ -317,6 +337,8 @@ def build_train_cmd(
     ]
     if residual:
         train_cmd += ["--residual"]
+    if val_data:
+        train_cmd += ["--val-data", *[str(d) for d in val_data]]
 
     prev_net: Path | None = None
     if gen > 0:
@@ -379,6 +401,110 @@ def build_train_cmd(
     return train_cmd, init_line
 
 
+def matchup_argv(
+    *,
+    a: str,
+    b: str,
+    threads: int,
+    results_csv: Path | str,
+    seed: int = 1,
+    games: int | None = None,
+    sprt: str | None = None,
+    max_games: int | None = None,
+    deck_pool: str | None = None,
+) -> list[str]:
+    cmd = [
+        "cargo",
+        "run",
+        "--release",
+        "--bin",
+        "matchup",
+        "--",
+        "--a",
+        a,
+        "--b",
+        b,
+        "--seed",
+        str(seed),
+        "--threads",
+        str(threads),
+        "--results-csv",
+        str(results_csv),
+    ]
+    if sprt:
+        cmd += ["--sprt", sprt]
+        if max_games is not None:
+            cmd += ["--max-games", str(max_games)]
+    else:
+        cmd += ["--games", str(games if games is not None else 400)]
+    if deck_pool:
+        cmd += ["--deck-pool", deck_pool]
+    return cmd
+
+
+def build_gate_cmds(
+    *,
+    net_path: Path | str,
+    threads: int,
+    results_csv: Path | str,
+    gate_games: int = 400,
+    gate_sprt: str | None = None,
+    gate_pool: str = "decks/meta",
+    gate_opts: str = "",
+    best_net: str | Path | None = None,
+    best_sprt: str = "0,10",
+    best_max_games: int = 3000,
+    datagen_deck_pool: str = "decks/meta",
+) -> dict[str, list[str]]:
+    """Pure matchup argv for the vs-matrix, vs-greedy, extra, and optional vs-best gates."""
+    net_spec = apply_policy_opts(f"matrix-net:{net_path}", gate_opts)
+    matrix_spec = apply_policy_opts("matrix", gate_opts)
+    greedy_spec = apply_policy_opts("greedy", gate_opts)
+    pool = (gate_pool or "").strip()
+    cmds: dict[str, list[str]] = {
+        "vs_matrix": matchup_argv(
+            a=net_spec,
+            b=matrix_spec,
+            threads=threads,
+            results_csv=results_csv,
+            games=gate_games,
+            sprt=gate_sprt,
+            deck_pool=pool or None,
+        ),
+        "vs_greedy": matchup_argv(
+            a=net_spec,
+            b=greedy_spec,
+            threads=threads,
+            results_csv=results_csv,
+            games=gate_games,
+        ),
+    }
+    extra = matchup_argv(
+        a=net_spec,
+        b=matrix_spec,
+        threads=threads,
+        results_csv=results_csv,
+        games=gate_games,
+        deck_pool=None if pool else datagen_deck_pool,
+    )
+    if pool:
+        cmds["vs_starter"] = extra
+    else:
+        cmds["vs_matrix_meta"] = extra
+    if best_net:
+        best_spec = apply_policy_opts(f"matrix-net:{best_net}", gate_opts)
+        cmds["vs_best"] = matchup_argv(
+            a=net_spec,
+            b=best_spec,
+            threads=threads,
+            results_csv=results_csv,
+            sprt=best_sprt,
+            max_games=best_max_games,
+            deck_pool=pool or None,
+        )
+    return cmds
+
+
 def append_ladder(path: Path, header: list[str], row: list) -> None:
     if not path.is_file() or path.stat().st_size == 0:
         with path.open("w", newline="", encoding="utf-8") as f:
@@ -423,6 +549,45 @@ def main() -> None:
         default=None,
         metavar="ELO0,ELO1",
         help="run the vs-matrix (best-so-far baseline) gate as an SPRT instead of --gate-games",
+    )
+    ap.add_argument(
+        "--gate-pool",
+        default="decks/meta",
+        metavar="DIR",
+        help="deck pool for the main vs-matrix gate (default decks/meta). "
+        'Empty string restores matchup default decks (Three Pigs vs King Arthur)',
+    )
+    ap.add_argument(
+        "--gate-opts",
+        default="",
+        metavar="STR",
+        help="policy options appended to both sides of every gate (e.g. worlds=4,cands=24)",
+    )
+    ap.add_argument(
+        "--best-net",
+        default=None,
+        metavar="PATH",
+        help="after the other gates, SPRT the new net against this previous net",
+    )
+    ap.add_argument(
+        "--best-sprt",
+        default="0,10",
+        metavar="ELO0,ELO1",
+        help="SPRT hypotheses for --best-net (default 0,10)",
+    )
+    ap.add_argument(
+        "--best-max-games",
+        type=int,
+        default=3000,
+        metavar="N",
+        help="--max-games for the --best-net SPRT (default 3000)",
+    )
+    ap.add_argument(
+        "--val-data",
+        nargs="+",
+        default=None,
+        metavar="DIR",
+        help="passed to train_value.py as a frozen held-out set (not used for early stopping)",
     )
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--device", default="cuda")
@@ -612,60 +777,37 @@ def main() -> None:
         emb=args.emb,
         hidden=args.hidden,
         weight_decay=args.weight_decay,
+        val_data=args.val_data,
     )
     print(init_line, flush=True)
     run(train_cmd)
 
     results_csv = ROOT / "nets" / "results.csv"
+    gate_cmds = build_gate_cmds(
+        net_path=net_path,
+        threads=args.threads,
+        results_csv=results_csv,
+        gate_games=args.gate_games,
+        gate_sprt=args.gate_sprt,
+        gate_pool=args.gate_pool,
+        gate_opts=args.gate_opts,
+        best_net=args.best_net,
+        best_sprt=args.best_sprt,
+        best_max_games=args.best_max_games,
+        datagen_deck_pool=args.deck_pool,
+    )
 
-    def matchup_cmd(a: str, b: str, extra: list[str] | None = None, *, sprt: str | None = None) -> list[str]:
-        cmd = [
-            "cargo",
-            "run",
-            "--release",
-            "--bin",
-            "matchup",
-            "--",
-            "--a",
-            a,
-            "--b",
-            b,
-            "--seed",
-            "1",
-            "--threads",
-            str(args.threads),
-            "--results-csv",
-            str(results_csv),
-        ]
-        if sprt:
-            cmd += ["--sprt", sprt]
-        else:
-            cmd += ["--games", str(args.gate_games)]
-        if extra:
-            cmd += extra
-        return cmd
-
-    vs_matrix = parse_matchup(
-        run_out(
-            matchup_cmd(
-                f"matrix-net:{net_path}",
-                "matrix",
-                sprt=args.gate_sprt,
-            )
-        )
-    )
-    vs_greedy = parse_matchup(
-        run_out(matchup_cmd(f"matrix-net:{net_path}", "greedy"))
-    )
-    vs_matrix_meta = parse_matchup(
-        run_out(
-            matchup_cmd(
-                f"matrix-net:{net_path}",
-                "matrix",
-                ["--deck-pool", args.deck_pool],
-            )
-        )
-    )
+    vs_matrix = parse_matchup(run_out(gate_cmds["vs_matrix"]))
+    vs_greedy = parse_matchup(run_out(gate_cmds["vs_greedy"]))
+    vs_starter = None
+    vs_matrix_meta = None
+    if "vs_starter" in gate_cmds:
+        vs_starter = parse_matchup(run_out(gate_cmds["vs_starter"]))
+    if "vs_matrix_meta" in gate_cmds:
+        vs_matrix_meta = parse_matchup(run_out(gate_cmds["vs_matrix_meta"]))
+    vs_best = None
+    if "vs_best" in gate_cmds:
+        vs_best = parse_matchup(run_out(gate_cmds["vs_best"]))
 
     meta = {}
     if net_path.is_file():
@@ -673,6 +815,14 @@ def main() -> None:
     val = meta.get("val", {})
     net_m = val.get("net", {})
     hand_m = val.get("hand_eval", {})
+    vf = meta.get("val_fixed") or {}
+    vf_net = vf.get("net") or {}
+
+    def _opt(d: dict | None, key: str):
+        if not d:
+            return ""
+        v = d.get(key)
+        return v if v is not None else ""
 
     ladder = ROOT / "nets" / "ladder.csv"
     row = [
@@ -691,9 +841,9 @@ def main() -> None:
         vs_greedy["wilson_hi"],
         next(iter(vs_matrix["ms"].values()), {}).get("median", ""),
         vs_matrix["ms"].get("matrix", {}).get("median", ""),
-        vs_matrix_meta["winrate"],
-        vs_matrix_meta["wilson_lo"],
-        vs_matrix_meta["wilson_hi"],
+        _opt(vs_matrix_meta, "winrate"),
+        _opt(vs_matrix_meta, "wilson_lo"),
+        _opt(vs_matrix_meta, "wilson_hi"),
         vs_matrix["pair_score"] if vs_matrix["pair_score"] is not None else "",
         vs_matrix["pair_lo"] if vs_matrix["pair_lo"] is not None else "",
         vs_matrix["pair_hi"] if vs_matrix["pair_hi"] is not None else "",
@@ -702,6 +852,21 @@ def main() -> None:
         vs_matrix["elo_lo"] if vs_matrix["elo_lo"] is not None else "",
         vs_matrix["elo_hi"] if vs_matrix["elo_hi"] is not None else "",
         vs_matrix.get("sprt") or "",
+        args.gate_pool or "",
+        args.gate_opts or "",
+        _opt(vs_starter, "winrate"),
+        _opt(vs_starter, "wilson_lo"),
+        _opt(vs_starter, "wilson_hi"),
+        str(args.best_net) if args.best_net else "",
+        _opt(vs_best, "pair_score"),
+        _opt(vs_best, "pair_lo"),
+        _opt(vs_best, "pair_hi"),
+        _opt(vs_best, "elo"),
+        _opt(vs_best, "elo_lo"),
+        _opt(vs_best, "elo_hi"),
+        (vs_best or {}).get("sprt") or "",
+        vf_net.get("logloss", ""),
+        vf_net.get("auc", ""),
     ]
     append_ladder(ladder, LADDER_HEADER, row)
     print(f"appended {ladder}")
