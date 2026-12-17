@@ -79,7 +79,7 @@ main{padding:12px 16px 40px}
 <script>
 {
 (async()=>{
-const CARDS=await (await fetch('./cards.json')).json();
+let CARDS;try{const r=await fetch('/decks/cards.json',{cache:'no-cache'});if(!r.ok)throw new Error('HTTP '+r.status);CARDS=await r.json()}catch(e){document.getElementById('msg').textContent='Could not load card data ('+e.message+'). Reload the page.';document.getElementById('msg').className='msg err';return}
 const $=i=>document.getElementById(i);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const norm=s=>String(s).toLowerCase().replace(/[\u2018\u2019\u02bc`´]/g,"'").replace(/&#x27;|&#39;/g,"'").replace(/[^a-z0-9]+/g,'');
