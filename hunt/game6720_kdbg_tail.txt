@@ -1,0 +1,303 @@
+datagen only-game=6720 (of --games 24000) threads=1 seed=207 a=matrix-net:C:\projects\kestrel-hunt\hunt\nets\gen6.json@oracle=2 b=matrix-net:C:\projects\kestrel-hunt\hunt\nets\gen6.json worlds=8 cands=12 decks=meta=0.5000,themed=0.3300,random=0.1700,starter=0.0000 layout=3 hand_eval=eval_v1 same_category=0.8 pool=decks/meta records=1 -> C:\projects\kestrel-hunt\hunt\out\dbg6720
+game 6720 gid=2976376338897274347 p0=["robin-hood", "bagheera", "bagheera", "balor", "balor", "morgan-le-fay", "morgan-le-fay", "buffalo-bill", "buffalo-bill", "gargoyle", "gargoyle", "blue-knight", "blue-knight", "jabberwock", "jabberwock", "el-charro-negro", "el-charro-negro", "its-alive", "its-alive", "en-passant", "en-passant", "reinforcements", "reinforcements", "barry", "barry"] p1=["dr-frank", "piglet", "piglet", "butch-cassidy", "butch-cassidy", "jabberwock", "jabberwock", "three-blind-mice", "three-blind-mice", "little-miss-muffet", "little-miss-muffet", "el-charro-negro", "el-charro-negro", "blue-knight", "blue-knight", "lil-billy-goat-gruff", "lil-billy-goat-gruff", "glass-slipper", "glass-slipper", "underworld-flare", "underworld-flare", "morgan-le-fay", "morgan-le-fay", "captain-ahab", "captain-ahab"]
+KDBG DUMP (over 2M effect applications in one resolve_round); total lines 4386329
+TRIGGER r7 p0 card=gargoyle depth=58 n_effects=1
+r7 p0 card=gargoyle depth=58 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=59 n_effects=1
+r7 p0 card=barry depth=59 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=60 n_effects=1
+r7 p1 card=little-miss-muffet depth=60 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=61 n_effects=1
+r7 p0 card=gargoyle depth=61 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=62 n_effects=1
+r7 p0 card=barry depth=62 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=60 n_effects=1
+r7 p1 card=little-miss-muffet depth=60 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=61 n_effects=1
+r7 p0 card=gargoyle depth=61 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=62 n_effects=1
+r7 p0 card=barry depth=62 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=57 n_effects=1
+r7 p1 card=little-miss-muffet depth=57 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=58 n_effects=1
+r7 p0 card=gargoyle depth=58 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=59 n_effects=1
+r7 p0 card=barry depth=59 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=60 n_effects=1
+r7 p1 card=little-miss-muffet depth=60 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=61 n_effects=1
+r7 p0 card=gargoyle depth=61 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=62 n_effects=1
+r7 p0 card=barry depth=62 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=60 n_effects=1
+r7 p1 card=little-miss-muffet depth=60 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=61 n_effects=1
+r7 p0 card=gargoyle depth=61 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=62 n_effects=1
+r7 p0 card=barry depth=62 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=36 n_effects=1
+r7 p1 card=little-miss-muffet depth=36 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=37 n_effects=1
+r7 p0 card=gargoyle depth=37 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=38 n_effects=1
+r7 p0 card=barry depth=38 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=39 n_effects=1
+r7 p1 card=little-miss-muffet depth=39 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=40 n_effects=1
+r7 p0 card=gargoyle depth=40 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=41 n_effects=1
+r7 p0 card=barry depth=41 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=42 n_effects=1
+r7 p1 card=little-miss-muffet depth=42 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=43 n_effects=1
+r7 p0 card=gargoyle depth=43 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=44 n_effects=1
+r7 p0 card=barry depth=44 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=45 n_effects=1
+r7 p1 card=little-miss-muffet depth=45 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=46 n_effects=1
+r7 p0 card=gargoyle depth=46 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=47 n_effects=1
+r7 p0 card=barry depth=47 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=48 n_effects=1
+r7 p1 card=little-miss-muffet depth=48 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=49 n_effects=1
+r7 p0 card=gargoyle depth=49 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=50 n_effects=1
+r7 p0 card=barry depth=50 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=51 n_effects=1
+r7 p1 card=little-miss-muffet depth=51 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=52 n_effects=1
+r7 p0 card=gargoyle depth=52 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=53 n_effects=1
+r7 p0 card=barry depth=53 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=54 n_effects=1
+r7 p1 card=little-miss-muffet depth=54 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=55 n_effects=1
+r7 p0 card=gargoyle depth=55 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=56 n_effects=1
+r7 p0 card=barry depth=56 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=57 n_effects=1
+r7 p1 card=little-miss-muffet depth=57 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=58 n_effects=1
+r7 p0 card=gargoyle depth=58 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=59 n_effects=1
+r7 p0 card=barry depth=59 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=60 n_effects=1
+r7 p1 card=little-miss-muffet depth=60 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=61 n_effects=1
+r7 p0 card=gargoyle depth=61 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=62 n_effects=1
+r7 p0 card=barry depth=62 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=60 n_effects=1
+r7 p1 card=little-miss-muffet depth=60 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=61 n_effects=1
+r7 p0 card=gargoyle depth=61 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=62 n_effects=1
+r7 p0 card=barry depth=62 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=57 n_effects=1
+r7 p1 card=little-miss-muffet depth=57 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=58 n_effects=1
+r7 p0 card=gargoyle depth=58 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=59 n_effects=1
+r7 p0 card=barry depth=59 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=60 n_effects=1
+r7 p1 card=little-miss-muffet depth=60 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=61 n_effects=1
+r7 p0 card=gargoyle depth=61 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=62 n_effects=1
+r7 p0 card=barry depth=62 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=60 n_effects=1
+r7 p1 card=little-miss-muffet depth=60 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=61 n_effects=1
+r7 p0 card=gargoyle depth=61 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=62 n_effects=1
+r7 p0 card=barry depth=62 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=54 n_effects=1
+r7 p1 card=little-miss-muffet depth=54 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=55 n_effects=1
+r7 p0 card=gargoyle depth=55 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=56 n_effects=1
+r7 p0 card=barry depth=56 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=57 n_effects=1
+r7 p1 card=little-miss-muffet depth=57 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=58 n_effects=1
+r7 p0 card=gargoyle depth=58 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=59 n_effects=1
+r7 p0 card=barry depth=59 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=60 n_effects=1
+r7 p1 card=little-miss-muffet depth=60 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=61 n_effects=1
+r7 p0 card=gargoyle depth=61 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=62 n_effects=1
+r7 p0 card=barry depth=62 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=60 n_effects=1
+r7 p1 card=little-miss-muffet depth=60 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=61 n_effects=1
+r7 p0 card=gargoyle depth=61 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=62 n_effects=1
+r7 p0 card=barry depth=62 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=57 n_effects=1
+r7 p1 card=little-miss-muffet depth=57 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=58 n_effects=1
+r7 p0 card=gargoyle depth=58 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=59 n_effects=1
+r7 p0 card=barry depth=59 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=60 n_effects=1
+r7 p1 card=little-miss-muffet depth=60 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=61 n_effects=1
+r7 p0 card=gargoyle depth=61 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=62 n_effects=1
+r7 p0 card=barry depth=62 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=60 n_effects=1
+r7 p1 card=little-miss-muffet depth=60 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=61 n_effects=1
+r7 p0 card=gargoyle depth=61 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=62 n_effects=1
+r7 p0 card=barry depth=62 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=63 n_effects=1
+r7 p1 card=little-miss-muffet depth=63 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }
+TRIGGER r7 p0 card=gargoyle depth=64 n_effects=1
+r7 p0 card=gargoyle depth=64 Damage { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, amount: Fixed(1), source: None, bind: None }
+TRIGGER r7 p0 card=barry depth=65 n_effects=1
+r7 p0 card=barry depth=65 ReturnToHand { target: Selector { pick: EventSubject, side: None, of: None, zone: None, zones: None, scope: None, at_ref: None, filter: None, count: None, by: None, reference: None, bind: None }, bind: None, keep_health: None, and_across: None }
+TRIGGER r7 p1 card=little-miss-muffet depth=51 n_effects=1
+r7 p1 card=little-miss-muffet depth=51 Summon { card: Some("itsy-bitsy-spider"), copy_of: None, from_graveyard: None, from_deck: None, place: Where { space: "previous", location: None, side: Some(Ally) }, count: None, traits: None, base: false, power: None, health: None }

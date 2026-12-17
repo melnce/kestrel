@@ -1,0 +1,2 @@
+game 6720 did not finish in 300s
+C:\projects\kestrel-hunt\target\release\datagen.exe --games 24000 --threads 1 --seed 207 --a matrix-net:C:\projects\kestrel-hunt\hunt\nets\gen6.json@oracle=2 --b matrix-net:C:\projects\kestrel-hunt\hunt\nets\gen6.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel-hunt\hunt\gen6\report.json --records 0 --only-game 6720 --out C:\projects\kestrel-hunt\hunt\out\g6720
