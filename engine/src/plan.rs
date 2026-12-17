@@ -154,7 +154,12 @@ pub fn hand_cost(state: &State, db: &CardDb, p: usize, uid: Uid) -> i32 {
 #[derive(Debug, Clone)]
 enum Slot<'a> {
     Target(&'a Selector),
+    /// Empty, unreserved own spaces (`summon` with `place.space: "chosen"`).
     Space,
+    /// Own spaces for `move ... to: "chosenSpace"` (En Passant). Occupied
+    /// allowed; the move fizzles at resolution if dest is still taken.
+    /// Owner 2026-12-17.
+    MoveSpace,
     /// Own spaces, occupied allowed (Twister Toss).
     SwapSpace,
     Choice(usize),
@@ -191,7 +196,7 @@ fn slots_in<'a>(db: &'a CardDb, effects: &'a [Effect], out: &mut Vec<Slot<'a>>) 
                     out.push(Slot::Target(target));
                 }
                 if to == "chosenSpace" {
-                    out.push(Slot::Space);
+                    out.push(Slot::MoveSpace);
                 }
                 if to == "anySpaceSwap" {
                     out.push(Slot::SwapSpace);
@@ -295,6 +300,17 @@ fn candidates(
                         && !ps.reserved.contains(&(l, s))
                         && at != Some((l, s))
                     {
+                        v.push(Some(Target::Space { l, s }));
+                    }
+                }
+            }
+            v
+        }
+        Slot::MoveSpace => {
+            let mut v = Vec::new();
+            for l in 0..LOCATIONS as u8 {
+                for s in 0..SPACES as u8 {
+                    if at != Some((l, s)) {
                         v.push(Some(Target::Space { l, s }));
                     }
                 }
