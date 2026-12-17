@@ -15,6 +15,8 @@ use crate::state::*;
 /// Hard cap on nested triggers inside one resolution (bug guard, not a rule).
 const MAX_DEPTH: u32 = 64;
 
+pub use crate::state::TRIGGER_BUDGET;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DamageKind {
     Combat,
@@ -320,6 +322,7 @@ pub fn new_game(db: &CardDb, setup: &Setup) -> State {
         face_down: Default::default(),
         known_hand: [Vec::new(), Vec::new()],
         known_deck: [Vec::new(), Vec::new()],
+        triggers: TriggerBook::default(),
     };
     // The Legendary starts in the deck with the rest (it is a playable card).
     for p in 0..2 {
@@ -1367,6 +1370,9 @@ fn begin_round(db: &CardDb, st: &mut State) {
         for e in emblems {
             if let Some(ab) = emblem_ability(db, e.card) {
                 if let Ability::Triggered { on: Trigger::RoundStart, effects, .. } = ab {
+                    if !consume_trigger_budget(st) {
+                        continue;
+                    }
                     let mut ctx = Ctx::new(p, e.card);
                     run(db, st, effects.as_slice(), &mut ctx);
                 }
@@ -1376,6 +1382,9 @@ fn begin_round(db: &CardDb, st: &mut State) {
             let card = st.board[p][l][s].as_ref().unwrap().card;
             for ab in &db.card(card).abilities {
                 if let Ability::Triggered { on: Trigger::RoundStart, effects, zone: None | Some(crate::card::Zone::Field), .. } = ab {
+                    if !consume_trigger_budget(st) {
+                        continue;
+                    }
                     let mut ctx = unit_ctx(st, p, l, s, uid);
                     run(db, st, effects.as_slice(), &mut ctx);
                 }
@@ -1582,6 +1591,8 @@ fn play_label(db: &CardDb, st: &State, p: usize, play: &Play) -> String {
 
 fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps: Option<&mut Vec<Step>>) -> [usize; 2] {
     assert_eq!(st.phase, Phase::Plan);
+    st.triggers.remaining = TRIGGER_BUDGET;
+    st.triggers.fired = 0;
     let mut accepted = [0usize; 2];
     let mut checked: [Plan; 2] = [Vec::new(), Vec::new()];
     for p in 0..2 {
@@ -1669,6 +1680,9 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
             format!("round {} begins", st.round)
         };
         push_labeled(&mut steps, end_label, st);
+    }
+    if st.triggers.fired > st.triggers.max {
+        st.triggers.max = st.triggers.fired;
     }
     accepted
 }
@@ -2214,6 +2228,20 @@ fn mark_ability_fired(st: &mut State, ctx: &Ctx, first_only: bool, once_per_roun
     }
 }
 
+/// Spend one slot of the per-round trigger budget. False once the round is
+/// exhausted: the calling effect finishes, but no further triggers fire.
+fn consume_trigger_budget(st: &mut State) -> bool {
+    if st.triggers.remaining == 0 {
+        return false;
+    }
+    st.triggers.remaining -= 1;
+    st.triggers.fired = st.triggers.fired.saturating_add(1);
+    if st.triggers.remaining == 0 {
+        st.triggers.hits = st.triggers.hits.saturating_add(1);
+    }
+    true
+}
+
 fn run_triggered(
     db: &CardDb,
     st: &mut State,
@@ -2231,6 +2259,9 @@ fn run_triggered(
         if !cond_ok(db, st, c, ctx) {
             return;
         }
+    }
+    if !consume_trigger_budget(st) {
+        return;
     }
     mark_ability_fired(st, ctx, first_only, once_per_round, loc_global);
     run(db, st, effects, ctx);
@@ -2298,6 +2329,9 @@ fn run_own_trigger(db: &CardDb, st: &mut State, uid: Uid, want: impl Fn(&Trigger
                         if !cond_ok(db, st, c, ctx) {
                             continue;
                         }
+                    }
+                    if !consume_trigger_budget(st) {
+                        return;
                     }
                     run(db, st, effects.as_slice(), ctx);
                 }
@@ -4648,6 +4682,9 @@ fn settle(db: &CardDb, st: &mut State) {
                                     continue;
                                 }
                             }
+                            if !consume_trigger_budget(st) {
+                                break;
+                            }
                             run(db, st, effects.as_slice(), &mut ctx2);
                         }
                     }
@@ -5070,6 +5107,9 @@ fn after_combat(db: &CardDb, st: &mut State) {
         let id = st.locations[l].id;
         for ab in db.location_abilities(id) {
             if let Ability::Triggered { on: Trigger::AfterCombat, effects, .. } = ab {
+                if !consume_trigger_budget(st) {
+                    continue;
+                }
                 let mut ctx = Ctx::new(order[0], 0);
                 ctx.loc = Some(l);
                 run(db, st, effects.as_slice(), &mut ctx);

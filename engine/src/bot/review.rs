@@ -64,6 +64,10 @@ pub struct GameReview {
     pub mulligans: [u8; 2],
     pub unspent_mana: Vec<[i32; 2]>,
     pub plays: Vec<PlayRow>,
+    /// Rounds that exhausted the per-`resolve_round` trigger budget.
+    pub budget_hits: u32,
+    /// Max trigger firings in any one resolved round of this game.
+    pub max_triggers_any_round: u32,
 }
 
 pub struct ReportMeta {
@@ -226,6 +230,8 @@ struct Totals {
     rounds_max: u32,
     draws: u64,
     truncated: u64,
+    budget_hits: u64,
+    max_triggers_per_round: u32,
     seat0_wins: u64,
     seat0_win_rate: f64,
     seat0_wilson: Wilson,
@@ -327,6 +333,8 @@ struct GameSummary {
     legendaries: [String; 2],
     mulligans: [u8; 2],
     unspent_mana: Vec<[i32; 2]>,
+    budget_hits: u32,
+    max_triggers_any_round: u32,
 }
 
 #[derive(Serialize)]
@@ -383,6 +391,8 @@ fn build_report(reviews: &[GameReview], db: &CardDb, meta: &ReportMeta) -> Repor
     let mut rounds: Vec<f64> = Vec::with_capacity(reviews.len());
     let mut draws = 0u64;
     let mut truncated = 0u64;
+    let mut budget_hits = 0u64;
+    let mut max_triggers_per_round = 0u32;
     let mut seat0_wins = 0u64;
     let mut r1_pri_wins = 0u64;
     let mut cards: BTreeMap<String, CardAcc> = BTreeMap::new();
@@ -397,6 +407,8 @@ fn build_report(reviews: &[GameReview], db: &CardDb, meta: &ReportMeta) -> Repor
         if g.truncated {
             truncated += 1;
         }
+        budget_hits += g.budget_hits as u64;
+        max_triggers_per_round = max_triggers_per_round.max(g.max_triggers_any_round);
         match g.outcome {
             Some(Outcome::Win(0)) => seat0_wins += 1,
             Some(Outcome::Draw) => draws += 1,
@@ -601,6 +613,8 @@ fn build_report(reviews: &[GameReview], db: &CardDb, meta: &ReportMeta) -> Repor
             legendaries: g.legendaries.clone(),
             mulligans: g.mulligans,
             unspent_mana: g.unspent_mana.clone(),
+            budget_hits: g.budget_hits,
+            max_triggers_any_round: g.max_triggers_any_round,
         })
         .collect();
 
@@ -624,6 +638,8 @@ fn build_report(reviews: &[GameReview], db: &CardDb, meta: &ReportMeta) -> Repor
             rounds_max,
             draws,
             truncated,
+            budget_hits,
+            max_triggers_per_round,
             seat0_wins,
             seat0_win_rate: seat0_wr,
             seat0_wilson: Wilson { lo: s0_lo, hi: s0_hi },
@@ -857,7 +873,7 @@ fn render_md(r: &Report) -> String {
     s.push_str("## Totals\n\n");
     let t = &r.totals;
     s.push_str(&format!(
-        "- games: {}\n- rounds mean/median/p95/max: {:.3} / {:.1} / {:.1} / {}\n- draws: {}\n- truncated: {}\n- seat-0 win rate: {:.4}  95% Wilson [{:.4}, {:.4}]\n- round-1-priority win rate: {:.4}  95% Wilson [{:.4}, {:.4}]\n\n",
+        "- games: {}\n- rounds mean/median/p95/max: {:.3} / {:.1} / {:.1} / {}\n- draws: {}\n- truncated: {}\n- budget_hits: {}\n- max_triggers_per_round: {}\n- seat-0 win rate: {:.4}  95% Wilson [{:.4}, {:.4}]\n- round-1-priority win rate: {:.4}  95% Wilson [{:.4}, {:.4}]\n\n",
         t.games,
         t.rounds_mean,
         t.rounds_median,
@@ -865,6 +881,8 @@ fn render_md(r: &Report) -> String {
         t.rounds_max,
         t.draws,
         t.truncated,
+        t.budget_hits,
+        t.max_triggers_per_round,
         t.seat0_win_rate,
         t.seat0_wilson.lo,
         t.seat0_wilson.hi,
