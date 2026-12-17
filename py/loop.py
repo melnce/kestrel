@@ -222,20 +222,40 @@ def print_anomalies(data_dir: Path, n: int = 20) -> None:
 
 
 def parse_datagen(text: str) -> dict:
-    m = re.search(
-        r"(\d+) games, (\d+) samples, (\d+) truncated, (\d+) shards .* \(([0-9.]+) games/s, ([0-9.]+) samples/s\)",
+    new_m = re.search(
+        r"(\d+) games, (\d+) samples, (\d+) truncated, (\d+) budget_hits, "
+        r"max_triggers (\d+) in (\d+) shards, [0-9.]+s "
+        r"\(([0-9.]+) games/s, ([0-9.]+) samples/s\)",
         text,
     )
-    if not m:
-        raise SystemExit("failed to parse datagen output:\n" + text)
-    return {
-        "games": int(m.group(1)),
-        "samples": int(m.group(2)),
-        "truncated": int(m.group(3)),
-        "shards": int(m.group(4)),
-        "games_per_s": float(m.group(5)),
-        "samples_per_s": float(m.group(6)),
-    }
+    if new_m:
+        return {
+            "games": int(new_m.group(1)),
+            "samples": int(new_m.group(2)),
+            "truncated": int(new_m.group(3)),
+            "budget_hits": int(new_m.group(4)),
+            "max_triggers": int(new_m.group(5)),
+            "shards": int(new_m.group(6)),
+            "games_per_s": float(new_m.group(7)),
+            "samples_per_s": float(new_m.group(8)),
+        }
+    old_m = re.search(
+        r"(\d+) games, (\d+) samples, (\d+) truncated, (\d+) shards in [0-9.]+s "
+        r"\(([0-9.]+) games/s, ([0-9.]+) samples/s\)",
+        text,
+    )
+    if old_m:
+        return {
+            "games": int(old_m.group(1)),
+            "samples": int(old_m.group(2)),
+            "truncated": int(old_m.group(3)),
+            "budget_hits": None,
+            "max_triggers": None,
+            "shards": int(old_m.group(4)),
+            "games_per_s": float(old_m.group(5)),
+            "samples_per_s": float(old_m.group(6)),
+        }
+    raise SystemExit("failed to parse datagen output:\n" + text)
 
 
 def arch_from_net(path: Path) -> tuple[int, str, float | None]:
