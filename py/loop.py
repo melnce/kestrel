@@ -223,6 +223,28 @@ def parse_matchup(text: str) -> dict:
     return out
 
 
+def plan_ms_median(parsed: dict, spec: str | None = None, *, index: int = 0):
+    """Median plan ms for a side.
+
+    Prefer the key matching `spec` (the argv that was passed, e.g. `matrix` or
+    `matrix@worlds=4,cands=24`). Fall back to the `index`-th `plan ms` row so
+    the B-side column is filled even when the key is not the bare word `matrix`.
+    """
+    ms = parsed.get("ms") or {}
+    if spec:
+        row = ms.get(spec)
+        if row:
+            med = row.get("median")
+            if med is not None:
+                return med
+    values = list(ms.values())
+    if 0 <= index < len(values):
+        med = values[index].get("median")
+        if med is not None:
+            return med
+    return ""
+
+
 def print_anomalies(data_dir: Path, n: int = 20) -> None:
     """Print the top of report.md's Anomalies section (report + records stay on disk)."""
     path = data_dir / "report.md"
@@ -459,7 +481,8 @@ def build_gate_cmds(
     """Pure matchup argv for the vs-matrix, vs-greedy, extra, and optional vs-best gates."""
     net_spec = apply_policy_opts(f"matrix-net:{net_path}", gate_opts)
     matrix_spec = apply_policy_opts("matrix", gate_opts)
-    greedy_spec = apply_policy_opts("greedy", gate_opts)
+    # greedy has no @k=v suffix; PolicySpec::parse only accepts the exact string.
+    greedy_spec = "greedy"
     pool = (gate_pool or "").strip()
     cmds: dict[str, list[str]] = {
         "vs_matrix": matchup_argv(
@@ -839,8 +862,8 @@ def main() -> None:
         vs_greedy["winrate"],
         vs_greedy["wilson_lo"],
         vs_greedy["wilson_hi"],
-        next(iter(vs_matrix["ms"].values()), {}).get("median", ""),
-        vs_matrix["ms"].get("matrix", {}).get("median", ""),
+        plan_ms_median(vs_matrix, vs_matrix.get("a"), index=0),
+        plan_ms_median(vs_matrix, vs_matrix.get("b"), index=1),
         _opt(vs_matrix_meta, "winrate"),
         _opt(vs_matrix_meta, "wilson_lo"),
         _opt(vs_matrix_meta, "wilson_hi"),

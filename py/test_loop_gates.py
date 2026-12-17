@@ -10,6 +10,8 @@ from loop import (
     append_ladder,
     build_gate_cmds,
     build_train_cmd,
+    parse_matchup,
+    plan_ms_median,
 )
 
 OLD_LADDER_HEADER = [
@@ -97,7 +99,19 @@ def test_gate_opts_reach_both_specs():
     assert flags["--b"] == "matrix@worlds=4,cands=24"
     greedy = _flags(cmds["vs_greedy"])
     assert greedy["--a"] == "matrix-net:X@worlds=4,cands=24"
-    assert greedy["--b"] == "greedy@worlds=4,cands=24"
+    assert greedy["--b"] == "greedy"
+
+
+def test_gate_opts_leave_greedy_plain():
+    cmds = build_gate_cmds(
+        net_path="X",
+        threads=2,
+        results_csv="nets/results.csv",
+        gate_opts="worlds=4,cands=24",
+    )
+    greedy = _flags(cmds["vs_greedy"])
+    assert greedy["--b"] == "greedy"
+    assert "greedy@" not in greedy["--b"]
 
 
 def test_best_net_h2h_sprt():
@@ -119,6 +133,37 @@ def test_best_net_h2h_sprt():
     assert "--games" not in h2h
     i = h2h.index("--sprt")
     assert h2h[i : i + 4] == ["--sprt", "0,10", "--max-games", "3000"]
+
+
+MATCHUP_WITH_OPTS_MS = """\
+4 games; A (matrix-net:nets/gen1.json@worlds=4,cands=24) 2  B (matrix@worlds=4,cands=24) 2  draws 0  capped 0
+A win rate 0.5000  95% Wilson [0.1500, 0.8500]
+plan ms  matrix-net:nets/gen1.json@worlds=4,cands=24  mean 10.00  median 9.00  p95 12.00
+plan ms  matrix@worlds=4,cands=24  mean 8.00  median 7.50  p95 11.00
+"""
+
+MATCHUP_BARE_MATRIX_MS = """\
+4 games; A (matrix-net:nets/gen1.json) 2  B (matrix) 1  draws 1  capped 0
+A win rate 0.5000  95% Wilson [0.1500, 0.8500]
+plan ms  matrix-net:nets/gen1.json  mean 11.00  median 10.00  p95 13.00
+plan ms  matrix  mean 5.00  median 4.25  p95 6.00
+"""
+
+
+def test_plan_ms_median_b_side_with_gate_opts():
+    parsed = parse_matchup(MATCHUP_WITH_OPTS_MS)
+    assert parsed["b"] == "matrix@worlds=4,cands=24"
+    assert "matrix" not in parsed["ms"]
+    assert parsed["ms"].get("matrix", {}) == {}
+    assert plan_ms_median(parsed, parsed["b"], index=1) == 7.50
+    assert plan_ms_median(parsed, "missing-spec", index=1) == 7.50
+    assert plan_ms_median(parsed, parsed["a"], index=0) == 9.00
+
+
+def test_plan_ms_median_b_side_bare_matrix():
+    parsed = parse_matchup(MATCHUP_BARE_MATRIX_MS)
+    assert plan_ms_median(parsed, "matrix", index=1) == 4.25
+    assert parsed["ms"]["matrix"]["median"] == 4.25
 
 
 def test_append_ladder_remaps_old_header(tmp_path: Path):
