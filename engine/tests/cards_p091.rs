@@ -363,6 +363,32 @@ fn blue_knight_buffs_when_losing_here() {
     assert_eq!(health(&db, &st, 0, 0, 0), 6);
 }
 
+/// Owner ruling 2026-12-16: losingHere is the exact mirror of winningHere,
+/// so a respawned barrier is losing to an intact original regardless of HP.
+#[test]
+fn blue_knight_losing_here_original_beats_respawned() {
+    let db = load_sets();
+    assert_supported(&db, "blue-knight");
+
+    // p0 original 20/20 vs p1 respawned 40/40 → p0 is winning, no +2/+2.
+    let mut st = board(&db);
+    st.players[0].barriers[0] = Barrier { hp: 20, max: 20, respawned: false, shield: false };
+    st.players[1].barriers[0] = Barrier { hp: 40, max: 40, respawned: true, shield: false };
+    put_named(&db, &mut st, 0, 0, 0, "blue-knight");
+    fight(&db, &mut st);
+    assert_eq!(power(&db, &st, 0, 0, 0), 4, "original vs respawned: not losing here");
+    assert_eq!(health(&db, &st, 0, 0, 0), 4, "original vs respawned: not losing here");
+
+    // Mirror: p0 respawned 40/40 vs p1 original 5/20 → p0 is losing, +2/+2.
+    let mut st = board(&db);
+    st.players[0].barriers[0] = Barrier { hp: 40, max: 40, respawned: true, shield: false };
+    st.players[1].barriers[0] = Barrier { hp: 5, max: 20, respawned: false, shield: false };
+    put_named(&db, &mut st, 0, 0, 0, "blue-knight");
+    fight(&db, &mut st);
+    assert_eq!(power(&db, &st, 0, 0, 0), 6, "respawned vs original: losing here");
+    assert_eq!(health(&db, &st, 0, 0, 0), 6, "respawned vs original: losing here");
+}
+
 #[test]
 fn moriarty_buffs_if_any_card_moved_this_round() {
     let db = load_sets();

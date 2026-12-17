@@ -33,3 +33,7 @@ Chris's answers, verbatim where short. Newest last. A ruling supersedes printed 
 ## 2026-12-16 (`winningHere` / Treasure Cave)
 
 - **`winningHere` is the healthier barrier (Chris, 2026-12-16):** true for the player whose barrier in that lane has strictly more current HP than the opponent's. Equal HP means nobody is winning. Characters and Power play no part. Use the stored `hp` value (no special case for respawned barriers). Overrides the previous A25 assumption (strictly greater combined Power of characters here).
+
+## 2026-12-16 (winning/losing here: broken original barrier = losing)
+
+- **winning/losing here: broken original barrier = losing (Chris, 2026-12-16):** a player whose original barrier in that lane was already broken (`respawned == true`) is behind a player who still has the original barrier (`respawned == false`), whatever the HP numbers say (40/40 respawned vs 3/20 original: the respawned side is losing). Only when both sides are in the same state (both original or both respawned) does strictly higher current `hp` win. Same state and equal HP = nobody is winning or losing. `losingHere` is the exact mirror of the opponent's `winningHere`. Overrides the earlier 2026-12-16 reading that used stored `hp` with no special case for respawned barriers.

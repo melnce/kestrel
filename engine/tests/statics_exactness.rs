@@ -9,7 +9,7 @@ use kestrel_engine::snapshot;
 use kestrel_engine::state::State;
 
 /// FNV-1a of `snapshot::save` for each seed `0..300`.
-/// Regenerated: v0.9.1 balance, permanent ability removal, 5 locations, Chaos/Bounce cards (2026-12-16).
+/// Regenerated: winning/losing here, broken original barrier = losing (owner 2026-12-16).
 /// Dump: `tests/statics_exactness.expected`.
 const EXPECTED: [u64; 300] = [
     0x7294b1ae1a028cdb, 0x24d800f2f34a236f, 0x1e67f539d95af125, 0xa41b67eac6078ab7,
@@ -22,15 +22,15 @@ const EXPECTED: [u64; 300] = [
     0x9c373ab0cc8b5993, 0x12f421d72b19abaf, 0x6f9b3263408c9855, 0xdf0a299162b53773,
     0x19a05d71a7ef3583, 0xa6318c7ad1083e2e, 0xc4ad76ebb6185056, 0x41ee4e0ad9f3347d,
     0xa15a31edff395d1c, 0x7c8aafddafdfe717, 0x333d1520db8bc05d, 0xacf91a153a77d7af,
-    0x328e40b1d5dd5aca, 0x5c1a0021c65954cb, 0xe7a52fc6dad8dd33, 0x72b2c355b87ee37c,
+    0x328e40b1d5dd5aca, 0xbffc6c6ad15f0cf8, 0xe7a52fc6dad8dd33, 0x72b2c355b87ee37c,
     0xb696bcf1943e4b19, 0x25858bd6291673c8, 0x2f6ec5ca34fb58fd, 0x91ba2e9bc571c4f5,
     0xb83bcdb378762f3e, 0xf0918c87817415ad, 0x78e7e938b7507bc5, 0x529c5b35b0199cca,
-    0x5c1e19ae201b2dc1, 0xdb66a7f27aabec1d, 0xe74c864a803b151a, 0x7de8c320ceabd52f,
+    0x5c1e19ae201b2dc1, 0xdb66a7f27aabec1d, 0xcc0e0bde23b9251c, 0x7de8c320ceabd52f,
     0xa64700eb1441530a, 0x43672713bdeec5a8, 0xcec4b9af9dd3e201, 0xe823b8b661734e25,
     0x7316e384974ee452, 0x2a0c038db0c9f8e9, 0x5a7ecd06ece333bc, 0x85c92cce80d96247,
     0x653781bfdbdc56a5, 0x61eb24cfbe2845ad, 0x9d7e8103c0c77674, 0xd689a150bfd0d06c,
-    0xe621dddf2f81b6c2, 0x7a57842ba90c69ce, 0x3d4ee684521a7252, 0x70e9ad6ab7cdadcb,
-    0xec3c152dbe52e34b, 0xd96fc5ea7eff18be, 0x114d0fbcc873b3db, 0x4a1eda1208b55999,
+    0xe621dddf2f81b6c2, 0x1f0e5bed6ad34744, 0x3d4ee684521a7252, 0x70e9ad6ab7cdadcb,
+    0xec3c152dbe52e34b, 0x99c336f2ae99cd76, 0x114d0fbcc873b3db, 0x4a1eda1208b55999,
     0xdd22b0d47ac18a9d, 0x9798bd7716ebce7c, 0x1c4a0756c8629e65, 0xb42f304922936e5f,
     0x7839ee9c1cd52e0e, 0x013917a6ed6b123a, 0x8f55e1d2d8f3b7cc, 0xe374766bc6f94d17,
     0x0066803c27605b58, 0xb198951699350322, 0x0ea7f2e055c442ad, 0x010ec9c37f50a9d6,
@@ -57,9 +57,9 @@ const EXPECTED: [u64; 300] = [
     0x7ff2dabd9c91fbe8, 0x54608ae2e767cc8f, 0x9509ac56293e98ce, 0x8ee08b9c69932a79,
     0x96fc959e3ecbf385, 0x3ec10f3f6a33ecd8, 0x6eea363812a365a2, 0x2e584430d92e0988,
     0x450b5d02acaaa47c, 0xfd6deee61aa298e5, 0xac20d77cdd94c1fe, 0x5da3bb477276b78e,
-    0x376a89bb17e6af2d, 0x6968b21c80c45f3e, 0xa05d69e5c56b12b5, 0xcbe14931db895b05,
+    0x376a89bb17e6af2d, 0x6968b21c80c45f3e, 0x9519187420b4a6ac, 0xcbe14931db895b05,
     0x4d960715b911c2f3, 0xc8106da8b592b5bc, 0xb8fefa0233920837, 0xa83be386895059d1,
-    0x6a08822a845e2499, 0xa6d5d7c4e8f8dae0, 0x48a103297fa8c48a, 0xabcc1ab7ea36f138,
+    0x6a08822a845e2499, 0xa6d5d7c4e8f8dae0, 0x48a103297fa8c48a, 0x4cd9865f300cc61e,
     0xc51d5c08f49bbc89, 0x8adddd8bca3574e7, 0xc443e0fb2be8ec5c, 0xb34e7cd2836470cb,
     0x9f46e8e0f6cd9162, 0x424d0f4cdddf0d56, 0x5ee1f79b14c58fac, 0x043f8aa3deb75cae,
     0x531d92950858fc94, 0xa28594bc0f1afd04, 0x1a7188f6d8d11843, 0xc25c04b590a0d5fe,
@@ -83,7 +83,7 @@ const EXPECTED: [u64; 300] = [
     0x94cbcbdac1e15141, 0x1a07743f7afde56a, 0xb8191f9299e1e040, 0x0edf1c5d2b87af88,
     0x9ac24e8c24ad9a6d, 0xb244b3d38581ea41, 0xefc87dfeef83771c, 0xb63f1cbf9ba1bd31,
     0x4b59cba4e2ce7c2d, 0x2972091d1673fab0, 0xba9c3266bb020e6b, 0x7d96d3c4ed2c9767,
-    0xa1aee0c1c2a41ab3, 0x7504933807e0c755, 0xb0697d13b63c496e, 0x7167e4324c6d9495,
+    0xa1aee0c1c2a41ab3, 0x7504933807e0c755, 0xb0697d13b63c496e, 0x03cb40250ccf77db,
     0xf834bb3741979065, 0x8eda1ce3412a4861, 0x971af0c9c81efa73, 0xb481284cbe45947e,
     0x9c6d377b9822d969, 0x1bc4eec66bbdf8fc, 0xf8af569cb9004893, 0x223d690df526e90a,
     0x888d4ea866cb3fa3, 0xf9b33e391769fb59, 0xfd3675125e2a7c1c, 0x208a290a2538a959,
