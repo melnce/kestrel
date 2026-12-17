@@ -1,0 +1,75 @@
+[2026-12-17 13:48:06] switch_v3e start, pid 5948
+[2026-12-17 13:48:06] PID 13100 not running; continuing at once
+[2026-12-17 13:48:06] + git pull --ff-only origin main
+From https://github.com/melnce/kestrel
+ * branch            main       -> FETCH_HEAD
+Already up to date.
+[2026-12-17 13:48:07] + git log --oneline -1
+7e4ab1e Merge pull request #73 from melnce/cursor/b3-loop-guard
+[2026-12-17 13:48:07] + git merge-base --is-ancestor 7e4ab1e HEAD
+[2026-12-17 13:48:07] main contains 7e4ab1e
+[2026-12-17 13:48:07] + cargo build --release --workspace
+warning: field `raw` is never read
+  --> wasm\src\bundle.rs:27:9
+   |
+20 | pub struct DeckFile {
+   |            -------- field in this struct
+...
+27 |     pub raw: Value,
+   |         ^^^
+   |
+   = note: `DeckFile` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `kestrel-wasm` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 2.06s
+[2026-12-17 13:48:10] main 7e4ab1e Merge pull request #73 from melnce/cursor/b3-loop-guard
+[2026-12-17 13:48:10] + C:\Users\melnce\Tools\Python312\python.exe C:\projects\kestrel\py\loop.py --help
+# 0.9.1 + eval_v2 search from gen 7 (main 7e4ab1e Merge pull request #73 from melnce/cursor/b3-loop-guard)
+[2026-12-17 13:48:10] first gen 7; best so far gen3 (matrix Elo +36.6) from data\best_net.txt
+
+[2026-12-17 13:48:10] ========== V3 GEN 7 START (layout 3, window 2, SPRT 0,15, datagen a @oracle=2, lambda 0.75 + residual, fine-tune) ==========
+[2026-12-17 13:48:10] gen 7: reusing finished datagen in data\gen7 (gen7_datagen_out.txt)
+[2026-12-17 13:48:10] + C:\Users\melnce\Tools\Python312\python.exe -u C:\projects\kestrel\data\loopwrap.py --gen 7 --games 24000 --threads 11 --seed 300 --layout 3 --emb 8 --hidden 128,64 --weight-decay 1e-3 --gate-sprt 0,15 --datagen-a-opts oracle=2 --target lambda --lambda 0.75 --residual --window 2
+datagen seat A: matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2
+datagen seat B: matrix-net:C:\projects\kestrel\nets\gen6.json
+REUSING finished datagen output from C:\projects\kestrel\data\gen7_datagen_out.txt (datagen not run again)
+﻿     Running `target\release\datagen.exe --games 24000 --threads 11 --seed 307 --out C:\projects\kestrel\data\gen7 --a matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen6.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel\data\gen6\report.json`
+24000 games, 462320 samples, 0 truncated, 0 budget_hits, max_triggers 332 in 3 shards, 18467.22s (1.30 games/s, 25.0 samples/s)
+
+datagen budget_hits 0 max_triggers 332
+---- datagen anomalies ----
+## Anomalies
+
+Fizzles: not implemented. No clean engine hook: resolve_round_steps labels do not mark gone/illegal targets, and the engine keeps no fizzle counter. Omitted rather than guessed.
+
+### Own-side targeting
+
+- `en-passant` (19250) [card text removed]
+- `twister-toss` (14230) [card text removed]
+- `defense-matrix` (7047) [card text removed]
+- `flying-monkey` (5945) [card text removed]
+- `glass-slipper` (5733) [card text removed]
+- `first-aid` (4658) [card text removed]
+- `animate-object` (4616) [card text removed]
+- `tin-woodman` (3840) [card text removed]
+- `prince-charming` (3693) [card text removed]
+- `dragons-breath` (3505) [card text removed]
+- `trash-for-treasure` (3497) [card text removed]
+- `poison-apple` (3313) [card text removed]
+- `off-with-your-head` (2868) [card text removed]
+- `phantoms-mask` (2827) [card text removed]
+----
+training: initializing weights from C:\projects\kestrel\nets\gen6.json
++ C:\Users\melnce\Tools\Python312\python.exe C:\projects\kestrel\py\train_value.py --data C:\projects\kestrel\data\gen6 C:\projects\kestrel\data\gen7 --out C:\projects\kestrel\nets\gen7.json --epochs 20 --device cuda --lr 0.001 --id-dropout 0.2 --target lambda --mix 0.5 --lambda 0.75 --residual --init C:\projects\kestrel\nets\gen6.json --finetune-lr 0.0003 --emb 8 --hidden 128,64 --weight-decay 0.001
+C:\projects\kestrel\data\gen7\000000: vocab does not match the first shard
+[2026-12-17 13:48:18] gen 7 loop.py rc=1
+[2026-12-17 13:48:18] gen 7 loop.py failed (attempt 1)
+[2026-12-17 13:48:18] set aside partial C:\projects\kestrel\data\gen7 -> C:\projects\kestrel\data\gen7.failed-20261217-134818
+[2026-12-17 13:48:18] + C:\Users\melnce\Tools\Python312\python.exe -u C:\projects\kestrel\data\loopwrap.py --gen 7 --games 24000 --threads 11 --seed 300 --layout 3 --emb 8 --hidden 128,64 --weight-decay 1e-3 --gate-sprt 0,15 --datagen-a-opts oracle=2 --target lambda --lambda 0.75 --residual --window 2
+datagen seat A: matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2
+datagen seat B: matrix-net:C:\projects\kestrel\nets\gen6.json
++ cargo run --release --bin datagen -- --games 24000 --threads 11 --seed 307 --out C:\projects\kestrel\data\gen7 --a matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen6.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel\data\gen6\report.json
+    Finished `release` profile [optimized] target(s) in 0.08s
+     Running `target\release\datagen.exe --games 24000 --threads 11 --seed 307 --out C:\projects\kestrel\data\gen7 --a matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen6.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel\data\gen6\report.json`
+datagen games=24000 threads=11 seed=307 a=matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 b=matrix-net:C:\projects\kestrel\nets\gen6.json worlds=8 cands=12 decks=meta=0.5000,themed=0.3300,random=0.1700,starter=0.0000 layout=3 hand_eval=eval_v1 same_category=0.8 pool=decks/meta records=50 -> C:\projects\kestrel\data\gen7

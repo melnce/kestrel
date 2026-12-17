@@ -1,0 +1,732 @@
+[2026-12-15 12:16:14] switch_v2 start, pid 3168
+[2026-12-15 12:16:14] waiting for v1 PID 12080 to exit (poll 60 s)
+[2026-12-15 12:46:14] still waiting for v1
+[2026-12-15 12:54:09] v1 PID 12080 exited
+[2026-12-15 12:54:09] moved C:\projects\kestrel\data\gen0 -> C:\projects\kestrel\data\v1\gen0
+[2026-12-15 12:54:09] moved C:\projects\kestrel\data\gen0.err -> C:\projects\kestrel\data\v1\gen0.err
+[2026-12-15 12:54:09] moved C:\projects\kestrel\data\gen0.log -> C:\projects\kestrel\data\v1\gen0.log
+[2026-12-15 12:54:09] moved C:\projects\kestrel\data\gen0b -> C:\projects\kestrel\data\v1\gen0b
+[2026-12-15 12:54:09] moved C:\projects\kestrel\data\gen0b.cmd -> C:\projects\kestrel\data\v1\gen0b.cmd
+[2026-12-15 12:54:09] moved C:\projects\kestrel\data\gen0b.log -> C:\projects\kestrel\data\v1\gen0b.log
+[2026-12-15 12:54:09] moved C:\projects\kestrel\data\gen1 -> C:\projects\kestrel\data\v1\gen1
+[2026-12-15 12:54:09] moved C:\projects\kestrel\data\gen2 -> C:\projects\kestrel\data\v1\gen2
+[2026-12-15 12:54:09] moved C:\projects\kestrel\data\gen3 -> C:\projects\kestrel\data\v1\gen3
+[2026-12-15 12:54:09] moved C:\projects\kestrel\data\gen4 -> C:\projects\kestrel\data\v1\gen4
+[2026-12-15 12:54:09] moved C:\projects\kestrel\data\gen5 -> C:\projects\kestrel\data\v1\gen5
+[2026-12-15 12:54:09] moved C:\projects\kestrel\data\gen6 -> C:\projects\kestrel\data\v1\gen6
+[2026-12-15 12:54:09] moved C:\projects\kestrel\data\gen7 -> C:\projects\kestrel\data\v1\gen7
+[2026-12-15 12:54:09] moved C:\projects\kestrel\data\gen8 -> C:\projects\kestrel\data\v1\gen8
+[2026-12-15 12:54:09] moved C:\projects\kestrel\data\gen9 -> C:\projects\kestrel\data\v1\gen9
+[2026-12-15 12:54:09] moved C:\projects\kestrel\nets\gen0-first.json -> C:\projects\kestrel\nets\v1\gen0-first.json
+[2026-12-15 12:54:09] moved C:\projects\kestrel\nets\gen0.json -> C:\projects\kestrel\nets\v1\gen0.json
+[2026-12-15 12:54:09] moved C:\projects\kestrel\nets\gen0b-small.json -> C:\projects\kestrel\nets\v1\gen0b-small.json
+[2026-12-15 12:54:09] moved C:\projects\kestrel\nets\gen0b.json -> C:\projects\kestrel\nets\v1\gen0b.json
+[2026-12-15 12:54:09] moved C:\projects\kestrel\nets\gen1.json -> C:\projects\kestrel\nets\v1\gen1.json
+[2026-12-15 12:54:09] moved C:\projects\kestrel\nets\gen2.json -> C:\projects\kestrel\nets\v1\gen2.json
+[2026-12-15 12:54:09] moved C:\projects\kestrel\nets\gen3.json -> C:\projects\kestrel\nets\v1\gen3.json
+[2026-12-15 12:54:09] moved C:\projects\kestrel\nets\gen4.json -> C:\projects\kestrel\nets\v1\gen4.json
+[2026-12-15 12:54:09] moved C:\projects\kestrel\nets\gen5.json -> C:\projects\kestrel\nets\v1\gen5.json
+[2026-12-15 12:54:09] moved C:\projects\kestrel\nets\gen6.json -> C:\projects\kestrel\nets\v1\gen6.json
+[2026-12-15 12:54:09] moved C:\projects\kestrel\nets\gen7.json -> C:\projects\kestrel\nets\v1\gen7.json
+[2026-12-15 12:54:09] moved C:\projects\kestrel\nets\gen8.json -> C:\projects\kestrel\nets\v1\gen8.json
+[2026-12-15 12:54:09] moved C:\projects\kestrel\nets\gen9.json -> C:\projects\kestrel\nets\v1\gen9.json
+[2026-12-15 12:54:09] moved C:\projects\kestrel\nets\ladder.csv -> C:\projects\kestrel\nets\v1\ladder.csv
+[2026-12-15 12:54:09] removed data\STOP
+[2026-12-15 12:54:09] + git checkout main
+Already on 'main'
+Your branch is behind 'origin/main' by 9 commits, and can be fast-forwarded.
+  (use "git pull" to update your local branch)
+[2026-12-15 12:54:09] + git pull --ff-only origin main
+From https://github.com/melnce/kestrel
+ * branch            main       -> FETCH_HEAD
+Updating 2b5ce60..132b92d
+Fast-forward
+ decks/meta/100punkte-c5c3.json                     |   20 +
+ decks/meta/720-to-900-b8b0.json                    |   20 +
+ decks/meta/README.md                               |    9 +
+ decks/meta/a-head-of-the-monster-4c79.json         |   20 +
+ .../a-head-of-the-monster-my-version-48b2.json     |   20 +
+ .../aggro-good-stuffs-from-720-to-900-7a20.json    |   20 +
+ decks/meta/aggro-pigs-e5cd.json                    |   20 +
+ decks/meta/aggro-swarm-pigs-78ab.json              |   20 +
+ decks/meta/alu-card-34bf.json                      |   20 +
+ ...-actually-good-stepmother-deck-high-e-3817.json |   20 +
+ decks/meta/anti-swarm-196c.json                    |   20 +
+ decks/meta/anti-swarm-8f33.json                    |   20 +
+ decks/meta/anti-swarm-ba4a.json                    |   20 +
+ decks/meta/armata-potionsky-cdda.json              |   20 +
+ decks/meta/arthur-discard-6f0c.json                |   20 +
+ decks/meta/arthurian-midrange-c0f4.json            |   20 +
+ decks/meta/avengers-07bf.json                      |   20 +
+ decks/meta/avengers-assemble-5a41.json             |   20 +
+ .../meta/baine1-harvest-bowl-winner-deck-5238.json |   20 +
+ decks/meta/beauty-beast-cc4d.json                  |   20 +
+ .../bell-witch-merlin-otk-by-sangriall-8d7a.json   |   20 +
+ decks/meta/beouwulf-sandman-2a4a.json              |   20 +
+ decks/meta/beowulf-ping-cd28.json                  |   20 +
+ decks/meta/big-boys-wip-7a41.json                  |   20 +
+ decks/meta/broomstick-enchanter-swarm-2235.json    |   20 +
+ ...rito-killer-queen-of-hearts-by-sangri-cf29.json |   20 +
+ decks/meta/camelot-city-shuffle-6866.json          |   20 +
+ decks/meta/cerdis-oink-oink-f4bd.json              |   20 +
+ decks/meta/control-7f83.json                       |   20 +
+ .../control-healsing-by-biolog-psihopat-87f4.json  |   20 +
+ decks/meta/control-magic-4bea.json                 |   20 +
+ decks/meta/count-orlok-is-toxic-62a4.json          |   20 +
+ decks/meta/counting-lambs-3340.json                |   20 +
+ decks/meta/cure-control-b630.json                  |   20 +
+ decks/meta/death-102c.json                         |   20 +
+ decks/meta/death-and-life-anti-broom-9994.json     |   20 +
+ decks/meta/degula-40ba.json                        |   20 +
+ decks/meta/devasting-line-3c39.json                |   20 +
+ decks/meta/discard-3th-crimson-cup-3c2d.json       |   20 +
+ decks/meta/discard-aggro-bc50.json                 |   20 +
+ decks/meta/discard-midrange-1d6f.json              |   20 +
+ decks/meta/discardula-0c91.json                    |   20 +
+ decks/meta/discardula-red-k-0adf.json              |   20 +
+ decks/meta/doc-frank-1bad.json                     |   20 +
+ decks/meta/dorothy-pegasus-combo-8378.json         |   20 +
+ decks/meta/doroty-moove-affb.json                  |   20 +
+ decks/meta/drac-discard-ccd1.json                  |   20 +
+ decks/meta/dracula-d8da.json                       |   20 +
+ decks/meta/dracula-discard-8535.json               |   20 +
+ decks/meta/dracula-value-d9cb.json                 |   20 +
+ decks/meta/draw-trample-e923.json                  |   20 +
+ decks/meta/en-paulant-7399.json                    |   20 +
+ decks/meta/encore-2499.json                        |   20 +
+ decks/meta/face-race-sniping-eec5.json             |   20 +
+ decks/meta/fast-damage-4472.json                   |   20 +
+ decks/meta/first-aggro-2a59.json                   |   20 +
+ decks/meta/flying-cards-910f.json                  |   20 +
+ decks/meta/forbidden-knowledge-burn-0958.json      |   20 +
+ decks/meta/fun-midrange-2142.json                  |   20 +
+ decks/meta/fun-things-are-fun-d814.json            |   20 +
+ decks/meta/gettin-piggy-with-it-3263.json          |   20 +
+ decks/meta/glinda-pigs-ee4e.json                   |   20 +
+ decks/meta/glinda-pigs-fa03.json                   |   20 +
+ decks/meta/glinda-s-nightmare-d079.json            |   20 +
+ decks/meta/go-ham-b8f0.json                        |   20 +
+ decks/meta/go-wide-aggro-727f.json                 |   20 +
+ decks/meta/good-knight-3444.json                   |   20 +
+ decks/meta/h8r-boy-6a67.json                       |   20 +
+ decks/meta/happychu-s-deck-558b.json               |   20 +
+ decks/meta/heal-0ac0.json                          |   20 +
+ decks/meta/hehe-cc59.json                          |   20 +
+ decks/meta/hikkimori-s-deck-van-hel-cd6b.json      |   20 +
+ decks/meta/hungry-pigs-981b.json                   |   20 +
+ decks/meta/hyde-lightning-strike-412f.json         |   20 +
+ decks/meta/jcobiittv-merlin-ef1b.json              |   20 +
+ decks/meta/la-regina-dei-piccioni-7b9f.json        |   20 +
+ decks/meta/ladder-pigs-2ccd.json                   |   20 +
+ decks/meta/lamb-spam-d367.json                     |   20 +
+ decks/meta/legend-of-the-vampire-4895.json         |   20 +
+ decks/meta/legion-aggro-d0ce.json                  |   20 +
+ decks/meta/legion-boogeyman-4ed4.json              |   20 +
+ .../meta/legion-harvest-bowl-qualifier-2-65e1.json |   20 +
+ decks/meta/legionhardcontrol-202d.json             |   20 +
+ decks/meta/little-beauty-pigs-984d.json            |   20 +
+ ...tle-pig-glinda-grandmaster-comprobado-21d7.json |   20 +
+ decks/meta/maialini-aggro-9277.json                |   20 +
+ decks/meta/mc2-frank-einstein-deck-1e30.json       |   20 +
+ decks/meta/merlin-aabd.json                        |   20 +
+ decks/meta/merlin-control-scope-f379.json          |   20 +
+ decks/meta/merlin-late-game-dee7.json              |   20 +
+ decks/meta/merlin-otk-323c.json                    |   20 +
+ decks/meta/merlin-puck-poison-8eb3.json            |   20 +
+ decks/meta/merlino-spell-6f4c.json                 |   20 +
+ decks/meta/midrange-aggro-cf84.json                |   20 +
+ decks/meta/midrange-on-reveal-d0a4.json            |   20 +
+ decks/meta/midrangeula-discard-midrange-4a9e.json  |   20 +
+ decks/meta/might-and-magic-224f.json               |   20 +
+ decks/meta/move-combo-075a.json                    |   20 +
+ decks/meta/move-de8b.json                          |   20 +
+ decks/meta/move-it-move-it-0764.json               |   20 +
+ .../mr-y-mrs-franken-combo-control-deck-ab7c.json  |   20 +
+ decks/meta/mulan-pressure-53f9.json                |   20 +
+ decks/meta/off-with-your-head-14c7.json            |   20 +
+ decks/meta/paul-position-0888.json                 |   20 +
+ decks/meta/pick-your-poison-1d65.json              |   20 +
+ decks/meta/pig-y-pong-50ac.json                    |   20 +
+ decks/meta/piggies-0973.json                       |   20 +
+ decks/meta/pigs-boogey-aggro-7f96.json             |   20 +
+ decks/meta/pigs-goodstuff-328b.json                |   20 +
+ decks/meta/pigs-swarm-d3f3.json                    |   20 +
+ decks/meta/pigs-swarm-top64-harvest-bowl-fc86.json |   20 +
+ decks/meta/power-of-the-legion-7de0.json           |   20 +
+ decks/meta/pre-patch-all-in-glinda-7d29.json       |   20 +
+ decks/meta/protect-de-mulan-bc5b.json              |   20 +
+ decks/meta/push-obli-7c7b.json                     |   20 +
+ decks/meta/queen-of-discard-3184.json              |   20 +
+ decks/meta/queen-of-hearts-combo-415f.json         |   20 +
+ decks/meta/ragnarosish-deck-top-2-47e8.json        |   20 +
+ ...ken-domina-master-con-3-cerdos-sayayi-3c42.json |   20 +
+ decks/meta/raiken-new-lamp-helsing-v0-9-e51f.json  |   20 +
+ ...iken-slime-multiplicate-grendell-v0-9-82a1.json |   20 +
+ decks/meta/raiken-zombies-are-coming-e9e8.json     |   20 +
+ decks/meta/reanimator-2-baf1.json                  |   20 +
+ decks/meta/robin-hood-659a.json                    |   20 +
+ decks/meta/robin-hood-midrange-ae97.json           |   20 +
+ decks/meta/robin-midrange-f49e.json                |   20 +
+ .../meta/sale-de-semi-pro-con-este-deck-6e43.json  |   20 +
+ decks/meta/scala-la-ladder-5337.json               |   20 +
+ decks/meta/sdoppiare-o-non-sdoppiare-a03d.json     |   20 +
+ decks/meta/second-wind-3542.json                   |   20 +
+ decks/meta/seekay-good-stuff-4126.json             |   20 +
+ decks/meta/shadowcontrol-c321.json                 |   20 +
+ decks/meta/slime-army-mulan-by-sangriall-abbf.json |   20 +
+ .../meta/slipnslide-72-winrate-54-games-25fb.json  |   20 +
+ decks/meta/small-soldiers-8761.json                |   20 +
+ decks/meta/smoovin-24a6.json                       |   20 +
+ decks/meta/spell-swarm-6ffc.json                   |   20 +
+ decks/meta/step-on-me-0b3e.json                    |   20 +
+ decks/meta/strong-snipe-bc15.json                  |   20 +
+ ...super-mega-anti-meta-grandmaster-deck-924c.json |   20 +
+ decks/meta/survival-protocol-f9c9.json             |   20 +
+ decks/meta/tall-tales-1c5d.json                    |   20 +
+ .../meta/the-beauty-and-the-card-soldier-eba0.json |   20 +
+ decks/meta/the-beauty-the-beast-v-2-25be.json      |   20 +
+ .../top-50-gm-with-grendel-80-winrate-8db9.json    |   20 +
+ decks/meta/updated-legion-midrange-a3f9.json       |   20 +
+ decks/meta/value-board-c44a.json                   |   20 +
+ decks/meta/van-healsing-b29a.json                  |   20 +
+ decks/meta/van-helsing-broom-54cf.json             |   20 +
+ decks/meta/van-helsing-broom-broom-70c3.json       |   20 +
+ decks/meta/van-helsing-control-0034.json           |   20 +
+ decks/meta/van-helsing-control-b48c.json           |   20 +
+ decks/meta/van-helsing-control-c220.json           |   20 +
+ decks/meta/van-helsing-spell-control-aed5.json     |   20 +
+ decks/meta/van-sorcerer-15f9.json                  |   20 +
+ decks/meta/vh-control-origins-2-0-e7e7.json        |   20 +
+ decks/meta/vh-otk-5c82.json                        |   20 +
+ .../wicked-grendel-control-by-sangriall-426e.json  |   20 +
+ decks/meta/zombie-good-combo-c4c7.json             |   20 +
+ docs/bot.md                                        |    2 +-
+ docs/value-net.md                                  |  109 +-
+ engine/src/bin/datagen.rs                          |  102 +-
+ engine/src/bin/matchup.rs                          |   71 +-
+ engine/src/bin/netcheck.rs                         |   72 +-
+ engine/src/bot/datagen.rs                          |  520 ++++++--
+ engine/src/bot/decks.rs                            | 1267 ++++++++++++++++++++
+ engine/src/bot/encode.rs                           |  142 ++-
+ engine/src/bot/features.rs                         | 1097 +++++++++++++++++
+ engine/src/bot/mod.rs                              |    3 +
+ engine/src/bot/net.rs                              |  251 +++-
+ engine/src/bot/review.rs                           |  183 ++-
+ engine/src/card.rs                                 |    3 +
+ engine/src/db.rs                                   |    4 +
+ engine/tests/datagen.rs                            |   62 +-
+ engine/tests/decks.rs                              |  237 ++++
+ engine/tests/encode.rs                             |   42 +-
+ engine/tests/features.rs                           |  136 +++
+ engine/tests/net.rs                                |  105 +-
+ py/README.md                                       |    8 +-
+ py/loop.py                                         |  258 +++-
+ py/train_value.py                                  |  196 ++-
+ py/value_arch.py                                   |  269 ++++-
+ 182 files changed, 8009 insertions(+), 299 deletions(-)
+ create mode 100644 decks/meta/100punkte-c5c3.json
+ create mode 100644 decks/meta/720-to-900-b8b0.json
+ create mode 100644 decks/meta/README.md
+ create mode 100644 decks/meta/a-head-of-the-monster-4c79.json
+ create mode 100644 decks/meta/a-head-of-the-monster-my-version-48b2.json
+ create mode 100644 decks/meta/aggro-good-stuffs-from-720-to-900-7a20.json
+ create mode 100644 decks/meta/aggro-pigs-e5cd.json
+ create mode 100644 decks/meta/aggro-swarm-pigs-78ab.json
+ create mode 100644 decks/meta/alu-card-34bf.json
+ create mode 100644 decks/meta/and-actually-good-stepmother-deck-high-e-3817.json
+ create mode 100644 decks/meta/anti-swarm-196c.json
+ create mode 100644 decks/meta/anti-swarm-8f33.json
+ create mode 100644 decks/meta/anti-swarm-ba4a.json
+ create mode 100644 decks/meta/armata-potionsky-cdda.json
+ create mode 100644 decks/meta/arthur-discard-6f0c.json
+ create mode 100644 decks/meta/arthurian-midrange-c0f4.json
+ create mode 100644 decks/meta/avengers-07bf.json
+ create mode 100644 decks/meta/avengers-assemble-5a41.json
+ create mode 100644 decks/meta/baine1-harvest-bowl-winner-deck-5238.json
+ create mode 100644 decks/meta/beauty-beast-cc4d.json
+ create mode 100644 decks/meta/bell-witch-merlin-otk-by-sangriall-8d7a.json
+ create mode 100644 decks/meta/beouwulf-sandman-2a4a.json
+ create mode 100644 decks/meta/beowulf-ping-cd28.json
+ create mode 100644 decks/meta/big-boys-wip-7a41.json
+ create mode 100644 decks/meta/broomstick-enchanter-swarm-2235.json
+ create mode 100644 decks/meta/burrito-killer-queen-of-hearts-by-sangri-cf29.json
+ create mode 100644 decks/meta/camelot-city-shuffle-6866.json
+ create mode 100644 decks/meta/cerdis-oink-oink-f4bd.json
+ create mode 100644 decks/meta/control-7f83.json
+ create mode 100644 decks/meta/control-healsing-by-biolog-psihopat-87f4.json
+ create mode 100644 decks/meta/control-magic-4bea.json
+ create mode 100644 decks/meta/count-orlok-is-toxic-62a4.json
+ create mode 100644 decks/meta/counting-lambs-3340.json
+ create mode 100644 decks/meta/cure-control-b630.json
+ create mode 100644 decks/meta/death-102c.json
+ create mode 100644 decks/meta/death-and-life-anti-broom-9994.json
+ create mode 100644 decks/meta/degula-40ba.json
+ create mode 100644 decks/meta/devasting-line-3c39.json
+ create mode 100644 decks/meta/discard-3th-crimson-cup-3c2d.json
+ create mode 100644 decks/meta/discard-aggro-bc50.json
+ create mode 100644 decks/meta/discard-midrange-1d6f.json
+ create mode 100644 decks/meta/discardula-0c91.json
+ create mode 100644 decks/meta/discardula-red-k-0adf.json
+ create mode 100644 decks/meta/doc-frank-1bad.json
+ create mode 100644 decks/meta/dorothy-pegasus-combo-8378.json
+ create mode 100644 decks/meta/doroty-moove-affb.json
+ create mode 100644 decks/meta/drac-discard-ccd1.json
+ create mode 100644 decks/meta/dracula-d8da.json
+ create mode 100644 decks/meta/dracula-discard-8535.json
+ create mode 100644 decks/meta/dracula-value-d9cb.json
+ create mode 100644 decks/meta/draw-trample-e923.json
+ create mode 100644 decks/meta/en-paulant-7399.json
+ create mode 100644 decks/meta/encore-2499.json
+ create mode 100644 decks/meta/face-race-sniping-eec5.json
+ create mode 100644 decks/meta/fast-damage-4472.json
+ create mode 100644 decks/meta/first-aggro-2a59.json
+ create mode 100644 decks/meta/flying-cards-910f.json
+ create mode 100644 decks/meta/forbidden-knowledge-burn-0958.json
+ create mode 100644 decks/meta/fun-midrange-2142.json
+ create mode 100644 decks/meta/fun-things-are-fun-d814.json
+ create mode 100644 decks/meta/gettin-piggy-with-it-3263.json
+ create mode 100644 decks/meta/glinda-pigs-ee4e.json
+ create mode 100644 decks/meta/glinda-pigs-fa03.json
+ create mode 100644 decks/meta/glinda-s-nightmare-d079.json
+ create mode 100644 decks/meta/go-ham-b8f0.json
+ create mode 100644 decks/meta/go-wide-aggro-727f.json
+ create mode 100644 decks/meta/good-knight-3444.json
+ create mode 100644 decks/meta/h8r-boy-6a67.json
+ create mode 100644 decks/meta/happychu-s-deck-558b.json
+ create mode 100644 decks/meta/heal-0ac0.json
+ create mode 100644 decks/meta/hehe-cc59.json
+ create mode 100644 decks/meta/hikkimori-s-deck-van-hel-cd6b.json
+ create mode 100644 decks/meta/hungry-pigs-981b.json
+ create mode 100644 decks/meta/hyde-lightning-strike-412f.json
+ create mode 100644 decks/meta/jcobiittv-merlin-ef1b.json
+ create mode 100644 decks/meta/la-regina-dei-piccioni-7b9f.json
+ create mode 100644 decks/meta/ladder-pigs-2ccd.json
+ create mode 100644 decks/meta/lamb-spam-d367.json
+ create mode 100644 decks/meta/legend-of-the-vampire-4895.json
+ create mode 100644 decks/meta/legion-aggro-d0ce.json
+ create mode 100644 decks/meta/legion-boogeyman-4ed4.json
+ create mode 100644 decks/meta/legion-harvest-bowl-qualifier-2-65e1.json
+ create mode 100644 decks/meta/legionhardcontrol-202d.json
+ create mode 100644 decks/meta/little-beauty-pigs-984d.json
+ create mode 100644 decks/meta/little-pig-glinda-grandmaster-comprobado-21d7.json
+ create mode 100644 decks/meta/maialini-aggro-9277.json
+ create mode 100644 decks/meta/mc2-frank-einstein-deck-1e30.json
+ create mode 100644 decks/meta/merlin-aabd.json
+ create mode 100644 decks/meta/merlin-control-scope-f379.json
+ create mode 100644 decks/meta/merlin-late-game-dee7.json
+ create mode 100644 decks/meta/merlin-otk-323c.json
+ create mode 100644 decks/meta/merlin-puck-poison-8eb3.json
+ create mode 100644 decks/meta/merlino-spell-6f4c.json
+ create mode 100644 decks/meta/midrange-aggro-cf84.json
+ create mode 100644 decks/meta/midrange-on-reveal-d0a4.json
+ create mode 100644 decks/meta/midrangeula-discard-midrange-4a9e.json
+ create mode 100644 decks/meta/might-and-magic-224f.json
+ create mode 100644 decks/meta/move-combo-075a.json
+ create mode 100644 decks/meta/move-de8b.json
+ create mode 100644 decks/meta/move-it-move-it-0764.json
+ create mode 100644 decks/meta/mr-y-mrs-franken-combo-control-deck-ab7c.json
+ create mode 100644 decks/meta/mulan-pressure-53f9.json
+ create mode 100644 decks/meta/off-with-your-head-14c7.json
+ create mode 100644 decks/meta/paul-position-0888.json
+ create mode 100644 decks/meta/pick-your-poison-1d65.json
+ create mode 100644 decks/meta/pig-y-pong-50ac.json
+ create mode 100644 decks/meta/piggies-0973.json
+ create mode 100644 decks/meta/pigs-boogey-aggro-7f96.json
+ create mode 100644 decks/meta/pigs-goodstuff-328b.json
+ create mode 100644 decks/meta/pigs-swarm-d3f3.json
+ create mode 100644 decks/meta/pigs-swarm-top64-harvest-bowl-fc86.json
+ create mode 100644 decks/meta/power-of-the-legion-7de0.json
+ create mode 100644 decks/meta/pre-patch-all-in-glinda-7d29.json
+ create mode 100644 decks/meta/protect-de-mulan-bc5b.json
+ create mode 100644 decks/meta/push-obli-7c7b.json
+ create mode 100644 decks/meta/queen-of-discard-3184.json
+ create mode 100644 decks/meta/queen-of-hearts-combo-415f.json
+ create mode 100644 decks/meta/ragnarosish-deck-top-2-47e8.json
+ create mode 100644 decks/meta/raiken-domina-master-con-3-cerdos-sayayi-3c42.json
+ create mode 100644 decks/meta/raiken-new-lamp-helsing-v0-9-e51f.json
+ create mode 100644 decks/meta/raiken-slime-multiplicate-grendell-v0-9-82a1.json
+ create mode 100644 decks/meta/raiken-zombies-are-coming-e9e8.json
+ create mode 100644 decks/meta/reanimator-2-baf1.json
+ create mode 100644 decks/meta/robin-hood-659a.json
+ create mode 100644 decks/meta/robin-hood-midrange-ae97.json
+ create mode 100644 decks/meta/robin-midrange-f49e.json
+ create mode 100644 decks/meta/sale-de-semi-pro-con-este-deck-6e43.json
+ create mode 100644 decks/meta/scala-la-ladder-5337.json
+ create mode 100644 decks/meta/sdoppiare-o-non-sdoppiare-a03d.json
+ create mode 100644 decks/meta/second-wind-3542.json
+ create mode 100644 decks/meta/seekay-good-stuff-4126.json
+ create mode 100644 decks/meta/shadowcontrol-c321.json
+ create mode 100644 decks/meta/slime-army-mulan-by-sangriall-abbf.json
+ create mode 100644 decks/meta/slipnslide-72-winrate-54-games-25fb.json
+ create mode 100644 decks/meta/small-soldiers-8761.json
+ create mode 100644 decks/meta/smoovin-24a6.json
+ create mode 100644 decks/meta/spell-swarm-6ffc.json
+ create mode 100644 decks/meta/step-on-me-0b3e.json
+ create mode 100644 decks/meta/strong-snipe-bc15.json
+ create mode 100644 decks/meta/super-mega-anti-meta-grandmaster-deck-924c.json
+ create mode 100644 decks/meta/survival-protocol-f9c9.json
+ create mode 100644 decks/meta/tall-tales-1c5d.json
+ create mode 100644 decks/meta/the-beauty-and-the-card-soldier-eba0.json
+ create mode 100644 decks/meta/the-beauty-the-beast-v-2-25be.json
+ create mode 100644 decks/meta/top-50-gm-with-grendel-80-winrate-8db9.json
+ create mode 100644 decks/meta/updated-legion-midrange-a3f9.json
+ create mode 100644 decks/meta/value-board-c44a.json
+ create mode 100644 decks/meta/van-healsing-b29a.json
+ create mode 100644 decks/meta/van-helsing-broom-54cf.json
+ create mode 100644 decks/meta/van-helsing-broom-broom-70c3.json
+ create mode 100644 decks/meta/van-helsing-control-0034.json
+ create mode 100644 decks/meta/van-helsing-control-b48c.json
+ create mode 100644 decks/meta/van-helsing-control-c220.json
+ create mode 100644 decks/meta/van-helsing-spell-control-aed5.json
+ create mode 100644 decks/meta/van-sorcerer-15f9.json
+ create mode 100644 decks/meta/vh-control-origins-2-0-e7e7.json
+ create mode 100644 decks/meta/vh-otk-5c82.json
+ create mode 100644 decks/meta/wicked-grendel-control-by-sangriall-426e.json
+ create mode 100644 decks/meta/zombie-good-combo-c4c7.json
+ create mode 100644 engine/src/bot/decks.rs
+ create mode 100644 engine/src/bot/features.rs
+ create mode 100644 engine/tests/decks.rs
+ create mode 100644 engine/tests/features.rs
+[2026-12-15 12:54:10] + git merge-base --is-ancestor 132b92d HEAD
+[2026-12-15 12:54:10] + git log --oneline -1
+132b92d Merge pull request #39 from melnce/cursor/b3-encoder-v2
+[2026-12-15 12:54:10] HEAD 132b92d Merge pull request #39 from melnce/cursor/b3-encoder-v2
+[2026-12-15 12:54:10] + cargo build --release --workspace
+   Compiling kestrel-wasm v0.1.0 (C:\projects\kestrel\wasm)
+   Compiling kestrel-engine v0.1.0 (C:\projects\kestrel\engine)
+warning: field `raw` is never read
+  --> wasm\src\bundle.rs:23:9
+   |
+20 | pub struct DeckFile {
+   |            -------- field in this struct
+...
+23 |     pub raw: Value,
+   |         ^^^
+   |
+   = note: `DeckFile` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `kestrel-wasm` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 1m 01s
+[2026-12-15 12:55:12] + cargo test --release --test net --test encode --test features --test decks --test datagen
+   Compiling kestrel-engine v0.1.0 (C:\projects\kestrel\engine)
+warning: function `board` is never used
+  --> engine\tests\common\mod.rs:15:8
+   |
+15 | pub fn board(db: &CardDb) -> State {
+   |        ^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `put_named` is never used
+  --> engine\tests\common\mod.rs:40:8
+   |
+40 | pub fn put_named(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, name: &str) -> Uid {
+   |        ^^^^^^^^^
+
+warning: function `into_hand` is never used
+  --> engine\tests\common\mod.rs:62:8
+   |
+62 | pub fn into_hand(st: &mut State, p: usize, card: kestrel_engine::db::CardId) -> Uid {
+   |        ^^^^^^^^^
+
+warning: function `fight` is never used
+  --> engine\tests\common\mod.rs:68:8
+   |
+68 | pub fn fight(db: &CardDb, st: &mut State) {
+   |        ^^^^^
+
+warning: function `resolve` is never used
+  --> engine\tests\common\mod.rs:72:8
+   |
+72 | pub fn resolve(db: &CardDb, st: &mut State, p0: &[Play], p1: &[Play]) {
+   |        ^^^^^^^
+
+warning: function `unit` is never used
+  --> engine\tests\common\mod.rs:76:8
+   |
+76 | pub fn unit<'a>(st: &'a State, p: usize, l: usize, s: usize) -> &'a Unit {
+   |        ^^^^
+
+warning: function `hp` is never used
+  --> engine\tests\common\mod.rs:80:8
+   |
+80 | pub fn hp(st: &State, p: usize, l: usize) -> i32 {
+   |        ^^
+
+warning: function `stun_blockers` is never used
+  --> engine\tests\common\mod.rs:86:8
+   |
+86 | pub fn stun_blockers(db: &CardDb, st: &mut State) {
+   |        ^^^^^^^^^^^^^
+
+warning: function `power` is never used
+  --> engine\tests\common\mod.rs:99:8
+   |
+99 | pub fn power(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> i32 {
+   |        ^^^^^
+
+warning: function `health` is never used
+   --> engine\tests\common\mod.rs:103:8
+    |
+103 | pub fn health(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> i32 {
+    |        ^^^^^^
+
+warning: function `traits` is never used
+   --> engine\tests\common\mod.rs:107:8
+    |
+107 | pub fn traits(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> kestrel_engine::card::Traits {
+    |        ^^^^^^
+
+warning: function `count_named` is never used
+   --> engine\tests\common\mod.rs:111:8
+    |
+111 | pub fn count_named(db: &CardDb, st: &State, p: usize, name: &str) -> usize {
+    |        ^^^^^^^^^^^
+
+warning: function `into_hand` is never used
+  --> engine\tests\common\mod.rs:62:8
+   |
+62 | pub fn into_hand(st: &mut State, p: usize, card: kestrel_engine::db::CardId) -> Uid {
+   |        ^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `kestrel-engine` (test "features") generated 12 warnings
+warning: `kestrel-engine` (test "net") generated 10 warnings (9 duplicates)
+warning: `kestrel-engine` (test "encode") generated 11 warnings (11 duplicates)
+    Finished `release` profile [optimized] target(s) in 1m 00s
+     Running tests\datagen.rs (target\release\build\kestrel-engine/987412b8e56afde3\out\datagen-987412b8e56afde3.exe)
+
+running 9 tests
+test replay_records_from_env_dir ... ok
+test parallel_map_preserves_order_and_values ... ok
+test random_games_identical_for_any_thread_count ... ok
+test datagen_layout_v1_skips_feature_matrices ... ok
+test datagen_saved_records_replay_to_recorded_outcome ... ok
+test datagen_npy_byte_identical_across_thread_counts ... ok
+test datagen_npy_byte_identical_with_and_without_records ... ok
+test datagen_npy_byte_identical_across_batch_sizes ... ok
+test datagen_report_identical_across_thread_counts ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests\decks.rs (target\release\build\kestrel-engine/edc5aa47fddadac0\out\decks-edc5aa47fddadac0.exe)
+
+running 10 tests
+test coverage_weight_prefers_unseen ... ok
+test deck_mix_parses_and_normalises ... ok
+test matchup_pool_pair_is_seat_swapped_and_thread_free ... ok
+test same_category_pairs ... ok
+test event_enablers_table_covers_discard_death_move ... ok
+test random_legal_deck_unchanged_shape ... ok
+test tags_cover_alignment_trigger_op_and_trait ... ok
+test playable_random_deck_meets_curve ... ok
+test themed_deck_is_always_legal ... ok
+test meta_decks_load_and_are_legal ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests\encode.rs (target\release\build\kestrel-engine/662ff610471ece63\out\encode-662ff610471ece63.exe)
+
+running 7 tests
+test layout_lengths_are_fixed ... ok
+test seat_swap_symmetry_skipped ... ok
+test opponent_hand_size_is_visible_but_not_contents ... ok
+test vocab_is_sorted_and_stable ... ok
+test synergy_uses_own_hand_not_opponent_hand ... ok
+test own_hand_change_changes_encoding ... ok
+test hidden_opponent_cards_and_rng_do_not_leak ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\features.rs (target\release\build\kestrel-engine/c5f79c81e8c4cff9\out\features-c5f79c81e8c4cff9.exe)
+
+running 6 tests
+test puck_has_heal_becomes_damage ... ok
+test location_features_cover_statics ... ok
+test feature_dimension_is_stable_for_a_db ... ok
+test death_mechanics_are_shared ... ok
+test dump_feature_report ... ok
+test features_independent_of_db_load_order ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\net.rs (target\release\build\kestrel-engine/adfd8dda806558f0\out\net-adfd8dda806558f0.exe)
+
+running 7 tests
+test load_refuses_layout_mismatch ... ok
+test forward_matches_hand_computed_dense_path ... ok
+test forward_matches_hand_computed_embedding_path ... ok
+test bag_padding_is_skipped ... ok
+test v1_net_still_loads ... ok
+test two_hidden_layers_run ... ok
+test v2_unseen_card_uses_features ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+[2026-12-15 12:56:14] tests rc=0: test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s | test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s | test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s | test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s | test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+[2026-12-15 12:56:14] v1 ladder: gen0=0.4575, gen1=0.525, gen2=0.535, gen3=0.545, gen4=0.525, gen5=0.565, gen6=0.515, gen7=0.5175, gen8=0.5575, gen9=0.5625
+[2026-12-15 12:56:14] best v1 net: C:\projects\kestrel\nets\v1\gen5.json (vs_matrix_wr 0.565 [0.516, 0.6127])
+
+[2026-12-15 12:56:14] ========== V2 GEN 0 START ==========
+[2026-12-15 12:56:14] + C:\Users\melnce\Tools\Python312\python.exe -u C:\projects\kestrel\py\loop.py --gen 0 --games 64000 --threads 11 --seed 200 --layout 2 --emb 8 --hidden 128,64 --weight-decay 1e-3
++ cargo run --release --bin datagen -- --games 64000 --threads 11 --seed 200 --out C:\projects\kestrel\data\gen0 --a matrix --b matrix --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 2
+    Finished `release` profile [optimized] target(s) in 0.25s
+     Running `target\release\datagen.exe --games 64000 --threads 11 --seed 200 --out C:\projects\kestrel\data\gen0 --a matrix --b matrix --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 2`
+datagen games=64000 threads=11 seed=200 a=matrix b=matrix worlds=8 cands=12 decks=meta=0.5000,themed=0.3300,random=0.1700,starter=0.0000 layout=2 same_category=0.8 pool=decks/meta records=50 -> C:\projects\kestrel\data\gen0
+datagen 2000/64000 games  batch 2.42 games/s  overall 2.42 games/s  samples 39020  shards 1
+datagen 4000/64000 games  batch 2.48 games/s  overall 2.45 games/s  samples 78232  shards 1
+datagen 6000/64000 games  batch 2.43 games/s  overall 2.44 games/s  samples 117650  shards 1
+datagen 8000/64000 games  batch 2.44 games/s  overall 2.44 games/s  samples 156996  shards 1
+datagen 10000/64000 games  batch 2.44 games/s  overall 2.44 games/s  samples 196432  shards 1
+datagen 12000/64000 games  batch 2.40 games/s  overall 2.43 games/s  samples 235904  shards 2
+datagen 14000/64000 games  batch 2.51 games/s  overall 2.45 games/s  samples 274948  shards 2
+datagen 16000/64000 games  batch 2.45 games/s  overall 2.45 games/s  samples 314214  shards 2
+datagen 18000/64000 games  batch 2.50 games/s  overall 2.45 games/s  samples 353336  shards 2
+datagen 20000/64000 games  batch 2.51 games/s  overall 2.46 games/s  samples 392372  shards 2
+datagen 22000/64000 games  batch 2.38 games/s  overall 2.45 games/s  samples 431924  shards 3
+datagen 24000/64000 games  batch 2.41 games/s  overall 2.45 games/s  samples 471464  shards 3
+datagen 26000/64000 games  batch 2.49 games/s  overall 2.45 games/s  samples 510638  shards 3
+datagen 28000/64000 games  batch 2.45 games/s  overall 2.45 games/s  samples 550150  shards 3
+datagen 30000/64000 games  batch 2.46 games/s  overall 2.45 games/s  samples 589550  shards 3
+datagen 32000/64000 games  batch 2.44 games/s  overall 2.45 games/s  samples 628818  shards 4
+datagen 34000/64000 games  batch 2.45 games/s  overall 2.45 games/s  samples 668298  shards 4
+datagen 36000/64000 games  batch 2.48 games/s  overall 2.45 games/s  samples 707618  shards 4
+datagen 38000/64000 games  batch 2.44 games/s  overall 2.45 games/s  samples 747128  shards 4
+datagen 40000/64000 games  batch 2.43 games/s  overall 2.45 games/s  samples 786432  shards 4
+datagen 42000/64000 games  batch 2.45 games/s  overall 2.45 games/s  samples 825560  shards 5
+datagen 44000/64000 games  batch 2.50 games/s  overall 2.45 games/s  samples 865368  shards 5
+datagen 46000/64000 games  batch 2.50 games/s  overall 2.46 games/s  samples 904048  shards 5
+datagen 48000/64000 games  batch 2.52 games/s  overall 2.46 games/s  samples 943228  shards 5
+datagen 50000/64000 games  batch 2.48 games/s  overall 2.46 games/s  samples 982298  shards 5
+datagen 52000/64000 games  batch 2.45 games/s  overall 2.46 games/s  samples 1021752  shards 6
+datagen 54000/64000 games  batch 2.45 games/s  overall 2.46 games/s  samples 1061446  shards 6
+datagen 56000/64000 games  batch 2.50 games/s  overall 2.46 games/s  samples 1100568  shards 6
+datagen 58000/64000 games  batch 2.48 games/s  overall 2.46 games/s  samples 1139824  shards 6
+datagen 60000/64000 games  batch 2.48 games/s  overall 2.46 games/s  samples 1178700  shards 6
+datagen 62000/64000 games  batch 2.48 games/s  overall 2.46 games/s  samples 1218128  shards 7
+datagen 64000/64000 games  batch 2.44 games/s  overall 2.46 games/s  samples 1257520  shards 7
+deck-origin counts (128000 seats): meta=64220 (50.2%)  themed=42094 (32.9%)  random=21686 (16.9%)  starter=0 (0.0%)
+category pairs (64000 games): meta-meta=28920 (45.2%)  meta-random=1048 (1.6%)  meta-themed=2134 (3.3%)  random-meta=1078 (1.7%)  random-random=9036 (14.1%)  random-themed=747 (1.2%)  themed-meta=2120 (3.3%)  themed-random=741 (1.2%)  themed-themed=18176 (28.4%)
+themed example 1: robin-hood  theme=addToHand,damage,good,reveal,snipe  payoffs=discarded:2,survivedDamage:2  enablers=barrierDamaged:5,damaged:5,damagesBarrier:5,death:5,deathOrDiscarded:9,discard:4,discarded:4,enterFromGraveyard:8,entersHand:9,entersPlay:8,filled:8,firstDiscardEachRound:4,kill:5,survivedDamage:5,wouldBeDrawn:2  curve=≤2:4 ≥7:1  cards=aladdin,baba-yaga,boitata,impundulu,little-john,necromancer,obliterate,reinforcements,rumple,scarecrow,slime,stroke-of-midnight
+themed example 2: van-helsing  theme=addToHand,beforeCombat,good  payoffs=damaged:2,death:2  enablers=barrierDamaged:4,damaged:4,damagesBarrier:4,death:4,deathOrDiscarded:6,discard:4,discarded:4,entersHand:7,firstDiscardEachRound:4,healed:4,kill:4,moved:2,survivedDamage:4  curve=≤2:4 ≥7:0  cards=boitata,captain-ahab,fairy-godmother,galahad,humpty,jekyll,magic-lamp,marian,morgan-le-fay,roo,searing-light,toto
+themed example 3: queen-of-hearts  theme=addToHand,evil,firstStrike  payoffs=damaged:2,death:4,discard:2  enablers=barrierDamaged:6,damaged:6,damagesBarrier:6,death:6,deathOrDiscarded:10,discard:4,discarded:4,entersHand:5,firstDiscardEachRound:4,kill:6,moved:2,survivedDamage:6  curve=≤2:7 ≥7:0  cards=asanbosam,banshee,doppelganger,flying-monkey,freeze,grendel,imhotep,lightning-strike,magic-lamp,morgan-le-fay,rumple,thumbelina
+64000 games, 1257520 samples, 0 truncated, 7 shards in 26010.66s (2.46 games/s, 48.3 samples/s)
+---- datagen anomalies ----
+## Anomalies
+
+Fizzles: not implemented. No clean engine hook: resolve_round_steps labels do not mark gone/illegal targets, and the engine keeps no fizzle counter. Omitted rather than guessed.
+
+### Own-side targeting
+
+- `en-passant` (53718) [card text removed]
+- `twister-toss` (41168) [card text removed]
+- `defense-matrix` (21049) [card text removed]
+- `flying-monkey` (19439) [card text removed]
+- `first-aid` (15486) [card text removed]
+- `tin-woodman` (15485) [card text removed]
+- `animate-object` (14402) [card text removed]
+- `dragons-breath` (14308) [card text removed]
+- `jekyll` (9850) [card text removed]
+- `off-with-your-head` (9220) [card text removed]
+- `blow-the-house-down` (8793) [card text removed]
+- `fairy-godmother` (8737) [card text removed]
+- `poison-apple` (8529) [card text removed]
+- `baba-yaga` (7004) [card text removed]
+----
++ C:\Users\melnce\Tools\Python312\python.exe C:\projects\kestrel\py\train_value.py --data C:\projects\kestrel\data\gen0 --out C:\projects\kestrel\nets\gen0.json --epochs 20 --device cuda --lr 0.001 --id-dropout 0.2 --emb 8 --hidden 128,64 --weight-decay 0.001
+rows 1257520  shards 7  vocab 233  layout v2  F_card 308  F_loc 286  train 1131604  val 125916  device cuda  lr 0.001
+epoch 01  train_bce 0.5890  val_logloss 0.5654
+epoch 02  train_bce 0.5565  val_logloss 0.5541
+epoch 03  train_bce 0.5458  val_logloss 0.5526
+epoch 04  train_bce 0.5402  val_logloss 0.5495
+epoch 05  train_bce 0.5345  val_logloss 0.5494
+epoch 06  train_bce 0.5310  val_logloss 0.5499
+epoch 07  train_bce 0.5267  val_logloss 0.5556
+epoch 08  train_bce 0.5233  val_logloss 0.5500
+early stop at epoch 8
+val net       logloss 0.5494  auc 0.7917  acc 0.7086  brier 0.1867
+val hand_eval logloss 0.6387  auc 0.7345  acc 0.6624  brier 0.2149
+net           logloss 0.5494  auc 0.7917  acc 0.7086  brier 0.1867
+hand_eval     logloss 0.6387  auc 0.7345  acc 0.6624  brier 0.2149
+round 1-3  n=38400  net 0.6373/0.6907  hand 0.6825/0.6025
+round 4-6  n=38264  net 0.5641/0.7799  hand 0.6724/0.7115
+round 7-9  n=31714  net 0.4764/0.8538  hand 0.6017/0.8078
+round 10+  n=17538  net 0.4565/0.8678  hand 0.5364/0.8442
+own meta      logloss 0.5417  auc 0.7985  acc 0.7168  brier 0.1835  n=62434
+  cal [0.0-0.1] n=5371 pred=0.051 actual=0.070  [0.1-0.2] n=5769 pred=0.151 actual=0.193  [0.2-0.3] n=6632 pred=0.251 actual=0.287  [0.3-0.4] n=7295 pred=0.351 actual=0.386  [0.4-0.5] n=7574 pred=0.450 actual=0.486  [0.5-0.6] n=7237 pred=0.550 actual=0.575  [0.6-0.7] n=6796 pred=0.649 actual=0.661  [0.7-0.8] n=5977 pred=0.750 actual=0.760  [0.8-0.9] n=5200 pred=0.849 actual=0.854  [0.9-1.0] n=4583 pred=0.948 actual=0.951
+own themed    logloss 0.5560  auc 0.7853  acc 0.7014  brier 0.1895  n=42358
+  cal [0.0-0.1] n=3962 pred=0.050 actual=0.072  [0.1-0.2] n=4027 pred=0.152 actual=0.199  [0.2-0.3] n=4861 pred=0.251 actual=0.302  [0.3-0.4] n=5727 pred=0.351 actual=0.398  [0.4-0.5] n=5936 pred=0.450 actual=0.501  [0.5-0.6] n=5312 pred=0.549 actual=0.582  [0.6-0.7] n=4186 pred=0.647 actual=0.661  [0.7-0.8] n=3212 pred=0.748 actual=0.770  [0.8-0.9] n=2660 pred=0.849 actual=0.877  [0.9-1.0] n=2475 pred=0.946 actual=0.949
+own random    logloss 0.5587  auc 0.7830  acc 0.6984  brier 0.1905  n=21124
+  cal [0.0-0.1] n=1999 pred=0.052 actual=0.065  [0.1-0.2] n=2108 pred=0.151 actual=0.186  [0.2-0.3] n=2505 pred=0.252 actual=0.299  [0.3-0.4] n=2849 pred=0.351 actual=0.420  [0.4-0.5] n=2864 pred=0.449 actual=0.503  [0.5-0.6] n=2629 pred=0.548 actual=0.583  [0.6-0.7] n=2012 pred=0.649 actual=0.667  [0.7-0.8] n=1641 pred=0.748 actual=0.748  [0.8-0.9] n=1343 pred=0.849 actual=0.856  [0.9-1.0] n=1174 pred=0.947 actual=0.932
+pair meta-meta  logloss 0.5425  auc 0.7973  acc 0.7165  brier 0.1839  n=56252
+  cal [0.0-0.1] n=5014 pred=0.051 actual=0.070  [0.1-0.2] n=5318 pred=0.151 actual=0.192  [0.2-0.3] n=6086 pred=0.251 actual=0.280  [0.3-0.4] n=6620 pred=0.351 actual=0.377  [0.4-0.5] n=6893 pred=0.450 actual=0.479  [0.5-0.6] n=6543 pred=0.550 actual=0.569  [0.6-0.7] n=6031 pred=0.649 actual=0.653  [0.7-0.8] n=5307 pred=0.750 actual=0.757  [0.8-0.9] n=4506 pred=0.849 actual=0.848  [0.9-1.0] n=3934 pred=0.948 actual=0.952
+pair meta-themed  logloss 0.5303  auc 0.8023  acc 0.7195  brier 0.1792  n=4185
+  cal [0.0-0.1] n=242 pred=0.052 actual=0.058  [0.1-0.2] n=311 pred=0.153 actual=0.230  [0.2-0.3] n=372 pred=0.251 actual=0.374  [0.3-0.4] n=437 pred=0.349 actual=0.487  [0.4-0.5] n=454 pred=0.451 actual=0.574  [0.5-0.6] n=482 pred=0.550 actual=0.642  [0.6-0.7] n=544 pred=0.650 actual=0.737  [0.7-0.8] n=463 pred=0.751 actual=0.783  [0.8-0.9] n=454 pred=0.850 actual=0.912  [0.9-1.0] n=426 pred=0.951 actual=0.960
+pair meta-random  logloss 0.5414  auc 0.7964  acc 0.7196  brier 0.1814  n=1997
+  cal [0.0-0.1] n=115 pred=0.057 actual=0.070  [0.1-0.2] n=140 pred=0.149 actual=0.143  [0.2-0.3] n=174 pred=0.252 actual=0.345  [0.3-0.4] n=238 pred=0.348 actual=0.441  [0.4-0.5] n=227 pred=0.450 actual=0.524  [0.5-0.6] n=212 pred=0.551 actual=0.604  [0.6-0.7] n=221 pred=0.649 actual=0.692  [0.7-0.8] n=207 pred=0.749 actual=0.785  [0.8-0.9] n=240 pred=0.848 actual=0.846  [0.9-1.0] n=223 pred=0.953 actual=0.919
+pair themed-meta  logloss 0.5310  auc 0.7863  acc 0.7300  brier 0.1777  n=4185
+  cal [0.0-0.1] n=575 pred=0.047 actual=0.061  [0.1-0.2] n=535 pred=0.149 actual=0.186  [0.2-0.3] n=569 pred=0.251 actual=0.250  [0.3-0.4] n=588 pred=0.350 actual=0.304  [0.4-0.5] n=538 pred=0.450 actual=0.395  [0.5-0.6] n=446 pred=0.548 actual=0.504  [0.6-0.7] n=343 pred=0.648 actual=0.563  [0.7-0.8] n=227 pred=0.747 actual=0.775  [0.8-0.9] n=199 pred=0.847 actual=0.849  [0.9-1.0] n=165 pred=0.944 actual=0.970
+pair themed-themed  logloss 0.5586  auc 0.7832  acc 0.6983  brier 0.1907  n=36604
+  cal [0.0-0.1] n=3269 pred=0.051 actual=0.073  [0.1-0.2] n=3379 pred=0.152 actual=0.199  [0.2-0.3] n=4142 pred=0.251 actual=0.308  [0.3-0.4] n=4956 pred=0.351 actual=0.406  [0.4-0.5] n=5161 pred=0.450 actual=0.508  [0.5-0.6] n=4649 pred=0.549 actual=0.584  [0.6-0.7] n=3650 pred=0.648 actual=0.664  [0.7-0.8] n=2827 pred=0.748 actual=0.768  [0.8-0.9] n=2354 pred=0.849 actual=0.880  [0.9-1.0] n=2217 pred=0.946 actual=0.946
+pair themed-random  logloss 0.5639  auc 0.7880  acc 0.6985  brier 0.1924  n=1569
+  cal [0.0-0.1] n=118 pred=0.053 actual=0.102  [0.1-0.2] n=113 pred=0.148 actual=0.230  [0.2-0.3] n=150 pred=0.252 actual=0.347  [0.3-0.4] n=183 pred=0.352 actual=0.481  [0.4-0.5] n=237 pred=0.452 actual=0.578  [0.5-0.6] n=217 pred=0.550 actual=0.691  [0.6-0.7] n=193 pred=0.647 actual=0.782  [0.7-0.8] n=158 pred=0.748 actual=0.797  [0.8-0.9] n=107 pred=0.854 actual=0.860  [0.9-1.0] n=93 pred=0.948 actual=0.978
+pair random-meta  logloss 0.5455  auc 0.7895  acc 0.7281  brier 0.1825  n=1997
+  cal [0.0-0.1] n=282 pred=0.049 actual=0.073  [0.1-0.2] n=243 pred=0.150 actual=0.195  [0.2-0.3] n=268 pred=0.254 actual=0.312  [0.3-0.4] n=260 pred=0.351 actual=0.308  [0.4-0.5] n=272 pred=0.449 actual=0.438  [0.5-0.6] n=218 pred=0.547 actual=0.564  [0.6-0.7] n=164 pred=0.650 actual=0.738  [0.7-0.8] n=138 pred=0.744 actual=0.746  [0.8-0.9] n=86 pred=0.851 actual=0.884  [0.9-1.0] n=66 pred=0.948 actual=0.909
+pair random-themed  logloss 0.5533  auc 0.7752  acc 0.6953  brier 0.1893  n=1569
+  cal [0.0-0.1] n=163 pred=0.053 actual=0.018  [0.1-0.2] n=154 pred=0.149 actual=0.162  [0.2-0.3] n=194 pred=0.250 actual=0.211  [0.3-0.4] n=202 pred=0.351 actual=0.361  [0.4-0.5] n=218 pred=0.448 actual=0.459  [0.5-0.6] n=199 pred=0.548 actual=0.467  [0.6-0.7] n=158 pred=0.651 actual=0.601  [0.7-0.8] n=113 pred=0.746 actual=0.699  [0.8-0.9] n=81 pred=0.848 actual=0.728  [0.9-1.0] n=87 pred=0.951 actual=0.874
+pair random-random  logloss 0.5607  auc 0.7823  acc 0.6952  brier 0.1915  n=17558
+  cal [0.0-0.1] n=1554 pred=0.052 actual=0.069  [0.1-0.2] n=1711 pred=0.152 actual=0.186  [0.2-0.3] n=2043 pred=0.252 actual=0.305  [0.3-0.4] n=2387 pred=0.351 actual=0.438  [0.4-0.5] n=2374 pred=0.449 actual=0.515  [0.5-0.6] n=2212 pred=0.548 actual=0.595  [0.6-0.7] n=1690 pred=0.648 actual=0.667  [0.7-0.8] n=1390 pred=0.749 actual=0.753  [0.8-0.9] n=1176 pred=0.849 actual=0.863  [0.9-1.0] n=1021 pred=0.946 actual=0.938
+themed assembled  logloss 0.5175  auc 0.8118  acc 0.7304  brier 0.1754  n=827
+  cal [0.0-0.1] n=105 pred=0.046 actual=0.057  [0.1-0.2] n=71 pred=0.153 actual=0.056  [0.2-0.3] n=84 pred=0.247 actual=0.274  [0.3-0.4] n=101 pred=0.350 actual=0.327  [0.4-0.5] n=114 pred=0.451 actual=0.421  [0.5-0.6] n=82 pred=0.547 actual=0.524  [0.6-0.7] n=72 pred=0.647 actual=0.569  [0.7-0.8] n=69 pred=0.753 actual=0.667  [0.8-0.9] n=70 pred=0.853 actual=0.800  [0.9-1.0] n=59 pred=0.947 actual=0.966
+themed not_assembled  logloss 0.5568  auc 0.7849  acc 0.7009  brier 0.1898  n=41531
+  cal [0.0-0.1] n=3857 pred=0.050 actual=0.073  [0.1-0.2] n=3956 pred=0.152 actual=0.201  [0.2-0.3] n=4777 pred=0.251 actual=0.303  [0.3-0.4] n=5626 pred=0.351 actual=0.399  [0.4-0.5] n=5822 pred=0.450 actual=0.502  [0.5-0.6] n=5230 pred=0.549 actual=0.583  [0.6-0.7] n=4114 pred=0.648 actual=0.662  [0.7-0.8] n=3143 pred=0.748 actual=0.772  [0.8-0.9] n=2590 pred=0.849 actual=0.879  [0.9-1.0] n=2416 pred=0.946 actual=0.949
+wrote C:\projects\kestrel\nets\gen0.json
+parity ok  max abs diff 2.986e-07  rows 2000
+parity perturb-check ok  (diff rose to 1.244e-01)
++ cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen0.json --b matrix --games 400 --seed 1 --threads 11
+    Finished `release` profile [optimized] target(s) in 0.11s
+     Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen0.json --b matrix --games 400 --seed 1 --threads 11`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen0.json) 182  B (matrix) 218  draws 0  capped 0
+A win rate 0.4550  95% Wilson [0.4069, 0.5040]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen0.json  mean 250.46  median 225.44  p95 508.47
+plan ms  matrix  mean 249.09  median 214.61  p95 546.26
+threads 11
++ cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen0.json --b greedy --games 400 --seed 1 --threads 11
+    Finished `release` profile [optimized] target(s) in 0.05s
+     Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen0.json --b greedy --games 400 --seed 1 --threads 11`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen0.json) 284  B (greedy) 115  draws 1  capped 0
+A win rate 0.7100  95% Wilson [0.6637, 0.7523]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen0.json  mean 250.79  median 225.95  p95 515.31
+plan ms  greedy  mean 2.34  median 1.66  p95 6.67
+threads 11
++ cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen0.json --b matrix --games 400 --seed 1 --threads 11 --deck-pool decks/meta
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen0.json --b matrix --games 400 --seed 1 --threads 11 --deck-pool decks/meta`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen0.json) 197  B (matrix) 203  draws 0  capped 0
+A win rate 0.4925  95% Wilson [0.4438, 0.5413]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen0.json  mean 251.12  median 223.64  p95 538.33
+plan ms  matrix  mean 239.22  median 211.00  p95 537.68
+threads 11
+appended C:\projects\kestrel\nets\ladder.csv
+[2026-12-15 20:22:48] ========== V2 GEN 0 DONE ==========  ladder row: 0,64000,1257520,0.5493511240595804,0.7916686048398603,0.6387079882451191,0.7344945395900773,0.455,0.4069,0.504,0.71,0.6637,0.7523,225.44,214.61,0.4925,0.4438,0.5413
+[2026-12-15 20:22:48] + cargo run --release --bin matchup -- --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen0.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json
+    Finished `release` profile [optimized] target(s) in 0.22s
+     Running `target\release\matchup.exe --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen0.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen0.json) 168  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 232  draws 0  capped 0
+A win rate 0.4200  95% Wilson [0.3726, 0.4689]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen0.json  mean 257.36  median 233.32  p95 537.22
+plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 265.02  median 237.23  p95 554.39
+threads 11
+[2026-12-15 20:25:56] H2H gen 0 vs gen5.json decks=default: 168-232 (draws 0) wr 0.4200 [0.3726, 0.4689]
+[2026-12-15 20:25:56] + cargo run --release --bin matchup -- --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen0.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json --deck-pool decks/meta
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running `target\release\matchup.exe --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen0.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json --deck-pool decks/meta`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen0.json) 193  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 207  draws 0  capped 0
+A win rate 0.4825  95% Wilson [0.4339, 0.5314]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen0.json  mean 255.12  median 231.62  p95 538.18
+plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 255.17  median 232.80  p95 545.30
+threads 11
+[2026-12-15 20:29:01] H2H gen 0 vs gen5.json decks=decks/meta: 193-207 (draws 0) wr 0.4825 [0.4339, 0.5314]
+[2026-12-15 20:29:01] data\STOP found; stopping before v2 gen 1

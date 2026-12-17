@@ -1,0 +1,28 @@
+=== [16.12.2026  9:03:39.65] a: starter decks
+SPRT 200/1200 games  score 0.5325  LLR +0.663  bounds [-2.944, +2.944]
+SPRT 400/1200 games  score 0.5863  LLR +4.103  bounds [-2.944, +2.944]
+400 games; A (matrix-net:nets\gen3.json@oracle=2,worlds=16,cands=16) 234  B (matrix@oracle=2,worlds=16,cands=16) 165  draws 1  capped 0
+A win rate 0.5850  95% Wilson [0.5361, 0.6323]
+200 pairs  pair score 0.5863  95% [0.5380, 0.6345]
+rho 0.049
+Elo 60.5  95% [26.5, 95.8]
+plan ms  matrix-net:nets\gen3.json@oracle=2,worlds=16,cands=16  mean 986.52  median 929.99  p95 1931.94
+plan ms  matrix@oracle=2,worlds=16,cands=16  mean 732.17  median 662.79  p95 1543.19
+threads 4
+pairing on
+SPRT accept H1
+=== [16.12.2026  9:30:52.64] a exit 0
+=== [16.12.2026  9:30:52.64] b: decks/meta
+SPRT 200/1200 games  score 0.5900  LLR +2.790  bounds [-2.944, +2.944]
+SPRT 400/1200 games  score 0.5775  LLR +4.785  bounds [-2.944, +2.944]
+400 games; A (matrix-net:nets\gen3.json@oracle=2,worlds=16,cands=16) 231  B (matrix@oracle=2,worlds=16,cands=16) 169  draws 0  capped 0
+A win rate 0.5775  95% Wilson [0.5286, 0.6249]
+200 pairs  pair score 0.5775  95% [0.5352, 0.6198]
+rho -0.240
+Elo 54.3  95% [24.5, 84.9]
+plan ms  matrix-net:nets\gen3.json@oracle=2,worlds=16,cands=16  mean 1011.59  median 873.74  p95 2338.29
+plan ms  matrix@oracle=2,worlds=16,cands=16  mean 756.88  median 621.82  p95 1861.53
+threads 4
+pairing on
+SPRT accept H1
+=== [16.12.2026  9:59:23.82] b exit 0

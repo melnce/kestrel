@@ -1,0 +1,17 @@
+gen,timestamp,a_spec,b_spec
+2,2026-12-15T22:23:50.480421+00:00,matrix-net:C:\projects\kestrel\nets\gen1.json@oracle=2,matrix-net:C:\projects\kestrel\nets\gen1.json
+3,2026-12-16T03:10:11.005508+00:00,matrix-net:C:\projects\kestrel\nets\gen2.json@oracle=2,matrix-net:C:\projects\kestrel\nets\gen2.json
+4,2026-12-16T07:51:27.005703+00:00,matrix-net:C:\projects\kestrel\nets\gen3.json@oracle=2,matrix-net:C:\projects\kestrel\nets\gen3.json
+4,2026-12-16T08:01:44.886633+00:00,matrix-net:C:\projects\kestrel\nets\gen3.json@oracle=2,matrix-net:C:\projects\kestrel\nets\gen3.json
+5,2026-12-16T12:47:54.228420+00:00,matrix-net:C:\projects\kestrel\nets\gen4.json@oracle=2,matrix-net:C:\projects\kestrel\nets\gen4.json
+6,2026-12-16T17:32:36.141044+00:00,matrix-net:C:\projects\kestrel\nets\gen5.json@oracle=2,matrix-net:C:\projects\kestrel\nets\gen5.json
+7,2026-12-16T22:45:00.421906+00:00,matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2,matrix-net:C:\projects\kestrel\nets\gen6.json
+7,2026-12-17T01:26:34.076288+00:00,matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2,matrix-net:C:\projects\kestrel\nets\gen6.json
+7,2026-12-17T03:06:34.740462+00:00,matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2,matrix-net:C:\projects\kestrel\nets\gen6.json
+7,2026-12-17T06:31:46.741506+00:00,matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2,matrix-net:C:\projects\kestrel\nets\gen6.json
+7,2026-12-17T11:40:24.864972+00:00,matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2,matrix-net:C:\projects\kestrel\nets\gen6.json
+7,2026-12-17T12:48:10.659556+00:00,matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2,matrix-net:C:\projects\kestrel\nets\gen6.json
+7,2026-12-17T12:48:18.885747+00:00,matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2,matrix-net:C:\projects\kestrel\nets\gen6.json
+7,2026-12-17T12:51:16.632004+00:00,matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2,matrix-net:C:\projects\kestrel\nets\gen6.json
+8,2026-12-17T13:21:35.305052+00:00,matrix-net:C:\projects\kestrel\nets\gen7.json@oracle=2,matrix-net:C:\projects\kestrel\nets\gen7.json
+9,2026-12-17T19:01:27.398726+00:00,matrix-net:C:\projects\kestrel\nets\gen8.json@oracle=2,matrix-net:C:\projects\kestrel\nets\gen8.json

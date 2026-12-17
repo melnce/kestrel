@@ -1,0 +1,2 @@
+best gen7  matrix Elo +20.9  sha none (gen3 stays the sandbox net)
+0.9.1-era baseline. gen7 vs gen3 (sandbox settings, decks/meta, 0.9.1): wr 0.5025 [0.4742, 0.5307] pair 0.5025 [0.4775, 0.5275] SPRT -10,10: inconclusive (max games) -> NOT WIN

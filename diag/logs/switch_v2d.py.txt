@@ -1,0 +1,364 @@
+﻿#!/usr/bin/env python3
+"""v2 queue, part d: v2c plus a residual/lambda-target experiment at gen 3 (local, gitignored).
+
+a. wait for switch_v2.py's python (PID 3168) to exit
+b. wait up to 30 min for PR #41 ("strength-matrix") on origin/main, fetching every 5 min
+c. remove data\\STOP, git pull --ff-only origin main, cargo build --release --workspace (stop on failure)
+d. check loop.py --help for --gate-sprt
+e. v2 gens 1..30: py\\loop.py --gen K --games 24000 --threads 11 --seed 200 --layout 2 --emb 8
+   --hidden 128,64 --weight-decay 1e-3 [--gate-sprt 0,15]
+f. data\\STOP checked between gens
+g. per-gen head-to-head vs best v1 net, default decks and decks/meta, paired by default,
+   rows marked pairing=paired in nets\\v2_vs_v1.csv; --results-csv nets\\results.csv if supported
+h. each failing step retried once, then stop
+"""
+
+from __future__ import annotations
+
+import csv
+import ctypes
+import datetime as dt
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(r"C:\projects\kestrel")
+DATA = ROOT / "data"
+NETS = ROOT / "nets"
+STOP = DATA / "STOP"
+PREV_PID = 3244
+PY = sys.executable
+FIRST_GEN, MAX_GEN = 1, 30
+SEED = 200
+H2H_CSV = NETS / "v2_vs_v1.csv"
+RESULTS_CSV = NETS / "results.csv"
+V1_NET = NETS / "v1" / "gen5.json"  # best v1 by vs_matrix_wr (0.565), as chosen by switch_v2.py
+ENV = dict(os.environ, PYTHONIOENCODING="utf-8")
+HEADER = ["gen", "decks", "v1_net", "v2_wins", "v1_wins", "draws", "games", "v2_winrate", "lo", "hi", "pairing"]
+
+
+def log(msg: str) -> None:
+    print(f"[{dt.datetime.now():%Y-%m-%d %H:%M:%S}] {msg}", flush=True)
+
+
+def wait_for_pid(pid: int) -> None:
+    k32 = ctypes.windll.kernel32
+    h = k32.OpenProcess(0x00100000 | 0x1000, False, pid)
+    if not h:
+        log(f"PID {pid} not running; continuing at once")
+        return
+    log(f"waiting for switch_v2b.py PID {pid} to exit (poll 60 s)")
+    try:
+        n = 0
+        while k32.WaitForSingleObject(h, 60_000) == 0x102:
+            n += 1
+            if n % 30 == 0:
+                log("still waiting for switch_v2b.py")
+    finally:
+        k32.CloseHandle(h)
+    log(f"PID {pid} exited")
+
+
+def stream(cmd: list[str], quiet: bool = False) -> tuple[int, str]:
+    log("+ " + " ".join(cmd))
+    p = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, encoding="utf-8", errors="replace", bufsize=1, env=ENV)
+    out = []
+    assert p.stdout is not None
+    for line in p.stdout:
+        if not quiet:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+        out.append(line)
+    return p.wait(), "".join(out)
+
+
+def retry(cmd: list[str], what: str) -> tuple[bool, str]:
+    for attempt in (1, 2):
+        rc, out = stream(cmd)
+        if rc == 0:
+            return True, out
+        log(f"{what} failed rc={rc} (attempt {attempt})")
+    return False, ""
+
+
+def wait_for_pr41() -> None:
+    deadline = time.time() + 30 * 60
+    while True:
+        stream(["git", "fetch", "origin", "main"])
+        _, out = stream(["git", "log", "--oneline", "origin/main"], quiet=True)
+        if "strength-matrix" in out:
+            log("PR #41 (strength-matrix) is in origin/main")
+            return
+        if time.time() >= deadline:
+            log("PR #41 not in origin/main after 30 min; continuing with current main")
+            return
+        log("PR #41 not in origin/main yet; checking again in 5 min")
+        time.sleep(300)
+
+
+def update_and_build() -> str:
+    if STOP.exists():
+        STOP.unlink()
+        log("removed data\\STOP")
+    ok, _ = retry(["git", "pull", "--ff-only", "origin", "main"], "git pull")
+    if not ok:
+        raise SystemExit("git pull failed twice; stopping")
+    _, head = stream(["git", "log", "--oneline", "-1"])
+    head = head.strip()
+    ok, _ = retry(["cargo", "build", "--release", "--workspace"], "cargo build")
+    if not ok:
+        raise SystemExit("cargo build --release --workspace failed twice; stopping")
+    return head
+
+
+def has_gate_sprt() -> bool:
+    _, out = stream([PY, str(ROOT / "py" / "loop.py"), "--help"], quiet=True)
+    found = "--gate-sprt" in out
+    log(f"loop.py --gate-sprt available: {found}")
+    return found
+
+
+def matchup_has_results_csv() -> bool:
+    src = (ROOT / "engine" / "src" / "bin" / "matchup.rs").read_text(encoding="utf-8")
+    found = '"--results-csv"' in src
+    log(f"matchup --results-csv available: {found}")
+    return found
+
+
+def migrate_h2h_csv() -> None:
+    """Add a 'pairing' column; rows written before gen 1 (switch_v2.py) were unpaired."""
+    if not H2H_CSV.exists():
+        return
+    with H2H_CSV.open(encoding="utf-8", newline="") as f:
+        rows = list(csv.reader(f))
+    if rows and rows[0][-1] == "pairing":
+        return
+    out = [HEADER] + [r + ["unpaired"] for r in rows[1:]]
+    with H2H_CSV.open("w", encoding="utf-8", newline="") as f:
+        csv.writer(f).writerows(out)
+    log(f"added 'pairing' column to {H2H_CSV} ({len(rows) - 1} earlier rows marked unpaired)")
+
+
+def set_aside(k: int) -> None:
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    for p in (DATA / f"gen{k}", NETS / f"gen{k}.json"):
+        if p.exists():
+            tgt = p.with_name(f"{p.name}.failed-{stamp}")
+            shutil.move(str(p), str(tgt))
+            log(f"set aside partial {p} -> {tgt}")
+
+
+def run_gen(k: int, sprt: bool, a_opts: str | None, extra: list[str] | None = None) -> bool:
+    cmd = [PY, "-u", str(ROOT / "py" / "loop.py"), "--gen", str(k), "--games", "24000",
+           "--threads", "11", "--seed", str(SEED), "--layout", "2", "--emb", "8",
+           "--hidden", "128,64", "--weight-decay", "1e-3"]
+    if sprt:
+        cmd += ["--gate-sprt", "0,15"]
+    if a_opts:
+        cmd += ["--datagen-a-opts", a_opts]
+    if extra:
+        cmd += extra
+    for attempt in (1, 2):
+        rc, _ = stream(cmd)
+        if rc == 0:
+            return True
+        log(f"gen {k} loop.py failed rc={rc} (attempt {attempt})")
+        if attempt == 1:
+            set_aside(k)
+    return False
+
+
+def parse_matchup(text: str) -> dict | None:
+    g = re.search(r"(\d+) games; A \((.+?)\) (\d+)\s+B \((.+?)\) (\d+)\s+draws (\d+)\s+capped (\d+)", text)
+    w = re.search(r"A win rate ([0-9.]+)\s+95% Wilson \[([0-9.]+), ([0-9.]+)\]", text)
+    p = re.search(r"^pairing (on|off)", text, re.M)
+    if not g or not w:
+        return None
+    return {"games": int(g.group(1)), "a_wins": int(g.group(3)), "b_wins": int(g.group(5)),
+            "draws": int(g.group(6)), "wr": w.group(1), "lo": w.group(2), "hi": w.group(3),
+            "pairing": "paired" if (p is None or p.group(1) == "on") else "unpaired"}
+
+
+def h2h(k: int, results_csv: bool) -> bool:
+    for pool in (None, "decks/meta"):
+        cmd = ["cargo", "run", "--release", "--bin", "matchup", "--", "--games", "400", "--seed", "7",
+               "--threads", "11", "--a", f"matrix-net:{NETS / f'gen{k}.json'}", "--b", f"matrix-net:{V1_NET}"]
+        if pool:
+            cmd += ["--deck-pool", pool]
+        if results_csv:
+            cmd += ["--results-csv", str(RESULTS_CSV)]
+        res = None
+        for attempt in (1, 2):
+            rc, out = stream(cmd)
+            res = parse_matchup(out) if rc == 0 else None
+            if res:
+                break
+            log(f"head-to-head gen {k} decks={pool or 'default'} failed rc={rc} (attempt {attempt})")
+        if not res:
+            return False
+        new = not H2H_CSV.exists()
+        with H2H_CSV.open("a", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            if new:
+                w.writerow(HEADER)
+            w.writerow([k, pool or "default", V1_NET.name, res["a_wins"], res["b_wins"], res["draws"],
+                        res["games"], res["wr"], res["lo"], res["hi"], res["pairing"]])
+        log(f"H2H gen {k} vs {V1_NET.name} decks={pool or 'default'} ({res['pairing']}): "
+            f"{res['a_wins']}-{res['b_wins']} (draws {res['draws']}, {res['games']} games) "
+            f"wr {res['wr']} [{res['lo']}, {res['hi']}]")
+    return True
+
+
+def main() -> None:
+    log(f"switch_v2d start, pid {os.getpid()}  argv {sys.argv[1:]}")
+    if len(sys.argv) > 1 and sys.argv[1] == "--resume":
+        resume(int(sys.argv[2]), sys.argv[3])
+        return
+    wait_for_pid(PREV_PID)
+    head = update_and_build()
+    _, prlog = stream(["git", "log", "--oneline", "-40"], quiet=True)
+    if "#42" not in prlog:
+        raise SystemExit(f"main {head} does not include PR #42; stopping")
+    log("main includes PR #42")
+    _, tv_help = stream([PY, str(ROOT / "py" / "train_value.py"), "--help"])  # logged once
+    sprt = has_gate_sprt()
+    rcsv = matchup_has_results_csv()
+    if not V1_NET.is_file():
+        raise SystemExit(f"{V1_NET} missing")
+    migrate_h2h_csv()
+
+    first = 2
+    if not (NETS / "gen1.json").exists():
+        log("nets\\gen1.json missing (gen 1 failed?); starting at gen 1")
+        first = 1
+        set_aside(1)
+
+    a_opts: str | None = "oracle=2"
+    dry = [PY, str(ROOT / "py" / "loop.py"), "--gen", str(first), "--games", "24000", "--threads", "11",
+           "--seed", str(SEED), "--layout", "2", "--emb", "8", "--hidden", "128,64", "--weight-decay", "1e-3",
+           "--print-datagen-cmd", "--datagen-a-opts", a_opts]
+    rc, out = stream(dry)
+    a = re.search(r"--a\s+(\S+)", out)
+    b = re.search(r"--b\s+(\S+)", out)
+    ok = (rc == 0 and a and b and a.group(1).endswith(f"gen{first - 1}.json@oracle=2")
+          and b.group(1).startswith("matrix-net:") and b.group(1).endswith(f"gen{first - 1}.json"))
+    if ok:
+        log(f"datagen check ok: --a {a.group(1)}  --b {b.group(1)}")
+        print(f"# datagen a=matrix-net@oracle=2, b=plain from v2 gen {first} (main {head})", flush=True)
+    else:
+        log(f"datagen check FAILED (rc={rc}, a={a and a.group(1)}, b={b and b.group(1)}); "
+            "falling back to plain/plain datagen")
+        a_opts = None
+
+    _, lp_help = stream([PY, str(ROOT / "py" / "loop.py"), "--help"])  # logged once
+    experiment = all(f in lp_help for f in ("--target", "--residual", "--no-init", "--lambda"))
+    if not experiment:
+        log("WARNING: loop.py lacks one of --target/--lambda/--residual/--no-init; "
+            "running every gen as plain v2c (no residual experiment)")
+    else:
+        log("loop.py has --target, --lambda, --residual, --no-init")
+    _, mu_src = stream(["git", "grep", "-c", '"--max-games"', "--", "engine/src/bin/matchup.rs"], quiet=True)
+    has_max_games = bool(mu_src.strip())
+
+    run_loop(first, sprt, rcsv, a_opts, experiment, has_max_games, None)
+
+
+def resume(start: int, verdict: str) -> None:
+    """Restart at gen `start` (>3) on the already-pulled, already-built checkout with a known verdict."""
+    _, head = stream(["git", "log", "--oneline", "-1"])
+    log(f"resuming at gen {start} with residual verdict {verdict} (main {head.strip()})")
+    sprt = has_gate_sprt()
+    rcsv = matchup_has_results_csv()
+    _, mu_src = stream(["git", "grep", "-c", '"--max-games"', "--", "engine/src/bin/matchup.rs"], quiet=True)
+    print(f"# datagen a=matrix-net@oracle=2, b=plain (resumed at v2 gen {start}, main {head.strip()})", flush=True)
+    run_loop(start, sprt, rcsv, "oracle=2", True, bool(mu_src.strip()), verdict)
+
+
+def run_loop(first: int, sprt: bool, rcsv: bool, a_opts: str | None, experiment: bool,
+             has_max_games: bool, verdict: str | None) -> None:
+    LAMBDA = ["--target", "lambda", "--lambda", "0.75", "--residual"]
+
+    for k in range(first, MAX_GEN + 1):
+        if STOP.exists():
+            log(f"data\\STOP found; stopping before v2 gen {k}")
+            return
+        if (NETS / f"gen{k}.json").exists():
+            raise SystemExit(f"nets\\gen{k}.json already exists; refusing to start gen {k}")
+        if not experiment or k < 3:
+            extra, mode = [], "outcome target, fine-tune"
+        elif k == 3:
+            extra, mode = LAMBDA + ["--no-init"], "lambda 0.75 + residual, from scratch (--no-init)"
+        elif verdict == "WIN":
+            extra, mode = LAMBDA, "lambda 0.75 + residual, fine-tune"
+        else:
+            extra, mode = [], "outcome target, non-residual, fine-tune"
+        print("", flush=True)
+        log(f"========== V2 GEN {k} START (paired gates{', SPRT 0,15' if sprt else ''}"
+            f"{', datagen a @' + a_opts if a_opts else ''}; {mode}) ==========")
+        if not run_gen(k, sprt, a_opts, extra):
+            log(f"V2 GEN {k} FAILED twice; stopping")
+            return
+        rows = (NETS / "ladder.csv").read_text(encoding="utf-8").splitlines()
+        log(f"========== V2 GEN {k} DONE ==========  ladder row: {rows[-1]}")
+        shards = [p for p in (DATA / f"gen{k}").iterdir() if p.is_dir() and (p / "dense.npy").is_file()]
+        sv = [p for p in shards if (p / "search_value.npy").is_file()]
+        log(f"data\\gen{k}: {len(sv)}/{len(shards)} shards contain search_value.npy")
+        if not h2h(k, rcsv):
+            log(f"head-to-head for gen {k} failed twice; stopping")
+            return
+        if experiment and k == 3:
+            verdict = residual_verdict(has_max_games, rcsv)
+            if verdict is None:
+                log("residual head-to-head failed twice; stopping")
+                return
+    log(f"reached v2 gen {MAX_GEN}; done")
+
+
+def residual_verdict(has_max_games: bool, rcsv: bool) -> str | None:
+    cmd = ["cargo", "run", "--release", "--bin", "matchup", "--", "--a", f"matrix-net:{NETS / 'gen3.json'}",
+           "--b", f"matrix-net:{NETS / 'gen2.json'}", "--sprt", "-10,10", "--threads", "11"]
+    if has_max_games:
+        cmd += ["--max-games", "2000"]
+    if rcsv:
+        cmd += ["--results-csv", str(RESULTS_CSV)]
+    res, out = None, ""
+    for attempt in (1, 2):
+        rc, out = stream(cmd)
+        res = parse_matchup(out) if rc == 0 else None
+        if res:
+            break
+        log(f"residual head-to-head failed rc={rc} (attempt {attempt})")
+    if not res:
+        return None
+    # The final verdict line; progress lines ("SPRT 200/2000 games ...") must not match.
+    ms = re.findall(r"^SPRT (accept H[01]|inconclusive.*)$", out, re.M)
+    sprt_v = ms[-1].strip() if ms else "none"
+    wr, lo = float(res["wr"]), float(res["lo"])
+    win = wr > 0.5 and (sprt_v == "accept H1" or (sprt_v.startswith("inconclusive") and lo > 0.5))
+    verdict = "WIN" if win else "LOSS"
+    summary = (f"gen3 (lambda 0.75, residual, no-init) vs gen2: {res['a_wins']}-{res['b_wins']} "
+               f"(draws {res['draws']}, {res['games']} games, {res['pairing']}) wr {res['wr']} "
+               f"[{res['lo']}, {res['hi']}]  SPRT -10,10: {sprt_v}  -> {verdict}")
+    log(summary)
+    (DATA / "residual_verdict.txt").write_text(f"{verdict}\n{summary}\n", encoding="utf-8")
+    if verdict == "LOSS":
+        os.replace(NETS / "gen3.json", NETS / "gen3-residual.json")
+        shutil.copy2(NETS / "gen2.json", NETS / "gen3.json")
+        log("LOSS: renamed nets\\gen3.json -> nets\\gen3-residual.json, copied nets\\gen2.json -> nets\\gen3.json "
+            "(ladder row for gen 3 kept as the residual net's)")
+    return verdict
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except SystemExit as e:
+        log(f"STOPPED: {e}")
+        raise
+
+

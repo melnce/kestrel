@@ -1,0 +1,114 @@
+[2026-12-16 23:00:07] switch_v3b start, pid 13204
+[2026-12-16 23:00:07] waiting for switch_v3.py PID 5428 to exit
+[2026-12-16 23:30:07] still waiting for switch_v3.py
+[2026-12-16 23:43:47] PID 5428 exited
+[2026-12-16 23:43:47] removed data\STOP
+[2026-12-16 23:43:47] + git pull --ff-only origin main
+From https://github.com/melnce/kestrel
+ * branch            main       -> FETCH_HEAD
+   a218ac9..791c8e8  main       -> origin/main
+Updating a218ac9..791c8e8
+Fast-forward
+ cards/examples/units.json             |   4 +-
+ cards/sets/chaos-bounce.json          | 426 +++++++++++++++++++++
+ cards/sets/locations.json             | 180 +++++++++
+ cards/sets/neutral-spells-tokens.json |  23 +-
+ cards/sets/starter.json               |   6 +-
+ cards/sets/units-good-evil.json       |  30 +-
+ docs/bot.md                           |   8 +-
+ docs/value-net.md                     |   7 +-
+ engine/src/bin/datagen.rs             |  11 +-
+ engine/src/bin/matchup.rs             | 198 +++++++++-
+ engine/src/bot/candidates.rs          | 219 ++++++++++-
+ engine/src/bot/datagen.rs             |  17 +-
+ engine/src/bot/decks.rs               |  28 +-
+ engine/src/bot/eval.rs                |  89 ++++-
+ engine/src/bot/features.rs            |  19 +-
+ engine/src/bot/matrix.rs              |  38 +-
+ engine/src/bot/mod.rs                 |  37 +-
+ engine/src/bot/net.rs                 |  15 +
+ engine/src/card.rs                    |  52 ++-
+ engine/src/game.rs                    | 671 ++++++++++++++++++++++++++++------
+ engine/src/plan.rs                    |   2 +-
+ engine/src/state.rs                   |  27 ++
+ engine/src/support.rs                 |  60 ++-
+ engine/src/view.rs                    | 196 +++++++++-
+ engine/tests/bot.rs                   | 272 ++++++++++++--
+ engine/tests/cards_audit.rs           |   6 +-
+ engine/tests/cards_p091.rs            | 521 ++++++++++++++++++++++++++
+ engine/tests/cards_statics.rs         |  25 +-
+ engine/tests/cards_triggers.rs        |  12 +-
+ engine/tests/combat_triggers.rs       |  94 +++++
+ engine/tests/common/mod.rs            |   4 +-
+ engine/tests/datagen.rs               |  76 +++-
+ engine/tests/encode.rs                |   2 +-
+ engine/tests/hand_copies.rs           |   4 +-
+ engine/tests/locations_audit.rs       |   4 +-
+ engine/tests/locations_full_round.rs  |   6 +-
+ engine/tests/matchup_cli.rs           |   4 +-
+ engine/tests/net.rs                   |  81 ++++
+ engine/tests/patch_091.rs             | 394 ++++++++++++++++++++
+ engine/tests/rules.rs                 |  11 +-
+ engine/tests/statics_exactness.rs     | 154 ++++----
+ engine/tests/steps.rs                 |   9 +-
+ py/train_value.py                     |  49 +++
+ py/value_arch.py                      |  11 +
+ rules/rulebook.md                     |  65 +++-
+ schema/cards.schema.json              | 278 ++++++++++++--
+ tools/gen_schema.py                   |  27 +-
+ tools/validate.py                     |   2 +
+ ui/index.html                         |   2 +-
+ ui/src/cardText.ts                    |   2 +-
+ ui/src/main.ts                        |   2 +-
+ ui/src/render.ts                      |  31 +-
+ ui/src/styles.css                     |  35 ++
+ ui/src/types.ts                       |   5 +
+ ui/tests/card-text.spec.ts            |  15 +
+ ui/tests/helpers.ts                   |   7 +-
+ ui/tests/koschei-hand-log.spec.ts     |  20 +-
+ ui/tests/loc-used-up.spec.ts          | 123 +++++++
+ ui/tests/sandbox.spec.ts              |  18 +-
+ wasm/src/lib.rs                       |  32 +-
+ 60 files changed, 4339 insertions(+), 427 deletions(-)
+ create mode 100644 cards/sets/chaos-bounce.json
+ create mode 100644 engine/tests/cards_p091.rs
+ create mode 100644 engine/tests/patch_091.rs
+ create mode 100644 ui/tests/loc-used-up.spec.ts
+[2026-12-16 23:43:51] + git log --oneline -1
+791c8e8 Merge pull request #69 from melnce/cursor/p091-new-cards
+[2026-12-16 23:43:51] + git merge-base --is-ancestor 4703c92 HEAD
+[2026-12-16 23:43:51] main contains 4703c92
+[2026-12-16 23:43:51] + cargo build --release --workspace
+   Compiling kestrel-wasm v0.1.0 (C:\projects\kestrel\wasm)
+   Compiling kestrel-engine v0.1.0 (C:\projects\kestrel\engine)
+warning: field `raw` is never read
+  --> wasm\src\bundle.rs:27:9
+   |
+20 | pub struct DeckFile {
+   |            -------- field in this struct
+...
+27 |     pub raw: Value,
+   |         ^^^
+   |
+   = note: `DeckFile` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `kestrel-wasm` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 1m 08s
+[2026-12-16 23:45:00] main 791c8e8 Merge pull request #69 from melnce/cursor/p091-new-cards
+[2026-12-16 23:45:00] + C:\Users\melnce\Tools\Python312\python.exe C:\projects\kestrel\py\loop.py --help
+# 0.9.1 + eval_v2 search from gen 7 (main 791c8e8 Merge pull request #69 from melnce/cursor/p091-new-cards)
+[2026-12-16 23:45:00] first gen 7; best so far gen3 (matrix Elo +36.6) from data\best_net.txt
+
+[2026-12-16 23:45:00] ========== V3 GEN 7 START (layout 3, window 2, SPRT 0,15, datagen a @oracle=2, lambda 0.75 + residual, fine-tune) ==========
+[2026-12-16 23:45:00] + C:\Users\melnce\Tools\Python312\python.exe -u C:\projects\kestrel\py\loop.py --gen 7 --games 24000 --threads 11 --seed 200 --layout 3 --emb 8 --hidden 128,64 --weight-decay 1e-3 --gate-sprt 0,15 --datagen-a-opts oracle=2 --target lambda --lambda 0.75 --residual --window 2
+datagen seat A: matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2
+datagen seat B: matrix-net:C:\projects\kestrel\nets\gen6.json
++ cargo run --release --bin datagen -- --games 24000 --threads 11 --seed 207 --out C:\projects\kestrel\data\gen7 --a matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen6.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel\data\gen6\report.json
+   Compiling kestrel-engine v0.1.0 (C:\projects\kestrel\engine)
+    Finished `release` profile [optimized] target(s) in 50.17s
+     Running `target\release\datagen.exe --games 24000 --threads 11 --seed 207 --out C:\projects\kestrel\data\gen7 --a matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen6.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel\data\gen6\report.json`
+datagen games=24000 threads=11 seed=207 a=matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 b=matrix-net:C:\projects\kestrel\nets\gen6.json worlds=8 cands=12 decks=meta=0.5000,themed=0.3300,random=0.1700,starter=0.0000 layout=3 hand_eval=eval_v1 same_category=0.8 pool=decks/meta records=50 -> C:\projects\kestrel\data\gen7
+datagen 2000/24000 games  batch 1.23 games/s  overall 1.23 games/s  samples 38780  shards 1
+datagen 4000/24000 games  batch 1.28 games/s  overall 1.26 games/s  samples 77158  shards 1
+datagen 6000/24000 games  batch 1.31 games/s  overall 1.27 games/s  samples 115560  shards 1

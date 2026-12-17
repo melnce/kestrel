@@ -1,0 +1,61 @@
+[2026-12-17 14:50:02] switch_v3g start, pid 11396
+[2026-12-17 14:50:02] waiting for PID 11348 to exit
+[2026-12-17 15:20:03] still waiting
+[2026-12-17 15:50:03] still waiting
+[2026-12-17 16:20:03] still waiting
+[2026-12-17 16:50:04] still waiting
+[2026-12-17 17:20:04] still waiting
+[2026-12-17 17:50:04] still waiting
+[2026-12-17 18:20:05] still waiting
+[2026-12-17 18:50:05] still waiting
+[2026-12-17 19:20:05] still waiting
+[2026-12-17 19:50:06] still waiting
+[2026-12-17 20:01:23] PID 11348 exited
+[2026-12-17 20:01:23] removed data\STOP
+[2026-12-17 20:01:23] + git pull --ff-only origin main
+From https://github.com/melnce/kestrel
+ * branch            main       -> FETCH_HEAD
+Updating 7e4ab1e..01823f7
+Fast-forward
+ py/loop.py            | 44 +++++++++++++++++++++++++++++++------------
+ py/test_loop_parse.py | 52 +++++++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 84 insertions(+), 12 deletions(-)
+ create mode 100644 py/test_loop_parse.py
+[2026-12-17 20:01:25] + git log --oneline -1
+01823f7 Merge pull request #74 from melnce/cursor/b3-loop-parse
+[2026-12-17 20:01:25] + git merge-base --is-ancestor 7e4ab1e HEAD
+[2026-12-17 20:01:25] main contains 7e4ab1e
+[2026-12-17 20:01:25] + cargo build --release --workspace
+warning: field `raw` is never read
+  --> wasm\src\bundle.rs:27:9
+   |
+20 | pub struct DeckFile {
+   |            -------- field in this struct
+...
+27 |     pub raw: Value,
+   |         ^^^
+   |
+   = note: `DeckFile` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `kestrel-wasm` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 1.38s
+[2026-12-17 20:01:27] main 01823f7 Merge pull request #74 from melnce/cursor/b3-loop-parse
+[2026-12-17 20:01:27] py\loop.py handles the budget_hits summary; running plain loop.py (loopwrap dropped)
+[2026-12-17 20:01:27] + C:\Users\melnce\Tools\Python312\python.exe C:\projects\kestrel\py\loop.py --help
+# 0.9.1 + eval_v2 search from gen 9 (main 01823f7 Merge pull request #74 from melnce/cursor/b3-loop-parse)
+[2026-12-17 20:01:27] first gen 9; best so far gen7 (matrix Elo +20.9) from data\best_net.txt
+
+[2026-12-17 20:01:27] ========== V3 GEN 9 START (layout 3, window 3, SPRT 0,15, datagen a @oracle=2, lambda 0.75 + residual, fine-tune) ==========
+[2026-12-17 20:01:27] + C:\Users\melnce\Tools\Python312\python.exe -u C:\projects\kestrel\py\loop.py --gen 9 --games 24000 --threads 11 --seed 300 --layout 3 --emb 8 --hidden 128,64 --weight-decay 1e-3 --gate-sprt 0,15 --datagen-a-opts oracle=2 --target lambda --lambda 0.75 --residual
+datagen seat A: matrix-net:C:\projects\kestrel\nets\gen8.json@oracle=2
+datagen seat B: matrix-net:C:\projects\kestrel\nets\gen8.json
++ cargo run --release --bin datagen -- --games 24000 --threads 11 --seed 309 --out C:\projects\kestrel\data\gen9 --a matrix-net:C:\projects\kestrel\nets\gen8.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen8.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel\data\gen8\report.json
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running `target\release\datagen.exe --games 24000 --threads 11 --seed 309 --out C:\projects\kestrel\data\gen9 --a matrix-net:C:\projects\kestrel\nets\gen8.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen8.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel\data\gen8\report.json`
+datagen games=24000 threads=11 seed=309 a=matrix-net:C:\projects\kestrel\nets\gen8.json@oracle=2 b=matrix-net:C:\projects\kestrel\nets\gen8.json worlds=8 cands=12 decks=meta=0.5000,themed=0.3300,random=0.1700,starter=0.0000 layout=3 hand_eval=eval_v1 same_category=0.8 pool=decks/meta records=50 -> C:\projects\kestrel\data\gen9
+datagen 2000/24000 games  batch 1.32 games/s  overall 1.32 games/s  samples 38980  shards 1
+datagen 4000/24000 games  batch 1.35 games/s  overall 1.34 games/s  samples 77898  shards 1
+datagen 6000/24000 games  batch 1.37 games/s  overall 1.35 games/s  samples 116984  shards 1
+datagen 8000/24000 games  batch 1.37 games/s  overall 1.35 games/s  samples 155514  shards 1
+datagen 10000/24000 games  batch 1.36 games/s  overall 1.35 games/s  samples 194130  shards 1

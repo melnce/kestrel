@@ -1,0 +1,309 @@
+#!/usr/bin/env python3
+"""v3 queue (local, gitignored): encoder layout 3 from gen K (after switch_v2d's last gen).
+
+a. wait for switch_v2d.py (PID 6212) to exit
+b. remove data\\STOP, git pull --ff-only origin main (must contain 0857977), cargo build --release --workspace
+c. gens K..40: py\\loop.py --layout 3 with the v2d args (oracle=2 seat A, lambda 0.75 + residual, SPRT 0,15 gate),
+   --window 1 for the first v3 gen, 2 for the second, then the default (3)
+d. log once that the first v3 gen's --init migrated from a v2 net
+e. per gen: both v1 gen5 head-to-heads (paired, --results-csv), appended to nets\\v2_vs_v1.csv
+f. if the gen's matrix SPRT Elo beats the best so far: paired SPRT -10,10 (max 2000) vs that best net;
+   on WIN commit nets/genK.json in C:\\projects\\kestrel-nets-wt and push to origin claude/project-thread-0558xg,
+   record it in data\\best_net.txt
+g. data\\STOP checked between gens; each failing step retried once, then stop. No other commits or pushes.
+"""
+
+from __future__ import annotations
+
+import csv
+import ctypes
+import datetime as dt
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(r"C:\projects\kestrel")
+WT = Path(r"C:\projects\kestrel-nets-wt")
+BRANCH = "claude/project-thread-0558xg"
+DATA = ROOT / "data"
+NETS = ROOT / "nets"
+STOP = DATA / "STOP"
+BEST_TXT = DATA / "best_net.txt"
+PREV_PID = 6212
+REQUIRED = "0857977"
+PY = sys.executable
+MAX_GEN = 40
+SEED = 200
+H2H_CSV = NETS / "v2_vs_v1.csv"
+RESULTS_CSV = NETS / "results.csv"
+V1_NET = NETS / "v1" / "gen5.json"
+ENV = dict(os.environ, PYTHONIOENCODING="utf-8", GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+HEADER = ["gen", "decks", "v1_net", "v2_wins", "v1_wins", "draws", "games", "v2_winrate", "lo", "hi", "pairing"]
+GIT_ID = ["-c", "user.name=melnce", "-c", "user.email=48860005+melnce@users.noreply.github.com"]
+
+
+def log(msg: str) -> None:
+    print(f"[{dt.datetime.now():%Y-%m-%d %H:%M:%S}] {msg}", flush=True)
+
+
+def wait_for_pid(pid: int) -> None:
+    k32 = ctypes.windll.kernel32
+    h = k32.OpenProcess(0x00100000 | 0x1000, False, pid)
+    if not h:
+        log(f"PID {pid} not running; continuing at once")
+        return
+    log(f"waiting for switch_v2d.py PID {pid} to exit")
+    try:
+        n = 0
+        while k32.WaitForSingleObject(h, 60_000) == 0x102:
+            n += 1
+            if n % 30 == 0:
+                log("still waiting for switch_v2d.py")
+    finally:
+        k32.CloseHandle(h)
+    log(f"PID {pid} exited")
+
+
+def stream(cmd: list[str], quiet: bool = False, cwd: Path = ROOT) -> tuple[int, str]:
+    log("+ " + " ".join(cmd))
+    p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, encoding="utf-8", errors="replace", bufsize=1, env=ENV)
+    out = []
+    assert p.stdout is not None
+    for line in p.stdout:
+        if not quiet:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+        out.append(line)
+    return p.wait(), "".join(out)
+
+
+def retry(cmd: list[str], what: str, cwd: Path = ROOT) -> tuple[bool, str]:
+    for attempt in (1, 2):
+        rc, out = stream(cmd, cwd=cwd)
+        if rc == 0:
+            return True, out
+        log(f"{what} failed rc={rc} (attempt {attempt})")
+    return False, ""
+
+
+def update_and_build() -> str:
+    if STOP.exists():
+        STOP.unlink()
+        log("removed data\\STOP")
+    ok, _ = retry(["git", "pull", "--ff-only", "origin", "main"], "git pull")
+    if not ok:
+        raise SystemExit("git pull failed twice; stopping")
+    _, head = stream(["git", "log", "--oneline", "-1"])
+    rc, _ = stream(["git", "merge-base", "--is-ancestor", REQUIRED, "HEAD"])
+    if rc != 0:
+        raise SystemExit(f"main {head.strip()} does not contain {REQUIRED}; stopping")
+    log(f"main contains {REQUIRED}")
+    ok, _ = retry(["cargo", "build", "--release", "--workspace"], "cargo build")
+    if not ok:
+        raise SystemExit("cargo build --release --workspace failed twice; stopping")
+    return head.strip()
+
+
+def ladder_rows() -> dict[int, dict]:
+    with (NETS / "ladder.csv").open(encoding="utf-8", newline="") as f:
+        return {int(r["gen"]): r for r in csv.DictReader(f)}
+
+
+def elo_of(row: dict) -> float | None:
+    try:
+        return float(row.get("vs_matrix_elo") or "")
+    except ValueError:
+        return None
+
+
+def set_aside(k: int) -> None:
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    for p in (DATA / f"gen{k}", NETS / f"gen{k}.json"):
+        if p.exists():
+            tgt = p.with_name(f"{p.name}.failed-{stamp}")
+            shutil.move(str(p), str(tgt))
+            log(f"set aside partial {p} -> {tgt}")
+
+
+def run_gen(k: int, window: int | None) -> tuple[bool, str]:
+    cmd = [PY, "-u", str(ROOT / "py" / "loop.py"), "--gen", str(k), "--games", "24000",
+           "--threads", "11", "--seed", str(SEED), "--layout", "3", "--emb", "8",
+           "--hidden", "128,64", "--weight-decay", "1e-3", "--gate-sprt", "0,15",
+           "--datagen-a-opts", "oracle=2", "--target", "lambda", "--lambda", "0.75", "--residual"]
+    if window is not None:
+        cmd += ["--window", str(window)]
+    for attempt in (1, 2):
+        rc, out = stream(cmd)
+        if rc == 0:
+            return True, out
+        log(f"gen {k} loop.py failed rc={rc} (attempt {attempt})")
+        if attempt == 1:
+            set_aside(k)
+    return False, ""
+
+
+def parse_matchup(text: str) -> dict | None:
+    g = re.search(r"(\d+) games; A \((.+?)\) (\d+)\s+B \((.+?)\) (\d+)\s+draws (\d+)\s+capped (\d+)", text)
+    w = re.search(r"A win rate ([0-9.]+)\s+95% Wilson \[([0-9.]+), ([0-9.]+)\]", text)
+    p = re.search(r"^pairing (on|off)", text, re.M)
+    if not g or not w:
+        return None
+    return {"games": int(g.group(1)), "a_wins": int(g.group(3)), "b_wins": int(g.group(5)),
+            "draws": int(g.group(6)), "wr": w.group(1), "lo": w.group(2), "hi": w.group(3),
+            "pairing": "paired" if (p is None or p.group(1) == "on") else "unpaired"}
+
+
+def h2h(k: int) -> bool:
+    for pool in (None, "decks/meta"):
+        cmd = ["cargo", "run", "--release", "--bin", "matchup", "--", "--games", "400", "--seed", "7",
+               "--threads", "11", "--a", f"matrix-net:{NETS / f'gen{k}.json'}", "--b", f"matrix-net:{V1_NET}",
+               "--results-csv", str(RESULTS_CSV)]
+        if pool:
+            cmd += ["--deck-pool", pool]
+        res = None
+        for attempt in (1, 2):
+            rc, out = stream(cmd)
+            res = parse_matchup(out) if rc == 0 else None
+            if res:
+                break
+            log(f"head-to-head gen {k} decks={pool or 'default'} failed rc={rc} (attempt {attempt})")
+        if not res:
+            return False
+        with H2H_CSV.open("a", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerow([k, pool or "default", V1_NET.name, res["a_wins"], res["b_wins"], res["draws"],
+                                    res["games"], res["wr"], res["lo"], res["hi"], res["pairing"]])
+        log(f"H2H gen {k} vs {V1_NET.name} decks={pool or 'default'} ({res['pairing']}): "
+            f"{res['a_wins']}-{res['b_wins']} (draws {res['draws']}, {res['games']} games) "
+            f"wr {res['wr']} [{res['lo']}, {res['hi']}]")
+    return True
+
+
+def challenge(k: int, best: int) -> tuple[str | None, str]:
+    """Paired SPRT -10,10 (max 2000) gen k vs gen best. Returns (WIN/LOSS or None on failure, summary)."""
+    cmd = ["cargo", "run", "--release", "--bin", "matchup", "--", "--a", f"matrix-net:{NETS / f'gen{k}.json'}",
+           "--b", f"matrix-net:{NETS / f'gen{best}.json'}", "--sprt", "-10,10", "--max-games", "2000",
+           "--threads", "11", "--results-csv", str(RESULTS_CSV)]
+    res, out = None, ""
+    for attempt in (1, 2):
+        rc, out = stream(cmd)
+        res = parse_matchup(out) if rc == 0 else None
+        if res:
+            break
+        log(f"gen {k} vs gen {best} SPRT failed rc={rc} (attempt {attempt})")
+    if not res:
+        return None, ""
+    ms = re.findall(r"^SPRT (accept H[01]|inconclusive.*)$", out, re.M)  # final verdict, not progress lines
+    sprt_v = ms[-1].strip() if ms else "none"
+    wr, lo = float(res["wr"]), float(res["lo"])
+    win = wr > 0.5 and (sprt_v == "accept H1" or (sprt_v.startswith("inconclusive") and lo > 0.5))
+    verdict = "WIN" if win else "LOSS"
+    summary = (f"gen{k} vs gen{best}: {res['a_wins']}-{res['b_wins']} (draws {res['draws']}, {res['games']} games, "
+               f"{res['pairing']}) wr {res['wr']} [{res['lo']}, {res['hi']}]  SPRT -10,10: {sprt_v} -> {verdict}")
+    log(summary)
+    return verdict, summary
+
+
+def publish(k: int) -> str | None:
+    dst = WT / "nets" / f"gen{k}.json"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(NETS / f"gen{k}.json", dst)
+    steps = [
+        ["git", "add", "-f", f"nets/gen{k}.json"],
+        ["git", *GIT_ID, "commit", "-q", "-m", f"Add v3 gen{k} net (new best for sandbox strongest bot)",
+         "-m", "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"],
+    ]
+    for cmd in steps:
+        rc, _ = stream(cmd, cwd=WT)
+        if rc != 0:
+            log(f"publish gen {k}: {' '.join(cmd[:3])} failed rc={rc}")
+            return None
+    ok, _ = retry(["git", "push", "-u", "origin", BRANCH], "git push", cwd=WT)
+    _, sha = stream(["git", "rev-parse", "HEAD"], cwd=WT, quiet=True)
+    sha = sha.strip()
+    if not ok:
+        log(f"push of gen {k} failed twice; commit {sha} is local only")
+        return None
+    log(f"pushed nets/gen{k}.json to origin {BRANCH} at {sha}")
+    return sha
+
+
+def write_best(gen: int, elo: float, sha: str, note: str) -> None:
+    BEST_TXT.write_text(f"best gen{gen}  matrix Elo {elo:+.1f}  sha {sha}\n{note}\n", encoding="utf-8")
+
+
+def main() -> None:
+    log(f"switch_v3 start, pid {os.getpid()}")
+    wait_for_pid(PREV_PID)
+    head = update_and_build()
+    log(f"main {head}")
+    _, lp_help = stream([PY, str(ROOT / "py" / "loop.py"), "--help"], quiet=True)
+    if "--window" not in lp_help:
+        raise SystemExit("loop.py has no --window; stopping")
+
+    rows = ladder_rows()
+    first = max(g for g in rows) + 1
+    while (NETS / f"gen{first}.json").exists():
+        first += 1
+    if first < 6:
+        raise SystemExit(f"unexpected first v3 gen {first}; stopping")
+    # Best so far: gen3 (+36.6, pushed at 1195b73), or a later v2 gen with a higher matrix Elo.
+    best, best_elo = 3, elo_of(rows[3]) or 36.6
+    for g in range(4, first):
+        e = elo_of(rows.get(g, {}))
+        if e is not None and e > best_elo:
+            best, best_elo = g, e
+    if not BEST_TXT.exists():
+        write_best(3, elo_of(rows[3]) or 36.6, "1195b7323a7ec1eb3fab5d9102d3c3b76ea61554",
+                   "v2 gen3 residual; beat gen2 800 games 0.5312 accept H1; pushed 2026-12-16")
+    log(f"first v3 gen {first}; best so far gen{best} (matrix Elo {best_elo:+.1f}) by ladder")
+
+    for k in range(first, MAX_GEN + 1):
+        if STOP.exists():
+            log(f"data\\STOP found; stopping before v3 gen {k}")
+            return
+        if (NETS / f"gen{k}.json").exists():
+            raise SystemExit(f"nets\\gen{k}.json already exists; refusing to start gen {k}")
+        n = k - first
+        window = 1 if n == 0 else 2 if n == 1 else None
+        print("", flush=True)
+        log(f"========== V3 GEN {k} START (layout 3, window {window or 3}, SPRT 0,15, datagen a @oracle=2, "
+            f"lambda 0.75 + residual, fine-tune) ==========")
+        ok, out = run_gen(k, window)
+        if not ok:
+            log(f"V3 GEN {k} FAILED twice; stopping")
+            return
+        if n == 0:
+            mig = [l for l in out.splitlines() if "v2" in l and "v3" in l and "migrate" in l]
+            log("first v3 gen init: " + (mig[0].strip() if mig else "NO v2->v3 migrate line found in train log"))
+        row = ladder_rows()[k]
+        elo = elo_of(row)
+        log(f"========== V3 GEN {k} DONE ==========  matrix Elo {row.get('vs_matrix_elo')} "
+            f"[{row.get('vs_matrix_elo_lo')}, {row.get('vs_matrix_elo_hi')}] {row.get('vs_matrix_sprt')}  "
+            f"greedy {row.get('vs_greedy_wr')}  meta {row.get('vs_matrix_meta_wr')}")
+        if not h2h(k):
+            log(f"head-to-head for gen {k} failed twice; stopping")
+            return
+        if elo is not None and elo > best_elo:
+            log(f"gen {k} matrix Elo {elo:+.1f} beats best gen{best} {best_elo:+.1f}; challenging")
+            verdict, summary = challenge(k, best)
+            if verdict is None:
+                log(f"gen {k} vs gen {best} SPRT failed twice; stopping")
+                return
+            if verdict == "WIN":
+                sha = publish(k)
+                best, best_elo = k, elo
+                write_best(k, elo, sha or "PUSH FAILED (see switch_v3.log)", summary)
+                log(f"new best gen{k}; data\\best_net.txt updated")
+    log(f"reached v3 gen {MAX_GEN}; done")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except SystemExit as e:
+        log(f"STOPPED: {e}")
+        raise

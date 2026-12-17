@@ -1,0 +1,116 @@
+[2026-12-17 05:23:13] switch_v3d start, pid 4612
+[2026-12-17 05:23:13] waiting for PID 2100 to exit
+[2026-12-17 05:53:13] still waiting
+[2026-12-17 06:23:13] still waiting
+[2026-12-17 06:53:14] still waiting
+[2026-12-17 07:23:14] still waiting
+[2026-12-17 07:30:34] PID 2100 exited
+[2026-12-17 07:30:34] removed data\STOP
+[2026-12-17 07:30:34] + git pull --ff-only origin main
+From https://github.com/melnce/kestrel
+ * branch            main       -> FETCH_HEAD
+   7ce3554..7e4ab1e  main       -> origin/main
+Updating 7ce3554..7e4ab1e
+Fast-forward
+ engine/src/bin/datagen.rs           |   4 +-
+ engine/src/bot/datagen.rs           |  10 +++
+ engine/src/bot/review.rs            |  20 ++++-
+ engine/src/game.rs                  |  40 +++++++++
+ engine/src/plan.rs                  |  18 +++-
+ engine/src/state.rs                 |  40 +++++++++
+ engine/tests/en_passant_occupied.rs | 159 ++++++++++++++++++++++++++++++++++++
+ engine/tests/statics_exactness.rs   |  70 ++++++++--------
+ engine/tests/trigger_loop.rs        | 125 +++++++++++++++++++++++++++-
+ rules/owner-rulings.md              |   6 +-
+ rules/rulebook.md                   |   4 +-
+ 11 files changed, 454 insertions(+), 42 deletions(-)
+ create mode 100644 engine/tests/en_passant_occupied.rs
+[2026-12-17 07:30:37] + git log --oneline -1
+7e4ab1e Merge pull request #73 from melnce/cursor/b3-loop-guard
+[2026-12-17 07:30:37] + git merge-base --is-ancestor 7e4ab1e HEAD
+[2026-12-17 07:30:37] main contains 7e4ab1e
+[2026-12-17 07:30:37] + cargo build --release --workspace
+   Compiling kestrel-engine v0.1.0 (C:\projects\kestrel\engine)
+   Compiling kestrel-wasm v0.1.0 (C:\projects\kestrel\wasm)
+warning: field `raw` is never read
+  --> wasm\src\bundle.rs:27:9
+   |
+20 | pub struct DeckFile {
+   |            -------- field in this struct
+...
+27 |     pub raw: Value,
+   |         ^^^
+   |
+   = note: `DeckFile` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `kestrel-wasm` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 1m 09s
+[2026-12-17 07:31:46] main 7e4ab1e Merge pull request #73 from melnce/cursor/b3-loop-guard
+[2026-12-17 07:31:46] + C:\Users\melnce\Tools\Python312\python.exe C:\projects\kestrel\py\loop.py --help
+# 0.9.1 + eval_v2 search from gen 7 (main 7e4ab1e Merge pull request #73 from melnce/cursor/b3-loop-guard)
+[2026-12-17 07:31:46] first gen 7; best so far gen3 (matrix Elo +36.6) from data\best_net.txt
+
+[2026-12-17 07:31:46] ========== V3 GEN 7 START (layout 3, window 2, SPRT 0,15, datagen a @oracle=2, lambda 0.75 + residual, fine-tune) ==========
+[2026-12-17 07:31:46] + C:\Users\melnce\Tools\Python312\python.exe -u C:\projects\kestrel\py\loop.py --gen 7 --games 24000 --threads 11 --seed 300 --layout 3 --emb 8 --hidden 128,64 --weight-decay 1e-3 --gate-sprt 0,15 --datagen-a-opts oracle=2 --target lambda --lambda 0.75 --residual --window 2
+datagen seat A: matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2
+datagen seat B: matrix-net:C:\projects\kestrel\nets\gen6.json
++ cargo run --release --bin datagen -- --games 24000 --threads 11 --seed 307 --out C:\projects\kestrel\data\gen7 --a matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen6.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel\data\gen6\report.json
+   Compiling kestrel-engine v0.1.0 (C:\projects\kestrel\engine)
+    Finished `release` profile [optimized] target(s) in 50.62s
+     Running `target\release\datagen.exe --games 24000 --threads 11 --seed 307 --out C:\projects\kestrel\data\gen7 --a matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen6.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel\data\gen6\report.json`
+datagen games=24000 threads=11 seed=307 a=matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 b=matrix-net:C:\projects\kestrel\nets\gen6.json worlds=8 cands=12 decks=meta=0.5000,themed=0.3300,random=0.1700,starter=0.0000 layout=3 hand_eval=eval_v1 same_category=0.8 pool=decks/meta records=50 -> C:\projects\kestrel\data\gen7
+datagen 2000/24000 games  batch 1.30 games/s  overall 1.30 games/s  samples 38354  shards 1
+datagen 4000/24000 games  batch 1.30 games/s  overall 1.30 games/s  samples 76722  shards 1
+datagen 6000/24000 games  batch 1.31 games/s  overall 1.30 games/s  samples 115390  shards 1
+datagen 8000/24000 games  batch 1.29 games/s  overall 1.30 games/s  samples 154046  shards 1
+datagen 10000/24000 games  batch 1.29 games/s  overall 1.30 games/s  samples 192622  shards 1
+datagen 12000/24000 games  batch 1.28 games/s  overall 1.30 games/s  samples 231388  shards 2
+datagen 14000/24000 games  batch 1.30 games/s  overall 1.30 games/s  samples 270194  shards 2
+datagen 16000/24000 games  batch 1.29 games/s  overall 1.30 games/s  samples 308892  shards 2
+datagen 18000/24000 games  batch 1.31 games/s  overall 1.30 games/s  samples 347174  shards 2
+datagen 20000/24000 games  batch 1.28 games/s  overall 1.30 games/s  samples 385830  shards 2
+datagen 22000/24000 games  batch 1.32 games/s  overall 1.30 games/s  samples 424112  shards 3
+datagen 24000/24000 games  batch 1.31 games/s  overall 1.30 games/s  samples 462320  shards 3
+deck-origin counts (48000 seats): meta=24205 (50.4%)  themed=15721 (32.8%)  random=8074 (16.8%)  starter=0 (0.0%)
+category pairs (24000 games): meta-meta=10892 (45.4%)  meta-random=395 (1.6%)  meta-themed=748 (3.1%)  random-meta=444 (1.9%)  random-random=3356 (14.0%)  random-themed=258 (1.1%)  themed-meta=834 (3.5%)  themed-random=265 (1.1%)  themed-themed=6808 (28.4%)
+themed example 1: phantom-of-the-opera  theme=addToHand,deathtouch,move,neutral,survivedDamage  payoffs=death:4,discard:2,returnedToHand:2,survivedDamage:3  enablers=barrierDamaged:4,damaged:4,damagesBarrier:4,death:4,deathOrDiscarded:8,discard:4,discarded:4,enterFromGraveyard:4,entersHand:9,entersPlay:4,filled:4,firstDiscardEachRound:4,kill:4,moved:5,returnedToHand:4,survivedDamage:4,wouldBeDrawn:2  curve=≤2:4 ≥7:0  cards=baba-yaga,barry,glass-slipper,golden-egg,imhotep,impundulu,jabberwock,little-miss-muffet,phantoms-mask,puck,quasimodo,ugly-duckling
+themed example 2: legion-of-the-dead  theme=neutral,summon  payoffs=death:2,entersPlay:2,moved:2,returnedToHand:2,survivedDamage:2  enablers=barrierDamaged:4,damaged:4,damagesBarrier:4,death:4,deathOrDiscarded:6,discard:2,discarded:2,enterFromGraveyard:7,entersHand:8,entersPlay:7,filled:7,firstDiscardEachRound:2,kill:4,moved:4,returnedToHand:4,survivedDamage:4  curve=≤2:4 ≥7:0  cards=barry,buffalo-bill,davy-crockett,gargoyle,genie,glass-slipper,lil-billy-goat-gruff,little-miss-muffet,magic-carpet,phantoms-mask,pied-piper,tweedledum
+themed example 3: three-not-so-little-pigs  theme=neutral,reveal,summon,trample  payoffs=death:2,entersPlay:2,moved:2,returnedToHand:2,survivedDamage:2  enablers=barrierDamaged:4,damaged:4,damagesBarrier:4,death:4,deathOrDiscarded:4,enterFromGraveyard:5,entersHand:4,entersPlay:5,filled:5,kill:4,moved:4,returnedToHand:4,survivedDamage:4  curve=≤2:4 ≥7:0  cards=barry,bass-reeves,buffalo-bill,el-charro-negro,gargoyle,glass-slipper,jabberwock,little-miss-muffet,moriarty,phantoms-mask,pied-piper,queen-guinevere
+24000 games, 462320 samples, 0 truncated, 0 budget_hits, max_triggers 332 in 3 shards, 18467.22s (1.30 games/s, 25.0 samples/s)
+failed to parse datagen output:
+   Compiling kestrel-engine v0.1.0 (C:\projects\kestrel\engine)
+    Finished `release` profile [optimized] target(s) in 50.62s
+     Running `target\release\datagen.exe --games 24000 --threads 11 --seed 307 --out C:\projects\kestrel\data\gen7 --a matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen6.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel\data\gen6\report.json`
+datagen games=24000 threads=11 seed=307 a=matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 b=matrix-net:C:\projects\kestrel\nets\gen6.json worlds=8 cands=12 decks=meta=0.5000,themed=0.3300,random=0.1700,starter=0.0000 layout=3 hand_eval=eval_v1 same_category=0.8 pool=decks/meta records=50 -> C:\projects\kestrel\data\gen7
+datagen 2000/24000 games  batch 1.30 games/s  overall 1.30 games/s  samples 38354  shards 1
+datagen 4000/24000 games  batch 1.30 games/s  overall 1.30 games/s  samples 76722  shards 1
+datagen 6000/24000 games  batch 1.31 games/s  overall 1.30 games/s  samples 115390  shards 1
+datagen 8000/24000 games  batch 1.29 games/s  overall 1.30 games/s  samples 154046  shards 1
+datagen 10000/24000 games  batch 1.29 games/s  overall 1.30 games/s  samples 192622  shards 1
+datagen 12000/24000 games  batch 1.28 games/s  overall 1.30 games/s  samples 231388  shards 2
+datagen 14000/24000 games  batch 1.30 games/s  overall 1.30 games/s  samples 270194  shards 2
+datagen 16000/24000 games  batch 1.29 games/s  overall 1.30 games/s  samples 308892  shards 2
+datagen 18000/24000 games  batch 1.31 games/s  overall 1.30 games/s  samples 347174  shards 2
+datagen 20000/24000 games  batch 1.28 games/s  overall 1.30 games/s  samples 385830  shards 2
+datagen 22000/24000 games  batch 1.32 games/s  overall 1.30 games/s  samples 424112  shards 3
+datagen 24000/24000 games  batch 1.31 games/s  overall 1.30 games/s  samples 462320  shards 3
+deck-origin counts (48000 seats): meta=24205 (50.4%)  themed=15721 (32.8%)  random=8074 (16.8%)  starter=0 (0.0%)
+category pairs (24000 games): meta-meta=10892 (45.4%)  meta-random=395 (1.6%)  meta-themed=748 (3.1%)  random-meta=444 (1.9%)  random-random=3356 (14.0%)  random-themed=258 (1.1%)  themed-meta=834 (3.5%)  themed-random=265 (1.1%)  themed-themed=6808 (28.4%)
+themed example 1: phantom-of-the-opera  theme=addToHand,deathtouch,move,neutral,survivedDamage  payoffs=death:4,discard:2,returnedToHand:2,survivedDamage:3  enablers=barrierDamaged:4,damaged:4,damagesBarrier:4,death:4,deathOrDiscarded:8,discard:4,discarded:4,enterFromGraveyard:4,entersHand:9,entersPlay:4,filled:4,firstDiscardEachRound:4,kill:4,moved:5,returnedToHand:4,survivedDamage:4,wouldBeDrawn:2  curve=≤2:4 ≥7:0  cards=baba-yaga,barry,glass-slipper,golden-egg,imhotep,impundulu,jabberwock,little-miss-muffet,phantoms-mask,puck,quasimodo,ugly-duckling
+themed example 2: legion-of-the-dead  theme=neutral,summon  payoffs=death:2,entersPlay:2,moved:2,returnedToHand:2,survivedDamage:2  enablers=barrierDamaged:4,damaged:4,damagesBarrier:4,death:4,deathOrDiscarded:6,discard:2,discarded:2,enterFromGraveyard:7,entersHand:8,entersPlay:7,filled:7,firstDiscardEachRound:2,kill:4,moved:4,returnedToHand:4,survivedDamage:4  curve=≤2:4 ≥7:0  cards=barry,buffalo-bill,davy-crockett,gargoyle,genie,glass-slipper,lil-billy-goat-gruff,little-miss-muffet,magic-carpet,phantoms-mask,pied-piper,tweedledum
+themed example 3: three-not-so-little-pigs  theme=neutral,reveal,summon,trample  payoffs=death:2,entersPlay:2,moved:2,returnedToHand:2,survivedDamage:2  enablers=barrierDamaged:4,damaged:4,damagesBarrier:4,death:4,deathOrDiscarded:4,enterFromGraveyard:5,entersHand:4,entersPlay:5,filled:5,kill:4,moved:4,returnedToHand:4,survivedDamage:4  curve=≤2:4 ≥7:0  cards=barry,bass-reeves,buffalo-bill,el-charro-negro,gargoyle,glass-slipper,jabberwock,little-miss-muffet,moriarty,phantoms-mask,pied-piper,queen-guinevere
+24000 games, 462320 samples, 0 truncated, 0 budget_hits, max_triggers 332 in 3 shards, 18467.22s (1.30 games/s, 25.0 samples/s)
+
+[2026-12-17 12:40:24] gen 7 loop.py rc=1
+[2026-12-17 12:40:24] gen 7 loop.py failed (attempt 1)
+[2026-12-17 12:40:24] set aside partial C:\projects\kestrel\data\gen7 -> C:\projects\kestrel\data\gen7.failed-20261217-124024
+[2026-12-17 12:40:24] + C:\Users\melnce\Tools\Python312\python.exe -u C:\projects\kestrel\py\loop.py --gen 7 --games 24000 --threads 11 --seed 300 --layout 3 --emb 8 --hidden 128,64 --weight-decay 1e-3 --gate-sprt 0,15 --datagen-a-opts oracle=2 --target lambda --lambda 0.75 --residual --window 2
+datagen seat A: matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2
+datagen seat B: matrix-net:C:\projects\kestrel\nets\gen6.json
++ cargo run --release --bin datagen -- --games 24000 --threads 11 --seed 307 --out C:\projects\kestrel\data\gen7 --a matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen6.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel\data\gen6\report.json
+    Finished `release` profile [optimized] target(s) in 0.23s
+     Running `target\release\datagen.exe --games 24000 --threads 11 --seed 307 --out C:\projects\kestrel\data\gen7 --a matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen6.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel\data\gen6\report.json`
+datagen games=24000 threads=11 seed=307 a=matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 b=matrix-net:C:\projects\kestrel\nets\gen6.json worlds=8 cands=12 decks=meta=0.5000,themed=0.3300,random=0.1700,starter=0.0000 layout=3 hand_eval=eval_v1 same_category=0.8 pool=decks/meta records=50 -> C:\projects\kestrel\data\gen7
+datagen 2000/24000 games  batch 1.27 games/s  overall 1.27 games/s  samples 38354  shards 1
+datagen 4000/24000 games  batch 1.27 games/s  overall 1.27 games/s  samples 76722  shards 1

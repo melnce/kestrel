@@ -1,0 +1,19 @@
+[2026-12-17 14:50:53] + C:\projects\kestrel\data\sandbox_bin091\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen7.json@oracle=2,worlds=16,cands=16 --b matrix-net:C:\projects\kestrel\nets\gen3.json@oracle=2,worlds=16,cands=16 --deck-pool decks/meta --sprt -10,10 --max-games 1200 --threads 4 --seed 17 --results-csv C:\projects\kestrel\nets\results.csv
+SPRT 200/1200 games  score 0.5000  LLR -0.000  bounds [-2.944, +2.944]
+SPRT 400/1200 games  score 0.4975  LLR -0.141  bounds [-2.944, +2.944]
+SPRT 600/1200 games  score 0.4900  LLR -0.876  bounds [-2.944, +2.944]
+SPRT 800/1200 games  score 0.4950  LLR -0.560  bounds [-2.944, +2.944]
+SPRT 1000/1200 games  score 0.5040  LLR +0.580  bounds [-2.944, +2.944]
+SPRT 1200/1200 games  score 0.5025  LLR +0.444  bounds [-2.944, +2.944]
+1200 games; A (matrix-net:C:\projects\kestrel\nets\gen7.json@oracle=2,worlds=16,cands=16) 603  B (matrix-net:C:\projects\kestrel\nets\gen3.json@oracle=2,worlds=16,cands=16) 597  draws 0  capped 0
+A win rate 0.5025  95% Wilson [0.4742, 0.5307]
+600 pairs  pair score 0.5025  95% [0.4775, 0.5275]
+rho -0.223
+Elo 1.7  95% [-15.6, 19.1]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen7.json@oracle=2,worlds=16,cands=16  mean 2767.26  median 1431.50  p95 4050.62
+plan ms  matrix-net:C:\projects\kestrel\nets\gen3.json@oracle=2,worlds=16,cands=16  mean 2752.75  median 1427.55  p95 4083.62
+threads 4
+pairing on
+SPRT inconclusive (max games)
+[2026-12-17 19:19:05] gen7 vs gen3 (sandbox settings, decks/meta, 0.9.1): wr 0.5025 [0.4742, 0.5307] pair 0.5025 [0.4775, 0.5275] SPRT -10,10: inconclusive (max games) -> NOT WIN
+[2026-12-17 19:19:05] data\best_net.txt reset to gen7 +20.9

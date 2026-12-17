@@ -1,0 +1,371 @@
+[switch_v2.log] [2026-12-15 12:56:14] ========== V2 GEN 0 START ==========
+[switch_v2.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen0.json) 182  B (matrix) 218  draws 0  capped 0
+[switch_v2.log] A win rate 0.4550  95% Wilson [0.4069, 0.5040]
+[switch_v2.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen0.json  mean 250.46  median 225.44  p95 508.47
+[switch_v2.log] plan ms  matrix  mean 249.09  median 214.61  p95 546.26
+[switch_v2.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen0.json) 284  B (greedy) 115  draws 1  capped 0
+[switch_v2.log] A win rate 0.7100  95% Wilson [0.6637, 0.7523]
+[switch_v2.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen0.json  mean 250.79  median 225.95  p95 515.31
+[switch_v2.log] plan ms  greedy  mean 2.34  median 1.66  p95 6.67
+[switch_v2.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen0.json) 197  B (matrix) 203  draws 0  capped 0
+[switch_v2.log] A win rate 0.4925  95% Wilson [0.4438, 0.5413]
+[switch_v2.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen0.json  mean 251.12  median 223.64  p95 538.33
+[switch_v2.log] plan ms  matrix  mean 239.22  median 211.00  p95 537.68
+[switch_v2.log] [2026-12-15 20:22:48] ========== V2 GEN 0 DONE ==========  ladder row: 0,64000,1257520,0.5493511240595804,0.7916686048398603,0.6387079882451191,0.7344945395900773,0.455,0.4069,0.504,0.71,0.6637,0.7523,225.44,214.61,0.4925,0.4438,0.5413
+[switch_v2.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen0.json) 168  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 232  draws 0  capped 0
+[switch_v2.log] A win rate 0.4200  95% Wilson [0.3726, 0.4689]
+[switch_v2.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen0.json  mean 257.36  median 233.32  p95 537.22
+[switch_v2.log] plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 265.02  median 237.23  p95 554.39
+[switch_v2.log] [2026-12-15 20:25:56] H2H gen 0 vs gen5.json decks=default: 168-232 (draws 0) wr 0.4200 [0.3726, 0.4689]
+[switch_v2.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen0.json) 193  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 207  draws 0  capped 0
+[switch_v2.log] A win rate 0.4825  95% Wilson [0.4339, 0.5314]
+[switch_v2.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen0.json  mean 255.12  median 231.62  p95 538.18
+[switch_v2.log] plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 255.17  median 232.80  p95 545.30
+[switch_v2.log] [2026-12-15 20:29:01] H2H gen 0 vs gen5.json decks=decks/meta: 193-207 (draws 0) wr 0.4825 [0.4339, 0.5314]
+[switch_v2b.log] [2026-12-15 20:30:09] ========== V2 GEN 1 START (paired gates, SPRT 0,15) ==========
+[switch_v2b.log] + cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen1.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15
+[switch_v2b.log] Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen1.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15`
+[switch_v2b.log] 1200 games; A (matrix-net:C:\projects\kestrel\nets\gen1.json) 641  B (matrix) 557  draws 2  capped 0
+[switch_v2b.log] A win rate 0.5342  95% Wilson [0.5059, 0.5622]
+[switch_v2b.log] 600 pairs  pair score 0.5350  95% [0.5096, 0.5604]
+[switch_v2b.log] Elo 24.4  95% [6.7, 42.2]
+[switch_v2b.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen1.json  mean 258.29  median 234.27  p95 524.56
+[switch_v2b.log] plan ms  matrix  mean 249.63  median 220.74  p95 541.05
+[switch_v2b.log] SPRT accept H1
+[switch_v2b.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen1.json) 289  B (greedy) 111  draws 0  capped 0
+[switch_v2b.log] A win rate 0.7225  95% Wilson [0.6767, 0.7641]
+[switch_v2b.log] 200 pairs  pair score 0.7225  95% [0.6828, 0.7622]
+[switch_v2b.log] Elo 166.2  95% [133.2, 202.4]
+[switch_v2b.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen1.json  mean 258.40  median 232.15  p95 517.42
+[switch_v2b.log] plan ms  greedy  mean 2.38  median 1.75  p95 6.62
+[switch_v2b.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen1.json) 216  B (matrix) 182  draws 2  capped 0
+[switch_v2b.log] A win rate 0.5400  95% Wilson [0.4910, 0.5882]
+[switch_v2b.log] 200 pairs  pair score 0.5425  95% [0.5026, 0.5824]
+[switch_v2b.log] Elo 29.6  95% [1.8, 57.8]
+[switch_v2b.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen1.json  mean 251.62  median 230.20  p95 531.56
+[switch_v2b.log] plan ms  matrix  mean 237.15  median 212.57  p95 534.46
+[switch_v2b.log] [2026-12-15 23:16:43] ========== V2 GEN 1 DONE ==========  ladder row: 1,24000,449530,0.531435892837537,0.8060790560742579,0.6434294607596192,0.7309316622167156,0.5342,0.5059,0.5622,0.7225,0.6767,0.7641,234.27,220.74,0.54,0.491,0.5882,0.535,0.5096,0.5604,-0.140,24.4,6.7,42.2,accept H1
+[switch_v2b.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen1.json) 186  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 214  draws 0  capped 0
+[switch_v2b.log] A win rate 0.4650  95% Wilson [0.4167, 0.5140]
+[switch_v2b.log] 200 pairs  pair score 0.4650  95% [0.4219, 0.5081]
+[switch_v2b.log] Elo -24.4  95% [-54.7, 5.6]
+[switch_v2b.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen1.json  mean 268.16  median 244.71  p95 535.16
+[switch_v2b.log] plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 273.10  median 244.50  p95 568.41
+[switch_v2b.log] [2026-12-15 23:19:43] H2H gen 1 vs gen5.json decks=default (paired): 186-214 (draws 0, 400 games) wr 0.4650 [0.4167, 0.5140]
+[switch_v2b.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen1.json) 192  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 208  draws 0  capped 0
+[switch_v2b.log] A win rate 0.4800  95% Wilson [0.4315, 0.5289]
+[switch_v2b.log] 200 pairs  pair score 0.4800  95% [0.4396, 0.5204]
+[switch_v2b.log] Elo -13.9  95% [-42.2, 14.2]
+[switch_v2b.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen1.json  mean 265.59  median 241.83  p95 552.95
+[switch_v2b.log] plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 259.08  median 234.89  p95 543.37
+[switch_v2b.log] [2026-12-15 23:22:43] H2H gen 1 vs gen5.json decks=decks/meta (paired): 192-208 (draws 0, 400 games) wr 0.4800 [0.4315, 0.5289]
+[switch_v2d.log] [2026-12-15 23:23:50] ========== V2 GEN 2 START (paired gates, SPRT 0,15, datagen a @oracle=2; outcome target, fine-tune) ==========
+[switch_v2d.log] + cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen2.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15
+[switch_v2d.log] Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen2.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15`
+[switch_v2d.log] 3000 games; A (matrix-net:C:\projects\kestrel\nets\gen2.json) 1538  B (matrix) 1459  draws 3  capped 0
+[switch_v2d.log] A win rate 0.5127  95% Wilson [0.4948, 0.5305]
+[switch_v2d.log] 1500 pairs  pair score 0.5132  95% [0.4969, 0.5294]
+[switch_v2d.log] Elo 9.2  95% [-2.2, 20.5]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen2.json  mean 254.20  median 230.23  p95 514.83
+[switch_v2d.log] plan ms  matrix  mean 245.24  median 216.77  p95 530.05
+[switch_v2d.log] SPRT inconclusive (max games)
+[switch_v2d.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen2.json) 281  B (greedy) 119  draws 0  capped 0
+[switch_v2d.log] A win rate 0.7025  95% Wilson [0.6559, 0.7452]
+[switch_v2d.log] 200 pairs  pair score 0.7025  95% [0.6625, 0.7425]
+[switch_v2d.log] Elo 149.3  95% [117.2, 183.9]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen2.json  mean 251.35  median 228.40  p95 503.56
+[switch_v2d.log] plan ms  greedy  mean 2.34  median 1.69  p95 6.60
+[switch_v2d.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen2.json) 198  B (matrix) 202  draws 0  capped 0
+[switch_v2d.log] A win rate 0.4950  95% Wilson [0.4463, 0.5438]
+[switch_v2d.log] 200 pairs  pair score 0.4950  95% [0.4557, 0.5343]
+[switch_v2d.log] Elo -3.5  95% [-30.9, 23.9]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen2.json  mean 245.58  median 225.88  p95 507.65
+[switch_v2d.log] plan ms  matrix  mean 232.27  median 206.81  p95 516.59
+[switch_v2d.log] [2026-12-16 04:04:17] ========== V2 GEN 2 DONE ==========  ladder row: 2,24000,452854,0.5460351039303184,0.7922443669134708,0.6534721376260021,0.7261844074373628,0.5127,0.4948,0.5305,0.7025,0.6559,0.7452,230.23,216.77,0.495,0.4463,0.5438,0.5132,0.4969,0.5294,-0.129,9.2,-2.2,20.5,inconclusive (max games)
+[switch_v2d.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen2.json) 195  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 205  draws 0  capped 0
+[switch_v2d.log] A win rate 0.4875  95% Wilson [0.4389, 0.5364]
+[switch_v2d.log] 200 pairs  pair score 0.4875  95% [0.4456, 0.5294]
+[switch_v2d.log] Elo -8.7  95% [-38.0, 20.5]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen2.json  mean 258.60  median 232.91  p95 529.64
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 261.37  median 235.77  p95 553.31
+[switch_v2d.log] [2026-12-16 04:07:10] H2H gen 2 vs gen5.json decks=default (paired): 195-205 (draws 0, 400 games) wr 0.4875 [0.4389, 0.5364]
+[switch_v2d.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen2.json) 213  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 187  draws 0  capped 0
+[switch_v2d.log] A win rate 0.5325  95% Wilson [0.4835, 0.5809]
+[switch_v2d.log] 200 pairs  pair score 0.5325  95% [0.4932, 0.5718]
+[switch_v2d.log] Elo 22.6  95% [-4.8, 50.3]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen2.json  mean 264.19  median 238.67  p95 557.99
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 263.34  median 239.05  p95 557.68
+[switch_v2d.log] [2026-12-16 04:10:10] H2H gen 2 vs gen5.json decks=decks/meta (paired): 213-187 (draws 0, 400 games) wr 0.5325 [0.4835, 0.5809]
+[switch_v2d.log] [2026-12-16 04:10:10] ========== V2 GEN 3 START (paired gates, SPRT 0,15, datagen a @oracle=2; lambda 0.75 + residual, from scratch (--no-init)) ==========
+[switch_v2d.log] + cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen3.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15
+[switch_v2d.log] Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen3.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15`
+[switch_v2d.log] 800 games; A (matrix-net:C:\projects\kestrel\nets\gen3.json) 442  B (matrix) 358  draws 0  capped 0
+[switch_v2d.log] A win rate 0.5525  95% Wilson [0.5179, 0.5866]
+[switch_v2d.log] 400 pairs  pair score 0.5525  95% [0.5207, 0.5843]
+[switch_v2d.log] Elo 36.6  95% [14.4, 59.1]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen3.json  mean 260.92  median 235.80  p95 529.64
+[switch_v2d.log] plan ms  matrix  mean 242.44  median 215.93  p95 528.09
+[switch_v2d.log] SPRT accept H1
+[switch_v2d.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen3.json) 303  B (greedy) 95  draws 2  capped 0
+[switch_v2d.log] A win rate 0.7575  95% Wilson [0.7132, 0.7969]
+[switch_v2d.log] 200 pairs  pair score 0.7600  95% [0.7209, 0.7991]
+[switch_v2d.log] Elo 200.2  95% [164.8, 239.9]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen3.json  mean 256.82  median 233.14  p95 519.08
+[switch_v2d.log] plan ms  greedy  mean 2.34  median 1.72  p95 6.42
+[switch_v2d.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen3.json) 192  B (matrix) 208  draws 0  capped 0
+[switch_v2d.log] A win rate 0.4800  95% Wilson [0.4315, 0.5289]
+[switch_v2d.log] 200 pairs  pair score 0.4800  95% [0.4362, 0.5238]
+[switch_v2d.log] Elo -13.9  95% [-44.6, 16.6]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen3.json  mean 254.08  median 234.52  p95 520.54
+[switch_v2d.log] plan ms  matrix  mean 236.12  median 211.08  p95 514.65
+[switch_v2d.log] [2026-12-16 08:39:20] ========== V2 GEN 3 DONE ==========  ladder row: 3,24000,454998,0.5573044032620929,0.7823587653169792,0.6562638272487021,0.7280441808190158,0.5525,0.5179,0.5866,0.7575,0.7132,0.7969,235.8,215.93,0.48,0.4315,0.5289,0.5525,0.5207,0.5843,-0.124,36.6,14.4,59.1,accept H1
+[switch_v2d.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen3.json) 207  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 191  draws 2  capped 0
+[switch_v2d.log] A win rate 0.5175  95% Wilson [0.4686, 0.5661]
+[switch_v2d.log] 200 pairs  pair score 0.5200  95% [0.4749, 0.5651]
+[switch_v2d.log] Elo 13.9  95% [-17.4, 45.5]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen3.json  mean 263.31  median 235.16  p95 542.87
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 253.03  median 228.40  p95 530.83
+[switch_v2d.log] [2026-12-16 08:42:13] H2H gen 3 vs gen5.json decks=default (paired): 207-191 (draws 2, 400 games) wr 0.5175 [0.4686, 0.5661]
+[switch_v2d.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen3.json) 204  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 196  draws 0  capped 0
+[switch_v2d.log] A win rate 0.5100  95% Wilson [0.4611, 0.5587]
+[switch_v2d.log] 200 pairs  pair score 0.5100  95% [0.4689, 0.5511]
+[switch_v2d.log] Elo 6.9  95% [-21.6, 35.6]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen3.json  mean 267.88  median 239.51  p95 571.07
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 259.55  median 233.26  p95 548.15
+[switch_v2d.log] [2026-12-16 08:45:17] H2H gen 3 vs gen5.json decks=decks/meta (paired): 204-196 (draws 0, 400 games) wr 0.5100 [0.4611, 0.5587]
+[switch_v2d.log] [2026-12-16 08:45:17] + cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen3.json --b matrix-net:C:\projects\kestrel\nets\gen2.json --sprt -10,10 --threads 11 --max-games 2000 --results-csv C:\projects\kestrel\nets\results.csv
+[switch_v2d.log] Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen3.json --b matrix-net:C:\projects\kestrel\nets\gen2.json --sprt -10,10 --threads 11 --max-games 2000 --results-csv C:\projects\kestrel\nets\results.csv`
+[switch_v2d.log] 800 games; A (matrix-net:C:\projects\kestrel\nets\gen3.json) 425  B (matrix-net:C:\projects\kestrel\nets\gen2.json) 375  draws 0  capped 0
+[switch_v2d.log] A win rate 0.5312  95% Wilson [0.4966, 0.5656]
+[switch_v2d.log] 400 pairs  pair score 0.5312  95% [0.5011, 0.5614]
+[switch_v2d.log] Elo 21.7  95% [0.7, 42.9]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen3.json  mean 271.17  median 242.15  p95 576.86
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen2.json  mean 261.94  median 235.58  p95 542.97
+[switch_v2d.log] SPRT accept H1
+[switch_v2d.log] [2026-12-16 08:51:26] ========== V2 GEN 4 START (paired gates, SPRT 0,15, datagen a @oracle=2; outcome target, non-residual, fine-tune) ==========
+[switch_v2d.log] [2026-12-16 09:01:44] ========== V2 GEN 4 START (paired gates, SPRT 0,15, datagen a @oracle=2; lambda 0.75 + residual, fine-tune) ==========
+[switch_v2d.log] + cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen4.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15
+[switch_v2d.log] Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen4.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15`
+[switch_v2d.log] 1200 games; A (matrix-net:C:\projects\kestrel\nets\gen4.json) 644  B (matrix) 555  draws 1  capped 0
+[switch_v2d.log] A win rate 0.5367  95% Wilson [0.5084, 0.5647]
+[switch_v2d.log] 600 pairs  pair score 0.5371  95% [0.5107, 0.5635]
+[switch_v2d.log] Elo 25.8  95% [7.4, 44.4]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen4.json  mean 267.58  median 241.75  p95 548.11
+[switch_v2d.log] plan ms  matrix  mean 250.32  median 220.17  p95 545.38
+[switch_v2d.log] SPRT accept H1
+[switch_v2d.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen4.json) 289  B (greedy) 110  draws 1  capped 0
+[switch_v2d.log] A win rate 0.7225  95% Wilson [0.6767, 0.7641]
+[switch_v2d.log] 200 pairs  pair score 0.7238  95% [0.6829, 0.7646]
+[switch_v2d.log] Elo 167.3  95% [133.3, 204.7]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen4.json  mean 257.06  median 230.87  p95 526.36
+[switch_v2d.log] plan ms  greedy  mean 2.35  median 1.69  p95 6.48
+[switch_v2d.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen4.json) 214  B (matrix) 185  draws 1  capped 0
+[switch_v2d.log] A win rate 0.5350  95% Wilson [0.4860, 0.5833]
+[switch_v2d.log] 200 pairs  pair score 0.5363  95% [0.4951, 0.5774]
+[switch_v2d.log] Elo 25.2  95% [-3.4, 54.2]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen4.json  mean 260.45  median 238.42  p95 532.13
+[switch_v2d.log] plan ms  matrix  mean 243.11  median 215.46  p95 538.57
+[switch_v2d.log] [2026-12-16 13:41:48] ========== V2 GEN 4 DONE ==========  ladder row: 4,24000,460406,0.5456596075770811,0.7928887464360813,0.6605806715617076,0.7247769755369873,0.5367,0.5084,0.5647,0.7225,0.6767,0.7641,241.75,220.17,0.535,0.486,0.5833,0.5371,0.5107,0.5635,-0.096,25.8,7.4,44.4,accept H1
+[switch_v2d.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen4.json) 186  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 213  draws 1  capped 0
+[switch_v2d.log] A win rate 0.4650  95% Wilson [0.4167, 0.5140]
+[switch_v2d.log] 200 pairs  pair score 0.4662  95% [0.4219, 0.5106]
+[switch_v2d.log] Elo -23.5  95% [-54.7, 7.3]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen4.json  mean 267.72  median 236.48  p95 546.22
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 262.66  median 233.21  p95 557.68
+[switch_v2d.log] [2026-12-16 13:44:47] H2H gen 4 vs gen5.json decks=default (paired): 186-213 (draws 1, 400 games) wr 0.4650 [0.4167, 0.5140]
+[switch_v2d.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen4.json) 224  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 176  draws 0  capped 0
+[switch_v2d.log] A win rate 0.5600  95% Wilson [0.5110, 0.6078]
+[switch_v2d.log] 200 pairs  pair score 0.5600  95% [0.5186, 0.6014]
+[switch_v2d.log] Elo 41.9  95% [12.9, 71.5]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen4.json  mean 274.70  median 250.47  p95 581.63
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 263.22  median 240.43  p95 548.43
+[switch_v2d.log] [2026-12-16 13:47:53] H2H gen 4 vs gen5.json decks=decks/meta (paired): 224-176 (draws 0, 400 games) wr 0.5600 [0.5110, 0.6078]
+[switch_v2d.log] [2026-12-16 13:47:53] ========== V2 GEN 5 START (paired gates, SPRT 0,15, datagen a @oracle=2; lambda 0.75 + residual, fine-tune) ==========
+[switch_v2d.log] + cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen5.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15
+[switch_v2d.log] Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen5.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15`
+[switch_v2d.log] 800 games; A (matrix-net:C:\projects\kestrel\nets\gen5.json) 437  B (matrix) 363  draws 0  capped 0
+[switch_v2d.log] A win rate 0.5463  95% Wilson [0.5116, 0.5804]
+[switch_v2d.log] 400 pairs  pair score 0.5463  95% [0.5147, 0.5778]
+[switch_v2d.log] Elo 32.2  95% [10.2, 54.5]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen5.json  mean 260.97  median 234.28  p95 530.19
+[switch_v2d.log] plan ms  matrix  mean 244.16  median 216.93  p95 519.07
+[switch_v2d.log] SPRT accept H1
+[switch_v2d.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen5.json) 290  B (greedy) 109  draws 1  capped 0
+[switch_v2d.log] A win rate 0.7250  95% Wilson [0.6793, 0.7665]
+[switch_v2d.log] 200 pairs  pair score 0.7262  95% [0.6857, 0.7668]
+[switch_v2d.log] Elo 169.5  95% [135.5, 206.8]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen5.json  mean 262.26  median 235.67  p95 526.29
+[switch_v2d.log] plan ms  greedy  mean 2.38  median 1.71  p95 6.67
+[switch_v2d.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen5.json) 235  B (matrix) 165  draws 0  capped 0
+[switch_v2d.log] A win rate 0.5875  95% Wilson [0.5386, 0.6347]
+[switch_v2d.log] 200 pairs  pair score 0.5875  95% [0.5433, 0.6317]
+[switch_v2d.log] Elo 61.4  95% [30.2, 93.7]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen5.json  mean 254.45  median 231.98  p95 525.09
+[switch_v2d.log] plan ms  matrix  mean 238.26  median 212.89  p95 517.17
+[switch_v2d.log] [2026-12-16 18:25:20] ========== V2 GEN 5 DONE ==========  ladder row: 5,24000,463530,0.5438527729736252,0.7937648503805845,0.66680727929305,0.7195192620941784,0.5463,0.5116,0.5804,0.725,0.6793,0.7665,234.28,216.93,0.5875,0.5386,0.6347,0.5463,0.5147,0.5778,-0.110,32.2,10.2,54.5,accept H1
+[switch_v2d.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen5.json) 212  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 186  draws 2  capped 0
+[switch_v2d.log] A win rate 0.5300  95% Wilson [0.4810, 0.5784]
+[switch_v2d.log] 200 pairs  pair score 0.5325  95% [0.4865, 0.5785]
+[switch_v2d.log] Elo 22.6  95% [-9.4, 55.0]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen5.json  mean 262.49  median 233.62  p95 533.57
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 255.73  median 232.33  p95 531.58
+[switch_v2d.log] [2026-12-16 18:28:15] H2H gen 5 vs gen5.json decks=default (paired): 212-186 (draws 2, 400 games) wr 0.5300 [0.4810, 0.5784]
+[switch_v2d.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen5.json) 219  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 181  draws 0  capped 0
+[switch_v2d.log] A win rate 0.5475  95% Wilson [0.4985, 0.5956]
+[switch_v2d.log] 200 pairs  pair score 0.5475  95% [0.5032, 0.5918]
+[switch_v2d.log] Elo 33.1  95% [2.2, 64.5]
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen5.json  mean 275.60  median 251.07  p95 583.45
+[switch_v2d.log] plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 266.11  median 238.88  p95 567.43
+[switch_v2d.log] [2026-12-16 18:31:23] H2H gen 5 vs gen5.json decks=decks/meta (paired): 219-181 (draws 0, 400 games) wr 0.5475 [0.4985, 0.5956]
+[switch_v3.log] [2026-12-16 18:32:36] ========== V3 GEN 6 START (layout 3, window 1, SPRT 0,15, datagen a @oracle=2, lambda 0.75 + residual, fine-tune) ==========
+[switch_v3.log] + cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen6.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15
+[switch_v3.log] Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen6.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15`
+[switch_v3.log] 1000 games; A (matrix-net:C:\projects\kestrel\nets\gen6.json) 554  B (matrix) 445  draws 1  capped 0
+[switch_v3.log] A win rate 0.5540  95% Wilson [0.5230, 0.5845]
+[switch_v3.log] 500 pairs  pair score 0.5545  95% [0.5260, 0.5830]
+[switch_v3.log] Elo 38.0  95% [18.1, 58.2]
+[switch_v3.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen6.json  mean 277.72  median 245.19  p95 581.61
+[switch_v3.log] plan ms  matrix  mean 266.56  median 229.20  p95 608.40
+[switch_v3.log] SPRT accept H1
+[switch_v3.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen6.json) 294  B (greedy) 106  draws 0  capped 0
+[switch_v3.log] A win rate 0.7350  95% Wilson [0.6897, 0.7759]
+[switch_v3.log] 200 pairs  pair score 0.7350  95% [0.6951, 0.7749]
+[switch_v3.log] Elo 177.2  95% [143.2, 214.7]
+[switch_v3.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen6.json  mean 274.35  median 243.59  p95 567.25
+[switch_v3.log] plan ms  greedy  mean 2.33  median 1.69  p95 6.51
+[switch_v3.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen6.json) 234  B (matrix) 166  draws 0  capped 0
+[switch_v3.log] A win rate 0.5850  95% Wilson [0.5361, 0.6323]
+[switch_v3.log] 200 pairs  pair score 0.5850  95% [0.5450, 0.6250]
+[switch_v3.log] Elo 59.6  95% [31.4, 88.7]
+[switch_v3.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen6.json  mean 250.90  median 228.73  p95 510.20
+[switch_v3.log] plan ms  matrix  mean 241.58  median 213.90  p95 529.92
+[switch_v3.log] [2026-12-16 23:20:45] ========== V3 GEN 6 DONE ==========  matrix Elo 38.0 [18.1, 58.2] accept H1  greedy 0.735  meta 0.585
+[switch_v3.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen6.json) 198  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 202  draws 0  capped 0
+[switch_v3.log] A win rate 0.4950  95% Wilson [0.4463, 0.5438]
+[switch_v3.log] 200 pairs  pair score 0.4950  95% [0.4522, 0.5378]
+[switch_v3.log] Elo -3.5  95% [-33.3, 26.3]
+[switch_v3.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen6.json  mean 288.10  median 252.20  p95 614.39
+[switch_v3.log] plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 280.08  median 245.66  p95 603.56
+[switch_v3.log] [2026-12-16 23:24:00] H2H gen 6 vs gen5.json decks=default (paired): 198-202 (draws 0, 400 games) wr 0.4950 [0.4463, 0.5438]
+[switch_v3.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen6.json) 219  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 181  draws 0  capped 0
+[switch_v3.log] A win rate 0.5475  95% Wilson [0.4985, 0.5956]
+[switch_v3.log] 200 pairs  pair score 0.5475  95% [0.5055, 0.5895]
+[switch_v3.log] Elo 33.1  95% [3.8, 62.9]
+[switch_v3.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen6.json  mean 282.64  median 251.11  p95 601.38
+[switch_v3.log] plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 273.57  median 244.71  p95 593.09
+[switch_v3.log] [2026-12-16 23:27:18] H2H gen 6 vs gen5.json decks=decks/meta (paired): 219-181 (draws 0, 400 games) wr 0.5475 [0.4985, 0.5956]
+[switch_v3.log] [2026-12-16 23:27:18] gen 6 matrix Elo +38.0 beats best gen3 +36.6; challenging
+[switch_v3.log] [2026-12-16 23:27:18] + cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen6.json --b matrix-net:C:\projects\kestrel\nets\gen3.json --sprt -10,10 --max-games 2000 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv
+[switch_v3.log] Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen6.json --b matrix-net:C:\projects\kestrel\nets\gen3.json --sprt -10,10 --max-games 2000 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv`
+[switch_v3.log] 2000 games; A (matrix-net:C:\projects\kestrel\nets\gen6.json) 1005  B (matrix-net:C:\projects\kestrel\nets\gen3.json) 993  draws 2  capped 0
+[switch_v3.log] A win rate 0.5025  95% Wilson [0.4806, 0.5244]
+[switch_v3.log] 1000 pairs  pair score 0.5030  95% [0.4837, 0.5223]
+[switch_v3.log] Elo 2.1  95% [-11.3, 15.5]
+[switch_v3.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen6.json  mean 287.29  median 252.80  p95 617.85
+[switch_v3.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen3.json  mean 288.76  median 254.30  p95 613.75
+[switch_v3.log] SPRT inconclusive (max games)
+[switch_v3.log] [2026-12-16 23:43:47] gen6 vs gen3: 1005-993 (draws 2, 2000 games, paired) wr 0.5025 [0.4806, 0.5244]  SPRT -10,10: inconclusive (max games) -> LOSS
+[switch_v3b.log] [2026-12-16 23:45:00] ========== V3 GEN 7 START (layout 3, window 2, SPRT 0,15, datagen a @oracle=2, lambda 0.75 + residual, fine-tune) ==========
+[switch_v3c.log] [2026-12-17 02:26:33] ========== V3 GEN 7 START (layout 3, window 2, SPRT 0,15, datagen a @oracle=2, lambda 0.75 + residual, fine-tune) ==========
+[switch_v3d.log] [2026-12-17 07:31:46] ========== V3 GEN 7 START (layout 3, window 2, SPRT 0,15, datagen a @oracle=2, lambda 0.75 + residual, fine-tune) ==========
+[switch_v3e.log] [2026-12-17 13:48:10] ========== V3 GEN 7 START (layout 3, window 2, SPRT 0,15, datagen a @oracle=2, lambda 0.75 + residual, fine-tune) ==========
+[switch_v3f.log] [2026-12-17 13:51:16] ========== V3 GEN 7 START (layout 3, window 1, SPRT 0,15, datagen a @oracle=2, lambda 0.75 + residual, fine-tune) ==========
+[switch_v3f.log] + cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen7.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15
+[switch_v3f.log] Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen7.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15`
+[switch_v3f.log] 1600 games; A (matrix-net:C:\projects\kestrel\nets\gen7.json) 848  B (matrix) 752  draws 0  capped 0
+[switch_v3f.log] A win rate 0.5300  95% Wilson [0.5055, 0.5544]
+[switch_v3f.log] 800 pairs  pair score 0.5300  95% [0.5072, 0.5528]
+[switch_v3f.log] Elo 20.9  95% [5.0, 36.8]
+[switch_v3f.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen7.json  mean 289.26  median 258.29  p95 612.77
+[switch_v3f.log] plan ms  matrix  mean 275.00  median 238.17  p95 623.38
+[switch_v3f.log] SPRT accept H1
+[switch_v3f.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen7.json) 299  B (greedy) 101  draws 0  capped 0
+[switch_v3f.log] A win rate 0.7475  95% Wilson [0.7027, 0.7876]
+[switch_v3f.log] 200 pairs  pair score 0.7475  95% [0.7070, 0.7880]
+[switch_v3f.log] Elo 188.5  95% [153.0, 228.1]
+[switch_v3f.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen7.json  mean 301.71  median 270.39  p95 632.40
+[switch_v3f.log] plan ms  greedy  mean 2.64  median 1.86  p95 7.52
+[switch_v3f.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen7.json) 215  B (matrix) 185  draws 0  capped 0
+[switch_v3f.log] A win rate 0.5375  95% Wilson [0.4885, 0.5858]
+[switch_v3f.log] 200 pairs  pair score 0.5375  95% [0.4936, 0.5814]
+[switch_v3f.log] Elo 26.1  95% [-4.4, 57.1]
+[switch_v3f.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen7.json  mean 280.65  median 257.89  p95 568.71
+[switch_v3f.log] plan ms  matrix  mean 270.76  median 238.97  p95 594.61
+[switch_v3f.log] [2026-12-17 14:14:32] gen 7 datagen budget_hits: 24000 games, 462320 samples, 0 truncated, 0 budget_hits, max_triggers 332 in 3 shards, 18467.22s (1.30 games/s, 25.0 samples/s) | datagen budget_hits 0 max_triggers 332
+[switch_v3f.log] [2026-12-17 14:14:32] ========== V3 GEN 7 DONE ==========  matrix Elo 20.9 [5.0, 36.8] accept H1  greedy 0.7475  meta 0.5375
+[switch_v3f.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen7.json) 182  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 218  draws 0  capped 0
+[switch_v3f.log] A win rate 0.4550  95% Wilson [0.4069, 0.5040]
+[switch_v3f.log] 200 pairs  pair score 0.4550  95% [0.4093, 0.5007]
+[switch_v3f.log] Elo -31.4  95% [-63.7, 0.5]
+[switch_v3f.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen7.json  mean 307.67  median 276.59  p95 647.58
+[switch_v3f.log] plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 302.74  median 269.56  p95 656.51
+[switch_v3f.log] [2026-12-17 14:18:00] H2H gen 7 vs gen5.json decks=default (paired): 182-218 (draws 0, 400 games) wr 0.4550 [0.4069, 0.5040]
+[switch_v3f.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen7.json) 206  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 194  draws 0  capped 0
+[switch_v3f.log] A win rate 0.5150  95% Wilson [0.4661, 0.5636]
+[switch_v3f.log] 200 pairs  pair score 0.5150  95% [0.4745, 0.5555]
+[switch_v3f.log] Elo 10.4  95% [-17.7, 38.7]
+[switch_v3f.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen7.json  mean 304.06  median 276.29  p95 638.99
+[switch_v3f.log] plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 298.28  median 263.83  p95 629.30
+[switch_v3f.log] [2026-12-17 14:21:32] H2H gen 7 vs gen5.json decks=decks/meta (paired): 206-194 (draws 0, 400 games) wr 0.5150 [0.4661, 0.5636]
+[switch_v3f.log] [2026-12-17 14:21:35] ========== V3 GEN 8 START (layout 3, window 2, SPRT 0,15, datagen a @oracle=2, lambda 0.75 + residual, fine-tune) ==========
+[switch_v3f.log] + cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen8.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15
+[switch_v3f.log] Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen8.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15`
+[switch_v3f.log] 3000 games; A (matrix-net:C:\projects\kestrel\nets\gen8.json) 1553  B (matrix) 1442  draws 5  capped 0
+[switch_v3f.log] A win rate 0.5177  95% Wilson [0.4998, 0.5355]
+[switch_v3f.log] 1500 pairs  pair score 0.5185  95% [0.5020, 0.5350]
+[switch_v3f.log] Elo 12.9  95% [1.4, 24.4]
+[switch_v3f.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen8.json  mean 285.50  median 254.73  p95 597.83
+[switch_v3f.log] plan ms  matrix  mean 272.65  median 235.79  p95 611.82
+[switch_v3f.log] SPRT inconclusive (max games)
+[switch_v3f.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen8.json) 285  B (greedy) 115  draws 0  capped 0
+[switch_v3f.log] A win rate 0.7125  95% Wilson [0.6663, 0.7547]
+[switch_v3f.log] 200 pairs  pair score 0.7125  95% [0.6717, 0.7533]
+[switch_v3f.log] Elo 157.7  95% [124.4, 193.9]
+[switch_v3f.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen8.json  mean 303.86  median 273.32  p95 635.45
+[switch_v3f.log] plan ms  greedy  mean 2.72  median 1.90  p95 7.92
+[switch_v3f.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen8.json) 254  B (matrix) 146  draws 0  capped 0
+[switch_v3f.log] A win rate 0.6350  95% Wilson [0.5867, 0.6807]
+[switch_v3f.log] 200 pairs  pair score 0.6350  95% [0.5947, 0.6753]
+[switch_v3f.log] Elo 96.2  95% [66.6, 127.2]
+[switch_v3f.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen8.json  mean 272.03  median 249.31  p95 556.54
+[switch_v3f.log] plan ms  matrix  mean 262.98  median 233.92  p95 585.69
+[switch_v3f.log] [2026-12-17 19:54:18] gen 8 datagen budget_hits: 24000 games, 466992 samples, 0 truncated, 0 budget_hits, max_triggers 41 in 3 shards, 17865.28s (1.34 games/s, 26.1 samples/s) | datagen budget_hits 0 max_triggers 41
+[switch_v3f.log] [2026-12-17 19:54:18] ========== V3 GEN 8 DONE ==========  matrix Elo 12.9 [1.4, 24.4] inconclusive (max games)  greedy 0.7125  meta 0.635
+[switch_v3f.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen8.json) 186  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 214  draws 0  capped 0
+[switch_v3f.log] A win rate 0.4650  95% Wilson [0.4167, 0.5140]
+[switch_v3f.log] 200 pairs  pair score 0.4650  95% [0.4219, 0.5081]
+[switch_v3f.log] Elo -24.4  95% [-54.7, 5.6]
+[switch_v3f.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen8.json  mean 301.28  median 268.24  p95 634.87
+[switch_v3f.log] plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 294.86  median 266.44  p95 620.09
+[switch_v3f.log] [2026-12-17 19:57:43] H2H gen 8 vs gen5.json decks=default (paired): 186-214 (draws 0, 400 games) wr 0.4650 [0.4167, 0.5140]
+[switch_v3f.log] 400 games; A (matrix-net:C:\projects\kestrel\nets\gen8.json) 214  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 186  draws 0  capped 0
+[switch_v3f.log] A win rate 0.5350  95% Wilson [0.4860, 0.5833]
+[switch_v3f.log] 200 pairs  pair score 0.5350  95% [0.4925, 0.5775]
+[switch_v3f.log] Elo 24.4  95% [-5.2, 54.3]
+[switch_v3f.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen8.json  mean 306.56  median 278.43  p95 645.66
+[switch_v3f.log] plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 302.93  median 272.57  p95 649.84
+[switch_v3f.log] [2026-12-17 20:01:23] H2H gen 8 vs gen5.json decks=decks/meta (paired): 214-186 (draws 0, 400 games) wr 0.5350 [0.4860, 0.5833]
+[switch_v3g.log] [2026-12-17 20:01:27] ========== V3 GEN 9 START (layout 3, window 3, SPRT 0,15, datagen a @oracle=2, lambda 0.75 + residual, fine-tune) ==========
+[gate_gen7.log] [2026-12-17 14:50:53] + C:\projects\kestrel\data\sandbox_bin091\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen7.json@oracle=2,worlds=16,cands=16 --b matrix-net:C:\projects\kestrel\nets\gen3.json@oracle=2,worlds=16,cands=16 --deck-pool decks/meta --sprt -10,10 --max-games 1200 --threads 4 --seed 17 --results-csv C:\projects\kestrel\nets\results.csv
+[gate_gen7.log] 1200 games; A (matrix-net:C:\projects\kestrel\nets\gen7.json@oracle=2,worlds=16,cands=16) 603  B (matrix-net:C:\projects\kestrel\nets\gen3.json@oracle=2,worlds=16,cands=16) 597  draws 0  capped 0
+[gate_gen7.log] A win rate 0.5025  95% Wilson [0.4742, 0.5307]
+[gate_gen7.log] 600 pairs  pair score 0.5025  95% [0.4775, 0.5275]
+[gate_gen7.log] Elo 1.7  95% [-15.6, 19.1]
+[gate_gen7.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen7.json@oracle=2,worlds=16,cands=16  mean 2767.26  median 1431.50  p95 4050.62
+[gate_gen7.log] plan ms  matrix-net:C:\projects\kestrel\nets\gen3.json@oracle=2,worlds=16,cands=16  mean 2752.75  median 1427.55  p95 4083.62
+[gate_gen7.log] SPRT inconclusive (max games)
+[gate_gen7.log] [2026-12-17 19:19:05] gen7 vs gen3 (sandbox settings, decks/meta, 0.9.1): wr 0.5025 [0.4742, 0.5307] pair 0.5025 [0.4775, 0.5275] SPRT -10,10: inconclusive (max games) -> NOT WIN
+[sandbox_gate.log] 400 games; A (matrix-net:nets\gen3.json@oracle=2,worlds=16,cands=16) 234  B (matrix@oracle=2,worlds=16,cands=16) 165  draws 1  capped 0
+[sandbox_gate.log] A win rate 0.5850  95% Wilson [0.5361, 0.6323]
+[sandbox_gate.log] 200 pairs  pair score 0.5863  95% [0.5380, 0.6345]
+[sandbox_gate.log] Elo 60.5  95% [26.5, 95.8]
+[sandbox_gate.log] plan ms  matrix-net:nets\gen3.json@oracle=2,worlds=16,cands=16  mean 986.52  median 929.99  p95 1931.94
+[sandbox_gate.log] plan ms  matrix@oracle=2,worlds=16,cands=16  mean 732.17  median 662.79  p95 1543.19
+[sandbox_gate.log] SPRT accept H1
+[sandbox_gate.log] 400 games; A (matrix-net:nets\gen3.json@oracle=2,worlds=16,cands=16) 231  B (matrix@oracle=2,worlds=16,cands=16) 169  draws 0  capped 0
+[sandbox_gate.log] A win rate 0.5775  95% Wilson [0.5286, 0.6249]
+[sandbox_gate.log] 200 pairs  pair score 0.5775  95% [0.5352, 0.6198]
+[sandbox_gate.log] Elo 54.3  95% [24.5, 84.9]
+[sandbox_gate.log] plan ms  matrix-net:nets\gen3.json@oracle=2,worlds=16,cands=16  mean 1011.59  median 873.74  p95 2338.29
+[sandbox_gate.log] plan ms  matrix@oracle=2,worlds=16,cands=16  mean 756.88  median 621.82  p95 1861.53
+[sandbox_gate.log] SPRT accept H1

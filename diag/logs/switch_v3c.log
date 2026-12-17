@@ -1,0 +1,80 @@
+[2026-12-17 02:25:24] switch_v3c start, pid 2100
+[2026-12-17 02:25:24] PID 13204 not running; continuing at once
+[2026-12-17 02:25:24] + git pull --ff-only origin main
+From https://github.com/melnce/kestrel
+ * branch            main       -> FETCH_HEAD
+   791c8e8..7ce3554  main       -> origin/main
+Updating 791c8e8..7ce3554
+Fast-forward
+ engine/src/game.rs                | 11 ++++++++--
+ engine/tests/cards_p091.rs        | 26 ++++++++++++++++++++++
+ engine/tests/cards_triggers.rs    | 46 +++++++++++++++++++++++++++++++++++++++
+ engine/tests/statics_exactness.rs | 16 +++++++-------
+ rules/owner-rulings.md            |  4 ++++
+ rules/rulebook.md                 |  8 +++----
+ 6 files changed, 97 insertions(+), 14 deletions(-)
+[2026-12-17 02:25:25] + git log --oneline -1
+7ce3554 Merge pull request #71 from melnce/cursor/winning-here-respawn
+[2026-12-17 02:25:25] + git merge-base --is-ancestor 4703c92 HEAD
+[2026-12-17 02:25:25] main contains 4703c92
+[2026-12-17 02:25:25] + cargo build --release --workspace
+   Compiling kestrel-engine v0.1.0 (C:\projects\kestrel\engine)
+   Compiling kestrel-wasm v0.1.0 (C:\projects\kestrel\wasm)
+warning: field `raw` is never read
+  --> wasm\src\bundle.rs:27:9
+   |
+20 | pub struct DeckFile {
+   |            -------- field in this struct
+...
+27 |     pub raw: Value,
+   |         ^^^
+   |
+   = note: `DeckFile` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `kestrel-wasm` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 1m 08s
+[2026-12-17 02:26:33] main 7ce3554 Merge pull request #71 from melnce/cursor/winning-here-respawn
+[2026-12-17 02:26:33] + C:\Users\melnce\Tools\Python312\python.exe C:\projects\kestrel\py\loop.py --help
+# 0.9.1 + eval_v2 search from gen 7 (main 7ce3554 Merge pull request #71 from melnce/cursor/winning-here-respawn)
+[2026-12-17 02:26:33] first gen 7; best so far gen3 (matrix Elo +36.6) from data\best_net.txt
+
+[2026-12-17 02:26:33] ========== V3 GEN 7 START (layout 3, window 2, SPRT 0,15, datagen a @oracle=2, lambda 0.75 + residual, fine-tune) ==========
+[2026-12-17 02:26:33] + C:\Users\melnce\Tools\Python312\python.exe -u C:\projects\kestrel\py\loop.py --gen 7 --games 24000 --threads 11 --seed 300 --layout 3 --emb 8 --hidden 128,64 --weight-decay 1e-3 --gate-sprt 0,15 --datagen-a-opts oracle=2 --target lambda --lambda 0.75 --residual --window 2
+datagen seat A: matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2
+datagen seat B: matrix-net:C:\projects\kestrel\nets\gen6.json
++ cargo run --release --bin datagen -- --games 24000 --threads 11 --seed 307 --out C:\projects\kestrel\data\gen7 --a matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen6.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel\data\gen6\report.json
+   Compiling kestrel-engine v0.1.0 (C:\projects\kestrel\engine)
+    Finished `release` profile [optimized] target(s) in 50.46s
+     Running `target\release\datagen.exe --games 24000 --threads 11 --seed 307 --out C:\projects\kestrel\data\gen7 --a matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen6.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel\data\gen6\report.json`
+datagen games=24000 threads=11 seed=307 a=matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 b=matrix-net:C:\projects\kestrel\nets\gen6.json worlds=8 cands=12 decks=meta=0.5000,themed=0.3300,random=0.1700,starter=0.0000 layout=3 hand_eval=eval_v1 same_category=0.8 pool=decks/meta records=50 -> C:\projects\kestrel\data\gen7
+datagen 2000/24000 games  batch 1.27 games/s  overall 1.27 games/s  samples 38420  shards 1
+datagen 4000/24000 games  batch 1.24 games/s  overall 1.25 games/s  samples 76952  shards 1
+[2026-12-17 04:06:34] gen 7 datagen STUCK: no progress for 45 min after 4000 games (batch starting at 4000); killing datagen.exe
+ERFOLGREICH: Der Prozess "datagen.exe" mit PID 11952 wurde beendet.
+
+error: process didn't exit successfully: `target\release\datagen.exe --games 24000 --threads 11 --seed 307 --out C:\projects\kestrel\data\gen7 --a matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen6.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel\data\gen6\report.json` (exit code: 1)
+[2026-12-17 04:06:34] gen 7 loop.py rc=1 (gen 7 datagen STUCK: no progress for 45 min after 4000 games (batch starting at 4000))
+[2026-12-17 04:06:34] set aside C:\projects\kestrel\data\gen7 -> C:\projects\kestrel\data\gen7.stuck-20261217-040634
+[2026-12-17 04:06:34] retrying gen 7 with base seed 1300
+[2026-12-17 04:06:34] + C:\Users\melnce\Tools\Python312\python.exe -u C:\projects\kestrel\py\loop.py --gen 7 --games 24000 --threads 11 --seed 1300 --layout 3 --emb 8 --hidden 128,64 --weight-decay 1e-3 --gate-sprt 0,15 --datagen-a-opts oracle=2 --target lambda --lambda 0.75 --residual --window 2
+datagen seat A: matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2
+datagen seat B: matrix-net:C:\projects\kestrel\nets\gen6.json
++ cargo run --release --bin datagen -- --games 24000 --threads 11 --seed 1307 --out C:\projects\kestrel\data\gen7 --a matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen6.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel\data\gen6\report.json
+    Finished `release` profile [optimized] target(s) in 1.19s
+     Running `target\release\datagen.exe --games 24000 --threads 11 --seed 1307 --out C:\projects\kestrel\data\gen7 --a matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen6.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel\data\gen6\report.json`
+datagen games=24000 threads=11 seed=1307 a=matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 b=matrix-net:C:\projects\kestrel\nets\gen6.json worlds=8 cands=12 decks=meta=0.5000,themed=0.3300,random=0.1700,starter=0.0000 layout=3 hand_eval=eval_v1 same_category=0.8 pool=decks/meta records=50 -> C:\projects\kestrel\data\gen7
+datagen 2000/24000 games  batch 1.26 games/s  overall 1.26 games/s  samples 38582  shards 1
+datagen 4000/24000 games  batch 1.30 games/s  overall 1.28 games/s  samples 76982  shards 1
+datagen 6000/24000 games  batch 1.24 games/s  overall 1.27 games/s  samples 115252  shards 1
+datagen 8000/24000 games  batch 1.27 games/s  overall 1.27 games/s  samples 154040  shards 1
+datagen 10000/24000 games  batch 1.26 games/s  overall 1.27 games/s  samples 192856  shards 1
+datagen 12000/24000 games  batch 1.24 games/s  overall 1.26 games/s  samples 231306  shards 2
+[2026-12-17 07:30:34] gen 7 datagen STUCK: no progress for 45 min after 12000 games (batch starting at 12000); killing datagen.exe
+ERFOLGREICH: Der Prozess "datagen.exe" mit PID 13576 wurde beendet.
+
+error: process didn't exit successfully: `target\release\datagen.exe --games 24000 --threads 11 --seed 1307 --out C:\projects\kestrel\data\gen7 --a matrix-net:C:\projects\kestrel\nets\gen6.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen6.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 3 --coverage C:\projects\kestrel\data\gen6\report.json` (exit code: 1)
+[2026-12-17 07:30:34] gen 7 loop.py rc=1 (gen 7 datagen STUCK: no progress for 45 min after 12000 games (batch starting at 12000))
+[2026-12-17 07:30:34] set aside C:\projects\kestrel\data\gen7 -> C:\projects\kestrel\data\gen7.stuck-20261217-073034
+[2026-12-17 07:30:34] gen 7 datagen stuck twice; stopping
+[2026-12-17 07:30:34] V3 GEN 7 FAILED twice; stopping

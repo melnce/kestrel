@@ -1,0 +1,885 @@
+[2026-12-15 22:02:50] switch_v2d start, pid 7188
+[2026-12-15 22:02:50] waiting for switch_v2b.py PID 3244 to exit (poll 60 s)
+[2026-12-15 22:32:50] still waiting for switch_v2b.py
+[2026-12-15 23:02:50] still waiting for switch_v2b.py
+[2026-12-15 23:22:43] PID 3244 exited
+[2026-12-15 23:22:43] removed data\STOP
+[2026-12-15 23:22:43] + git pull --ff-only origin main
+From https://github.com/melnce/kestrel
+ * branch            main       -> FETCH_HEAD
+Updating 412b0c1..67cce1d
+Fast-forward
+ docs/bot.md                |  10 ++
+ docs/dev.md                |   2 +
+ docs/value-net.md          |  32 +++-
+ engine/src/bin/netcheck.rs |  40 ++++-
+ engine/src/bot/datagen.rs  |  38 ++++-
+ engine/src/bot/matrix.rs   |  47 ++++--
+ engine/src/bot/mod.rs      |   9 ++
+ engine/src/bot/net.rs      |  81 ++++++++--
+ engine/tests/bot.rs        |   5 +
+ engine/tests/datagen.rs    |   5 +-
+ py/README.md               |   3 +-
+ py/loop.py                 | 384 ++++++++++++++++++++++++++++++++++-----------
+ py/train_value.py          | 211 +++++++++++++++++++++++--
+ py/value_arch.py           |  38 ++++-
+ ui/src/main.ts             |   8 +-
+ ui/src/types.ts            |   2 +-
+ ui/tests/sandbox.spec.ts   |  53 +++++++
+ wasm/src/lib.rs            |  96 +++++++++++-
+ 18 files changed, 913 insertions(+), 151 deletions(-)
+[2026-12-15 23:22:45] + git log --oneline -1
+67cce1d Merge pull request #45 from melnce/cursor/strength-no-init
+[2026-12-15 23:22:45] + cargo build --release --workspace
+   Compiling kestrel-engine v0.1.0 (C:\projects\kestrel\engine)
+   Compiling kestrel-wasm v0.1.0 (C:\projects\kestrel\wasm)
+warning: field `raw` is never read
+  --> wasm\src\bundle.rs:23:9
+   |
+20 | pub struct DeckFile {
+   |            -------- field in this struct
+...
+23 |     pub raw: Value,
+   |         ^^^
+   |
+   = note: `DeckFile` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `kestrel-wasm` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 1m 02s
+[2026-12-15 23:23:47] + git log --oneline -40
+[2026-12-15 23:23:47] main includes PR #42
+[2026-12-15 23:23:47] + C:\Users\melnce\Tools\Python312\python.exe C:\projects\kestrel\py\train_value.py --help
+usage: train_value.py [-h] [--selftest] [--data DATA [DATA ...]] [--out OUT]
+                      [--init INIT] [--epochs EPOCHS] [--batch BATCH]
+                      [--lr LR] [--finetune-lr FINETUNE_LR] [--emb EMB]
+                      [--hidden HIDDEN] [--device DEVICE]
+                      [--weight-decay WEIGHT_DECAY] [--patience PATIENCE]
+                      [--seed SEED] [--id-dropout ID_DROPOUT]
+                      [--target {outcome,mix,lambda}] [--mix W] [--lambda L]
+                      [--residual]
+
+options:
+  -h, --help            show this help message and exit
+  --selftest            prove parity ok/fail branches without cargo
+  --data DATA [DATA ...]
+  --out OUT
+  --init INIT
+  --epochs EPOCHS
+  --batch BATCH
+  --lr LR
+  --finetune-lr FINETUNE_LR
+                        learning rate when --init is set (overrides --lr)
+  --emb EMB
+  --hidden HIDDEN
+  --device DEVICE
+  --weight-decay WEIGHT_DECAY
+  --patience PATIENCE
+  --seed SEED
+  --id-dropout ID_DROPOUT
+                        replace slot ids with <unknown> this often (v2 only;
+                        features still applied)
+  --target {outcome,mix,lambda}
+                        training label: game outcome, mix with search_value,
+                        or TD-lambda (default outcome)
+  --mix W               mix target W·search_value + (1-W)·label (default 0.5)
+  --lambda L            TD-lambda: G_t = (1-L)·v_{t+1} + L·G_{t+1} (default
+                        0.75)
+  --residual            train a residual on logit(hand_eval); last layer
+                        starts at 0
+[2026-12-15 23:23:50] + C:\Users\melnce\Tools\Python312\python.exe C:\projects\kestrel\py\loop.py --help
+[2026-12-15 23:23:50] loop.py --gate-sprt available: True
+[2026-12-15 23:23:50] matchup --results-csv available: True
+[2026-12-15 23:23:50] + C:\Users\melnce\Tools\Python312\python.exe C:\projects\kestrel\py\loop.py --gen 2 --games 24000 --threads 11 --seed 200 --layout 2 --emb 8 --hidden 128,64 --weight-decay 1e-3 --print-datagen-cmd --datagen-a-opts oracle=2
+datagen seat A: matrix-net:C:\projects\kestrel\nets\gen1.json@oracle=2
+datagen seat B: matrix-net:C:\projects\kestrel\nets\gen1.json
++ cargo run --release --bin datagen -- --games 24000 --threads 11 --seed 202 --out C:\projects\kestrel\data\gen2 --a matrix-net:C:\projects\kestrel\nets\gen1.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen1.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 2 --coverage C:\projects\kestrel\data\gen1\report.json
+[2026-12-15 23:23:50] datagen check ok: --a matrix-net:C:\projects\kestrel\nets\gen1.json@oracle=2  --b matrix-net:C:\projects\kestrel\nets\gen1.json
+# datagen a=matrix-net@oracle=2, b=plain from v2 gen 2 (main 67cce1d Merge pull request #45 from melnce/cursor/strength-no-init)
+[2026-12-15 23:23:50] + C:\Users\melnce\Tools\Python312\python.exe C:\projects\kestrel\py\loop.py --help
+usage: loop.py [-h] --gen GEN --games GAMES --threads THREADS
+               [--window WINDOW] [--seed SEED] [--gate-games GATE_GAMES]
+               [--gate-sprt ELO0,ELO1] [--epochs EPOCHS] [--device DEVICE]
+               [--worlds WORLDS] [--cands CANDS] [--deck-mix DECK_MIX]
+               [--deck-pool DECK_POOL] [--same-category SAME_CATEGORY]
+               [--coverage COVERAGE] [--min-card-count MIN_CARD_COUNT]
+               [--lr LR] [--finetune-lr FINETUNE_LR] [--emb EMB]
+               [--hidden HIDDEN] [--weight-decay WEIGHT_DECAY]
+               [--layout {1,2}] [--id-dropout ID_DROPOUT]
+               [--datagen-a-opts STR] [--datagen-b-opts STR]
+               [--print-datagen-cmd] [--target {outcome,mix,lambda}] [--mix W]
+               [--lambda L] [--residual] [--no-init]
+
+options:
+  -h, --help            show this help message and exit
+  --gen GEN
+  --games GAMES
+  --threads THREADS
+  --window WINDOW
+  --seed SEED
+  --gate-games GATE_GAMES
+  --gate-sprt ELO0,ELO1
+                        run the vs-matrix (best-so-far baseline) gate as an
+                        SPRT instead of --gate-games
+  --epochs EPOCHS
+  --device DEVICE
+  --worlds WORLDS
+  --cands CANDS
+  --deck-mix DECK_MIX
+  --deck-pool DECK_POOL
+  --same-category SAME_CATEGORY
+  --coverage COVERAGE
+  --min-card-count MIN_CARD_COUNT
+  --lr LR
+  --finetune-lr FINETUNE_LR
+  --emb EMB
+  --hidden HIDDEN
+  --weight-decay WEIGHT_DECAY
+  --layout {1,2}        encoder layout passed to datagen (1=v1 dense, 2=v2
+                        features; default 2)
+  --id-dropout ID_DROPOUT
+                        passed to train_value.py (v2 only; default 0.2)
+  --datagen-a-opts STR  append @STR to seat A policy spec for datagen (e.g.
+                        oracle=2)
+  --datagen-b-opts STR  append @STR to seat B policy spec for datagen (e.g.
+                        oracle=2)
+  --print-datagen-cmd   print datagen policy specs and cargo command, then
+                        exit
+  --target {outcome,mix,lambda}
+                        passed to train_value.py (default outcome)
+  --mix W               passed to train_value.py mix weight (default 0.5)
+  --lambda L            passed to train_value.py TD-lambda (default 0.75)
+  --residual            passed to train_value.py: residual on hand_eval
+  --no-init             train from scratch (no --init/--finetune-lr); skip
+                        layout/residual init checks
+[2026-12-15 23:23:50] loop.py has --target, --lambda, --residual, --no-init
+[2026-12-15 23:23:50] + git grep -c "--max-games" -- engine/src/bin/matchup.rs
+
+[2026-12-15 23:23:50] ========== V2 GEN 2 START (paired gates, SPRT 0,15, datagen a @oracle=2; outcome target, fine-tune) ==========
+[2026-12-15 23:23:50] + C:\Users\melnce\Tools\Python312\python.exe -u C:\projects\kestrel\py\loop.py --gen 2 --games 24000 --threads 11 --seed 200 --layout 2 --emb 8 --hidden 128,64 --weight-decay 1e-3 --gate-sprt 0,15 --datagen-a-opts oracle=2
+datagen seat A: matrix-net:C:\projects\kestrel\nets\gen1.json@oracle=2
+datagen seat B: matrix-net:C:\projects\kestrel\nets\gen1.json
++ cargo run --release --bin datagen -- --games 24000 --threads 11 --seed 202 --out C:\projects\kestrel\data\gen2 --a matrix-net:C:\projects\kestrel\nets\gen1.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen1.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 2 --coverage C:\projects\kestrel\data\gen1\report.json
+   Compiling kestrel-engine v0.1.0 (C:\projects\kestrel\engine)
+    Finished `release` profile [optimized] target(s) in 46.13s
+     Running `target\release\datagen.exe --games 24000 --threads 11 --seed 202 --out C:\projects\kestrel\data\gen2 --a matrix-net:C:\projects\kestrel\nets\gen1.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen1.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 2 --coverage C:\projects\kestrel\data\gen1\report.json`
+datagen games=24000 threads=11 seed=202 a=matrix-net:C:\projects\kestrel\nets\gen1.json@oracle=2 b=matrix-net:C:\projects\kestrel\nets\gen1.json worlds=8 cands=12 decks=meta=0.5000,themed=0.3300,random=0.1700,starter=0.0000 layout=2 same_category=0.8 pool=decks/meta records=50 -> C:\projects\kestrel\data\gen2
+datagen 2000/24000 games  batch 1.61 games/s  overall 1.61 games/s  samples 37506  shards 1
+datagen 4000/24000 games  batch 1.61 games/s  overall 1.61 games/s  samples 75338  shards 1
+datagen 6000/24000 games  batch 1.62 games/s  overall 1.61 games/s  samples 113092  shards 1
+datagen 8000/24000 games  batch 1.64 games/s  overall 1.62 games/s  samples 150632  shards 1
+datagen 10000/24000 games  batch 1.64 games/s  overall 1.62 games/s  samples 188378  shards 1
+datagen 12000/24000 games  batch 1.56 games/s  overall 1.61 games/s  samples 226222  shards 2
+datagen 14000/24000 games  batch 1.63 games/s  overall 1.62 games/s  samples 263924  shards 2
+datagen 16000/24000 games  batch 1.60 games/s  overall 1.61 games/s  samples 301896  shards 2
+datagen 18000/24000 games  batch 1.63 games/s  overall 1.61 games/s  samples 339694  shards 2
+datagen 20000/24000 games  batch 1.64 games/s  overall 1.62 games/s  samples 377122  shards 2
+datagen 22000/24000 games  batch 1.59 games/s  overall 1.62 games/s  samples 415132  shards 3
+datagen 24000/24000 games  batch 1.63 games/s  overall 1.62 games/s  samples 452854  shards 3
+deck-origin counts (48000 seats): meta=24034 (50.1%)  themed=15867 (33.1%)  random=8099 (16.9%)  starter=0 (0.0%)
+category pairs (24000 games): meta-meta=10818 (45.1%)  meta-random=404 (1.7%)  meta-themed=804 (3.4%)  random-meta=402 (1.7%)  random-random=3387 (14.1%)  random-themed=244 (1.0%)  themed-meta=788 (3.3%)  themed-random=275 (1.1%)  themed-themed=6878 (28.7%)
+themed example 1: dorothy  theme=addToHand,good,movable  payoffs=damagesBarrier:2,survivedDamage:2  enablers=barrierDamaged:4,damaged:4,damagesBarrier:4,death:4,deathOrDiscarded:4,discard:2,discarded:2,entersHand:5,firstDiscardEachRound:2,healed:4,kill:4,moved:2,survivedDamage:4,wouldBeDrawn:2  curve=≤2:4 ≥7:0  cards=ali-baba,captain-ahab,christopher-robin,glinda,huck-finn,lady-of-the-lake,marian,morgiana,searing-light,the-green-knight,thumbelina,wicked-witch-of-the-west
+themed example 2: king-arthur  theme=addToHand,good,grant,reveal,shield  payoffs=damaged:2,death:2,discarded:2,firstDiscardEachRound:2,kill:2  enablers=barrierDamaged:4,damaged:4,damagesBarrier:4,death:4,deathOrDiscarded:6,discard:4,discarded:4,enterFromGraveyard:2,entersHand:7,entersPlay:2,filled:2,firstDiscardEachRound:4,healed:2,kill:4,survivedDamage:4,wouldBeDrawn:2  curve=≤2:4 ≥7:1  cards=captain-ahab,eeyore,esmeralda,first-aid,huntsman,lady-of-the-lake,marian,mary,necromancer,obliterate,old-macdonald,scarecrow
+themed example 3: king-arthur  theme=addToHand,good,grant,reveal,shield  payoffs=-  enablers=barrierDamaged:2,damaged:2,damagesBarrier:2,death:2,deathOrDiscarded:4,discard:2,discarded:2,enterFromGraveyard:2,entersHand:5,entersPlay:2,filled:2,firstDiscardEachRound:2,kill:2,survivedDamage:2,wouldBeDrawn:2  curve=≤2:4 ≥7:0  cards=baba-yaga,bagheera,boitata,bridge-troll,heroic-charge,marian,morgan-le-fay,mothman,roo,scarecrow,shield-maiden,sorcerers-apprentice
+24000 games, 452854 samples, 0 truncated, 3 shards in 14852.20s (1.62 games/s, 30.5 samples/s)
+---- datagen anomalies ----
+## Anomalies
+
+Fizzles: not implemented. No clean engine hook: resolve_round_steps labels do not mark gone/illegal targets, and the engine keeps no fizzle counter. Omitted rather than guessed.
+
+### Own-side targeting
+
+- `en-passant` (17750) [card text removed]
+- `twister-toss` (14280) [card text removed]
+- `defense-matrix` (7279) [card text removed]
+- `flying-monkey` (7179) [card text removed]
+- `animate-object` (5488) [card text removed]
+- `first-aid` (5059) [card text removed]
+- `tin-woodman` (5050) [card text removed]
+- `dragons-breath` (4847) [card text removed]
+- `jekyll` (3815) [card text removed]
+- `trash-for-treasure` (3763) [card text removed]
+- `fairy-godmother` (3703) [card text removed]
+- `poison-apple` (3500) [card text removed]
+- `off-with-your-head` (3289) [card text removed]
+- `blow-the-house-down` (2978) [card text removed]
+----
+training: initializing weights from C:\projects\kestrel\nets\gen1.json
++ C:\Users\melnce\Tools\Python312\python.exe C:\projects\kestrel\py\train_value.py --data C:\projects\kestrel\data\gen0 C:\projects\kestrel\data\gen1 C:\projects\kestrel\data\gen2 --out C:\projects\kestrel\nets\gen2.json --epochs 20 --device cuda --lr 0.001 --id-dropout 0.2 --target outcome --mix 0.5 --lambda 0.75 --init C:\projects\kestrel\nets\gen1.json --finetune-lr 0.0003 --emb 8 --hidden 128,64 --weight-decay 0.001
+rows 2159904  shards 13  vocab 233  layout v2  F_card 308  F_loc 286  train 1943774  val 216130  device cuda  lr 0.0003  (finetune)  target outcome
+epoch 01  train_bce 0.5430  val_logloss 0.5460
+epoch 02  train_bce 0.5402  val_logloss 0.5464
+epoch 03  train_bce 0.5385  val_logloss 0.5469
+epoch 04  train_bce 0.5365  val_logloss 0.5483
+early stop at epoch 4
+val net       logloss 0.5460  auc 0.7922  acc 0.7117  brier 0.1855
+val hand_eval logloss 0.6535  auc 0.7262  acc 0.6557  brier 0.2191
+net           logloss 0.5460  auc 0.7922  acc 0.7117  brier 0.1855
+hand_eval     logloss 0.6535  auc 0.7262  acc 0.6557  brier 0.2191
+round 1-3  n=67200  net 0.6327/0.6941  hand 0.6793/0.6077
+round 4-6  n=66886  net 0.5550/0.7869  hand 0.6795/0.7102
+round 7-9  n=54562  net 0.4760/0.8521  hand 0.6328/0.7966
+round 10+  n=27482  net 0.4514/0.8693  hand 0.5681/0.8311
+own meta      logloss 0.5371  auc 0.8015  acc 0.7221  brier 0.1814  n=106449
+  cal [0.0-0.1] n=7257 pred=0.052 actual=0.052  [0.1-0.2] n=8675 pred=0.151 actual=0.155  [0.2-0.3] n=10530 pred=0.251 actual=0.253  [0.3-0.4] n=12170 pred=0.351 actual=0.363  [0.4-0.5] n=13104 pred=0.450 actual=0.451  [0.5-0.6] n=13454 pred=0.550 actual=0.560  [0.6-0.7] n=13258 pred=0.649 actual=0.659  [0.7-0.8] n=11392 pred=0.749 actual=0.758  [0.8-0.9] n=9422 pred=0.848 actual=0.858  [0.9-1.0] n=7187 pred=0.944 actual=0.950
+own themed    logloss 0.5545  auc 0.7820  acc 0.7010  brier 0.1895  n=73166
+  cal [0.0-0.1] n=5275 pred=0.052 actual=0.043  [0.1-0.2] n=6073 pred=0.152 actual=0.168  [0.2-0.3] n=7838 pred=0.252 actual=0.280  [0.3-0.4] n=9663 pred=0.352 actual=0.372  [0.4-0.5] n=10758 pred=0.451 actual=0.468  [0.5-0.6] n=10614 pred=0.549 actual=0.563  [0.6-0.7] n=8737 pred=0.648 actual=0.652  [0.7-0.8] n=6198 pred=0.748 actual=0.774  [0.8-0.9] n=4678 pred=0.847 actual=0.865  [0.9-1.0] n=3332 pred=0.944 actual=0.966
+own random    logloss 0.5552  auc 0.7836  acc 0.7030  brier 0.1893  n=36515
+  cal [0.0-0.1] n=2767 pred=0.051 actual=0.047  [0.1-0.2] n=3241 pred=0.151 actual=0.176  [0.2-0.3] n=4122 pred=0.251 actual=0.270  [0.3-0.4] n=4976 pred=0.351 actual=0.376  [0.4-0.5] n=5058 pred=0.450 actual=0.481  [0.5-0.6] n=4994 pred=0.550 actual=0.568  [0.6-0.7] n=4183 pred=0.648 actual=0.673  [0.7-0.8] n=3271 pred=0.748 actual=0.763  [0.8-0.9] n=2223 pred=0.848 actual=0.850  [0.9-1.0] n=1680 pred=0.943 actual=0.944
+pair meta-meta  logloss 0.5370  auc 0.8018  acc 0.7227  brier 0.1814  n=95952
+  cal [0.0-0.1] n=6874 pred=0.052 actual=0.048  [0.1-0.2] n=8060 pred=0.151 actual=0.149  [0.2-0.3] n=9659 pred=0.251 actual=0.249  [0.3-0.4] n=11101 pred=0.351 actual=0.356  [0.4-0.5] n=11877 pred=0.450 actual=0.440  [0.5-0.6] n=12092 pred=0.550 actual=0.554  [0.6-0.7] n=11861 pred=0.649 actual=0.655  [0.7-0.8] n=10064 pred=0.748 actual=0.754  [0.8-0.9] n=8247 pred=0.848 actual=0.853  [0.9-1.0] n=6117 pred=0.944 actual=0.946
+pair meta-themed  logloss 0.5473  auc 0.7775  acc 0.7105  brier 0.1860  n=6926
+  cal [0.0-0.1] n=245 pred=0.054 actual=0.110  [0.1-0.2] n=398 pred=0.152 actual=0.229  [0.2-0.3] n=541 pred=0.253 actual=0.312  [0.3-0.4] n=725 pred=0.353 actual=0.462  [0.4-0.5] n=809 pred=0.451 actual=0.561  [0.5-0.6] n=909 pred=0.548 actual=0.641  [0.6-0.7] n=963 pred=0.650 actual=0.699  [0.7-0.8] n=884 pred=0.749 actual=0.784  [0.8-0.9] n=749 pred=0.849 actual=0.865  [0.9-1.0] n=703 pred=0.947 actual=0.970
+pair meta-random  logloss 0.5197  auc 0.8113  acc 0.7284  brier 0.1739  n=3571
+  cal [0.0-0.1] n=138 pred=0.055 actual=0.130  [0.1-0.2] n=217 pred=0.150 actual=0.230  [0.2-0.3] n=330 pred=0.251 actual=0.270  [0.3-0.4] n=344 pred=0.354 actual=0.401  [0.4-0.5] n=418 pred=0.451 actual=0.536  [0.5-0.6] n=453 pred=0.548 actual=0.567  [0.6-0.7] n=434 pred=0.649 actual=0.697  [0.7-0.8] n=444 pred=0.750 actual=0.796  [0.8-0.9] n=426 pred=0.850 actual=0.938  [0.9-1.0] n=367 pred=0.945 actual=0.973
+pair themed-meta  logloss 0.5263  auc 0.7949  acc 0.7278  brier 0.1771  n=6926
+  cal [0.0-0.1] n=819 pred=0.046 actual=0.034  [0.1-0.2] n=733 pred=0.151 actual=0.132  [0.2-0.3] n=859 pred=0.250 actual=0.199  [0.3-0.4] n=1008 pred=0.350 actual=0.276  [0.4-0.5] n=983 pred=0.450 actual=0.399  [0.5-0.6] n=854 pred=0.548 actual=0.472  [0.6-0.7] n=698 pred=0.649 actual=0.605  [0.7-0.8] n=444 pred=0.747 actual=0.730  [0.8-0.9] n=326 pred=0.846 actual=0.840  [0.9-1.0] n=202 pred=0.941 actual=0.901
+pair themed-themed  logloss 0.5575  auc 0.7793  acc 0.6981  brier 0.1907  n=63936
+  cal [0.0-0.1] n=4269 pred=0.052 actual=0.045  [0.1-0.2] n=5174 pred=0.152 actual=0.172  [0.2-0.3] n=6769 pred=0.252 actual=0.288  [0.3-0.4] n=8404 pred=0.352 actual=0.380  [0.4-0.5] n=9396 pred=0.451 actual=0.474  [0.5-0.6] n=9395 pred=0.549 actual=0.568  [0.6-0.7] n=7765 pred=0.648 actual=0.654  [0.7-0.8] n=5565 pred=0.748 actual=0.776  [0.8-0.9] n=4199 pred=0.847 actual=0.867  [0.9-1.0] n=3000 pred=0.944 actual=0.971
+pair themed-random  logloss 0.5570  auc 0.7814  acc 0.7001  brier 0.1918  n=2304
+  cal [0.0-0.1] n=187 pred=0.056 actual=0.043  [0.1-0.2] n=166 pred=0.153 actual=0.199  [0.2-0.3] n=210 pred=0.253 actual=0.357  [0.3-0.4] n=251 pred=0.353 actual=0.486  [0.4-0.5] n=379 pred=0.454 actual=0.493  [0.5-0.6] n=365 pred=0.551 actual=0.658  [0.6-0.7] n=274 pred=0.645 actual=0.701  [0.7-0.8] n=189 pred=0.747 actual=0.810  [0.8-0.9] n=153 pred=0.851 actual=0.876  [0.9-1.0] n=130 pred=0.944 actual=0.969
+pair random-meta  logloss 0.5151  auc 0.8126  acc 0.7379  brier 0.1720  n=3571
+  cal [0.0-0.1] n=421 pred=0.049 actual=0.025  [0.1-0.2] n=423 pred=0.149 actual=0.122  [0.2-0.3] n=464 pred=0.249 actual=0.178  [0.3-0.4] n=474 pred=0.350 actual=0.310  [0.4-0.5] n=463 pred=0.448 actual=0.438  [0.5-0.6] n=436 pred=0.548 actual=0.537  [0.6-0.7] n=357 pred=0.647 actual=0.647  [0.7-0.8] n=268 pred=0.749 actual=0.746  [0.8-0.9] n=172 pred=0.850 actual=0.820  [0.9-1.0] n=93 pred=0.939 actual=0.882
+pair random-themed  logloss 0.5419  auc 0.7922  acc 0.7070  brier 0.1843  n=2304
+  cal [0.0-0.1] n=174 pred=0.048 actual=0.040  [0.1-0.2] n=184 pred=0.148 actual=0.147  [0.2-0.3] n=226 pred=0.249 actual=0.208  [0.3-0.4] n=351 pred=0.350 actual=0.316  [0.4-0.5] n=328 pred=0.448 actual=0.433  [0.5-0.6] n=311 pred=0.552 actual=0.495  [0.6-0.7] n=280 pred=0.649 actual=0.611  [0.7-0.8] n=208 pred=0.747 actual=0.721  [0.8-0.9] n=135 pred=0.846 actual=0.904  [0.9-1.0] n=107 pred=0.946 actual=0.963
+pair random-random  logloss 0.5609  auc 0.7789  acc 0.6987  brier 0.1916  n=30640
+  cal [0.0-0.1] n=2172 pred=0.052 actual=0.052  [0.1-0.2] n=2634 pred=0.152 actual=0.187  [0.2-0.3] n=3432 pred=0.252 actual=0.286  [0.3-0.4] n=4151 pred=0.351 actual=0.389  [0.4-0.5] n=4267 pred=0.450 actual=0.489  [0.5-0.6] n=4247 pred=0.550 actual=0.577  [0.6-0.7] n=3546 pred=0.648 actual=0.680  [0.7-0.8] n=2795 pred=0.748 actual=0.768  [0.8-0.9] n=1916 pred=0.848 actual=0.849  [0.9-1.0] n=1480 pred=0.943 actual=0.947
+themed assembled  logloss 0.5570  auc 0.7748  acc 0.6934  brier 0.1919  n=1233
+  cal [0.0-0.1] n=108 pred=0.048 actual=0.046  [0.1-0.2] n=97 pred=0.150 actual=0.165  [0.2-0.3] n=112 pred=0.252 actual=0.348  [0.3-0.4] n=120 pred=0.352 actual=0.475  [0.4-0.5] n=158 pred=0.452 actual=0.456  [0.5-0.6] n=175 pred=0.551 actual=0.577  [0.6-0.7] n=158 pred=0.647 actual=0.570  [0.7-0.8] n=120 pred=0.750 actual=0.742  [0.8-0.9] n=94 pred=0.851 actual=0.851  [0.9-1.0] n=91 pred=0.947 actual=0.978
+themed not_assembled  logloss 0.5545  auc 0.7821  acc 0.7011  brier 0.1894  n=71933
+  cal [0.0-0.1] n=5167 pred=0.052 actual=0.043  [0.1-0.2] n=5976 pred=0.152 actual=0.168  [0.2-0.3] n=7726 pred=0.252 actual=0.279  [0.3-0.4] n=9543 pred=0.352 actual=0.371  [0.4-0.5] n=10600 pred=0.451 actual=0.468  [0.5-0.6] n=10439 pred=0.549 actual=0.563  [0.6-0.7] n=8579 pred=0.648 actual=0.653  [0.7-0.8] n=6078 pred=0.747 actual=0.775  [0.8-0.9] n=4584 pred=0.847 actual=0.866  [0.9-1.0] n=3241 pred=0.944 actual=0.966
+wrote C:\projects\kestrel\nets\gen2.json
+parity ok  max abs diff 3.531e-07  rows 2000
+parity perturb-check ok  (diff rose to 1.244e-01)
++ cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen2.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15
+   Compiling kestrel-engine v0.1.0 (C:\projects\kestrel\engine)
+    Finished `release` profile [optimized] target(s) in 14.70s
+     Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen2.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15`
+SPRT 200/3000 games  score 0.5175  LLR +0.159  bounds [-2.944, +2.944]
+SPRT 400/3000 games  score 0.5312  LLR +0.944  bounds [-2.944, +2.944]
+SPRT 600/3000 games  score 0.5258  LLR +0.975  bounds [-2.944, +2.944]
+SPRT 800/3000 games  score 0.5206  LLR +0.823  bounds [-2.944, +2.944]
+SPRT 1000/3000 games  score 0.5205  LLR +0.985  bounds [-2.944, +2.944]
+SPRT 1200/3000 games  score 0.5262  LLR +1.826  bounds [-2.944, +2.944]
+SPRT 1400/3000 games  score 0.5207  LLR +1.369  bounds [-2.944, +2.944]
+SPRT 1600/3000 games  score 0.5131  LLR +0.374  bounds [-2.944, +2.944]
+SPRT 1800/3000 games  score 0.5139  LLR +0.554  bounds [-2.944, +2.944]
+SPRT 2000/3000 games  score 0.5140  LLR +0.648  bounds [-2.944, +2.944]
+SPRT 2200/3000 games  score 0.5159  LLR +1.146  bounds [-2.944, +2.944]
+SPRT 2400/3000 games  score 0.5144  LLR +0.886  bounds [-2.944, +2.944]
+SPRT 2600/3000 games  score 0.5137  LLR +0.768  bounds [-2.944, +2.944]
+SPRT 2800/3000 games  score 0.5152  LLR +1.274  bounds [-2.944, +2.944]
+SPRT 3000/3000 games  score 0.5132  LLR +0.745  bounds [-2.944, +2.944]
+3000 games; A (matrix-net:C:\projects\kestrel\nets\gen2.json) 1538  B (matrix) 1459  draws 3  capped 0
+A win rate 0.5127  95% Wilson [0.4948, 0.5305]
+1500 pairs  pair score 0.5132  95% [0.4969, 0.5294]
+rho -0.129
+Elo 9.2  95% [-2.2, 20.5]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen2.json  mean 254.20  median 230.23  p95 514.83
+plan ms  matrix  mean 245.24  median 216.77  p95 530.05
+threads 11
+pairing on
+SPRT inconclusive (max games)
++ cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen2.json --b greedy --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --games 400
+    Finished `release` profile [optimized] target(s) in 0.17s
+     Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen2.json --b greedy --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --games 400`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen2.json) 281  B (greedy) 119  draws 0  capped 0
+A win rate 0.7025  95% Wilson [0.6559, 0.7452]
+200 pairs  pair score 0.7025  95% [0.6625, 0.7425]
+rho -0.116
+Elo 149.3  95% [117.2, 183.9]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen2.json  mean 251.35  median 228.40  p95 503.56
+plan ms  greedy  mean 2.34  median 1.69  p95 6.60
+threads 11
+pairing on
++ cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen2.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --games 400 --deck-pool decks/meta
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen2.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --games 400 --deck-pool decks/meta`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen2.json) 198  B (matrix) 202  draws 0  capped 0
+A win rate 0.4950  95% Wilson [0.4463, 0.5438]
+200 pairs  pair score 0.4950  95% [0.4557, 0.5343]
+rho -0.359
+Elo -3.5  95% [-30.9, 23.9]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen2.json  mean 245.58  median 225.88  p95 507.65
+plan ms  matrix  mean 232.27  median 206.81  p95 516.59
+threads 11
+pairing on
+appended C:\projects\kestrel\nets\ladder.csv
+[2026-12-16 04:04:17] ========== V2 GEN 2 DONE ==========  ladder row: 2,24000,452854,0.5460351039303184,0.7922443669134708,0.6534721376260021,0.7261844074373628,0.5127,0.4948,0.5305,0.7025,0.6559,0.7452,230.23,216.77,0.495,0.4463,0.5438,0.5132,0.4969,0.5294,-0.129,9.2,-2.2,20.5,inconclusive (max games)
+[2026-12-16 04:04:17] data\gen2: 3/3 shards contain search_value.npy
+[2026-12-16 04:04:17] + cargo run --release --bin matchup -- --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen2.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json --results-csv C:\projects\kestrel\nets\results.csv
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running `target\release\matchup.exe --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen2.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json --results-csv C:\projects\kestrel\nets\results.csv`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen2.json) 195  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 205  draws 0  capped 0
+A win rate 0.4875  95% Wilson [0.4389, 0.5364]
+200 pairs  pair score 0.4875  95% [0.4456, 0.5294]
+rho -0.211
+Elo -8.7  95% [-38.0, 20.5]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen2.json  mean 258.60  median 232.91  p95 529.64
+plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 261.37  median 235.77  p95 553.31
+threads 11
+pairing on
+[2026-12-16 04:07:10] H2H gen 2 vs gen5.json decks=default (paired): 195-205 (draws 0, 400 games) wr 0.4875 [0.4389, 0.5364]
+[2026-12-16 04:07:10] + cargo run --release --bin matchup -- --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen2.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json --deck-pool decks/meta --results-csv C:\projects\kestrel\nets\results.csv
+    Finished `release` profile [optimized] target(s) in 0.21s
+     Running `target\release\matchup.exe --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen2.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json --deck-pool decks/meta --results-csv C:\projects\kestrel\nets\results.csv`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen2.json) 213  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 187  draws 0  capped 0
+A win rate 0.5325  95% Wilson [0.4835, 0.5809]
+200 pairs  pair score 0.5325  95% [0.4932, 0.5718]
+rho -0.355
+Elo 22.6  95% [-4.8, 50.3]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen2.json  mean 264.19  median 238.67  p95 557.99
+plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 263.34  median 239.05  p95 557.68
+threads 11
+pairing on
+[2026-12-16 04:10:10] H2H gen 2 vs gen5.json decks=decks/meta (paired): 213-187 (draws 0, 400 games) wr 0.5325 [0.4835, 0.5809]
+
+[2026-12-16 04:10:10] ========== V2 GEN 3 START (paired gates, SPRT 0,15, datagen a @oracle=2; lambda 0.75 + residual, from scratch (--no-init)) ==========
+[2026-12-16 04:10:10] + C:\Users\melnce\Tools\Python312\python.exe -u C:\projects\kestrel\py\loop.py --gen 3 --games 24000 --threads 11 --seed 200 --layout 2 --emb 8 --hidden 128,64 --weight-decay 1e-3 --gate-sprt 0,15 --datagen-a-opts oracle=2 --target lambda --lambda 0.75 --residual --no-init
+datagen seat A: matrix-net:C:\projects\kestrel\nets\gen2.json@oracle=2
+datagen seat B: matrix-net:C:\projects\kestrel\nets\gen2.json
++ cargo run --release --bin datagen -- --games 24000 --threads 11 --seed 203 --out C:\projects\kestrel\data\gen3 --a matrix-net:C:\projects\kestrel\nets\gen2.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen2.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 2 --coverage C:\projects\kestrel\data\gen2\report.json
+    Finished `release` profile [optimized] target(s) in 0.18s
+     Running `target\release\datagen.exe --games 24000 --threads 11 --seed 203 --out C:\projects\kestrel\data\gen3 --a matrix-net:C:\projects\kestrel\nets\gen2.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen2.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 2 --coverage C:\projects\kestrel\data\gen2\report.json`
+datagen games=24000 threads=11 seed=203 a=matrix-net:C:\projects\kestrel\nets\gen2.json@oracle=2 b=matrix-net:C:\projects\kestrel\nets\gen2.json worlds=8 cands=12 decks=meta=0.5000,themed=0.3300,random=0.1700,starter=0.0000 layout=2 same_category=0.8 pool=decks/meta records=50 -> C:\projects\kestrel\data\gen3
+datagen 2000/24000 games  batch 1.57 games/s  overall 1.57 games/s  samples 38184  shards 1
+datagen 4000/24000 games  batch 1.61 games/s  overall 1.59 games/s  samples 75926  shards 1
+datagen 6000/24000 games  batch 1.60 games/s  overall 1.59 games/s  samples 114146  shards 1
+datagen 8000/24000 games  batch 1.62 games/s  overall 1.60 games/s  samples 151854  shards 1
+datagen 10000/24000 games  batch 1.63 games/s  overall 1.60 games/s  samples 189482  shards 1
+datagen 12000/24000 games  batch 1.58 games/s  overall 1.60 games/s  samples 227222  shards 2
+datagen 14000/24000 games  batch 1.60 games/s  overall 1.60 games/s  samples 265572  shards 2
+datagen 16000/24000 games  batch 1.60 games/s  overall 1.60 games/s  samples 303594  shards 2
+datagen 18000/24000 games  batch 1.62 games/s  overall 1.60 games/s  samples 341196  shards 2
+datagen 20000/24000 games  batch 1.62 games/s  overall 1.60 games/s  samples 378906  shards 2
+datagen 22000/24000 games  batch 1.59 games/s  overall 1.60 games/s  samples 417066  shards 3
+datagen 24000/24000 games  batch 1.59 games/s  overall 1.60 games/s  samples 454998  shards 3
+deck-origin counts (48000 seats): meta=23898 (49.8%)  themed=16009 (33.4%)  random=8093 (16.9%)  starter=0 (0.0%)
+category pairs (24000 games): meta-meta=10746 (44.8%)  meta-random=428 (1.8%)  meta-themed=748 (3.1%)  random-meta=407 (1.7%)  random-random=3356 (14.0%)  random-themed=286 (1.2%)  themed-meta=823 (3.4%)  themed-random=260 (1.1%)  themed-themed=6946 (28.9%)
+themed example 1: merlin  theme=addToHand,neutral  payoffs=death:2  enablers=barrierDamaged:4,damaged:4,damagesBarrier:4,death:8,deathOrDiscarded:10,discard:2,discarded:2,enterFromGraveyard:4,entersHand:5,entersPlay:4,filled:4,firstDiscardEachRound:2,healed:2,kill:8,moved:2,survivedDamage:4,wouldBeDrawn:2  curve=≤2:6 ≥7:1  cards=black-knight,dark-omen,impundulu,lady-of-the-lake,mowgli,obliterate,piglet,red-knight,the-green-knight,three-blind-mice,trash-for-treasure,twister-toss
+themed example 2: three-not-so-little-pigs  theme=neutral,reveal,summon,trample  payoffs=discard:2  enablers=death:2,deathOrDiscarded:6,discard:4,discarded:4,enterFromGraveyard:3,entersHand:6,entersPlay:3,filled:3,firstDiscardEachRound:4,healed:2,kill:2,wouldBeDrawn:2  curve=≤2:4 ≥7:1  cards=bandersnatch,fairy-godmother,first-aid,heroic-charge,jack,king-shahryar,mummy,necromancer,sandman,shield-maiden,ugly-duckling,white-queen
+themed example 3: dracula  theme=addToHand,discard,evil,returnToHand,reveal,summon  payoffs=death:4,discard:1,moved:2,survivedDamage:2  enablers=barrierDamaged:4,damaged:4,damagesBarrier:4,death:6,deathOrDiscarded:8,discard:4,discarded:4,enterFromGraveyard:9,entersHand:7,entersPlay:9,filled:9,firstDiscardEachRound:4,kill:6,moved:4,survivedDamage:4,wouldBeDrawn:4  curve=≤2:4 ≥7:1  cards=bell-witch,captain-ahab,card-soldier,don-quixote,ellen-trechend,en-passant,golden-egg,king-shahryar,mowgli,three-blind-mice,trash-for-treasure,wicked-witch-of-the-west
+24000 games, 454998 samples, 0 truncated, 3 shards in 14989.13s (1.60 games/s, 30.4 samples/s)
+---- datagen anomalies ----
+## Anomalies
+
+Fizzles: not implemented. No clean engine hook: resolve_round_steps labels do not mark gone/illegal targets, and the engine keeps no fizzle counter. Omitted rather than guessed.
+
+### Own-side targeting
+
+- `en-passant` (17370) [card text removed]
+- `twister-toss` (14154) [card text removed]
+- `flying-monkey` (7370) [card text removed]
+- `defense-matrix` (7344) [card text removed]
+- `animate-object` (5846) [card text removed]
+- `tin-woodman` (5225) [card text removed]
+- `first-aid` (5121) [card text removed]
+- `dragons-breath` (4752) [card text removed]
+- `trash-for-treasure` (3868) [card text removed]
+- `poison-apple` (3764) [card text removed]
+- `jekyll` (3679) [card text removed]
+- `fairy-godmother` (3655) [card text removed]
+- `off-with-your-head` (3112) [card text removed]
+- `blow-the-house-down` (2974) [card text removed]
+----
+training: random initialization (--no-init)
++ C:\Users\melnce\Tools\Python312\python.exe C:\projects\kestrel\py\train_value.py --data C:\projects\kestrel\data\gen1 C:\projects\kestrel\data\gen2 C:\projects\kestrel\data\gen3 --out C:\projects\kestrel\nets\gen3.json --epochs 20 --device cuda --lr 0.001 --id-dropout 0.2 --target lambda --mix 0.5 --lambda 0.75 --residual --emb 8 --hidden 128,64 --weight-decay 0.001
+rows 1357382  shards 9  vocab 233  layout v2  F_card 308  F_loc 286  train 1221096  val 136286  device cuda  lr 0.001  target lambda lambda=0.75  residual
+epoch 01  train_bce 0.6004  val_logloss 0.5779
+epoch 02  train_bce 0.5734  val_logloss 0.5683
+epoch 03  train_bce 0.5663  val_logloss 0.5674
+epoch 04  train_bce 0.5621  val_logloss 0.5690
+epoch 05  train_bce 0.5595  val_logloss 0.5593
+epoch 06  train_bce 0.5568  val_logloss 0.5596
+epoch 07  train_bce 0.5550  val_logloss 0.5619
+epoch 08  train_bce 0.5529  val_logloss 0.5573
+epoch 09  train_bce 0.5511  val_logloss 0.5584
+epoch 10  train_bce 0.5498  val_logloss 0.5596
+epoch 11  train_bce 0.5483  val_logloss 0.5590
+early stop at epoch 11
+val net       logloss 0.5573  auc 0.7824  acc 0.7038  brier 0.1897
+val hand_eval logloss 0.6563  auc 0.7280  acc 0.6587  brier 0.2188
+net           logloss 0.5573  auc 0.7824  acc 0.7038  brier 0.1897
+hand_eval     logloss 0.6563  auc 0.7280  acc 0.6587  brier 0.2188
+round 1-3  n=43200  net 0.6360/0.6877  hand 0.6712/0.6240
+round 4-6  n=42950  net 0.5683/0.7750  hand 0.6679/0.7236
+round 7-9  n=34414  net 0.4921/0.8422  hand 0.6532/0.7923
+round 10+  n=15722  net 0.4539/0.8679  hand 0.5902/0.8192
+own meta      logloss 0.5575  auc 0.7829  acc 0.7060  brier 0.1896  n=68224
+  cal [0.0-0.1] n=5122 pred=0.050 actual=0.071  [0.1-0.2] n=5198 pred=0.151 actual=0.180  [0.2-0.3] n=6205 pred=0.251 actual=0.270  [0.3-0.4] n=7404 pred=0.351 actual=0.373  [0.4-0.5] n=8128 pred=0.451 actual=0.457  [0.5-0.6] n=8421 pred=0.550 actual=0.550  [0.6-0.7] n=8330 pred=0.650 actual=0.627  [0.7-0.8] n=7417 pred=0.749 actual=0.716  [0.8-0.9] n=6266 pred=0.849 actual=0.807  [0.9-1.0] n=5733 pred=0.950 actual=0.932
+own themed    logloss 0.5552  auc 0.7821  acc 0.7008  brier 0.1893  n=44580
+  cal [0.0-0.1] n=3525 pred=0.049 actual=0.056  [0.1-0.2] n=3517 pred=0.151 actual=0.175  [0.2-0.3] n=4303 pred=0.251 actual=0.257  [0.3-0.4] n=5243 pred=0.352 actual=0.354  [0.4-0.5] n=6159 pred=0.451 actual=0.465  [0.5-0.6] n=6263 pred=0.549 actual=0.543  [0.6-0.7] n=5325 pred=0.648 actual=0.619  [0.7-0.8] n=3980 pred=0.748 actual=0.719  [0.8-0.9] n=3091 pred=0.849 actual=0.838  [0.9-1.0] n=3174 pred=0.951 actual=0.937
+own random    logloss 0.5608  auc 0.7794  acc 0.7030  brier 0.1910  n=23482
+  cal [0.0-0.1] n=1845 pred=0.049 actual=0.067  [0.1-0.2] n=1875 pred=0.151 actual=0.157  [0.2-0.3] n=2389 pred=0.253 actual=0.280  [0.3-0.4] n=2762 pred=0.352 actual=0.353  [0.4-0.5] n=3176 pred=0.450 actual=0.440  [0.5-0.6] n=3171 pred=0.549 actual=0.533  [0.6-0.7] n=2786 pred=0.648 actual=0.634  [0.7-0.8] n=2089 pred=0.746 actual=0.736  [0.8-0.9] n=1739 pred=0.850 actual=0.802  [0.9-1.0] n=1650 pred=0.950 actual=0.925
+pair meta-meta  logloss 0.5607  auc 0.7805  acc 0.7035  brier 0.1909  n=61376
+  cal [0.0-0.1] n=4834 pred=0.050 actual=0.071  [0.1-0.2] n=4834 pred=0.151 actual=0.179  [0.2-0.3] n=5755 pred=0.251 actual=0.271  [0.3-0.4] n=6830 pred=0.351 actual=0.366  [0.4-0.5] n=7390 pred=0.451 actual=0.448  [0.5-0.6] n=7536 pred=0.550 actual=0.540  [0.6-0.7] n=7401 pred=0.649 actual=0.617  [0.7-0.8] n=6503 pred=0.749 actual=0.708  [0.8-0.9] n=5487 pred=0.849 actual=0.803  [0.9-1.0] n=4806 pred=0.949 actual=0.928
+pair meta-themed  logloss 0.5363  auc 0.7838  acc 0.7243  brier 0.1807  n=4411
+  cal [0.0-0.1] n=193 pred=0.052 actual=0.093  [0.1-0.2] n=231 pred=0.154 actual=0.182  [0.2-0.3] n=290 pred=0.252 actual=0.241  [0.3-0.4] n=373 pred=0.351 actual=0.456  [0.4-0.5] n=464 pred=0.452 actual=0.524  [0.5-0.6] n=585 pred=0.551 actual=0.619  [0.6-0.7] n=612 pred=0.652 actual=0.683  [0.7-0.8] n=577 pred=0.751 actual=0.761  [0.8-0.9] n=499 pred=0.847 actual=0.838  [0.9-1.0] n=587 pred=0.953 actual=0.937
+pair meta-random  logloss 0.5129  auc 0.7950  acc 0.7341  brier 0.1735  n=2437
+  cal [0.0-0.1] n=95 pred=0.053 actual=0.032  [0.1-0.2] n=133 pred=0.155 actual=0.233  [0.2-0.3] n=160 pred=0.251 actual=0.300  [0.3-0.4] n=201 pred=0.350 actual=0.433  [0.4-0.5] n=274 pred=0.451 actual=0.591  [0.5-0.6] n=300 pred=0.550 actual=0.653  [0.6-0.7] n=317 pred=0.650 actual=0.738  [0.7-0.8] n=337 pred=0.750 actual=0.783  [0.8-0.9] n=280 pred=0.850 actual=0.821  [0.9-1.0] n=340 pred=0.956 actual=0.979
+pair themed-meta  logloss 0.5225  auc 0.7977  acc 0.7291  brier 0.1755  n=4411
+  cal [0.0-0.1] n=605 pred=0.047 actual=0.050  [0.1-0.2] n=498 pred=0.150 actual=0.139  [0.2-0.3] n=543 pred=0.254 actual=0.250  [0.3-0.4] n=579 pred=0.351 actual=0.287  [0.4-0.5] n=624 pred=0.447 actual=0.410  [0.5-0.6] n=507 pred=0.547 actual=0.465  [0.6-0.7] n=391 pred=0.647 actual=0.616  [0.7-0.8] n=260 pred=0.748 actual=0.735  [0.8-0.9] n=207 pred=0.848 actual=0.850  [0.9-1.0] n=197 pred=0.945 actual=0.914
+pair themed-themed  logloss 0.5593  auc 0.7782  acc 0.6973  brier 0.1909  n=38692
+  cal [0.0-0.1] n=2816 pred=0.049 actual=0.058  [0.1-0.2] n=2914 pred=0.151 actual=0.183  [0.2-0.3] n=3644 pred=0.251 actual=0.257  [0.3-0.4] n=4493 pred=0.352 actual=0.364  [0.4-0.5] n=5333 pred=0.451 actual=0.473  [0.5-0.6] n=5536 pred=0.550 actual=0.551  [0.6-0.7] n=4744 pred=0.648 actual=0.619  [0.7-0.8] n=3579 pred=0.748 actual=0.717  [0.8-0.9] n=2781 pred=0.850 actual=0.838  [0.9-1.0] n=2852 pred=0.951 actual=0.938
+pair themed-random  logloss 0.5478  auc 0.7868  acc 0.7075  brier 0.1876  n=1477
+  cal [0.0-0.1] n=104 pred=0.052 actual=0.058  [0.1-0.2] n=105 pred=0.151 actual=0.133  [0.2-0.3] n=116 pred=0.246 actual=0.302  [0.3-0.4] n=171 pred=0.352 actual=0.322  [0.4-0.5] n=202 pred=0.453 actual=0.421  [0.5-0.6] n=220 pred=0.549 actual=0.536  [0.6-0.7] n=190 pred=0.646 actual=0.621  [0.7-0.8] n=141 pred=0.748 actual=0.730  [0.8-0.9] n=103 pred=0.847 actual=0.806  [0.9-1.0] n=125 pred=0.953 actual=0.960
+pair random-meta  logloss 0.5113  auc 0.8029  acc 0.7337  brier 0.1726  n=2437
+  cal [0.0-0.1] n=354 pred=0.045 actual=0.042  [0.1-0.2] n=256 pred=0.151 actual=0.121  [0.2-0.3] n=297 pred=0.253 actual=0.222  [0.3-0.4] n=273 pred=0.349 actual=0.242  [0.4-0.5] n=333 pred=0.451 actual=0.327  [0.5-0.6] n=268 pred=0.547 actual=0.410  [0.6-0.7] n=246 pred=0.646 actual=0.520  [0.7-0.8] n=162 pred=0.746 actual=0.667  [0.8-0.9] n=134 pred=0.849 actual=0.791  [0.9-1.0] n=114 pred=0.944 actual=0.965
+pair random-themed  logloss 0.5462  auc 0.7866  acc 0.7021  brier 0.1871  n=1477
+  cal [0.0-0.1] n=124 pred=0.049 actual=0.016  [0.1-0.2] n=106 pred=0.150 actual=0.160  [0.2-0.3] n=152 pred=0.253 actual=0.309  [0.3-0.4] n=153 pred=0.354 actual=0.379  [0.4-0.5] n=188 pred=0.449 actual=0.473  [0.5-0.6] n=216 pred=0.548 actual=0.542  [0.6-0.7] n=184 pred=0.647 actual=0.647  [0.7-0.8] n=149 pred=0.745 actual=0.718  [0.8-0.9] n=120 pred=0.841 actual=0.867  [0.9-1.0] n=85 pred=0.947 actual=0.941
+pair random-random  logloss 0.5680  auc 0.7738  acc 0.6992  brier 0.1935  n=19568
+  cal [0.0-0.1] n=1367 pred=0.051 actual=0.078  [0.1-0.2] n=1513 pred=0.152 actual=0.162  [0.2-0.3] n=1940 pred=0.253 actual=0.286  [0.3-0.4] n=2336 pred=0.352 actual=0.364  [0.4-0.5] n=2655 pred=0.450 actual=0.451  [0.5-0.6] n=2687 pred=0.549 actual=0.545  [0.6-0.7] n=2356 pred=0.648 actual=0.645  [0.7-0.8] n=1778 pred=0.747 actual=0.744  [0.8-0.9] n=1485 pred=0.850 actual=0.798  [0.9-1.0] n=1451 pred=0.951 actual=0.921
+themed assembled  logloss 0.5882  auc 0.7627  acc 0.6822  brier 0.2015  n=903
+  cal [0.0-0.1] n=68 pred=0.055 actual=0.162  [0.1-0.2] n=62 pred=0.152 actual=0.226  [0.2-0.3] n=77 pred=0.249 actual=0.208  [0.3-0.4] n=82 pred=0.357 actual=0.305  [0.4-0.5] n=118 pred=0.450 actual=0.390  [0.5-0.6] n=129 pred=0.549 actual=0.481  [0.6-0.7] n=123 pred=0.650 actual=0.545  [0.7-0.8] n=79 pred=0.749 actual=0.658  [0.8-0.9] n=82 pred=0.852 actual=0.744  [0.9-1.0] n=83 pred=0.947 actual=0.952
+themed not_assembled  logloss 0.5546  auc 0.7827  acc 0.7011  brier 0.1890  n=43677
+  cal [0.0-0.1] n=3457 pred=0.049 actual=0.054  [0.1-0.2] n=3455 pred=0.151 actual=0.174  [0.2-0.3] n=4226 pred=0.251 actual=0.258  [0.3-0.4] n=5161 pred=0.351 actual=0.355  [0.4-0.5] n=6041 pred=0.451 actual=0.466  [0.5-0.6] n=6134 pred=0.549 actual=0.545  [0.6-0.7] n=5202 pred=0.648 actual=0.620  [0.7-0.8] n=3901 pred=0.748 actual=0.720  [0.8-0.9] n=3009 pred=0.849 actual=0.841  [0.9-1.0] n=3091 pred=0.951 actual=0.937
+wrote C:\projects\kestrel\nets\gen3.json
+parity ok  max abs diff 5.406e-07  rows 2000
+parity perturb-check ok  (diff rose to 1.244e-01)
++ cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen3.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen3.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15`
+SPRT 200/3000 games  score 0.5700  LLR +1.149  bounds [-2.944, +2.944]
+SPRT 400/3000 games  score 0.5725  LLR +2.623  bounds [-2.944, +2.944]
+SPRT 600/3000 games  score 0.5467  LLR +2.215  bounds [-2.944, +2.944]
+SPRT 800/3000 games  score 0.5525  LLR +3.428  bounds [-2.944, +2.944]
+800 games; A (matrix-net:C:\projects\kestrel\nets\gen3.json) 442  B (matrix) 358  draws 0  capped 0
+A win rate 0.5525  95% Wilson [0.5179, 0.5866]
+400 pairs  pair score 0.5525  95% [0.5207, 0.5843]
+rho -0.124
+Elo 36.6  95% [14.4, 59.1]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen3.json  mean 260.92  median 235.80  p95 529.64
+plan ms  matrix  mean 242.44  median 215.93  p95 528.09
+threads 11
+pairing on
+SPRT accept H1
++ cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen3.json --b greedy --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --games 400
+    Finished `release` profile [optimized] target(s) in 0.17s
+     Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen3.json --b greedy --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --games 400`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen3.json) 303  B (greedy) 95  draws 2  capped 0
+A win rate 0.7575  95% Wilson [0.7132, 0.7969]
+200 pairs  pair score 0.7600  95% [0.7209, 0.7991]
+rho -0.049
+Elo 200.2  95% [164.8, 239.9]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen3.json  mean 256.82  median 233.14  p95 519.08
+plan ms  greedy  mean 2.34  median 1.72  p95 6.42
+threads 11
+pairing on
++ cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen3.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --games 400 --deck-pool decks/meta
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen3.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --games 400 --deck-pool decks/meta`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen3.json) 192  B (matrix) 208  draws 0  capped 0
+A win rate 0.4800  95% Wilson [0.4315, 0.5289]
+200 pairs  pair score 0.4800  95% [0.4362, 0.5238]
+rho -0.202
+Elo -13.9  95% [-44.6, 16.6]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen3.json  mean 254.08  median 234.52  p95 520.54
+plan ms  matrix  mean 236.12  median 211.08  p95 514.65
+threads 11
+pairing on
+appended C:\projects\kestrel\nets\ladder.csv
+[2026-12-16 08:39:20] ========== V2 GEN 3 DONE ==========  ladder row: 3,24000,454998,0.5573044032620929,0.7823587653169792,0.6562638272487021,0.7280441808190158,0.5525,0.5179,0.5866,0.7575,0.7132,0.7969,235.8,215.93,0.48,0.4315,0.5289,0.5525,0.5207,0.5843,-0.124,36.6,14.4,59.1,accept H1
+[2026-12-16 08:39:20] data\gen3: 3/3 shards contain search_value.npy
+[2026-12-16 08:39:20] + cargo run --release --bin matchup -- --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen3.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json --results-csv C:\projects\kestrel\nets\results.csv
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running `target\release\matchup.exe --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen3.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json --results-csv C:\projects\kestrel\nets\results.csv`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen3.json) 207  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 191  draws 2  capped 0
+A win rate 0.5175  95% Wilson [0.4686, 0.5661]
+200 pairs  pair score 0.5200  95% [0.4749, 0.5651]
+rho -0.062
+Elo 13.9  95% [-17.4, 45.5]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen3.json  mean 263.31  median 235.16  p95 542.87
+plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 253.03  median 228.40  p95 530.83
+threads 11
+pairing on
+[2026-12-16 08:42:13] H2H gen 3 vs gen5.json decks=default (paired): 207-191 (draws 2, 400 games) wr 0.5175 [0.4686, 0.5661]
+[2026-12-16 08:42:13] + cargo run --release --bin matchup -- --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen3.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json --deck-pool decks/meta --results-csv C:\projects\kestrel\nets\results.csv
+    Finished `release` profile [optimized] target(s) in 0.18s
+     Running `target\release\matchup.exe --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen3.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json --deck-pool decks/meta --results-csv C:\projects\kestrel\nets\results.csv`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen3.json) 204  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 196  draws 0  capped 0
+A win rate 0.5100  95% Wilson [0.4611, 0.5587]
+200 pairs  pair score 0.5100  95% [0.4689, 0.5511]
+rho -0.296
+Elo 6.9  95% [-21.6, 35.6]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen3.json  mean 267.88  median 239.51  p95 571.07
+plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 259.55  median 233.26  p95 548.15
+threads 11
+pairing on
+[2026-12-16 08:45:17] H2H gen 3 vs gen5.json decks=decks/meta (paired): 204-196 (draws 0, 400 games) wr 0.5100 [0.4611, 0.5587]
+[2026-12-16 08:45:17] + cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen3.json --b matrix-net:C:\projects\kestrel\nets\gen2.json --sprt -10,10 --threads 11 --max-games 2000 --results-csv C:\projects\kestrel\nets\results.csv
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen3.json --b matrix-net:C:\projects\kestrel\nets\gen2.json --sprt -10,10 --threads 11 --max-games 2000 --results-csv C:\projects\kestrel\nets\results.csv`
+SPRT 200/2000 games  score 0.5050  LLR +0.173  bounds [-2.944, +2.944]
+SPRT 400/2000 games  score 0.5425  LLR +2.647  bounds [-2.944, +2.944]
+SPRT 600/2000 games  score 0.5283  LLR +2.611  bounds [-2.944, +2.944]
+SPRT 800/2000 games  score 0.5312  LLR +3.791  bounds [-2.944, +2.944]
+800 games; A (matrix-net:C:\projects\kestrel\nets\gen3.json) 425  B (matrix-net:C:\projects\kestrel\nets\gen2.json) 375  draws 0  capped 0
+A win rate 0.5312  95% Wilson [0.4966, 0.5656]
+400 pairs  pair score 0.5312  95% [0.5011, 0.5614]
+rho -0.157
+Elo 21.7  95% [0.7, 42.9]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen3.json  mean 271.17  median 242.15  p95 576.86
+plan ms  matrix-net:C:\projects\kestrel\nets\gen2.json  mean 261.94  median 235.58  p95 542.97
+threads 11
+pairing on
+SPRT accept H1
+[2026-12-16 08:51:26] gen3 (lambda 0.75, residual, no-init) vs gen2: 425-375 (draws 0, 800 games, paired) wr 0.5312 [0.4966, 0.5656]  SPRT -10,10: 200/2000 games  score 0.5050  LLR +0.173  bounds [-2.944, +2.944]  -> LOSS
+[2026-12-16 08:51:26] LOSS: renamed nets\gen3.json -> nets\gen3-residual.json, copied nets\gen2.json -> nets\gen3.json (ladder row for gen 3 kept as the residual net's)
+
+[2026-12-16 08:51:26] ========== V2 GEN 4 START (paired gates, SPRT 0,15, datagen a @oracle=2; outcome target, non-residual, fine-tune) ==========
+[2026-12-16 08:51:26] + C:\Users\melnce\Tools\Python312\python.exe -u C:\projects\kestrel\py\loop.py --gen 4 --games 24000 --threads 11 --seed 200 --layout 2 --emb 8 --hidden 128,64 --weight-decay 1e-3 --gate-sprt 0,15 --datagen-a-opts oracle=2
+datagen seat A: matrix-net:C:\projects\kestrel\nets\gen3.json@oracle=2
+datagen seat B: matrix-net:C:\projects\kestrel\nets\gen3.json
++ cargo run --release --bin datagen -- --games 24000 --threads 11 --seed 204 --out C:\projects\kestrel\data\gen4 --a matrix-net:C:\projects\kestrel\nets\gen3.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen3.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 2 --coverage C:\projects\kestrel\data\gen3\report.json
+    Finished `release` profile [optimized] target(s) in 0.25s
+     Running `target\release\datagen.exe --games 24000 --threads 11 --seed 204 --out C:\projects\kestrel\data\gen4 --a matrix-net:C:\projects\kestrel\nets\gen3.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen3.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 2 --coverage C:\projects\kestrel\data\gen3\report.json`
+datagen games=24000 threads=11 seed=204 a=matrix-net:C:\projects\kestrel\nets\gen3.json@oracle=2 b=matrix-net:C:\projects\kestrel\nets\gen3.json worlds=8 cands=12 decks=meta=0.5000,themed=0.3300,random=0.1700,starter=0.0000 layout=2 same_category=0.8 pool=decks/meta records=50 -> C:\projects\kestrel\data\gen4
+
+[2026-12-16 09:01:44] (manual) The gen-3 verdict was misparsed: the script took the first 'SPRT 200/2000 ...' progress line instead of the final 'SPRT accept H1'. The correct verdict is WIN (425-375, wr 0.5312, accept H1 at 800 games). Stopped the chain 10 min into gen 4. Restored nets\gen3.json = the residual net (deleted the byte-identical gen2 copy), moved partial data\gen4 to data\gen4.aborted-*, rewrote data\residual_verdict.txt. Resuming at gen 4 with lambda 0.75 + residual fine-tune.
+[2026-12-16 09:01:44] switch_v2d start, pid 6212  argv ['--resume', '4', 'WIN']
+[2026-12-16 09:01:44] + git log --oneline -1
+67cce1d Merge pull request #45 from melnce/cursor/strength-no-init
+[2026-12-16 09:01:44] resuming at gen 4 with residual verdict WIN (main 67cce1d Merge pull request #45 from melnce/cursor/strength-no-init)
+[2026-12-16 09:01:44] + C:\Users\melnce\Tools\Python312\python.exe C:\projects\kestrel\py\loop.py --help
+[2026-12-16 09:01:44] loop.py --gate-sprt available: True
+[2026-12-16 09:01:44] matchup --results-csv available: True
+[2026-12-16 09:01:44] + git grep -c "--max-games" -- engine/src/bin/matchup.rs
+# datagen a=matrix-net@oracle=2, b=plain (resumed at v2 gen 4, main 67cce1d Merge pull request #45 from melnce/cursor/strength-no-init)
+
+[2026-12-16 09:01:44] ========== V2 GEN 4 START (paired gates, SPRT 0,15, datagen a @oracle=2; lambda 0.75 + residual, fine-tune) ==========
+[2026-12-16 09:01:44] + C:\Users\melnce\Tools\Python312\python.exe -u C:\projects\kestrel\py\loop.py --gen 4 --games 24000 --threads 11 --seed 200 --layout 2 --emb 8 --hidden 128,64 --weight-decay 1e-3 --gate-sprt 0,15 --datagen-a-opts oracle=2 --target lambda --lambda 0.75 --residual
+datagen seat A: matrix-net:C:\projects\kestrel\nets\gen3.json@oracle=2
+datagen seat B: matrix-net:C:\projects\kestrel\nets\gen3.json
++ cargo run --release --bin datagen -- --games 24000 --threads 11 --seed 204 --out C:\projects\kestrel\data\gen4 --a matrix-net:C:\projects\kestrel\nets\gen3.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen3.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 2 --coverage C:\projects\kestrel\data\gen3\report.json
+    Finished `release` profile [optimized] target(s) in 0.22s
+     Running `target\release\datagen.exe --games 24000 --threads 11 --seed 204 --out C:\projects\kestrel\data\gen4 --a matrix-net:C:\projects\kestrel\nets\gen3.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen3.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 2 --coverage C:\projects\kestrel\data\gen3\report.json`
+datagen games=24000 threads=11 seed=204 a=matrix-net:C:\projects\kestrel\nets\gen3.json@oracle=2 b=matrix-net:C:\projects\kestrel\nets\gen3.json worlds=8 cands=12 decks=meta=0.5000,themed=0.3300,random=0.1700,starter=0.0000 layout=2 same_category=0.8 pool=decks/meta records=50 -> C:\projects\kestrel\data\gen4
+datagen 2000/24000 games  batch 1.38 games/s  overall 1.38 games/s  samples 38286  shards 1
+datagen 4000/24000 games  batch 1.39 games/s  overall 1.39 games/s  samples 76556  shards 1
+datagen 6000/24000 games  batch 1.48 games/s  overall 1.42 games/s  samples 114980  shards 1
+datagen 8000/24000 games  batch 1.57 games/s  overall 1.45 games/s  samples 153354  shards 1
+datagen 10000/24000 games  batch 1.59 games/s  overall 1.48 games/s  samples 191258  shards 1
+datagen 12000/24000 games  batch 1.54 games/s  overall 1.49 games/s  samples 229732  shards 2
+datagen 14000/24000 games  batch 1.56 games/s  overall 1.50 games/s  samples 267952  shards 2
+datagen 16000/24000 games  batch 1.53 games/s  overall 1.50 games/s  samples 306632  shards 2
+datagen 18000/24000 games  batch 1.58 games/s  overall 1.51 games/s  samples 344978  shards 2
+datagen 20000/24000 games  batch 1.59 games/s  overall 1.52 games/s  samples 383074  shards 2
+datagen 22000/24000 games  batch 1.55 games/s  overall 1.52 games/s  samples 421546  shards 3
+datagen 24000/24000 games  batch 1.53 games/s  overall 1.52 games/s  samples 460406  shards 3
+deck-origin counts (48000 seats): meta=24267 (50.6%)  themed=15587 (32.5%)  random=8146 (17.0%)  starter=0 (0.0%)
+category pairs (24000 games): meta-meta=10968 (45.7%)  meta-random=416 (1.7%)  meta-themed=768 (3.2%)  random-meta=399 (1.7%)  random-random=3397 (14.2%)  random-themed=270 (1.1%)  themed-meta=748 (3.1%)  themed-random=267 (1.1%)  themed-themed=6767 (28.2%)
+themed example 1: beowulf  theme=addToHand,buff,damage,good,survivedDamage  payoffs=damaged:4,death:2,survivedDamage:1  enablers=barrierDamaged:5,damaged:5,damagesBarrier:5,death:5,deathOrDiscarded:7,discard:2,discarded:2,entersHand:5,firstDiscardEachRound:2,kill:5,survivedDamage:5  curve=≤2:4 ≥7:0  cards=beast,eeyore,genie,glinda,huck-finn,imhotep,kanga,magic-lamp,marian,musketeer,piglet,rain-of-arrows
+themed example 2: dr-frank  theme=addToHand,beforeCombat,evil,summon  payoffs=damaged:2,death:2  enablers=barrierDamaged:4,damaged:4,damagesBarrier:4,death:4,deathOrDiscarded:8,discard:4,discarded:4,enterFromGraveyard:5,entersHand:7,entersPlay:5,filled:5,firstDiscardEachRound:4,kill:4,survivedDamage:4  curve=≤2:4 ≥7:0  cards=baba-yaga,banshee,basilisk,bridge-troll,eeyore,morgan-le-fay,mummy,necromancer,queen-of-the-night,sorcerers-apprentice,spellbook,wicked-stepsisters
+themed example 3: mulan  theme=addToHand,doubleAttack,good  payoffs=death:2,entersPlay:2,survivedDamage:2  enablers=barrierDamaged:4,damaged:4,damagesBarrier:4,death:4,deathOrDiscarded:6,discard:2,discarded:2,enterFromGraveyard:4,entersHand:5,entersPlay:4,filled:4,firstDiscardEachRound:2,healed:2,kill:4,moved:6,survivedDamage:4  curve=≤2:7 ≥7:0  cards=axe-throw,bagheera,fairy-godmother,jekyll,lancelot,lightning-strike,magic-carpet,morgan-le-fay,reinforcements,three-blind-mice,toto,wicked-witch-of-the-west
+24000 games, 460406 samples, 0 truncated, 3 shards in 15773.55s (1.52 games/s, 29.2 samples/s)
+---- datagen anomalies ----
+## Anomalies
+
+Fizzles: not implemented. No clean engine hook: resolve_round_steps labels do not mark gone/illegal targets, and the engine keeps no fizzle counter. Omitted rather than guessed.
+
+### Own-side targeting
+
+- `en-passant` (17806) [card text removed]
+- `twister-toss` (14584) [card text removed]
+- `defense-matrix` (8294) [card text removed]
+- `flying-monkey` (7669) [card text removed]
+- `animate-object` (6057) [card text removed]
+- `first-aid` (5657) [card text removed]
+- `tin-woodman` (5398) [card text removed]
+- `dragons-breath` (4872) [card text removed]
+- `poison-apple` (4143) [card text removed]
+- `trash-for-treasure` (4110) [card text removed]
+- `fairy-godmother` (3695) [card text removed]
+- `jekyll` (3496) [card text removed]
+- `off-with-your-head` (3172) [card text removed]
+- `blow-the-house-down` (3079) [card text removed]
+----
+training: initializing weights from C:\projects\kestrel\nets\gen3.json
++ C:\Users\melnce\Tools\Python312\python.exe C:\projects\kestrel\py\train_value.py --data C:\projects\kestrel\data\gen2 C:\projects\kestrel\data\gen3 C:\projects\kestrel\data\gen4 --out C:\projects\kestrel\nets\gen4.json --epochs 20 --device cuda --lr 0.001 --id-dropout 0.2 --target lambda --mix 0.5 --lambda 0.75 --residual --init C:\projects\kestrel\nets\gen3.json --finetune-lr 0.0003 --emb 8 --hidden 128,64 --weight-decay 0.001
+rows 1368258  shards 9  vocab 233  layout v2  F_card 308  F_loc 286  train 1231136  val 137122  device cuda  lr 0.0003  (finetune)  target lambda lambda=0.75  residual
+epoch 01  train_bce 0.5519  val_logloss 0.5457
+epoch 02  train_bce 0.5507  val_logloss 0.5476
+epoch 03  train_bce 0.5496  val_logloss 0.5470
+epoch 04  train_bce 0.5488  val_logloss 0.5464
+early stop at epoch 4
+val net       logloss 0.5457  auc 0.7929  acc 0.7111  brier 0.1853
+val hand_eval logloss 0.6606  auc 0.7248  acc 0.6559  brier 0.2203
+net           logloss 0.5457  auc 0.7929  acc 0.7111  brier 0.1853
+hand_eval     logloss 0.6606  auc 0.7248  acc 0.6559  brier 0.2203
+round 1-3  n=43200  net 0.6313/0.6969  hand 0.6727/0.6227
+round 4-6  n=42922  net 0.5573/0.7851  hand 0.6752/0.7181
+round 7-9  n=34558  net 0.4740/0.8532  hand 0.6562/0.7888
+round 10+  n=16442  net 0.4410/0.8761  hand 0.5998/0.8158
+own meta      logloss 0.5456  auc 0.7952  acc 0.7159  brier 0.1847  n=66977
+  cal [0.0-0.1] n=4600 pred=0.050 actual=0.064  [0.1-0.2] n=4800 pred=0.151 actual=0.153  [0.2-0.3] n=5542 pred=0.251 actual=0.249  [0.3-0.4] n=6644 pred=0.352 actual=0.328  [0.4-0.5] n=7575 pred=0.451 actual=0.432  [0.5-0.6] n=8452 pred=0.550 actual=0.524  [0.6-0.7] n=8646 pred=0.650 actual=0.624  [0.7-0.8] n=7975 pred=0.749 actual=0.713  [0.8-0.9] n=6735 pred=0.849 actual=0.821  [0.9-1.0] n=6008 pred=0.949 actual=0.932
+own themed    logloss 0.5490  auc 0.7878  acc 0.7062  brier 0.1870  n=46969
+  cal [0.0-0.1] n=3393 pred=0.050 actual=0.052  [0.1-0.2] n=3504 pred=0.151 actual=0.154  [0.2-0.3] n=4414 pred=0.252 actual=0.258  [0.3-0.4] n=5350 pred=0.351 actual=0.344  [0.4-0.5] n=6507 pred=0.451 actual=0.432  [0.5-0.6] n=6783 pred=0.550 actual=0.520  [0.6-0.7] n=6103 pred=0.649 actual=0.633  [0.7-0.8] n=4442 pred=0.747 actual=0.743  [0.8-0.9] n=3326 pred=0.849 actual=0.847  [0.9-1.0] n=3147 pred=0.949 actual=0.950
+own random    logloss 0.5390  auc 0.7941  acc 0.7070  brier 0.1839  n=23176
+  cal [0.0-0.1] n=1815 pred=0.050 actual=0.029  [0.1-0.2] n=1755 pred=0.150 actual=0.122  [0.2-0.3] n=2283 pred=0.252 actual=0.256  [0.3-0.4] n=2725 pred=0.352 actual=0.341  [0.4-0.5] n=3230 pred=0.451 actual=0.450  [0.5-0.6] n=3269 pred=0.549 actual=0.517  [0.6-0.7] n=2782 pred=0.648 actual=0.632  [0.7-0.8] n=2106 pred=0.746 actual=0.713  [0.8-0.9] n=1702 pred=0.848 actual=0.834  [0.9-1.0] n=1509 pred=0.949 actual=0.960
+pair meta-meta  logloss 0.5490  auc 0.7934  acc 0.7135  brier 0.1860  n=60020
+  cal [0.0-0.1] n=4375 pred=0.050 actual=0.065  [0.1-0.2] n=4465 pred=0.151 actual=0.152  [0.2-0.3] n=5170 pred=0.251 actual=0.244  [0.3-0.4] n=6080 pred=0.352 actual=0.319  [0.4-0.5] n=6852 pred=0.451 actual=0.423  [0.5-0.6] n=7510 pred=0.550 actual=0.516  [0.6-0.7] n=7626 pred=0.650 actual=0.613  [0.7-0.8] n=6991 pred=0.749 actual=0.700  [0.8-0.9] n=5823 pred=0.849 actual=0.815  [0.9-1.0] n=5128 pred=0.948 actual=0.928
+pair meta-themed  logloss 0.5349  auc 0.7814  acc 0.7240  brier 0.1801  n=4649
+  cal [0.0-0.1] n=158 pred=0.059 actual=0.063  [0.1-0.2] n=232 pred=0.152 actual=0.164  [0.2-0.3] n=266 pred=0.253 actual=0.306  [0.3-0.4] n=402 pred=0.351 actual=0.434  [0.4-0.5] n=482 pred=0.453 actual=0.485  [0.5-0.6] n=668 pred=0.550 actual=0.600  [0.6-0.7] n=686 pred=0.650 actual=0.684  [0.7-0.8] n=629 pred=0.749 actual=0.782  [0.8-0.9] n=586 pred=0.848 actual=0.840  [0.9-1.0] n=540 pred=0.952 actual=0.952
+pair meta-random  logloss 0.4787  auc 0.8194  acc 0.7595  brier 0.1579  n=2308
+  cal [0.0-0.1] n=67 pred=0.053 actual=0.045  [0.1-0.2] n=103 pred=0.148 actual=0.146  [0.2-0.3] n=106 pred=0.249 actual=0.349  [0.3-0.4] n=162 pred=0.351 actual=0.377  [0.4-0.5] n=241 pred=0.449 actual=0.577  [0.5-0.6] n=274 pred=0.553 actual=0.558  [0.6-0.7] n=334 pred=0.649 actual=0.751  [0.7-0.8] n=355 pred=0.750 actual=0.859  [0.8-0.9] n=326 pred=0.850 actual=0.899  [0.9-1.0] n=340 pred=0.953 actual=0.962
+pair themed-meta  logloss 0.5399  auc 0.7802  acc 0.7070  brier 0.1838  n=4649
+  cal [0.0-0.1] n=513 pred=0.047 actual=0.029  [0.1-0.2] n=463 pred=0.150 actual=0.136  [0.2-0.3] n=533 pred=0.250 actual=0.203  [0.3-0.4] n=575 pred=0.350 actual=0.307  [0.4-0.5] n=668 pred=0.450 actual=0.362  [0.5-0.6] n=680 pred=0.548 actual=0.449  [0.6-0.7] n=510 pred=0.649 actual=0.543  [0.7-0.8] n=343 pred=0.748 actual=0.688  [0.8-0.9] n=195 pred=0.847 actual=0.826  [0.9-1.0] n=169 pred=0.943 actual=0.941
+pair themed-themed  logloss 0.5504  auc 0.7866  acc 0.7055  brier 0.1876  n=40600
+  cal [0.0-0.1] n=2741 pred=0.050 actual=0.054  [0.1-0.2] n=2910 pred=0.151 actual=0.151  [0.2-0.3] n=3692 pred=0.252 actual=0.266  [0.3-0.4] n=4576 pred=0.351 actual=0.346  [0.4-0.5] n=5620 pred=0.451 actual=0.436  [0.5-0.6] n=5867 pred=0.550 actual=0.525  [0.6-0.7] n=5372 pred=0.649 actual=0.637  [0.7-0.8] n=3962 pred=0.747 actual=0.745  [0.8-0.9] n=3004 pred=0.850 actual=0.845  [0.9-1.0] n=2856 pred=0.949 actual=0.949
+pair themed-random  logloss 0.5390  auc 0.8095  acc 0.7221  brier 0.1806  n=1720
+  cal [0.0-0.1] n=139 pred=0.048 actual=0.079  [0.1-0.2] n=131 pred=0.159 actual=0.282  [0.2-0.3] n=189 pred=0.252 actual=0.270  [0.3-0.4] n=199 pred=0.352 actual=0.415  [0.4-0.5] n=219 pred=0.453 actual=0.557  [0.5-0.6] n=236 pred=0.550 actual=0.612  [0.6-0.7] n=221 pred=0.647 actual=0.758  [0.7-0.8] n=137 pred=0.749 actual=0.818  [0.8-0.9] n=127 pred=0.845 actual=0.925  [0.9-1.0] n=122 pred=0.949 actual=0.984
+pair random-meta  logloss 0.5058  auc 0.8057  acc 0.7361  brier 0.1708  n=2308
+  cal [0.0-0.1] n=345 pred=0.044 actual=0.012  [0.1-0.2] n=215 pred=0.154 actual=0.088  [0.2-0.3] n=292 pred=0.250 actual=0.144  [0.3-0.4] n=295 pred=0.352 actual=0.251  [0.4-0.5] n=332 pred=0.452 actual=0.340  [0.5-0.6] n=274 pred=0.549 actual=0.423  [0.6-0.7] n=226 pred=0.647 actual=0.535  [0.7-0.8] n=144 pred=0.745 actual=0.583  [0.8-0.9] n=104 pred=0.848 actual=0.740  [0.9-1.0] n=81 pred=0.946 actual=0.914
+pair random-themed  logloss 0.5237  auc 0.8217  acc 0.7203  brier 0.1753  n=1720
+  cal [0.0-0.1] n=131 pred=0.047 actual=0.008  [0.1-0.2] n=133 pred=0.147 actual=0.071  [0.2-0.3] n=165 pred=0.253 actual=0.164  [0.3-0.4] n=170 pred=0.353 actual=0.303  [0.4-0.5] n=221 pred=0.453 actual=0.344  [0.5-0.6] n=221 pred=0.550 actual=0.432  [0.6-0.7] n=234 pred=0.648 actual=0.588  [0.7-0.8] n=172 pred=0.747 actual=0.709  [0.8-0.9] n=132 pred=0.850 actual=0.795  [0.9-1.0] n=141 pred=0.951 actual=0.922
+pair random-random  logloss 0.5444  auc 0.7886  acc 0.7023  brier 0.1863  n=19148
+  cal [0.0-0.1] n=1339 pred=0.051 actual=0.036  [0.1-0.2] n=1407 pred=0.150 actual=0.131  [0.2-0.3] n=1826 pred=0.253 actual=0.283  [0.3-0.4] n=2260 pred=0.351 actual=0.355  [0.4-0.5] n=2677 pred=0.451 actual=0.473  [0.5-0.6] n=2774 pred=0.549 actual=0.532  [0.6-0.7] n=2322 pred=0.649 actual=0.646  [0.7-0.8] n=1790 pred=0.746 actual=0.724  [0.8-0.9] n=1466 pred=0.848 actual=0.844  [0.9-1.0] n=1287 pred=0.949 actual=0.967
+themed assembled  logloss 0.5042  auc 0.8357  acc 0.7523  brier 0.1670  n=856
+  cal [0.0-0.1] n=59 pred=0.047 actual=0.034  [0.1-0.2] n=61 pred=0.150 actual=0.115  [0.2-0.3] n=71 pred=0.249 actual=0.225  [0.3-0.4] n=76 pred=0.347 actual=0.230  [0.4-0.5] n=85 pred=0.449 actual=0.341  [0.5-0.6] n=106 pred=0.553 actual=0.509  [0.6-0.7] n=102 pred=0.655 actual=0.588  [0.7-0.8] n=106 pred=0.753 actual=0.755  [0.8-0.9] n=97 pred=0.849 actual=0.804  [0.9-1.0] n=93 pred=0.951 actual=0.968
+themed not_assembled  logloss 0.5498  auc 0.7869  acc 0.7054  brier 0.1874  n=46113
+  cal [0.0-0.1] n=3334 pred=0.050 actual=0.052  [0.1-0.2] n=3443 pred=0.151 actual=0.155  [0.2-0.3] n=4343 pred=0.252 actual=0.259  [0.3-0.4] n=5274 pred=0.351 actual=0.346  [0.4-0.5] n=6422 pred=0.451 actual=0.434  [0.5-0.6] n=6677 pred=0.550 actual=0.520  [0.6-0.7] n=6001 pred=0.648 actual=0.634  [0.7-0.8] n=4336 pred=0.747 actual=0.743  [0.8-0.9] n=3229 pred=0.849 actual=0.848  [0.9-1.0] n=3054 pred=0.949 actual=0.949
+wrote C:\projects\kestrel\nets\gen4.json
+parity ok  max abs diff 3.548e-07  rows 2000
+parity perturb-check ok  (diff rose to 1.244e-01)
++ cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen4.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15
+    Finished `release` profile [optimized] target(s) in 0.19s
+     Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen4.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15`
+SPRT 200/3000 games  score 0.5750  LLR +1.173  bounds [-2.944, +2.944]
+SPRT 400/3000 games  score 0.5800  LLR +2.736  bounds [-2.944, +2.944]
+SPRT 600/3000 games  score 0.5458  LLR +2.044  bounds [-2.944, +2.944]
+SPRT 800/3000 games  score 0.5431  LLR +2.695  bounds [-2.944, +2.944]
+SPRT 1000/3000 games  score 0.5375  LLR +2.682  bounds [-2.944, +2.944]
+SPRT 1200/3000 games  score 0.5371  LLR +3.125  bounds [-2.944, +2.944]
+1200 games; A (matrix-net:C:\projects\kestrel\nets\gen4.json) 644  B (matrix) 555  draws 1  capped 0
+A win rate 0.5367  95% Wilson [0.5084, 0.5647]
+600 pairs  pair score 0.5371  95% [0.5107, 0.5635]
+rho -0.096
+Elo 25.8  95% [7.4, 44.4]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen4.json  mean 267.58  median 241.75  p95 548.11
+plan ms  matrix  mean 250.32  median 220.17  p95 545.38
+threads 11
+pairing on
+SPRT accept H1
++ cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen4.json --b greedy --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --games 400
+    Finished `release` profile [optimized] target(s) in 0.41s
+     Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen4.json --b greedy --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --games 400`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen4.json) 289  B (greedy) 110  draws 1  capped 0
+A win rate 0.7225  95% Wilson [0.6767, 0.7641]
+200 pairs  pair score 0.7238  95% [0.6829, 0.7646]
+rho -0.075
+Elo 167.3  95% [133.3, 204.7]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen4.json  mean 257.06  median 230.87  p95 526.36
+plan ms  greedy  mean 2.35  median 1.69  p95 6.48
+threads 11
+pairing on
++ cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen4.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --games 400 --deck-pool decks/meta
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen4.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --games 400 --deck-pool decks/meta`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen4.json) 214  B (matrix) 185  draws 1  capped 0
+A win rate 0.5350  95% Wilson [0.4860, 0.5833]
+200 pairs  pair score 0.5363  95% [0.4951, 0.5774]
+rho -0.288
+Elo 25.2  95% [-3.4, 54.2]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen4.json  mean 260.45  median 238.42  p95 532.13
+plan ms  matrix  mean 243.11  median 215.46  p95 538.57
+threads 11
+pairing on
+appended C:\projects\kestrel\nets\ladder.csv
+[2026-12-16 13:41:48] ========== V2 GEN 4 DONE ==========  ladder row: 4,24000,460406,0.5456596075770811,0.7928887464360813,0.6605806715617076,0.7247769755369873,0.5367,0.5084,0.5647,0.7225,0.6767,0.7641,241.75,220.17,0.535,0.486,0.5833,0.5371,0.5107,0.5635,-0.096,25.8,7.4,44.4,accept H1
+[2026-12-16 13:41:48] data\gen4: 3/3 shards contain search_value.npy
+[2026-12-16 13:41:48] + cargo run --release --bin matchup -- --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen4.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json --results-csv C:\projects\kestrel\nets\results.csv
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running `target\release\matchup.exe --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen4.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json --results-csv C:\projects\kestrel\nets\results.csv`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen4.json) 186  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 213  draws 1  capped 0
+A win rate 0.4650  95% Wilson [0.4167, 0.5140]
+200 pairs  pair score 0.4662  95% [0.4219, 0.5106]
+rho -0.112
+Elo -23.5  95% [-54.7, 7.3]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen4.json  mean 267.72  median 236.48  p95 546.22
+plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 262.66  median 233.21  p95 557.68
+threads 11
+pairing on
+[2026-12-16 13:44:47] H2H gen 4 vs gen5.json decks=default (paired): 186-213 (draws 1, 400 games) wr 0.4650 [0.4167, 0.5140]
+[2026-12-16 13:44:47] + cargo run --release --bin matchup -- --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen4.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json --deck-pool decks/meta --results-csv C:\projects\kestrel\nets\results.csv
+    Finished `release` profile [optimized] target(s) in 0.28s
+     Running `target\release\matchup.exe --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen4.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json --deck-pool decks/meta --results-csv C:\projects\kestrel\nets\results.csv`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen4.json) 224  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 176  draws 0  capped 0
+A win rate 0.5600  95% Wilson [0.5110, 0.6078]
+200 pairs  pair score 0.5600  95% [0.5186, 0.6014]
+rho -0.276
+Elo 41.9  95% [12.9, 71.5]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen4.json  mean 274.70  median 250.47  p95 581.63
+plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 263.22  median 240.43  p95 548.43
+threads 11
+pairing on
+[2026-12-16 13:47:53] H2H gen 4 vs gen5.json decks=decks/meta (paired): 224-176 (draws 0, 400 games) wr 0.5600 [0.5110, 0.6078]
+
+[2026-12-16 13:47:53] ========== V2 GEN 5 START (paired gates, SPRT 0,15, datagen a @oracle=2; lambda 0.75 + residual, fine-tune) ==========
+[2026-12-16 13:47:53] + C:\Users\melnce\Tools\Python312\python.exe -u C:\projects\kestrel\py\loop.py --gen 5 --games 24000 --threads 11 --seed 200 --layout 2 --emb 8 --hidden 128,64 --weight-decay 1e-3 --gate-sprt 0,15 --datagen-a-opts oracle=2 --target lambda --lambda 0.75 --residual
+datagen seat A: matrix-net:C:\projects\kestrel\nets\gen4.json@oracle=2
+datagen seat B: matrix-net:C:\projects\kestrel\nets\gen4.json
++ cargo run --release --bin datagen -- --games 24000 --threads 11 --seed 205 --out C:\projects\kestrel\data\gen5 --a matrix-net:C:\projects\kestrel\nets\gen4.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen4.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 2 --coverage C:\projects\kestrel\data\gen4\report.json
+    Finished `release` profile [optimized] target(s) in 0.83s
+     Running `target\release\datagen.exe --games 24000 --threads 11 --seed 205 --out C:\projects\kestrel\data\gen5 --a matrix-net:C:\projects\kestrel\nets\gen4.json@oracle=2 --b matrix-net:C:\projects\kestrel\nets\gen4.json --worlds 8 --cands 12 --deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --same-category 0.8 --min-card-count 500 --layout 2 --coverage C:\projects\kestrel\data\gen4\report.json`
+datagen games=24000 threads=11 seed=205 a=matrix-net:C:\projects\kestrel\nets\gen4.json@oracle=2 b=matrix-net:C:\projects\kestrel\nets\gen4.json worlds=8 cands=12 decks=meta=0.5000,themed=0.3300,random=0.1700,starter=0.0000 layout=2 same_category=0.8 pool=decks/meta records=50 -> C:\projects\kestrel\data\gen5
+datagen 2000/24000 games  batch 1.52 games/s  overall 1.52 games/s  samples 38396  shards 1
+datagen 4000/24000 games  batch 1.56 games/s  overall 1.54 games/s  samples 76656  shards 1
+datagen 6000/24000 games  batch 1.51 games/s  overall 1.53 games/s  samples 115822  shards 1
+datagen 8000/24000 games  batch 1.57 games/s  overall 1.54 games/s  samples 154494  shards 1
+datagen 10000/24000 games  batch 1.54 games/s  overall 1.54 games/s  samples 193236  shards 1
+datagen 12000/24000 games  batch 1.49 games/s  overall 1.53 games/s  samples 232054  shards 2
+datagen 14000/24000 games  batch 1.55 games/s  overall 1.53 games/s  samples 270592  shards 2
+datagen 16000/24000 games  batch 1.53 games/s  overall 1.53 games/s  samples 309206  shards 2
+datagen 18000/24000 games  batch 1.54 games/s  overall 1.53 games/s  samples 347860  shards 2
+datagen 20000/24000 games  batch 1.57 games/s  overall 1.54 games/s  samples 386260  shards 2
+datagen 22000/24000 games  batch 1.52 games/s  overall 1.53 games/s  samples 424994  shards 3
+datagen 24000/24000 games  batch 1.51 games/s  overall 1.53 games/s  samples 463530  shards 3
+deck-origin counts (48000 seats): meta=24001 (50.0%)  themed=15731 (32.8%)  random=8268 (17.2%)  starter=0 (0.0%)
+category pairs (24000 games): meta-meta=10785 (44.9%)  meta-random=429 (1.8%)  meta-themed=785 (3.3%)  random-meta=422 (1.8%)  random-random=3435 (14.3%)  random-themed=269 (1.1%)  themed-meta=795 (3.3%)  themed-random=278 (1.2%)  themed-themed=6802 (28.3%)
+themed example 1: three-not-so-little-pigs  theme=neutral,reveal,summon,trample  payoffs=death:2,discard:2,discarded:2  enablers=barrierDamaged:2,damaged:2,damagesBarrier:2,death:4,deathOrDiscarded:6,discard:4,discarded:4,enterFromGraveyard:7,entersHand:2,entersPlay:7,filled:7,firstDiscardEachRound:4,healed:2,kill:4,survivedDamage:2  curve=≤2:6 ≥7:1  cards=bandersnatch,captain-ahab,cockatrice,esmeralda,freeze,jekyll,necromancer,piglet,red-knight,reinforcements,tweedledum,ugly-duckling
+themed example 2: dracula  theme=addToHand,discard,evil,returnToHand,reveal,summon  payoffs=death:6,discard:1,enterFromGraveyard:2  enablers=barrierDamaged:6,damaged:6,damagesBarrier:6,death:6,deathOrDiscarded:8,discard:4,discarded:4,enterFromGraveyard:7,entersHand:5,entersPlay:7,filled:7,firstDiscardEachRound:4,kill:6,moved:2,survivedDamage:6  curve=≤2:4 ≥7:0  cards=baba-yaga,bullseye,captain-ahab,flying-monkey,franks-monster,genie,golden-egg,humpty,mowgli,mummy,musketeer,three-blind-mice
+themed example 3: dracula  theme=addToHand,discard,evil,returnToHand,reveal,summon  payoffs=discard:3  enablers=barrierDamaged:2,damaged:2,damagesBarrier:2,death:2,deathOrDiscarded:6,discard:4,discarded:4,enterFromGraveyard:7,entersHand:5,entersPlay:7,filled:7,firstDiscardEachRound:4,healed:2,kill:2,moved:2,survivedDamage:2,wouldBeDrawn:2  curve=≤2:4 ≥7:0  cards=animate-object,black-knight,galahad,guy-of-gisborne,kanga,lady-of-the-lake,necromancer,quasimodo,the-green-knight,three-musketeers,twister-toss,ugly-duckling
+24000 games, 463530 samples, 0 truncated, 3 shards in 15660.75s (1.53 games/s, 29.6 samples/s)
+---- datagen anomalies ----
+## Anomalies
+
+Fizzles: not implemented. No clean engine hook: resolve_round_steps labels do not mark gone/illegal targets, and the engine keeps no fizzle counter. Omitted rather than guessed.
+
+### Own-side targeting
+
+- `en-passant` (17972) [card text removed]
+- `twister-toss` (14658) [card text removed]
+- `defense-matrix` (8420) [card text removed]
+- `flying-monkey` (7607) [card text removed]
+- `animate-object` (6187) [card text removed]
+- `first-aid` (5744) [card text removed]
+- `tin-woodman` (5577) [card text removed]
+- `dragons-breath` (4828) [card text removed]
+- `poison-apple` (4305) [card text removed]
+- `trash-for-treasure` (4210) [card text removed]
+- `fairy-godmother` (3895) [card text removed]
+- `jekyll` (3616) [card text removed]
+- `off-with-your-head` (3044) [card text removed]
+- `blow-the-house-down` (3022) [card text removed]
+----
+training: initializing weights from C:\projects\kestrel\nets\gen4.json
++ C:\Users\melnce\Tools\Python312\python.exe C:\projects\kestrel\py\train_value.py --data C:\projects\kestrel\data\gen3 C:\projects\kestrel\data\gen4 C:\projects\kestrel\data\gen5 --out C:\projects\kestrel\nets\gen5.json --epochs 20 --device cuda --lr 0.001 --id-dropout 0.2 --target lambda --mix 0.5 --lambda 0.75 --residual --init C:\projects\kestrel\nets\gen4.json --finetune-lr 0.0003 --emb 8 --hidden 128,64 --weight-decay 0.001
+rows 1378934  shards 9  vocab 233  layout v2  F_card 308  F_loc 286  train 1240876  val 138058  device cuda  lr 0.0003  (finetune)  target lambda lambda=0.75  residual
+epoch 01  train_bce 0.5481  val_logloss 0.5466
+epoch 02  train_bce 0.5468  val_logloss 0.5445
+epoch 03  train_bce 0.5458  val_logloss 0.5449
+epoch 04  train_bce 0.5449  val_logloss 0.5439
+epoch 05  train_bce 0.5441  val_logloss 0.5445
+epoch 06  train_bce 0.5434  val_logloss 0.5442
+epoch 07  train_bce 0.5428  val_logloss 0.5458
+early stop at epoch 7
+val net       logloss 0.5439  auc 0.7938  acc 0.7125  brier 0.1847
+val hand_eval logloss 0.6668  auc 0.7195  acc 0.6523  brier 0.2227
+net           logloss 0.5439  auc 0.7938  acc 0.7125  brier 0.1847
+hand_eval     logloss 0.6668  auc 0.7195  acc 0.6523  brier 0.2227
+round 1-3  n=43200  net 0.6294/0.6975  hand 0.6743/0.6164
+round 4-6  n=42976  net 0.5507/0.7898  hand 0.6806/0.7098
+round 7-9  n=34780  net 0.4724/0.8544  hand 0.6579/0.7866
+round 10+  n=17102  net 0.4558/0.8668  hand 0.6313/0.8043
+own meta      logloss 0.5440  auc 0.7953  acc 0.7161  brier 0.1841  n=68794
+  cal [0.0-0.1] n=5064 pred=0.049 actual=0.062  [0.1-0.2] n=5212 pred=0.151 actual=0.163  [0.2-0.3] n=6016 pred=0.252 actual=0.251  [0.3-0.4] n=7105 pred=0.352 actual=0.365  [0.4-0.5] n=8212 pred=0.451 actual=0.440  [0.5-0.6] n=8738 pred=0.550 actual=0.543  [0.6-0.7] n=8592 pred=0.649 actual=0.632  [0.7-0.8] n=7570 pred=0.749 actual=0.733  [0.8-0.9] n=6386 pred=0.848 actual=0.829  [0.9-1.0] n=5899 pred=0.950 actual=0.935
+own themed    logloss 0.5487  auc 0.7867  acc 0.7060  brier 0.1873  n=45743
+  cal [0.0-0.1] n=3809 pred=0.047 actual=0.047  [0.1-0.2] n=3693 pred=0.152 actual=0.181  [0.2-0.3] n=4454 pred=0.252 actual=0.271  [0.3-0.4] n=5480 pred=0.351 actual=0.369  [0.4-0.5] n=6389 pred=0.450 actual=0.446  [0.5-0.6] n=6502 pred=0.550 actual=0.545  [0.6-0.7] n=5269 pred=0.647 actual=0.645  [0.7-0.8] n=3923 pred=0.748 actual=0.743  [0.8-0.9] n=3155 pred=0.850 actual=0.828  [0.9-1.0] n=3069 pred=0.950 actual=0.951
+own random    logloss 0.5341  auc 0.8006  acc 0.7146  brier 0.1811  n=23521
+  cal [0.0-0.1] n=2036 pred=0.046 actual=0.039  [0.1-0.2] n=1899 pred=0.151 actual=0.150  [0.2-0.3] n=2459 pred=0.252 actual=0.251  [0.3-0.4] n=2923 pred=0.351 actual=0.357  [0.4-0.5] n=3206 pred=0.450 actual=0.464  [0.5-0.6] n=3157 pred=0.549 actual=0.539  [0.6-0.7] n=2613 pred=0.647 actual=0.650  [0.7-0.8] n=2049 pred=0.747 actual=0.748  [0.8-0.9] n=1592 pred=0.850 actual=0.846  [0.9-1.0] n=1587 pred=0.950 actual=0.957
+pair meta-meta  logloss 0.5478  auc 0.7924  acc 0.7127  brier 0.1857  n=61810
+  cal [0.0-0.1] n=4762 pred=0.049 actual=0.062  [0.1-0.2] n=4854 pred=0.151 actual=0.163  [0.2-0.3] n=5600 pred=0.251 actual=0.251  [0.3-0.4] n=6566 pred=0.352 actual=0.357  [0.4-0.5] n=7481 pred=0.451 actual=0.431  [0.5-0.6] n=7820 pred=0.550 actual=0.533  [0.6-0.7] n=7620 pred=0.649 actual=0.619  [0.7-0.8] n=6645 pred=0.749 actual=0.724  [0.8-0.9] n=5568 pred=0.848 actual=0.825  [0.9-1.0] n=4894 pred=0.949 actual=0.932
+pair meta-themed  logloss 0.5082  auc 0.8047  acc 0.7555  brier 0.1684  n=4568
+  cal [0.0-0.1] n=195 pred=0.053 actual=0.097  [0.1-0.2] n=236 pred=0.151 actual=0.199  [0.2-0.3] n=287 pred=0.255 actual=0.254  [0.3-0.4] n=353 pred=0.353 actual=0.465  [0.4-0.5] n=483 pred=0.453 actual=0.553  [0.5-0.6] n=606 pred=0.551 actual=0.683  [0.6-0.7] n=612 pred=0.651 actual=0.763  [0.7-0.8] n=583 pred=0.750 actual=0.818  [0.8-0.9] n=550 pred=0.848 actual=0.880  [0.9-1.0] n=663 pred=0.954 actual=0.943
+pair meta-random  logloss 0.5134  auc 0.8010  acc 0.7305  brier 0.1731  n=2416
+  cal [0.0-0.1] n=107 pred=0.051 actual=0.019  [0.1-0.2] n=122 pred=0.159 actual=0.107  [0.2-0.3] n=129 pred=0.251 actual=0.256  [0.3-0.4] n=186 pred=0.351 actual=0.435  [0.4-0.5] n=248 pred=0.454 actual=0.484  [0.5-0.6] n=312 pred=0.553 actual=0.542  [0.6-0.7] n=360 pred=0.652 actual=0.678  [0.7-0.8] n=342 pred=0.748 actual=0.778  [0.8-0.9] n=268 pred=0.849 actual=0.795  [0.9-1.0] n=342 pred=0.956 actual=0.965
+pair themed-meta  logloss 0.4938  auc 0.8141  acc 0.7566  brier 0.1647  n=4568
+  cal [0.0-0.1] n=709 pred=0.042 actual=0.039  [0.1-0.2] n=541 pred=0.152 actual=0.105  [0.2-0.3] n=546 pred=0.251 actual=0.178  [0.3-0.4] n=615 pred=0.351 actual=0.270  [0.4-0.5] n=614 pred=0.449 actual=0.329  [0.5-0.6] n=523 pred=0.549 actual=0.478  [0.6-0.7] n=383 pred=0.644 actual=0.561  [0.7-0.8] n=257 pred=0.748 actual=0.728  [0.8-0.9] n=208 pred=0.849 actual=0.808  [0.9-1.0] n=172 pred=0.944 actual=0.936
+pair themed-themed  logloss 0.5572  auc 0.7784  acc 0.6982  brier 0.1909  n=39640
+  cal [0.0-0.1] n=2987 pred=0.048 actual=0.049  [0.1-0.2] n=3057 pred=0.152 actual=0.195  [0.2-0.3] n=3771 pred=0.252 actual=0.283  [0.3-0.4] n=4719 pred=0.351 actual=0.378  [0.4-0.5] n=5566 pred=0.451 actual=0.455  [0.5-0.6] n=5745 pred=0.550 actual=0.544  [0.6-0.7] n=4704 pred=0.647 actual=0.644  [0.7-0.8] n=3513 pred=0.747 actual=0.737  [0.8-0.9] n=2833 pred=0.850 actual=0.827  [0.9-1.0] n=2745 pred=0.950 actual=0.949
+pair themed-random  logloss 0.4920  auc 0.8475  acc 0.7583  brier 0.1632  n=1535
+  cal [0.0-0.1] n=113 pred=0.042 actual=0.035  [0.1-0.2] n=95 pred=0.149 actual=0.168  [0.2-0.3] n=137 pred=0.252 actual=0.296  [0.3-0.4] n=146 pred=0.352 actual=0.473  [0.4-0.5] n=209 pred=0.451 actual=0.550  [0.5-0.6] n=234 pred=0.552 actual=0.709  [0.6-0.7] n=182 pred=0.650 actual=0.830  [0.7-0.8] n=153 pred=0.750 actual=0.895  [0.8-0.9] n=114 pred=0.850 actual=0.886  [0.9-1.0] n=152 pred=0.955 actual=1.000
+pair random-meta  logloss 0.5246  auc 0.7938  acc 0.7223  brier 0.1779  n=2416
+  cal [0.0-0.1] n=369 pred=0.044 actual=0.043  [0.1-0.2] n=231 pred=0.150 actual=0.173  [0.2-0.3] n=308 pred=0.252 actual=0.231  [0.3-0.4] n=319 pred=0.350 actual=0.357  [0.4-0.5] n=341 pred=0.450 actual=0.419  [0.5-0.6] n=253 pred=0.546 actual=0.482  [0.6-0.7] n=233 pred=0.648 actual=0.597  [0.7-0.8] n=144 pred=0.749 actual=0.778  [0.8-0.9] n=127 pred=0.849 actual=0.787  [0.9-1.0] n=91 pred=0.943 actual=0.967
+pair random-themed  logloss 0.4965  auc 0.8198  acc 0.7296  brier 0.1670  n=1535
+  cal [0.0-0.1] n=180 pred=0.044 actual=0.006  [0.1-0.2] n=142 pred=0.149 actual=0.092  [0.2-0.3] n=168 pred=0.250 actual=0.238  [0.3-0.4] n=200 pred=0.352 actual=0.287  [0.4-0.5] n=224 pred=0.448 actual=0.339  [0.5-0.6] n=206 pred=0.551 actual=0.410  [0.6-0.7] n=140 pred=0.650 actual=0.575  [0.7-0.8] n=102 pred=0.743 actual=0.686  [0.8-0.9] n=63 pred=0.850 actual=0.857  [0.9-1.0] n=110 pred=0.954 actual=0.973
+pair random-random  logloss 0.5382  auc 0.7981  acc 0.7124  brier 0.1826  n=19570
+  cal [0.0-0.1] n=1487 pred=0.047 actual=0.042  [0.1-0.2] n=1526 pred=0.151 actual=0.151  [0.2-0.3] n=1983 pred=0.252 actual=0.256  [0.3-0.4] n=2404 pred=0.351 actual=0.363  [0.4-0.5] n=2641 pred=0.450 actual=0.481  [0.5-0.6] n=2698 pred=0.549 actual=0.555  [0.6-0.7] n=2240 pred=0.647 actual=0.660  [0.7-0.8] n=1803 pred=0.747 actual=0.749  [0.8-0.9] n=1402 pred=0.850 actual=0.851  [0.9-1.0] n=1386 pred=0.950 actual=0.955
+themed assembled  logloss 0.5328  auc 0.8008  acc 0.7010  brier 0.1818  n=970
+  cal [0.0-0.1] n=87 pred=0.041 actual=0.011  [0.1-0.2] n=73 pred=0.150 actual=0.151  [0.2-0.3] n=65 pred=0.247 actual=0.254  [0.3-0.4] n=93 pred=0.352 actual=0.398  [0.4-0.5] n=120 pred=0.455 actual=0.433  [0.5-0.6] n=116 pred=0.551 actual=0.474  [0.6-0.7] n=119 pred=0.649 actual=0.521  [0.7-0.8] n=95 pred=0.749 actual=0.737  [0.8-0.9] n=94 pred=0.853 actual=0.766  [0.9-1.0] n=108 pred=0.950 actual=0.935
+themed not_assembled  logloss 0.5490  auc 0.7865  acc 0.7061  brier 0.1875  n=44773
+  cal [0.0-0.1] n=3722 pred=0.047 actual=0.048  [0.1-0.2] n=3620 pred=0.152 actual=0.182  [0.2-0.3] n=4389 pred=0.252 actual=0.271  [0.3-0.4] n=5387 pred=0.351 actual=0.368  [0.4-0.5] n=6269 pred=0.450 actual=0.446  [0.5-0.6] n=6386 pred=0.550 actual=0.546  [0.6-0.7] n=5150 pred=0.647 actual=0.647  [0.7-0.8] n=3828 pred=0.747 actual=0.743  [0.8-0.9] n=3061 pred=0.850 actual=0.830  [0.9-1.0] n=2961 pred=0.950 actual=0.952
+wrote C:\projects\kestrel\nets\gen5.json
+parity ok  max abs diff 4.220e-07  rows 2000
+parity perturb-check ok  (diff rose to 1.244e-01)
++ cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen5.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15
+    Finished `release` profile [optimized] target(s) in 0.18s
+     Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen5.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --sprt 0,15`
+SPRT 200/3000 games  score 0.5300  LLR +0.394  bounds [-2.944, +2.944]
+SPRT 400/3000 games  score 0.5550  LLR +1.908  bounds [-2.944, +2.944]
+SPRT 600/3000 games  score 0.5483  LLR +2.303  bounds [-2.944, +2.944]
+SPRT 800/3000 games  score 0.5463  LLR +2.950  bounds [-2.944, +2.944]
+800 games; A (matrix-net:C:\projects\kestrel\nets\gen5.json) 437  B (matrix) 363  draws 0  capped 0
+A win rate 0.5463  95% Wilson [0.5116, 0.5804]
+400 pairs  pair score 0.5463  95% [0.5147, 0.5778]
+rho -0.110
+Elo 32.2  95% [10.2, 54.5]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen5.json  mean 260.97  median 234.28  p95 530.19
+plan ms  matrix  mean 244.16  median 216.93  p95 519.07
+threads 11
+pairing on
+SPRT accept H1
++ cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen5.json --b greedy --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --games 400
+    Finished `release` profile [optimized] target(s) in 0.19s
+     Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen5.json --b greedy --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --games 400`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen5.json) 290  B (greedy) 109  draws 1  capped 0
+A win rate 0.7250  95% Wilson [0.6793, 0.7665]
+200 pairs  pair score 0.7262  95% [0.6857, 0.7668]
+rho -0.060
+Elo 169.5  95% [135.5, 206.8]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen5.json  mean 262.26  median 235.67  p95 526.29
+plan ms  greedy  mean 2.38  median 1.71  p95 6.67
+threads 11
+pairing on
++ cargo run --release --bin matchup -- --a matrix-net:C:\projects\kestrel\nets\gen5.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --games 400 --deck-pool decks/meta
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running `target\release\matchup.exe --a matrix-net:C:\projects\kestrel\nets\gen5.json --b matrix --seed 1 --threads 11 --results-csv C:\projects\kestrel\nets\results.csv --games 400 --deck-pool decks/meta`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen5.json) 235  B (matrix) 165  draws 0  capped 0
+A win rate 0.5875  95% Wilson [0.5386, 0.6347]
+200 pairs  pair score 0.5875  95% [0.5433, 0.6317]
+rho -0.166
+Elo 61.4  95% [30.2, 93.7]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen5.json  mean 254.45  median 231.98  p95 525.09
+plan ms  matrix  mean 238.26  median 212.89  p95 517.17
+threads 11
+pairing on
+appended C:\projects\kestrel\nets\ladder.csv
+[2026-12-16 18:25:20] ========== V2 GEN 5 DONE ==========  ladder row: 5,24000,463530,0.5438527729736252,0.7937648503805845,0.66680727929305,0.7195192620941784,0.5463,0.5116,0.5804,0.725,0.6793,0.7665,234.28,216.93,0.5875,0.5386,0.6347,0.5463,0.5147,0.5778,-0.110,32.2,10.2,54.5,accept H1
+[2026-12-16 18:25:20] data\gen5: 3/3 shards contain search_value.npy
+[2026-12-16 18:25:20] + cargo run --release --bin matchup -- --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen5.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json --results-csv C:\projects\kestrel\nets\results.csv
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running `target\release\matchup.exe --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen5.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json --results-csv C:\projects\kestrel\nets\results.csv`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen5.json) 212  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 186  draws 2  capped 0
+A win rate 0.5300  95% Wilson [0.4810, 0.5784]
+200 pairs  pair score 0.5325  95% [0.4865, 0.5785]
+rho -0.051
+Elo 22.6  95% [-9.4, 55.0]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen5.json  mean 262.49  median 233.62  p95 533.57
+plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 255.73  median 232.33  p95 531.58
+threads 11
+pairing on
+[2026-12-16 18:28:15] H2H gen 5 vs gen5.json decks=default (paired): 212-186 (draws 2, 400 games) wr 0.5300 [0.4810, 0.5784]
+[2026-12-16 18:28:15] + cargo run --release --bin matchup -- --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen5.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json --deck-pool decks/meta --results-csv C:\projects\kestrel\nets\results.csv
+    Finished `release` profile [optimized] target(s) in 0.22s
+     Running `target\release\matchup.exe --games 400 --seed 7 --threads 11 --a matrix-net:C:\projects\kestrel\nets\gen5.json --b matrix-net:C:\projects\kestrel\nets\v1\gen5.json --deck-pool decks/meta --results-csv C:\projects\kestrel\nets\results.csv`
+400 games; A (matrix-net:C:\projects\kestrel\nets\gen5.json) 219  B (matrix-net:C:\projects\kestrel\nets\v1\gen5.json) 181  draws 0  capped 0
+A win rate 0.5475  95% Wilson [0.4985, 0.5956]
+200 pairs  pair score 0.5475  95% [0.5032, 0.5918]
+rho -0.160
+Elo 33.1  95% [2.2, 64.5]
+plan ms  matrix-net:C:\projects\kestrel\nets\gen5.json  mean 275.60  median 251.07  p95 583.45
+plan ms  matrix-net:C:\projects\kestrel\nets\v1\gen5.json  mean 266.11  median 238.88  p95 567.43
+threads 11
+pairing on
+[2026-12-16 18:31:23] H2H gen 5 vs gen5.json decks=decks/meta (paired): 219-181 (draws 0, 400 games) wr 0.5475 [0.4985, 0.5956]
+[2026-12-16 18:31:23] data\STOP found; stopping before v2 gen 6

@@ -1,0 +1,1 @@
+first 20000 of 199984 rows of data/gen8/000000; per-row arrays sliced, others copied; shard.json copied unchanged

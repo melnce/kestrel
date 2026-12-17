@@ -1,0 +1,49 @@
+"""Local wrapper around py/loop.py (gitignored, not repo code).
+
+1. loop.parse_datagen accepts the datagen summary format from PR #73
+   ("N games, S samples, T truncated, B budget_hits, max_triggers M in K shards ...");
+   loop.py at 7e4ab1e still expects "T truncated, K shards" and fails after a finished datagen.
+2. With REUSE_DATAGEN_TEXT=<file>, the datagen step is not run again: the finished
+   datagen output saved in that file is returned instead (data dir must already be complete).
+"""
+import os
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, r"C:\projects\kestrel\py")
+import loop  # noqa: E402
+
+PAT = re.compile(
+    r"(\d+) games, (\d+) samples, (\d+) truncated, (?:(\d+) budget_hits, max_triggers (\d+) in )?(\d+) shards"
+    r".* \(([0-9.]+) games/s, ([0-9.]+) samples/s\)")
+
+
+def parse_datagen(text: str) -> dict:
+    m = PAT.search(text)
+    if not m:
+        raise SystemExit("failed to parse datagen output (loopwrap):\n" + text)
+    if m.group(4) is not None:
+        print(f"datagen budget_hits {m.group(4)} max_triggers {m.group(5)}", flush=True)
+    return {"games": int(m.group(1)), "samples": int(m.group(2)), "truncated": int(m.group(3)),
+            "shards": int(m.group(6)), "games_per_s": float(m.group(7)), "samples_per_s": float(m.group(8))}
+
+
+loop.parse_datagen = parse_datagen
+
+reuse = os.environ.get("REUSE_DATAGEN_TEXT")
+if reuse:
+    _orig = loop.run_out
+
+    def run_out(cmd):
+        if "--bin" in cmd and "datagen" in cmd:
+            text = Path(reuse).read_text(encoding="utf-8")
+            print(f"REUSING finished datagen output from {reuse} (datagen not run again)", flush=True)
+            print(text, flush=True)
+            return text
+        return _orig(cmd)
+
+    loop.run_out = run_out
+
+sys.argv = [str(Path(loop.__file__))] + sys.argv[1:]
+loop.main()

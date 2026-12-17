@@ -1,0 +1,17 @@
+gen	shards	shard_rows	report_games	report_samples	search_value_shards
+gen0	7	1257520	64000		0
+gen1	3	449530	24000		0
+gen2	3	452854	24000		3
+gen3	3	454998	24000		3
+gen4	3	460406	24000		3
+gen4.aborted-20261216-090122	0	0			0
+gen5	3	463530	24000		3
+gen6	3	460970	24000		3
+gen7	3	462320	24000		3
+gen7.partial-rerun-20261217-134714	0	0			0
+gen7.partial-rerun2-20261217-135021	0	0			0
+gen7.stuck-20261217-022447	0	0			0
+gen7.stuck-20261217-040634	0	0			0
+gen7.stuck-20261217-073034	1	199988			1
+gen8	3	466992	24000		3
+gen9	0	0			0

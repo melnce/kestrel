@@ -1,0 +1,46 @@
+timestamp,a,b,seed,pairing,deck_mode,games,a_wins,b_wins,draws,capped,pair_score,ci_lo,ci_hi,elo,elo_lo,elo_hi,sprt
+2026-12-15T22:12:21Z,matrix-net:C:\projects\kestrel\nets\gen1.json,matrix,1,on,starter,1200,641,557,2,0,0.535000,0.509593,0.560407,24.360332,6.666873,42.180955,accept H1
+2026-12-15T22:13:50Z,matrix-net:C:\projects\kestrel\nets\gen1.json,greedy,1,on,starter,400,289,111,0,0,0.722500,0.682776,0.762224,166.229946,133.164602,202.366177,
+2026-12-15T22:16:43Z,matrix-net:C:\projects\kestrel\nets\gen1.json,matrix,1,on,pool,400,216,182,2,0,0.542500,0.502576,0.582424,29.603458,1.789791,57.801713,
+2026-12-15T22:19:43Z,matrix-net:C:\projects\kestrel\nets\gen1.json,matrix-net:C:\projects\kestrel\nets\v1\gen5.json,7,on,starter,400,186,214,0,0,0.465000,0.421889,0.508111,-24.360332,-54.725085,5.636470,
+2026-12-15T22:22:43Z,matrix-net:C:\projects\kestrel\nets\gen1.json,matrix-net:C:\projects\kestrel\nets\v1\gen5.json,7,on,pool,400,192,208,0,0,0.480000,0.439588,0.520412,-13.904843,-42.184926,14.191881,
+2026-12-16T02:59:59Z,matrix-net:C:\projects\kestrel\nets\gen2.json,matrix,1,on,starter,3000,1538,1459,3,0,0.513167,0.496897,0.529436,9.151253,-2.156087,20.478014,inconclusive (max games)
+2026-12-16T03:01:25Z,matrix-net:C:\projects\kestrel\nets\gen2.json,greedy,1,on,starter,400,281,119,0,0,0.702500,0.662533,0.742467,149.263743,117.190798,183.937338,
+2026-12-16T03:04:17Z,matrix-net:C:\projects\kestrel\nets\gen2.json,matrix,1,on,pool,400,198,202,0,0,0.495000,0.455708,0.534292,-3.474472,-30.858279,23.866149,
+2026-12-16T03:07:10Z,matrix-net:C:\projects\kestrel\nets\gen2.json,matrix-net:C:\projects\kestrel\nets\v1\gen5.json,7,on,starter,400,195,205,0,0,0.487500,0.445565,0.529435,-8.687700,-37.975636,20.477020,
+2026-12-16T03:10:10Z,matrix-net:C:\projects\kestrel\nets\gen2.json,matrix-net:C:\projects\kestrel\nets\v1\gen5.json,7,on,pool,400,213,187,0,0,0.532500,0.493154,0.571846,22.615199,-4.757335,50.271582,
+2026-12-16T07:34:58Z,matrix-net:C:\projects\kestrel\nets\gen3.json,matrix,1,on,starter,800,442,358,0,0,0.552500,0.520743,0.584257,36.615697,14.422285,59.111289,accept H1
+2026-12-16T07:36:25Z,matrix-net:C:\projects\kestrel\nets\gen3.json,greedy,1,on,starter,400,303,95,2,0,0.760000,0.720880,0.799120,200.240940,164.828900,239.870004,
+2026-12-16T07:39:20Z,matrix-net:C:\projects\kestrel\nets\gen3.json,matrix,1,on,pool,400,192,208,0,0,0.480000,0.436151,0.523849,-13.904843,-44.610342,16.584533,
+2026-12-16T07:42:13Z,matrix-net:C:\projects\kestrel\nets\gen3.json,matrix-net:C:\projects\kestrel\nets\v1\gen5.json,7,on,starter,400,207,191,2,0,0.520000,0.474930,0.565070,13.904843,-17.435145,45.473260,
+2026-12-16T07:45:17Z,matrix-net:C:\projects\kestrel\nets\gen3.json,matrix-net:C:\projects\kestrel\nets\v1\gen5.json,7,on,pool,400,204,196,0,0,0.510000,0.468924,0.551076,6.949638,-21.621495,35.615277,
+2026-12-16T07:51:26Z,matrix-net:C:\projects\kestrel\nets\gen3.json,matrix-net:C:\projects\kestrel\nets\gen2.json,1,on,starter,800,425,375,0,0,0.531250,0.501063,0.561437,21.743065,0.738340,42.907930,accept H1
+2026-12-16T08:30:52Z,"matrix-net:nets\gen3.json@oracle=2,worlds=16,cands=16","matrix@oracle=2,worlds=16,cands=16",1,on,starter,400,234,165,1,0,0.586250,0.538045,0.634455,60.537940,26.487356,95.784221,accept H1
+2026-12-16T08:59:23Z,"matrix-net:nets\gen3.json@oracle=2,worlds=16,cands=16","matrix@oracle=2,worlds=16,cands=16",1,on,pool,400,231,169,0,0,0.577500,0.535187,0.619813,54.290110,24.491049,84.905227,accept H1
+2026-12-16T12:37:20Z,matrix-net:C:\projects\kestrel\nets\gen4.json,matrix,1,on,starter,1200,644,555,1,0,0.537083,0.510677,0.563490,25.815543,7.419961,44.356882,accept H1
+2026-12-16T12:38:46Z,matrix-net:C:\projects\kestrel\nets\gen4.json,greedy,1,on,starter,400,289,110,1,0,0.723750,0.682887,0.764613,167.314516,133.253662,204.663992,
+2026-12-16T12:41:48Z,matrix-net:C:\projects\kestrel\nets\gen4.json,matrix,1,on,pool,400,214,185,1,0,0.536250,0.495092,0.577408,25.233353,-3.410206,54.224271,
+2026-12-16T12:44:47Z,matrix-net:C:\projects\kestrel\nets\gen4.json,matrix-net:C:\projects\kestrel\nets\v1\gen5.json,7,on,starter,400,186,213,1,0,0.466250,0.421947,0.510553,-23.487617,-54.683913,7.334075,
+2026-12-16T12:47:53Z,matrix-net:C:\projects\kestrel\nets\gen4.json,matrix-net:C:\projects\kestrel\nets\v1\gen5.json,7,on,pool,400,224,176,0,0,0.560000,0.518573,0.601427,41.894140,12.911987,71.469806,
+2026-12-16T17:20:57Z,matrix-net:C:\projects\kestrel\nets\gen5.json,matrix,1,on,starter,800,437,363,0,0,0.546250,0.514685,0.577815,32.229925,10.206891,54.514638,accept H1
+2026-12-16T17:22:26Z,matrix-net:C:\projects\kestrel\nets\gen5.json,greedy,1,on,starter,400,290,109,1,0,0.726250,0.685653,0.766847,169.492807,135.478252,206.826811,
+2026-12-16T17:25:20Z,matrix-net:C:\projects\kestrel\nets\gen5.json,matrix,1,on,pool,400,235,165,0,0,0.587500,0.543323,0.631677,61.433567,30.179903,93.706146,
+2026-12-16T17:28:15Z,matrix-net:C:\projects\kestrel\nets\gen5.json,matrix-net:C:\projects\kestrel\nets\v1\gen5.json,7,on,starter,400,212,186,2,0,0.532500,0.486509,0.578491,22.615199,-9.376785,54.995904,
+2026-12-16T17:31:23Z,matrix-net:C:\projects\kestrel\nets\gen5.json,matrix-net:C:\projects\kestrel\nets\v1\gen5.json,7,on,pool,400,219,181,0,0,0.547500,0.503236,0.591764,33.106216,2.248739,64.494788,
+2026-12-16T22:16:15Z,matrix-net:C:\projects\kestrel\nets\gen6.json,matrix,1,on,starter,1000,554,445,1,0,0.554500,0.525980,0.583020,38.021537,18.068990,58.227328,accept H1
+2026-12-16T22:17:50Z,matrix-net:C:\projects\kestrel\nets\gen6.json,greedy,1,on,starter,400,294,106,0,0,0.735000,0.695147,0.774853,177.216586,143.194287,214.701486,
+2026-12-16T22:20:45Z,matrix-net:C:\projects\kestrel\nets\gen6.json,matrix,1,on,pool,400,234,166,0,0,0.585000,0.545026,0.624974,59.643108,31.372159,88.720333,
+2026-12-16T22:24:00Z,matrix-net:C:\projects\kestrel\nets\gen6.json,matrix-net:C:\projects\kestrel\nets\v1\gen5.json,7,on,starter,400,198,202,0,0,0.495000,0.452181,0.537819,-3.474472,-33.329751,26.329460,
+2026-12-16T22:27:18Z,matrix-net:C:\projects\kestrel\nets\gen6.json,matrix-net:C:\projects\kestrel\nets\v1\gen5.json,7,on,pool,400,219,181,0,0,0.547500,0.505473,0.589527,33.106216,3.803393,62.887424,
+2026-12-16T22:43:47Z,matrix-net:C:\projects\kestrel\nets\gen6.json,matrix-net:C:\projects\kestrel\nets\gen3.json,1,on,starter,2000,1005,993,2,0,0.503000,0.483750,0.522250,2.084639,-11.295774,15.471240,inconclusive (max games)
+2026-12-17T13:09:28Z,matrix-net:C:\projects\kestrel\nets\gen7.json,matrix,1,on,starter,1600,848,752,0,0,0.530000,0.507228,0.552772,20.871205,5.023186,36.806510,accept H1
+2026-12-17T13:11:13Z,matrix-net:C:\projects\kestrel\nets\gen7.json,greedy,1,on,starter,400,299,101,0,0,0.747500,0.706994,0.788006,188.539926,153.015399,228.082738,
+2026-12-17T13:14:32Z,matrix-net:C:\projects\kestrel\nets\gen7.json,matrix,1,on,pool,400,215,185,0,0,0.537500,0.493597,0.581403,26.106693,-4.449207,57.072158,
+2026-12-17T13:18:00Z,matrix-net:C:\projects\kestrel\nets\gen7.json,matrix-net:C:\projects\kestrel\nets\v1\gen5.json,7,on,starter,400,182,218,0,0,0.455000,0.409345,0.500655,-31.354042,-63.697969,0.455345,
+2026-12-17T13:21:32Z,matrix-net:C:\projects\kestrel\nets\gen7.json,matrix-net:C:\projects\kestrel\nets\v1\gen5.json,7,on,pool,400,206,194,0,0,0.515000,0.474546,0.555454,10.426196,-17.702682,38.692685,
+2026-12-17T18:19:05Z,"matrix-net:C:\projects\kestrel\nets\gen7.json@oracle=2,worlds=16,cands=16","matrix-net:C:\projects\kestrel\nets\gen3.json@oracle=2,worlds=16,cands=16",17,on,pool,1200,603,597,0,0,0.502500,0.477548,0.527452,1.737192,-15.611573,19.094632,inconclusive (max games)
+2026-12-17T18:49:18Z,matrix-net:C:\projects\kestrel\nets\gen8.json,matrix,1,on,starter,3000,1553,1442,5,0,0.518500,0.501951,0.535049,12.860988,1.355609,24.394640,inconclusive (max games)
+2026-12-17T18:51:03Z,matrix-net:C:\projects\kestrel\nets\gen8.json,greedy,1,on,starter,400,285,115,0,0,0.712500,0.671732,0.753268,157.658808,124.387296,193.889259,
+2026-12-17T18:54:18Z,matrix-net:C:\projects\kestrel\nets\gen8.json,matrix,1,on,pool,400,254,146,0,0,0.635000,0.594665,0.675335,96.192344,66.583520,127.233283,
+2026-12-17T18:57:43Z,matrix-net:C:\projects\kestrel\nets\gen8.json,matrix-net:C:\projects\kestrel\nets\v1\gen5.json,7,on,starter,400,186,214,0,0,0.465000,0.421889,0.508111,-24.360332,-54.725085,5.636470,
+2026-12-17T19:01:23Z,matrix-net:C:\projects\kestrel\nets\gen8.json,matrix-net:C:\projects\kestrel\nets\v1\gen5.json,7,on,pool,400,214,186,0,0,0.535000,0.492453,0.577547,24.360332,-5.244872,54.323861,
