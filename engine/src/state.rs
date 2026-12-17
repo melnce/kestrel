@@ -14,6 +14,41 @@ pub const BARRIER_START: i32 = 20;
 pub const BARRIER_RESPAWN: i32 = 40;
 pub const BARRIERS_TO_LOSE: u8 = 2;
 
+/// Per-`resolve_round` cap on trigger firings (bug guard, not a rule).
+/// `MAX_DEPTH` bounds each chain; branching (two Muffets) is ~2^64 work.
+/// 2,000 seeded matrix games (seed 207) peaked at 37 triggers/round;
+/// 10_000 is the floor (~270× that peak, above the 50× target).
+pub const TRIGGER_BUDGET: u32 = 10_000;
+
+/// Per-round trigger-budget counters. Omitted from snapshots and from
+/// `PartialEq` so load/save and exactness hashes are unchanged.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TriggerBook {
+    pub remaining: u32,
+    pub hits: u32,
+    pub fired: u32,
+    pub max: u32,
+}
+
+impl Default for TriggerBook {
+    fn default() -> Self {
+        Self {
+            remaining: TRIGGER_BUDGET,
+            hits: 0,
+            fired: 0,
+            max: 0,
+        }
+    }
+}
+
+impl PartialEq for TriggerBook {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for TriggerBook {}
+
 pub type Uid = u32;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,6 +236,11 @@ pub struct State {
     /// Count by card id; position unknown. Bookkeeping only; not snapshotted.
     #[serde(default, skip_serializing)]
     pub known_deck: [Vec<CardId>; 2],
+    /// Per-`resolve_round` trigger budget. Reset at the start of each round.
+    /// Bookkeeping only — omitted from snapshots so exactness hashes stay
+    /// stable, and ignored by `PartialEq`.
+    #[serde(default, skip_serializing)]
+    pub triggers: TriggerBook,
 }
 
 impl State {

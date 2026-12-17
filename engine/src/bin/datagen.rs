@@ -142,10 +142,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let stats = datagen::run(&cfg)?;
     let secs = t.elapsed().as_secs_f64();
     println!(
-        "{} games, {} samples, {} truncated, {} shards in {secs:.2}s ({:.2} games/s, {:.1} samples/s)",
+        "{} games, {} samples, {} truncated, {} budget_hits, max_triggers {} in {} shards, {secs:.2}s ({:.2} games/s, {:.1} samples/s)",
         stats.games,
         stats.samples,
         stats.truncated,
+        stats.budget_hits,
+        stats.max_triggers_per_round,
         stats.shards,
         stats.games_per_s,
         stats.samples_per_s

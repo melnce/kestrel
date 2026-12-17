@@ -113,6 +113,8 @@ pub struct DatagenStats {
     pub games: u64,
     pub samples: usize,
     pub truncated: u64,
+    pub budget_hits: u64,
+    pub max_triggers_per_round: u32,
     pub games_per_s: f64,
     pub samples_per_s: f64,
     pub shards: usize,
@@ -242,6 +244,8 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
     let mut shard_idx = 0usize;
     let mut total_samples = 0usize;
     let mut truncated = 0u64;
+    let mut budget_hits = 0u64;
+    let mut max_triggers_per_round = 0u32;
     let mut written = 0usize;
     let mut done = 0usize;
     let mut reviews: Vec<GameReview> = Vec::with_capacity(n);
@@ -292,6 +296,8 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
             if g.truncated {
                 truncated += 1;
             }
+            budget_hits += g.review.budget_hits as u64;
+            max_triggers_per_round = max_triggers_per_round.max(g.review.max_triggers_any_round);
             if buf.samples.len() + g.samples.len() > shard_rows && !buf.samples.is_empty() {
                 write_shard(
                     &cfg.out,
@@ -369,6 +375,8 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
         games: n as u64,
         samples: total_samples,
         truncated,
+        budget_hits,
+        max_triggers_per_round,
         games_per_s: n as f64 / gen_secs,
         samples_per_s: total_samples as f64 / gen_secs,
         shards: written,
@@ -583,6 +591,8 @@ fn play_one(
         mulligans,
         unspent_mana,
         plays,
+        budget_hits: st.triggers.hits,
+        max_triggers_any_round: st.triggers.max,
     };
     Ok(GameOut {
         samples,
