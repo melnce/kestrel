@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Origins deck viewer</title>
+<style>
+:root{color-scheme:dark;--bg:#12151c;--panel:#1c2230;--ink:#e8edf4;--muted:#9aa6b8;--gold:#e0b94a;--box:#2a1f3d;--frame:#161022}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+header{background:linear-gradient(180deg,#1f1530,#12151c);border-bottom:1px solid #2c2540;padding:18px 16px 16px}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(26px,4vw,38px);line-height:1.05;margin:0 0 4px;color:#fff;letter-spacing:-.01em}
+h1 span{color:var(--gold)}
+.sub{color:var(--muted);margin:0 0 12px;font-size:15px}
+textarea{width:100%;min-height:92px;resize:vertical;background:#0d0f15;color:var(--ink);border:1px solid #3a3150;border-radius:10px;padding:10px 12px;font:15px/1.4 ui-monospace,Consolas,monospace}
+textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+button{font:inherit;font-weight:700;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid #4a3d6a;background:#2a1f3d;color:#fff;cursor:pointer}
+button.primary{background:var(--gold);color:#1a1300;border-color:var(--gold)}
+button:hover{filter:brightness(1.12)}
+.msg{color:var(--muted);font-size:14px}
+.msg.err{color:#ff8a7a}
+input[type=search]{font:inherit;font-size:16px;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid #3a3150;background:#0d0f15;color:var(--ink);flex:1 1 220px}
+main{padding:12px 16px 40px}
+.deck{margin:18px 0 28px}
+.deck h2{font-size:22px;margin:0 0 2px;color:#fff;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline}
+.deck h2 small{font-size:14px;color:var(--muted);font-weight:500}
+.curve{display:flex;gap:3px;align-items:flex-end;height:38px;margin:6px 0 12px}
+.curve div{width:22px;background:#4a3d6a;border-radius:3px 3px 0 0;position:relative;font-size:11px;text-align:center;color:#cfc4ee}
+.curve div b{position:absolute;bottom:-16px;left:0;right:0;color:var(--muted);font-weight:500}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:12px;margin-top:22px}
+.card{background:var(--frame);border:1px solid #5a4a7a;border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
+.card.leg{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold),0 0 18px rgba(224,185,74,.25)}
+.art{position:relative;aspect-ratio:560/410;background:#241a36 center/cover no-repeat}
+.art .cost{position:absolute;top:6px;left:6px;width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#7fb6ff,#2456c8);border:2px solid #cfe3ff;color:#fff;font-weight:900;font-size:18px;display:grid;place-items:center;text-shadow:0 1px 2px #000}
+.art .copies{position:absolute;top:6px;right:6px;background:rgba(10,8,18,.82);border:1px solid #6b5a8f;color:#fff;font-weight:800;font-size:13px;padding:1px 7px;border-radius:999px}
+.art .stats{position:absolute;bottom:6px;left:6px;right:6px;display:flex;justify-content:space-between}
+.stat{display:inline-flex;align-items:center;gap:3px;background:rgba(10,8,18,.85);border-radius:999px;padding:1px 8px 1px 5px;font-weight:900;font-size:17px;color:#fff}
+.stat svg{width:16px;height:16px}
+.name{font-weight:800;color:#fff;text-align:center;padding:5px 8px 3px;font-size:16px;line-height:1.2}
+.band{text-align:center;font-weight:800;font-size:12px;line-height:1.2;padding:1px 4px;margin:0 8px;border-radius:2px}
+.band.good{background:#165e5c;color:#5ee0c8}
+.band.evil{background:#7a2030;color:#ff6b7a}
+.band.neutral{height:0;border-bottom:2px dashed #6b4d8a;padding:0;font-size:0}
+.kind{color:var(--muted);text-align:center;font-size:12px;padding:3px 8px 4px}
+.text{background:var(--box);color:#fff;text-align:center;font-weight:600;font-size:14px;line-height:1.38;padding:8px 10px;flex:1}
+.text.gs{background:#3a2a12;border-top:1px solid #6a5222;flex:none}
+.toks{background:#1d1630;border-top:1px solid #3a3150;font-size:12.5px;line-height:1.35;color:#d9d2ee;padding:6px 10px}
+.toks b{color:#fff}
+.ct-kw{font-weight:800;color:#fff;white-space:nowrap}
+.ct-kw svg{width:.95em;height:.95em;vertical-align:-.15em;margin-right:.18em}
+.ct-trigger{font-weight:800;color:#fff}
+.ct-any{font-style:italic;font-weight:400}
+.ct-dmg{font-weight:800;color:#ff3b3b}
+.ct-heal,.ct-mana,.ct-stat{font-weight:800;color:#3ee07a}
+.ct-name{font-weight:800;color:#fff;text-decoration:underline dotted #8a7ab0;text-underline-offset:2px}
+.ct-icon-atk svg,.ct-icon-hp svg{width:.9em;height:.9em;vertical-align:-.12em}
+.miss{color:#ffb4a8;font-size:14px;margin:6px 0}
+.empty{color:var(--muted);padding:30px 0;text-align:center}
+@media(max-width:480px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.text{font-size:13px;padding:6px 7px}.name{font-size:14px}.art .cost{width:28px;height:28px;font-size:15px}.stat{font-size:14px}}
+@media(prefers-reduced-motion:no-preference){.card{transition:transform .12s}.card:hover{transform:translateY(-2px)}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<h1>Origins <span>deck viewer</span></h1>
+<p class="sub"><a href="/" style="color:var(--gold)">← kestrel sandbox</a></p>
+<p class="sub">Paste one or more deck codes (OTCG…, KGBLDC…, OM1.…) or a plain list of card names, one per line.</p>
+<textarea id="inp" placeholder="OTCG2KB4RM5C1545Z3CB4Z54JNSA27270&#10;&#10;or&#10;&#10;Mulan&#10;Ali Baba&#10;Bagheera&#10;…" spellcheck="false" autocapitalize="off"></textarea>
+<div class="row">
+<button class="primary" id="show">Show deck</button>
+<button id="clear">Clear</button>
+<input type="search" id="q" placeholder="Look up any card…" aria-label="Look up any card">
+<span class="msg" id="msg"></span>
+</div>
+</div></header>
+<main><div class="wrap" id="out"><p class="empty">Paste a code above. Codes from compete.origins-tcg.com player pages and OriginsMeta's "Copy game code" both work.</p></div></main>
+<script>
+{
+(async()=>{
+const CARDS=await (await fetch('./cards.json')).json();
+const $=i=>document.getElementById(i);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const norm=s=>String(s).toLowerCase().replace(/[\u2018\u2019\u02bc`´]/g,"'").replace(/&#x27;|&#39;/g,"'").replace(/[^a-z0-9]+/g,'');
+const byGid=new Map(),byNorm=new Map(),byId=new Map();
+for(const c of CARDS){if(c.game_id)byGid.set(c.game_id,c);byId.set(c.id,c);const k=norm(c.name);if(!byNorm.has(k)||(byNorm.get(k).token&&!c.token))byNorm.set(k,c)}
+const ALL_NAMES=[...new Set(CARDS.map(c=>c.name))];
+
+/* ---------- card text formatting (same rules as the kestrel sandbox) ---------- */
+const svg=i=>`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="1em" height="1em" aria-hidden="true">${i}</svg>`;
+const KI={
+shield:svg('<polygon points="8,1.2 14.2,4.4 14.2,10.6 8,14.8 1.8,10.6 1.8,4.4" fill="#6d5cff"/><polygon points="8,3.1 12.4,5.3 12.4,10 8,12.6 3.6,10 3.6,5.3" fill="#9b8cff"/><circle cx="8" cy="8.1" r="2.05" fill="#dcd6ff"/>'),
+defender:svg('<path d="M8 1.3l5.6 2.1v5.1c0 3.3-2.3 5.5-5.6 6.2C4.7 14 2.4 11.8 2.4 8.5V3.4L8 1.3z" fill="#3b7dff"/><path d="M8 3.1l3.6 1.3v3.6c0 2.1-1.4 3.6-3.6 4.1-2.2-.5-3.6-2-3.6-4.1V4.4L8 3.1z" fill="#7eb0ff"/>'),
+trample:svg('<path d="M8.1 14.6c-3.2 0-5-2.3-5-5.1 0-2.6 2.2-4.2 2.6-6.7 1.6 1.7 3.1 1.1 4.5 3.3 1.2-.8 1.8.3 1.9 2.3 0 3.2-1.8 6.2-4 6.2z" fill="#ff8a22"/><path d="M7.2 8.2c.3-1.6 1.2-2.7 1.8-3.6-.1 1.4.6 2.2 1.2 3.1-.9.2-1.6.9-1.8 1.8-.6.1-1 .2-1.2-1.3z" fill="#ffd27a"/>'),
+"first-strike":svg('<path d="M8.2 1.2l1.3 3.3 2.1.3-1.9 2.1.6 2.6-2.1-1.4-2.1 1.4.6-2.6-1.9-2.1 2.1-.3z" fill="#f0c14a"/><rect x="7.35" y="8.4" width="1.3" height="5.4" rx="0.4" fill="#e8b84a"/><rect x="5.6" y="13.2" width="4.8" height="1.3" rx="0.4" fill="#d4a017"/>'),
+snipe:svg('<circle cx="8" cy="8" r="5.2" fill="none" stroke="#ff5aa5" stroke-width="1.6"/><circle cx="8" cy="8" r="1.5" fill="#ff5aa5"/><path d="M8 1.4v2.3M8 12.3v2.3M1.4 8h2.3M12.3 8h2.3" stroke="#ff5aa5" stroke-width="1.5" stroke-linecap="round"/>'),
+move:svg('<path fill="none" stroke="#8cc4ff" stroke-width="1.2" stroke-linecap="round" d="M.65 6.15h2.05M.5 7.8h2.35M.7 9.45h2"/><path fill="#4aa3ff" d="M3.45 9.05c.18-2.5 2.15-4.3 4.65-4.3h1.4c.55 0 .92.38.98.9.08.5.42.8.92.8h.18c1.18 0 2.28.75 2.88 1.82.38.65.32 1.48-.15 2.08H3.5c-.08-.52-.12-1.35-.05-1.3z"/><path fill="#fff" d="M3.4 10.55 14.4 10.4c.42.02.68.38.58.78-.1.42-.5.7-.95.72H4.1c-.58.02-.95-.3-.95-.75 0-.32.15-.55.25-.6z"/>'),
+rebirth:svg('<path d="M8 7.2 C6.6 5.6 4.6 4.2 0.6 3.4 L2.2 4.9 L0.4 5.2 L2.6 6.4 L1 7 L3.6 7.8 L2.4 8.6 L5.4 8.9 C6.4 9.2 7.2 9.4 8 9.6 Z" fill="#ff7a1a"/><path d="M8 7.2 C9.4 5.6 11.4 4.2 15.4 3.4 L13.8 4.9 L15.6 5.2 L13.4 6.4 L15 7 L12.4 7.8 L13.6 8.6 L10.6 8.9 C9.6 9.2 8.8 9.4 8 9.6 Z" fill="#ff7a1a"/><ellipse cx="8" cy="8.6" rx="1.25" ry="2.1" fill="#ff8f1f"/><circle cx="8" cy="5.7" r="1.15" fill="#ffb02e"/><path d="M8 10.4 C7.2 11.6 6 12.4 5.2 14.8 C6.6 13.6 7.2 13 8 12.6 C8.8 13 9.4 13.6 10.8 14.8 C10 12.4 8.8 11.6 8 10.4 Z" fill="#ff7a1a"/>'),
+stun:svg('<circle cx="8" cy="8" r="5.4" fill="none" stroke="#f0c14a" stroke-width="1.8"/><circle cx="8" cy="8" r="2.2" fill="none" stroke="#ffe08a" stroke-width="1.2"/>'),
+deathtouch:svg('<circle cx="8" cy="8" r="2" fill="#3ecf5a"/><circle cx="8" cy="3.6" r="2.1" fill="#2eaa45"/><circle cx="12.1" cy="10.4" r="2.1" fill="#2eaa45"/><circle cx="3.9" cy="10.4" r="2.1" fill="#2eaa45"/><circle cx="8" cy="8" r="1.05" fill="#16381d"/>'),
+"double-attack":svg('<path d="M3.2 2.2l1.2-.6 7.4 10.4-1.2.8z" fill="#b56bff"/><path d="M12.8 2.2l-1.2-.6-7.4 10.4 1.2.8z" fill="#9a4ef0"/><rect x="2.4" y="12.4" width="3.1" height="1.5" rx="0.4" transform="rotate(-35 3.9 13.1)" fill="#d7a6ff"/><rect x="10.5" y="12.4" width="3.1" height="1.5" rx="0.4" transform="rotate(35 12.1 13.1)" fill="#d7a6ff"/>')};
+const ATK=svg('<path d="M8 1.1l1.15 5.2h1.35v1.35H9.15v4.6h1.45v1.35H5.4V12.25h1.45v-4.6H5.5V6.3h1.35L8 1.1z" fill="#c44bff"/><path d="M6.35 13.2h3.3v1.45H6.35z" fill="#a21caf"/>');
+const HP=svg('<path d="M8 13.6s-5.3-3.3-5.3-6.6C2.7 5.2 4 3.8 5.7 3.8 6.8 3.8 7.6 4.5 8 5.4c.4-.9 1.2-1.6 2.3-1.6 1.7 0 3 1.4 3 3.2 0 3.3-5.3 6.6-5.3 6.6z" fill="#ff5a9a"/>');
+const FIXED=["Double Attack","First Strike","Deathtouch","Defender","Trample","Rebirth","Shield","Stun"];
+const KW_PART=/^(?:Double Attack|First Strike|Deathtouch|Defender|Trample|Rebirth|Shield|Stun|Move|Snipe \d+)$/;
+const isNameChar=ch=>/[A-Za-z0-9'\-]/.test(ch);
+const whole=(s,a,n)=>(a===0||!isNameChar(s[a-1]))&&(a+n>=s.length||!isNameChar(s[a+n]));
+function find(h,n){const o=[];let i=0;while(i<=h.length-n.length){const j=h.indexOf(n,i);if(j<0)break;if(whole(h,j,n.length))o.push(j);i=j+1}return o}
+function each(re,s,f){const r=new RegExp(re.source,'g');let m;while((m=r.exec(s)))f(m)}
+const slug=l=>l.replace(/\s+\d+$/,'').toLowerCase().replace(/\s+/g,'-');
+const kw=l=>`<span class="ct-kw">${KI[slug(l)]||''}${esc(l)}</span>`;
+const kwLine=l=>{const p=l.split(',').map(x=>x.trim()).filter(Boolean);return p.length>0&&p.every(x=>KW_PART.test(x))};
+function isMove(s,i){const a=s.lastIndexOf('\n',i-1)+1,nl=s.indexOf('\n',i);if(kwLine(s.slice(a,nl<0?s.length:nl)))return true;let j=i-1;while(j>=0&&s[j]===' ')j--;if(j<0||s[j]==='\n'||'.!?:'.includes(s[j]))return false;if(s[j]===',')return true;return /[A-Za-z0-9]/.test(s[j])}
+const icon=k=>`<span class="ct-icon-${k}">${k==='atk'?ATK:HP}</span>`;
+const NAMES_SORTED=[...ALL_NAMES].sort((a,b)=>b.length-a.length||a.localeCompare(b));
+function fmt(text,self){
+  if(!text)return'';const H=[];const add=(m,html)=>H.push({s:m.index,e:m.index+m[0].length,html});
+  for(const n of NAMES_SORTED)for(const s of find(text,n))H.push({s,e:s+n.length,html:n===self?esc(n):`<span class="ct-name">${esc(n)}</span>`});
+  for(const k of FIXED)for(const s of find(text,k))H.push({s,e:s+k.length,html:kw(k)});
+  each(/Snipe \d+/,text,m=>add(m,kw(m[0])));
+  each(/\bMove\b/,text,m=>{if(isMove(text,m.index))add(m,kw(m[0]))});
+  each(/On Reveal:|On Death:|On Kill:|Game Start:|Choose One:|On Reveal|On Death/,text,m=>add(m,`<span class="ct-trigger">${esc(m[0])}</span>`));
+  each(/\b[Hh]eal \d+\b/,text,m=>add(m,`<span class="ct-heal">${esc(m[0])}</span>`));
+  each(/\+\d+ mana\b/,text,m=>add(m,`<span class="ct-mana">${esc(m[0])}</span>`));
+  each(/\bcosts? \d+ less\b/,text,m=>add(m,`<span class="ct-mana">${esc(m[0])}</span>`));
+  each(/\d+ damage\b/,text,m=>add(m,`<span class="ct-dmg">${esc(m[0])}</span>`));
+  each(/\b(?:ANY|ALL)\b/,text,m=>add(m,`<span class="ct-any">${esc(m[0])}</span>`));
+  each(/\+\d+\u2694\uFE0F?/,text,m=>add(m,`<span class="ct-stat">${esc(m[0].replace(/\u2694\uFE0F?$/,''))}${icon('atk')}</span>`));
+  each(/\+\d+\u2764\uFE0F?/,text,m=>add(m,`<span class="ct-stat">${esc(m[0].replace(/\u2764\uFE0F?$/,''))}${icon('hp')}</span>`));
+  each(/\u2694\uFE0F?/,text,m=>add(m,icon('atk')));
+  each(/\u2764\uFE0F?/,text,m=>add(m,icon('hp')));
+  H.sort((a,b)=>a.s-b.s||b.e-a.e);let out='',pos=0,until=0;
+  for(const h of H){if(h.s<until||h.e<=h.s)continue;out+=esc(text.slice(pos,h.s))+h.html;pos=h.e;until=h.e}
+  return(out+esc(text.slice(pos))).replace(/\n/g,'<br>');
+}
+
+/* ---------- deck code decoding (OriginsMeta / in-game formats) ---------- */
+const B32="0123456789ABCDEFGHJKMNPQRSTVWXYZ",SUF=["MB","MC","SB","SC"];
+const keyOf=n=>`C${String(Math.floor(n/4)).padStart(5,'0')}_${SUF[n%4]}`;
+async function sha(s){return new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))}
+async function decodeOTCG(ver,body){
+  if(ver!=='2')return{error:'unknown code version '+ver};
+  const bits=[];
+  for(const ch0 of body){let ch=ch0.toUpperCase();if(ch==='O')ch='0';else if(ch==='I'||ch==='L')ch='1';const v=B32.indexOf(ch);if(v<0)return{error:'bad character'};for(let e=4;e>=0;e--)bits.push(v>>e&1)}
+  let p=0;const rd=n=>{if(p+n>bits.length)return null;let r=0;for(let i=0;i<n;i++)r=2*r+bits[p++];return r};
+  const sum=rd(30);if(sum===null)return{error:'too short'};
+  const vals=[];let acc=0;
+  while(bits.length-p>=6){let z=0,b;while((b=rd(1))===0)if(++z>14)return{error:'corrupt'};const t=b===null?null:rd(z+5);if(t===null)return{error:'corrupt'};acc+=2**(z+5)+t-32;if(acc>399999)return{error:'corrupt'};vals.push(acc)}
+  if(!vals.length||bits.slice(p).includes(1))return{error:'corrupt'};
+  const keys=vals.map(keyOf);
+  if(crypto?.subtle){try{const h=await sha('2|'+keys.join('|'));const c=((h[0]<<24|h[1]<<16|h[2]<<8|h[3])>>>0)>>>2;if(c!==sum)return{error:'checksum mismatch (typo in the code?)',keys}}catch{}}
+  return{keys};
+}
+function b64(s){const r=atob(s),u=new Uint8Array(r.length);for(let i=0;i<r.length;i++)u[i]=r.charCodeAt(i);return new TextDecoder().decode(u)}
+async function parse(text){
+  const decks=[],problems=[];let rest=text;
+  for(const m of text.matchAll(/(?<![0-9A-Za-z])OTCG([0-9A-Za-z])([0-9A-Za-z]*)/g)){
+    rest=rest.replace(m[0],'\n');const r=await decodeOTCG(m[1],m[2]);
+    if(r.error&&!r.keys){problems.push(`${m[0].slice(0,14)}…: ${r.error}`);continue}
+    if(r.error)problems.push(`${m[0].slice(0,14)}…: ${r.error}`);
+    decks.push(fromKeys(r.keys,m[0]));
+  }
+  for(const m of text.matchAll(/KGBLDC([A-Za-z0-9+/\r\n]+=*)(?::([0-9a-f]{8}))?/g)){
+    rest=rest.replace(m[0],'\n');try{const p=b64(m[1].replace(/[\r\n]/g,'')).split('|');if(p[0]!=='v1')throw 0;decks.push(fromKeys(p.slice(1).map(k=>k.replace(/_V\d+$/,'')),'KGBLDC code'))}catch{problems.push('KGBLDC code: could not decode')}
+  }
+  for(const m of text.matchAll(/OM1\.([A-Za-z0-9_-]+)/g)){
+    rest=rest.replace(m[0],'\n');try{let a=m[1];const j=JSON.parse(b64(a.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-a.length%4)%4)));const cards=[];const miss=[];
+      for(const s of [j.l,...(j.c||[])].filter(Boolean)){const c=byId.get(s);c?cards.push(c):miss.push(s)}
+      decks.push({title:j.n||'',cards,miss})}catch{problems.push('OM1 code: could not decode')}
+  }
+  const named=fromNames(rest);decks.push(...named.decks);if(named.miss.length&&!decks.length)problems.push('Not recognised: '+named.miss.slice(0,8).join(', '));
+  else if(named.miss.length&&named.decks.length)named.decks[named.decks.length-1].miss.push(...named.miss);
+  return{decks,problems};
+}
+function fromKeys(keys,label){const cards=[],miss=[];for(const k of keys){const c=byGid.get(k);c?cards.push(c):miss.push(k)}return{title:'',code:label,cards,miss}}
+function lookupLine(line){
+  let l=line.replace(/&#x27;|&#39;/g,"'").replace(/^\s*[-*•·]\s*/,'').replace(/\((legendary|leggendaria)\)/i,'').trim();
+  l=l.replace(/^\d+\s*[xX×]?\s+/,'').replace(/\s+[xX×]?\s*\d+$/,'').replace(/^[xX×]\d+\s+/,'').trim();
+  if(!l)return null;const c=byNorm.get(norm(l));if(c)return[c];
+  const found=[];let s=' '+l.toLowerCase().replace(/[\u2019]/g,"'")+' ';
+  for(const n of NAMES_SORTED){const nl=n.toLowerCase();const re=new RegExp('(^|[^a-z0-9\'])'+nl.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?![a-z0-9])');const m=re.exec(s);if(m){found.push(byNorm.get(norm(n)));s=s.slice(0,m.index)+' '.repeat(m[0].length)+s.slice(m.index+m[0].length)}}
+  return found.length?found:undefined;
+}
+function fromNames(text){
+  const decks=[],miss=[];let cur=null;
+  const start=()=>{cur={title:'',cards:[],miss:[]};decks.push(cur)};
+  for(const raw of text.split(/\r?\n/)){
+    const line=raw.trim();if(!line){continue}
+    const r=lookupLine(line);if(r===null)continue;
+    if(r===undefined){if(line.length<40&&!/^(deck|legendary|cards?|units?|spells?)\b/i.test(line))miss.push(line);continue}
+    for(const c of r){
+      const hasLeg=cur&&cur.cards.some(x=>x.legendary);const nonLeg=cur?cur.cards.filter(x=>!x.legendary).length:0;
+      if(!cur||(c.legendary&&(hasLeg||nonLeg>=12))||(!c.legendary&&nonLeg>=12))start();
+      if(!cur.cards.includes(c))cur.cards.push(c);
+    }
+  }
+  return{decks:decks.filter(d=>d.cards.length),miss};
+}
+
+/* ---------- rendering ---------- */
+const TOKENS=CARDS.filter(c=>c.token);
+function tokensIn(c){const t=(c.text||'')+'\n'+(c.legendary_power||'');return TOKENS.filter(k=>k.id!==c.id&&find(t,k.name).length)}
+function cardHtml(c,copies){
+  const unit=c.type==='unit'||(c.token&&c.power!=null);
+  const al=c.alignment||'neutral';
+  const kind=[c.legendary?'Legendary':c.token?'Token':'',unit?'Unit':'Spell',c.saga?'· '+c.saga:''].filter(Boolean).join(' ');
+  const toks=tokensIn(c);
+  return `<article class="card${c.legendary?' leg':''}">
+<div class="art" style="background-image:url('https://originsmeta.com/cards/art/${esc(c.id)}.webp')">
+<span class="cost">${esc(c.cost??'?')}</span>${copies?`<span class="copies">×${copies}</span>`:''}
+${unit?`<div class="stats"><span class="stat">${ATK}${esc(c.power)}</span><span class="stat">${HP}${esc(c.health)}</span></div>`:''}
+</div>
+<div class="name">${esc(c.name)}</div>
+<div class="band ${esc(al)}">${al==='neutral'?'':esc(al[0].toUpperCase()+al.slice(1))}</div>
+<div class="kind">${esc(kind)}</div>
+<div class="text">${fmt(c.text,c.name)||'<span style="opacity:.5">No ability</span>'}</div>
+${c.legendary_power?`<div class="text gs">${fmt(c.legendary_power,c.name)}</div>`:''}
+${toks.length?`<div class="toks">${toks.map(k=>`<div><b>${esc(k.name)}</b> (${esc(k.cost)}${k.power!=null?`, ${esc(k.power)}/${esc(k.health)}`:''}): ${fmt(k.text,k.name)||'no ability'}</div>`).join('')}</div>`:''}
+</article>`;
+}
+const sortCards=a=>[...a].sort((x,y)=>(y.legendary-x.legendary)||((x.cost??99)-(y.cost??99))||x.name.localeCompare(y.name));
+function curve(cards){const n=Array(9).fill(0);for(const c of cards)if(!c.legendary)n[Math.min(8,c.cost??0)]+=2;const mx=Math.max(1,...n);
+  return `<div class="curve" aria-label="Mana curve">${n.map((v,i)=>`<div style="height:${4+v/mx*30}px" title="${v} cards at cost ${i}${i===8?'+':''}">${v||''}<b>${i}${i===8?'+':''}</b></div>`).join('')}</div>`}
+function deckHtml(d,i,total){
+  const leg=d.cards.find(c=>c.legendary);const rest=d.cards.filter(c=>!c.legendary);
+  const units=rest.filter(c=>c.type==='unit').length,spells=rest.length-units;
+  const title=d.title||(leg?leg.name:'Deck '+(i+1));
+  return `<section class="deck"><h2>${total>1?`<span style="color:var(--gold)">${i+1}.</span>`:''}${esc(title)}<small>${rest.length*2+(leg?1:0)} cards · ${units} units, ${spells} spells (×2 each)</small></h2>
+${d.miss&&d.miss.length?`<p class="miss">Unknown to this viewer (newer than its card data?): ${d.miss.map(esc).join(', ')}</p>`:''}
+${curve(rest)}
+<div class="grid">${sortCards(d.cards).map(c=>cardHtml(c,c.legendary?0:2)).join('')}</div></section>`;
+}
+async function show(){
+  const t=$('inp').value;try{localStorage.setItem('odv.last',t)}catch{}
+  $('q').value='';
+  if(!t.trim()){$('out').innerHTML='<p class="empty">Paste a code above.</p>';$('msg').textContent='';return}
+  const {decks,problems}=await parse(t);
+  $('msg').className='msg'+(problems.length&&!decks.length?' err':'');
+  $('msg').textContent=problems.join(' · ')||(decks.length?`${decks.length} deck${decks.length>1?'s':''}`:'');
+  $('out').innerHTML=decks.length?decks.map((d,i)=>deckHtml(d,i,decks.length)).join(''):'<p class="empty">No cards found in that text.</p>';
+}
+function search(){
+  const q=norm($('q').value);if(!q){show();return}
+  const hits=CARDS.filter(c=>norm(c.name).includes(q)||norm(c.text||'').includes(q)).sort((a,b)=>(norm(b.name).startsWith(q))-(norm(a.name).startsWith(q))||a.name.localeCompare(b.name)).slice(0,40);
+  $('msg').className='msg';$('msg').textContent=`${hits.length} card${hits.length===1?'':'s'} match`;
+  $('out').innerHTML=hits.length?`<div class="grid">${hits.map(c=>cardHtml(c,0)).join('')}</div>`:'<p class="empty">No card matches.</p>';
+}
+$('show').addEventListener('click',show);
+$('clear').addEventListener('click',()=>{$('inp').value='';show();$('inp').focus()});
+$('inp').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();show()}});
+$('inp').addEventListener('paste',()=>setTimeout(show,0));
+$('q').addEventListener('input',search);
+let saved='';try{saved=localStorage.getItem('odv.last')||''}catch{}
+if(saved){$('inp').value=saved;show()}
+window.__parse=parse;
+})();
+}
+</script>
+</body>
+</html>
