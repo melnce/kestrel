@@ -3305,6 +3305,13 @@ fn eval(db: &CardDb, st: &mut State, a: &Amount, ctx: &mut Ctx) -> i32 {
     }
 }
 
+/// Original barrier (`!respawned`) ranks above a respawned one; same state, higher HP wins.
+/// Owner ruling 2026-12-16. Compared lexicographically by `WinningHere` / `LosingHere`.
+fn lane_standing(st: &State, p: usize, l: usize) -> (bool, i32) {
+    let b = st.players[p].barriers[l];
+    (!b.respawned, b.hp)
+}
+
 fn cond_ok(db: &CardDb, st: &mut State, cond: &Condition, ctx: &mut Ctx) -> bool {
     match cond {
         Condition::OnMiddleSpace => ctx.space == Some(1),
@@ -3312,11 +3319,11 @@ fn cond_ok(db: &CardDb, st: &mut State, cond: &Condition, ctx: &mut Ctx) -> bool
         Condition::Exists { what } => !select(db, st, what, ctx).is_empty() || count_face_down(st, what, ctx) > 0,
         Condition::WinningHere => {
             let Some(l) = ctx.loc else { return false };
-            st.players[ctx.player].barriers[l].hp > st.players[1 - ctx.player].barriers[l].hp
+            lane_standing(st, ctx.player, l) > lane_standing(st, 1 - ctx.player, l)
         }
         Condition::LosingHere => {
             let Some(l) = ctx.loc else { return false };
-            st.players[ctx.player].barriers[l].hp < st.players[1 - ctx.player].barriers[l].hp
+            lane_standing(st, ctx.player, l) < lane_standing(st, 1 - ctx.player, l)
         }
         Condition::AnyMovedThisRound => st.any_moved_this_round,
         Condition::EnemyPlayedHereThisRound => {

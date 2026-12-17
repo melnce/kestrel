@@ -707,6 +707,52 @@ fn treasure_cave_winning_here_is_healthier_barrier_not_power() {
     assert_eq!(st.players[1].mana, 8, "tie: neither gets +7");
 }
 
+/// Owner ruling 2026-12-16: a broken original barrier (respawned) is losing
+/// against an intact original, whatever the HP numbers say.
+#[test]
+fn treasure_cave_winning_here_original_beats_respawned() {
+    let db = load_sets();
+    assert_supported(&db, "loc-treasure-cave");
+
+    // p0 original 5/20 vs p1 respawned 40/40 → p0 is winning here.
+    let mut st = board(&db);
+    st.locations[0].id = db.loc_id("loc-treasure-cave").unwrap();
+    put_named(&db, &mut st, 0, 0, 0, "paul-bunyan");
+    put_named(&db, &mut st, 1, 0, 0, "musketeer");
+    st.board[0][0][0].as_mut().unwrap().traits.stun = true;
+    st.board[1][0][0].as_mut().unwrap().traits.stun = true;
+    st.players[0].barriers[0] = Barrier { hp: 5, max: 20, respawned: false, shield: false };
+    st.players[1].barriers[0] = Barrier { hp: 40, max: 40, respawned: true, shield: false };
+    st.round = 6;
+    st.players[0].max_mana = 7;
+    st.players[1].max_mana = 7;
+    fight(&db, &mut st);
+    assert_eq!(st.round, 7);
+    assert_eq!(hp(&st, 0, 0), 5, "combat must not flip barrier health");
+    assert_eq!(hp(&st, 1, 0), 40, "combat must not flip barrier health");
+    assert_eq!(st.players[0].mana, 15, "original barrier gets +7 even at 5 HP");
+    assert_eq!(st.players[1].mana, 8, "respawned 40 HP is losing here");
+
+    // Both respawned: p0 30/40 vs p1 40/40 → p1 is winning here (higher HP).
+    let mut st = board(&db);
+    st.locations[0].id = db.loc_id("loc-treasure-cave").unwrap();
+    put_named(&db, &mut st, 0, 0, 0, "paul-bunyan");
+    put_named(&db, &mut st, 1, 0, 0, "musketeer");
+    st.board[0][0][0].as_mut().unwrap().traits.stun = true;
+    st.board[1][0][0].as_mut().unwrap().traits.stun = true;
+    st.players[0].barriers[0] = Barrier { hp: 30, max: 40, respawned: true, shield: false };
+    st.players[1].barriers[0] = Barrier { hp: 40, max: 40, respawned: true, shield: false };
+    st.round = 6;
+    st.players[0].max_mana = 7;
+    st.players[1].max_mana = 7;
+    fight(&db, &mut st);
+    assert_eq!(st.round, 7);
+    assert_eq!(hp(&st, 0, 0), 30);
+    assert_eq!(hp(&st, 1, 0), 40);
+    assert_eq!(st.players[1].mana, 15, "same state, healthier barrier gets +7");
+    assert_eq!(st.players[0].mana, 8, "same state, lower HP: no +7");
+}
+
 #[test]
 fn necromancer_bound_matches() {
     let db = load_sets();

@@ -106,7 +106,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.19 Nottingham Battlements: the first character each player plays from hand here (after the location is revealed) gets Snipe 2; if it already has Snipe N it ends with Snipe max(N, 2). ASSUMED. [A43]
 10.6 `beforeCombat` fires after both players' reveals, before combat, in priority order (same order as A7). ASSUMED. [A23]
 10.7 Discarding from a full-hand overdraw is not a discard: the card evaporates and on-discard triggers do not fire. [C] Recorded here as [A24].
-10.8 `winningHere` is true for the player whose barrier in that lane has strictly more current HP than the opponent's; a tie means nobody is winning. Owner ruling 2026-12-16. [A25] [C]
+10.8 `winningHere` ranks an intact original barrier (`respawned == false`) above a respawned one, whatever the HP numbers say (40/40 respawned vs 3/20 original: the original is winning). Only when both sides are in the same state (both original or both respawned) does strictly higher current HP win. Same state and equal HP: nobody is winning. Owner ruling 2026-12-16. [A25] [C]
 10.9 `cast` resolves a spell without paying mana and without it being "played" (no `spellPlayed` triggers) unless the schema says otherwise. ASSUMED. [A29]
 10.10 **Ruin a location**: the location loses all its abilities for the rest of the game. ASSUMED. [A30]
 10.11 `delayed.at: beforeCombat` discards (or otherwise runs) in the same round, after both reveals and before combat. `beforeCombatNextRound` is the following round. ASSUMED. [A31]
@@ -120,7 +120,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.21 **Phantom's Mask** targets any character on either side and moves it to a uniformly random free space on its own side, any location except its current space. No free space: nothing. Counts as a move. ASSUMED. [A45]
 10.22 **Gargoyle** "here" is Gargoyle's location. "Enters" is played, summoned, or moved into that location from another location, either side, not Gargoyle itself. 1 damage from Gargoyle as a unit source. Intra-location moves do not count as entering. ASSUMED. [A46]
 10.23 **Balor** deals damage equal to its current ⚔️ to any enemy unit that moves (own Move, spell, Jabberwock, Phantom's Mask, crossing, …), after the move. Planning-time Moves trigger it when the move resolves. ASSUMED. [A47]
-10.24 **Blue Knight** "losing here" means the opponent is `winningHere` at its location (A25). The +2⚔️/+2❤️ is a permanent buff checked each `beforeCombat`. Alignment Good. ASSUMED. [A48]
+10.24 **Blue Knight** "losing here" means the opponent is `winningHere` at its location (A25): a broken original barrier is losing to an intact original regardless of HP, and otherwise strictly lower current HP. The +2⚔️/+2❤️ is a permanent buff checked each `beforeCombat`. Alignment Good. ASSUMED. [A48]
 10.25 **Moriarty**'s before-combat buff is true if any card (either side, anywhere) moved this round, even if that card later left play. Permanent buff per round it is true. ASSUMED. [A49]
 10.26 **Sherlock** On Reveal draws 2 if an enemy character was played from hand at its location this round and that character is still on the board (anywhere) when the On Reveal resolves, or a face-down enemy planned character occupies that location. "A card enters your hand" is any draw, named add-to-hand, or return-to-hand, including the 2 it draws (so On Reveal → +2/+2). Overdrawn cards that vanish (hand full) do not count (A24). ASSUMED. [A50]
 10.27 **Watson** after combat draws 1 if no enemy character was played at its location this round (the play happened, even if that character later left). ASSUMED. [A51]
@@ -172,7 +172,7 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A22 | `played` vs `entersPlay` vs `summoned` | `played` = from hand; `entersPlay` includes summons; `summoned` = effect put-into-play only |
 | A23 | When does `beforeCombat` fire? | after both reveals, before combat, priority order |
 | A24 | Is overdraw a discard? | no: the card evaporates; no on-discard triggers |
-| A25 | What is `winningHere`? | strictly more current barrier HP in that lane; tie = nobody (owner ruling 2026-12-16) |
+| A25 | What is `winningHere`? | original barrier ranks above a respawned one; same state, strictly more current HP; tie = nobody (owner ruling 2026-12-16) |
 | A26 | Transform | printed stats/traits/abilities of the new card; no buffs, no damage; no On Reveal / `entersPlay`; in hand, replace the card |
 | A27 | Copy (`copyOf`) | source's current power, max health and traits, undamaged; no On Reveal unless the effect says so |
 | A28 | How does `chance` roll? | the game's seeded RNG (`rng.chance`) |
@@ -195,7 +195,7 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A45 | Phantom's Mask destination | uniform random free space on its own side, any location except current; no free space = nothing; counts as a move |
 | A46 | Gargoyle "enters here" | played, summoned, or moved in from another location, either side, not self; 1 damage from Gargoyle |
 | A47 | Balor on enemy move | damage = Balor's current ⚔️ after the move; planning Moves count when they resolve |
-| A48 | Blue Knight "losing here" | opponent `winningHere` (A25); permanent +2/+2 each beforeCombat; alignment Good |
+| A48 | Blue Knight "losing here" | opponent `winningHere` (A25), including broken original = losing; permanent +2/+2 each beforeCombat; alignment Good |
 | A49 | Moriarty "any card moved this round" | either side, anywhere, even if the mover later left; permanent buff that round |
 | A50 | Sherlock On Reveal / enters hand | enemy played here this round and still on the board (or face-down here); own draws count for +1/+1; overdraw does not |
 | A51 | Watson after combat | draw 1 if no enemy was played at its location this round |
