@@ -126,7 +126,7 @@ Shards (~200k rows) under `--out/NNNNNN/`: `dense.npy`, `ids.npy`, `game_id.npy`
 
 `py/train_policy.py` trains a small dual-tower net on those rows and exports JSON (`"kind": "policy"`) for `matrix@pnet=<path>`.
 
-- **State input:** the linked sample's `ids`/`dense` (`policy_row`), encoded with `value_arch.ValueNet.concat_x` (embeddings + folded static card features; layout from the shard, typically v3).
+- **State input:** the linked sample's `ids`/`dense` (`policy_row`), encoded with `value_arch.ValueNet.concat_x` (embeddings + folded static card features; layout from the shard, typically v3). Loader keeps one state row per sample (ids as uint16) and a global `sample_idx` per play; the trunk runs once per decision and `h_s` is gathered onto that decision's plays.
 - **Play input:** `policy_ids` (acting, target) through the same card embedding + `W_f_card`, concatenated with `policy_dense` (22).
 - **Arch (defaults):** emb 8; state trunk 128→64 (`h_s`); play tower 64 (`h_p`); head MLP on `[h_s, h_p, h_s*h_p]` → 64 → 1 logit. Flags `--emb`, `--trunk`, `--play`, `--head`. `play` must equal `trunk[-1]`.
 - **Loss:** per-decision softmax cross-entropy against `target / Σ target` within `policy_decision`, grouped with `index_add` so a decision is never split across a batch. Decisions whose targets sum to 0 are skipped. Optional `--bce-weight` (default 0) adds a per-row BCE on the raw target.

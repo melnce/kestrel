@@ -17,11 +17,21 @@ from policy_arch import (
     recall_at_k,
 )
 from train_policy import (
+    collate_decisions,
     load_policy_shards,
     split_policy_by_game,
 )
 from train_value import MASK64, mix64
-from value_arch import DENSE_LEN, IDS_LEN, LAYOUT_VERSION
+from value_arch import (
+    DENSE_LEN,
+    DENSE_LEN_V1,
+    IDS_LEN,
+    IDS_LEN_V2,
+    LAYOUT_VERSION,
+    LAYOUT_VERSION_V1,
+    dense_len_for,
+    ids_len_for,
+)
 
 
 def test_recall_at_k_hand_built():
@@ -136,3 +146,95 @@ def test_load_policy_shards_refuses_missing(tmp_path: Path):
     (shard / "shard.json").write_text(json.dumps({"vocab": ["<empty>"], "encoding": {}}), encoding="utf-8")
     with pytest.raises(SystemExit, match="missing policy"):
         load_policy_shards([shard])
+
+
+def _write_v1_policy_shard(
+    path: Path,
+    *,
+    n_samples: int,
+    plays_per_sample: int,
+    vocab: list[str] | None = None,
+) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    vocab = vocab or ["<empty>", "<unknown>", "<unrevealed>", "card-a"]
+    dlen = dense_len_for(LAYOUT_VERSION_V1)
+    ilen = ids_len_for(LAYOUT_VERSION_V1)
+    assert dlen == DENSE_LEN_V1 and ilen == IDS_LEN_V2
+    n_plays = n_samples * plays_per_sample
+    rng = np.random.RandomState(0)
+    np.save(path / "dense.npy", rng.randn(n_samples, dlen).astype(np.float32))
+    np.save(path / "ids.npy", rng.randint(0, 4, size=(n_samples, ilen), dtype=np.uint16))
+    np.save(path / "game_id.npy", np.arange(n_samples, dtype=np.uint64))
+    prow = np.repeat(np.arange(n_samples, dtype=np.int64), plays_per_sample)
+    np.save(path / "policy_row.npy", prow)
+    np.save(path / "policy_ids.npy", rng.randint(0, 4, size=(n_plays, POLICY_IDS_LEN), dtype=np.uint16))
+    np.save(path / "policy_dense.npy", rng.randn(n_plays, POLICY_DENSE_LEN).astype(np.float32))
+    np.save(path / "policy_target.npy", rng.rand(n_plays).astype(np.float32))
+    np.save(path / "policy_decision.npy", prow.copy())
+    np.save(path / "policy_svp.npy", rng.randn(n_plays).astype(np.float32))
+    (path / "shard.json").write_text(
+        json.dumps(
+            {
+                "vocab": vocab,
+                "encoding": {
+                    "layout_version": LAYOUT_VERSION_V1,
+                    "dense_len": dlen,
+                    "ids_len": ilen,
+                },
+                "policy": {"dense_len": POLICY_DENSE_LEN, "ids_len": POLICY_IDS_LEN},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_load_policy_shards_does_not_duplicate_state(tmp_path: Path):
+    a = tmp_path / "000000"
+    b = tmp_path / "000001"
+    _write_v1_policy_shard(a, n_samples=5, plays_per_sample=4)
+    _write_v1_policy_shard(b, n_samples=3, plays_per_sample=4)
+    data = load_policy_shards([a, b])
+    assert data["n_samples"] == 8
+    assert data["dense"].shape[0] == 8
+    assert data["ids"].shape[0] == 8
+    assert data["game_id"].shape[0] == 8
+    assert data["n"] == 32
+    assert data["sample_idx"].shape[0] == 32
+    assert data["play_ids"].shape[0] == 32
+    # second shard's samples are offset by 5
+    assert int(data["sample_idx"][20]) == 5
+    assert data["ids"].dtype == np.uint16
+
+
+def test_grouped_state_trunk_matches_per_row():
+    torch.manual_seed(1)
+    model = PolicyNet(8, emb=4, trunk=[8, 4], play_h=4, head_h=4, layout_version=LAYOUT_VERSION)
+    rng = np.random.RandomState(1)
+    plays = [2, 3, 1]
+    n_dec = len(plays)
+    n = int(sum(plays))
+    dense_u = torch.from_numpy(rng.randn(n_dec, DENSE_LEN).astype(np.float32))
+    ids_u = torch.from_numpy(rng.randint(0, 8, size=(n_dec, IDS_LEN), dtype=np.int64))
+    play_ids = torch.from_numpy(rng.randint(0, 8, size=(n, POLICY_IDS_LEN), dtype=np.int64))
+    play_dense = torch.from_numpy(rng.randn(n, POLICY_DENSE_LEN).astype(np.float32))
+    didx = torch.tensor(np.repeat(np.arange(n_dec), plays), dtype=torch.int64)
+    model.eval()
+    with torch.no_grad():
+        grouped = model(dense_u, ids_u, play_ids, play_dense, decision_idx=didx)
+        per_row = model(dense_u[didx], ids_u[didx], play_ids, play_dense)
+    assert float((grouped - per_row).abs().max()) < 1e-6
+
+
+def test_collate_one_state_per_decision():
+    plays = 3
+    item = {
+        "dense": np.zeros(8, dtype=np.float32),
+        "ids": np.zeros(4, dtype=np.uint16),
+        "play_ids": np.zeros((plays, POLICY_IDS_LEN), dtype=np.uint16),
+        "play_dense": np.zeros((plays, POLICY_DENSE_LEN), dtype=np.float32),
+        "target": np.ones(plays, dtype=np.float32),
+    }
+    batch = collate_decisions([item, item])
+    assert tuple(batch["dense"].shape) == (2, 8)
+    assert tuple(batch["play_ids"].shape) == (6, POLICY_IDS_LEN)
+    assert batch["decision_idx"].tolist() == [0, 0, 0, 1, 1, 1]

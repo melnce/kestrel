@@ -13,6 +13,7 @@ import json
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -115,37 +116,48 @@ def load_policy_shards(paths: list[Path]) -> dict:
                     loc_feat, np.load(lf)
                 ):
                     raise SystemExit(f"{p}: feature matrices do not match the first shard")
-        # Load sample matrices fully: fancy-indexing a memmap of 1.6M policy
-        # rows into ~60k samples is tens of minutes; RAM copies are seconds.
-        state_dense = np.load(p / "dense.npy")
+        # One copy of state features per sample row. Policy rows keep a global
+        # sample index plus the small play arrays (not a duplicated state).
+        state_dense = np.ascontiguousarray(np.load(p / "dense.npy"), dtype=np.float32)
         state_ids = np.load(p / "ids.npy")
-        gid = np.load(p / "game_id.npy")
+        if state_ids.dtype == np.uint16:
+            state_ids = np.ascontiguousarray(state_ids)
+        else:
+            state_ids = np.ascontiguousarray(state_ids, dtype=np.uint16)
+        gid = np.ascontiguousarray(np.load(p / "game_id.npy"), dtype=np.uint64)
         prow = np.load(p / "policy_row.npy")
         pids = np.load(p / "policy_ids.npy")
         pdense = np.load(p / "policy_dense.npy")
         ptgt = np.load(p / "policy_target.npy")
         pdec = np.load(p / "policy_decision.npy")
         psvp = np.load(p / "policy_svp.npy")
+        n_s = int(state_dense.shape[0])
         m = int(prow.shape[0])
+        if state_ids.shape[0] != n_s or gid.shape[0] != n_s:
+            raise SystemExit(f"{p}: sample array length mismatch")
         if pids.shape != (m, POLICY_IDS_LEN) or pdense.shape != (m, POLICY_DENSE_LEN):
             raise SystemExit(f"{p}: policy array shapes {pids.shape} {pdense.shape}")
         if dense_l is None:
             dense_l = int(state_dense.shape[1])
             ids_l = int(state_ids.shape[1])
-        row_idx = prow.astype(np.int64, copy=False)
-        sd = np.ascontiguousarray(state_dense[row_idx], dtype=np.float32)
-        si = np.ascontiguousarray(state_ids[row_idx], dtype=np.int64)
-        sg = np.ascontiguousarray(np.asarray(gid)[row_idx], dtype=np.uint64)
+        prow = prow.astype(np.int64, copy=False)
+        if m and (int(prow.min()) < 0 or int(prow.max()) >= n_s):
+            raise SystemExit(f"{p}: policy_row out of range for {n_s} samples")
+        if pids.dtype == np.uint16:
+            play_ids = np.ascontiguousarray(pids)
+        else:
+            play_ids = np.ascontiguousarray(pids, dtype=np.uint16)
         chunks.append(
             {
-                "dense": sd,
-                "ids": si,
-                "game_id": sg,
-                "play_ids": np.asarray(pids, dtype=np.int64),
-                "play_dense": np.asarray(pdense, dtype=np.float32),
-                "target": np.asarray(ptgt, dtype=np.float32),
-                "decision": np.asarray(pdec, dtype=np.int64),
-                "svp": np.asarray(psvp, dtype=np.float32),
+                "dense": state_dense,
+                "ids": state_ids,
+                "game_id": gid,
+                "sample_idx": prow,
+                "play_ids": play_ids,
+                "play_dense": np.ascontiguousarray(pdense, dtype=np.float32),
+                "target": np.ascontiguousarray(ptgt, dtype=np.float32),
+                "decision": np.ascontiguousarray(pdec, dtype=np.int64),
+                "svp": np.ascontiguousarray(psvp, dtype=np.float32),
             }
         )
     dense = np.concatenate([c["dense"] for c in chunks], axis=0)
@@ -154,21 +166,30 @@ def load_policy_shards(paths: list[Path]) -> dict:
     play_ids = np.concatenate([c["play_ids"] for c in chunks], axis=0)
     play_dense = np.concatenate([c["play_dense"] for c in chunks], axis=0)
     target = np.concatenate([c["target"] for c in chunks], axis=0)
-    # Make decision ids unique across shards.
-    decision = np.concatenate([c["decision"] for c in chunks], axis=0).astype(np.int64)
-    offset = 0
+    svp = np.concatenate([c["svp"] for c in chunks], axis=0)
+    sample_idx = np.empty((play_ids.shape[0],), dtype=np.int64)
+    decision = np.empty((play_ids.shape[0],), dtype=np.int64)
+    sample_off = 0
+    dec_off = 0
     pos = 0
     for c in chunks:
-        n = c["decision"].shape[0]
-        if n:
-            decision[pos : pos + n] = c["decision"] + offset
-            offset = int(decision[pos : pos + n].max()) + 1
-        pos += n
-    svp = np.concatenate([c["svp"] for c in chunks], axis=0)
+        n_s = int(c["dense"].shape[0])
+        n_p = int(c["decision"].shape[0])
+        if n_p:
+            sample_idx[pos : pos + n_p] = c["sample_idx"] + sample_off
+            d = c["decision"] + dec_off
+            decision[pos : pos + n_p] = d
+            dec_off = int(d.max()) + 1
+        sample_off += n_s
+        pos += n_p
+    n_policy = int(play_ids.shape[0])
+    n_samples = int(dense.shape[0])
+    del chunks
     return {
         "dense": dense,
         "ids": ids,
         "game_id": game_id,
+        "sample_idx": sample_idx,
         "play_ids": play_ids,
         "play_dense": play_dense,
         "target": target,
@@ -180,7 +201,8 @@ def load_policy_shards(paths: list[Path]) -> dict:
         "loc_features": loc_feat,
         "card_feat_names": card_names or [],
         "loc_feat_names": loc_names or [],
-        "n": int(dense.shape[0]),
+        "n": n_policy,
+        "n_samples": n_samples,
         "n_shards": len(paths),
         "dense_len": dense_l,
         "ids_len": ids_l,
@@ -229,14 +251,19 @@ def split_policy_by_game(
     return train, val
 
 
+def play_game_ids(data: dict) -> np.ndarray:
+    """Per-policy-row game id via the linked sample (not a stored copy)."""
+    return np.asarray(data["game_id"])[np.asarray(data["sample_idx"], dtype=np.int64)]
+
+
 def exclude_game_ids_policy(data: dict, rows: np.ndarray, held: set[int]) -> tuple[np.ndarray, int]:
     if rows.size == 0 or not held:
         return rows, 0
+    gid = play_game_ids(data)
     keep = []
     n_ex = 0
     for r in rows:
-        gid = int(data["game_id"][int(r)]) & MASK64
-        if gid in held:
+        if int(gid[int(r)]) & MASK64 in held:
             n_ex += 1
         else:
             keep.append(int(r))
@@ -286,22 +313,35 @@ class DecisionSet(Dataset):
 
     def __getitem__(self, i: int):
         idx = self.groups[i]
-        return {k: self.data[k][idx] for k in ("dense", "ids", "play_ids", "play_dense", "target")}
+        sample = int(self.data["sample_idx"][idx[0]])
+        return {
+            "dense": self.data["dense"][sample],
+            "ids": self.data["ids"][sample],
+            "play_ids": self.data["play_ids"][idx],
+            "play_dense": self.data["play_dense"][idx],
+            "target": self.data["target"][idx],
+        }
 
 
 def collate_decisions(batch: list[dict]) -> dict[str, torch.Tensor]:
-    """Concat plays; remap decision ids to 0..B-1. Complete decisions only."""
-    parts = []
-    dec = []
-    for i, item in enumerate(batch):
-        n = int(item["target"].shape[0])
-        parts.append(item)
-        dec.append(np.full(n, i, dtype=np.int64))
-    out = {}
-    for key in ("dense", "ids", "play_ids", "play_dense", "target"):
-        out[key] = torch.from_numpy(np.concatenate([p[key] for p in parts], axis=0))
-    out["decision_idx"] = torch.from_numpy(np.concatenate(dec, axis=0))
-    return out
+    """One state per decision, plays concatenated, ``decision_idx`` 0..B-1."""
+    n_plays = [int(item["target"].shape[0]) for item in batch]
+    dense = np.stack([p["dense"] for p in batch], axis=0)
+    ids = np.stack([p["ids"] for p in batch], axis=0)
+    play_ids = np.concatenate([p["play_ids"] for p in batch], axis=0)
+    play_dense = np.concatenate([p["play_dense"] for p in batch], axis=0)
+    target = np.concatenate([p["target"] for p in batch], axis=0)
+    decision_idx = np.concatenate(
+        [np.full(n, i, dtype=np.int64) for i, n in enumerate(n_plays)], axis=0
+    )
+    return {
+        "dense": torch.from_numpy(np.ascontiguousarray(dense, dtype=np.float32)),
+        "ids": torch.from_numpy(np.ascontiguousarray(ids, dtype=np.int64)),
+        "play_ids": torch.from_numpy(np.ascontiguousarray(play_ids, dtype=np.int64)),
+        "play_dense": torch.from_numpy(np.ascontiguousarray(play_dense, dtype=np.float32)),
+        "target": torch.from_numpy(np.ascontiguousarray(target, dtype=np.float32)),
+        "decision_idx": torch.from_numpy(decision_idx),
+    }
 
 
 def random_order_scores(n: int, rng: np.random.RandomState) -> np.ndarray:
@@ -358,15 +398,26 @@ def metrics_table(
     return out
 
 
+def rss_suffix() -> str:
+    try:
+        import resource as _resource
+
+        rss_mb = _resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss / 1024.0
+        return f"  rss {rss_mb:.0f} MB"
+    except Exception:
+        return ""
+
+
 def print_val_table(m: dict) -> None:
-    print(f"val decisions {m['n_decisions']}")
-    print(f"{'metric':<16} {'net':>10} {'svp':>10} {'random':>10}")
+    print(f"val decisions {m['n_decisions']}", flush=True)
+    print(f"{'metric':<16} {'net':>10} {'svp':>10} {'random':>10}", flush=True)
     ce = m["cross_entropy"]
-    print(f"{'cross-entropy':<16} {ce:10.4f} {'—':>10} {'—':>10}")
+    print(f"{'cross-entropy':<16} {ce:10.4f} {'—':>10} {'—':>10}", flush=True)
     for k in (4, 8, 12):
         r = m["recall"][str(k)]
         print(
-            f"{'recall@'+str(k):<16} {r['net']:10.4f} {r['svp']:10.4f} {r['random']:10.4f}"
+            f"{'recall@'+str(k):<16} {r['net']:10.4f} {r['svp']:10.4f} {r['random']:10.4f}",
+            flush=True,
         )
 
 
@@ -380,17 +431,20 @@ def predict_logits(model: PolicyNet, loader: DataLoader, device: torch.device) -
                 batch["ids"].to(device),
                 batch["play_ids"].to(device),
                 batch["play_dense"].to(device),
+                decision_idx=batch["decision_idx"].to(device),
             )
             out.append(logit.cpu().numpy())
     return np.concatenate(out, axis=0) if out else np.zeros((0,), dtype=np.float32)
 
 
 def first_policy_rows(data: dict, n: int):
+    """First N policy rows with state gathered per play (pnetcheck layout)."""
     take = min(n, data["n"])
+    si = data["sample_idx"][:take]
     return (
-        data["dense"][:take],
-        data["ids"][:take],
-        data["play_ids"][:take],
+        data["dense"][si],
+        np.asarray(data["ids"][si], dtype=np.int64),
+        np.asarray(data["play_ids"][:take], dtype=np.int64),
         data["play_dense"][:take],
     )
 
@@ -567,7 +621,9 @@ def main() -> None:
     data = load_policy_shards(shards)
     vocab = data["vocab"]
     layout = int(data["layout_version"])
-    train_rows, val_rows = split_policy_by_game(data["game_id"], data["decision"], seed=args.seed)
+    train_rows, val_rows = split_policy_by_game(
+        play_game_ids(data), data["decision"], seed=args.seed
+    )
     val_fixed = None
     val_fixed_dirs: list[Path] = []
     if args.val_data:
@@ -584,11 +640,13 @@ def main() -> None:
     train_g = group_decisions(data["decision"], train_rows)
     val_g = group_decisions(data["decision"], val_rows)
     print(
-        f"policy rows {data['n']}  shards {data['n_shards']}  vocab {len(vocab)}  "
+        f"policy rows {data['n']}  samples {data['n_samples']}  shards {data['n_shards']}  vocab {len(vocab)}  "
         f"layout v{layout}  F_card {f_card}  F_loc {f_loc}  "
         f"train_dec {len(train_g)}  val_dec {len(val_g)}  device {device}  lr {lr}"
         + ("  (finetune)" if args.init is not None else "")
         + f"  bce_weight {args.bce_weight}"
+        + rss_suffix(),
+        flush=True,
     )
 
     if args.init:
@@ -647,6 +705,7 @@ def main() -> None:
     bad = 0
     bce_w = float(args.bce_weight)
     for epoch in range(1, args.epochs + 1):
+        t_epoch = time.perf_counter()
         model.train()
         total = 0.0
         n_dec = 0
@@ -658,7 +717,7 @@ def main() -> None:
             y = batch["target"].to(device)
             didx = batch["decision_idx"].to(device)
             opt.zero_grad(set_to_none=True)
-            logit = model(dense, ids, play_ids, play_dense)
+            logit = model(dense, ids, play_ids, play_dense, decision_idx=didx)
             loss = decision_softmax_ce(logit, y, didx)
             if bce_w > 0:
                 loss = loss + bce_w * torch.nn.functional.binary_cross_entropy_with_logits(logit, y)
@@ -677,6 +736,7 @@ def main() -> None:
                     batch["ids"].to(device),
                     batch["play_ids"].to(device),
                     batch["play_dense"].to(device),
+                    decision_idx=batch["decision_idx"].to(device),
                 )
                 y = batch["target"].to(device)
                 didx = batch["decision_idx"].to(device)
@@ -685,7 +745,12 @@ def main() -> None:
                 vtotal += float(loss.item()) * nd
                 vn += nd
         vl = vtotal / max(vn, 1)
-        print(f"epoch {epoch:02d}  train_ce {total / max(n_dec, 1):.4f}  val_ce {vl:.4f}")
+        dt = time.perf_counter() - t_epoch
+        print(
+            f"epoch {epoch:02d}  train_ce {total / max(n_dec, 1):.4f}  val_ce {vl:.4f}  "
+            f"{dt:.1f}s{rss_suffix()}",
+            flush=True,
+        )
         if vl < best_loss - 1e-6:
             best_loss = vl
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}

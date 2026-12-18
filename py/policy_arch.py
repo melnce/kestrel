@@ -96,6 +96,12 @@ class PolicyNet(nn.Module):
     def concat_x(self, dense: torch.Tensor, ids: torch.Tensor, id_dropout: float = 0.0) -> torch.Tensor:
         return self.encoder.concat_x(dense, ids, id_dropout=id_dropout)
 
+    def state_h(self, dense: torch.Tensor, ids: torch.Tensor, id_dropout: float = 0.0) -> torch.Tensor:
+        x = self.concat_x(dense, ids, id_dropout=id_dropout)
+        for layer in self.trunk:
+            x = F.relu(layer(x))
+        return x
+
     def _play_embed(self, play_ids: torch.Tensor) -> torch.Tensor:
         orig = play_ids.long()
         v = self.vocab_n
@@ -118,11 +124,18 @@ class PolicyNet(nn.Module):
         play_ids: torch.Tensor,
         play_dense: torch.Tensor,
         id_dropout: float = 0.0,
+        decision_idx: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        x = self.concat_x(dense, ids, id_dropout=id_dropout)
-        for layer in self.trunk:
-            x = F.relu(layer(x))
-        h_s = x
+        """Logits for each play.
+
+        ``dense``/``ids`` are either one state per play (``decision_idx is None``,
+        the pnetcheck / per-row path) or one state per decision, in which case
+        ``decision_idx`` (int64 [n_plays]) gathers ``h_s`` onto each play. The
+        two paths are the same math; the second runs the trunk once per decision.
+        """
+        h_s = self.state_h(dense, ids, id_dropout=id_dropout)
+        if decision_idx is not None:
+            h_s = h_s.index_select(0, decision_idx.long())
         pe = self._play_embed(play_ids)
         acting = pe[:, 0, :]
         target = pe[:, 1, :]
