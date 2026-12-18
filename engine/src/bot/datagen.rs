@@ -24,10 +24,11 @@ use crate::bot::review::{
 use crate::bot::{build_policy, DeckInfo, OppPrior, PolicySpec};
 use crate::db::{CardDb, CardId};
 use crate::npy;
+use crate::plan::{legal_plays, Plan, PlanState, Play, Target};
 use crate::record::{self, Record};
 use crate::rng::Rng;
 use crate::snapshot;
-use crate::state::{Outcome, Phase};
+use crate::state::{Outcome, Phase, Uid, LOCATIONS, SPACES};
 
 pub use crate::bot::review::record_game_indices;
 
@@ -75,7 +76,41 @@ pub struct DatagenConfig {
     /// shards stay aligned. Matrix search still uses `EvalWeights::default()`
     /// (eval_v2). `--hand-eval v2` opts into recording eval_v2.
     pub hand_eval: EvalVersion,
+    /// When set, record per-play mixed-strategy targets for a later policy net.
+    /// Off by default; shards then have no `policy_*` files and no `policy` key.
+    pub policy_data: bool,
 }
+
+/// Policy-play id columns (shard vocab, same as the value encoder).
+pub const POLICY_IDS_LEN: usize = 2;
+/// Dense length of a policy-play row. See [`POLICY_DENSE_FIELDS`].
+pub const POLICY_DENSE_LEN: usize = 3 + LOCATIONS + SPACES + 6 + LOCATIONS + 4;
+
+pub const POLICY_IDS_FIELDS: &[&str] = &["acting_card", "target_card"];
+pub const POLICY_DENSE_FIELDS: &[&str] = &[
+    "kind_unit",
+    "kind_spell",
+    "kind_move",
+    "loc_0",
+    "loc_1",
+    "loc_2",
+    "space_0",
+    "space_1",
+    "space_2",
+    "tgt_none",
+    "tgt_own_char",
+    "tgt_opp_char",
+    "tgt_own_barrier",
+    "tgt_opp_barrier",
+    "tgt_space",
+    "tgt_loc_0",
+    "tgt_loc_1",
+    "tgt_loc_2",
+    "n_targets",
+    "n_choices",
+    "cost",
+    "in_legal",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeckMode {
@@ -118,6 +153,7 @@ pub struct DatagenStats {
     pub games_per_s: f64,
     pub samples_per_s: f64,
     pub shards: usize,
+    pub policy_rows: usize,
 }
 
 struct Sample {
@@ -135,6 +171,14 @@ struct Sample {
     package: u8,
 }
 
+struct PolicySample {
+    sample_row: i64,
+    decision: i64,
+    ids: [u16; POLICY_IDS_LEN],
+    dense: [f32; POLICY_DENSE_LEN],
+    target: f32,
+}
+
 struct GameOut {
     samples: Vec<Sample>,
     truncated: bool,
@@ -142,6 +186,7 @@ struct GameOut {
     game_id: u64,
     review: GameReview,
     record: Option<Record>,
+    policy: Vec<PolicySample>,
 }
 
 struct GameMeta {
@@ -154,6 +199,8 @@ struct GameMeta {
 struct ShardBuf {
     samples: Vec<Sample>,
     games: Vec<GameMeta>,
+    policy: Vec<PolicySample>,
+    next_decision: i64,
 }
 
 /// Deterministic id unique for `(seed, game_index)`.
@@ -240,9 +287,12 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
     let mut buf = ShardBuf {
         samples: Vec::new(),
         games: Vec::new(),
+        policy: Vec::new(),
+        next_decision: 0,
     };
     let mut shard_idx = 0usize;
     let mut total_samples = 0usize;
+    let mut total_policy_rows = 0usize;
     let mut truncated = 0u64;
     let mut budget_hits = 0u64;
     let mut max_triggers_per_round = 0u32;
@@ -304,16 +354,32 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
                     shard_idx,
                     &buf.samples,
                     &buf.games,
+                    &buf.policy,
                     &vocab,
                     cfg,
                     &db,
                 )?;
+                total_policy_rows += buf.policy.len();
                 written += 1;
                 shard_idx += 1;
                 buf.samples.clear();
                 buf.games.clear();
+                buf.policy.clear();
+                buf.next_decision = 0;
             }
             total_samples += g.samples.len();
+            let sample_base = buf.samples.len() as i64;
+            let decision_base = buf.next_decision;
+            let mut max_dec = decision_base - 1;
+            for mut row in g.policy {
+                row.sample_row += sample_base;
+                row.decision += decision_base;
+                max_dec = max_dec.max(row.decision);
+                buf.policy.push(row);
+            }
+            if max_dec >= buf.next_decision {
+                buf.next_decision = max_dec + 1;
+            }
             buf.games.push(GameMeta {
                 game_id: g.game_id,
                 decks: g.decks,
@@ -346,10 +412,12 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
             shard_idx,
             &buf.samples,
             &buf.games,
+            &buf.policy,
             &vocab,
             cfg,
             &db,
         )?;
+        total_policy_rows += buf.policy.len();
         written += 1;
     }
 
@@ -380,6 +448,7 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
         games_per_s: n as f64 / gen_secs,
         samples_per_s: total_samples as f64 / gen_secs,
         shards: written,
+        policy_rows: total_policy_rows,
     };
     Ok(stats)
 }
@@ -493,6 +562,8 @@ fn play_one(
     let mut plays = Vec::new();
     let mut unspent_mana = Vec::new();
     let mut positions: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+    let mut policy: Vec<PolicySample> = Vec::new();
+    let mut next_decision: i64 = 0;
     while st.phase == Phase::Plan && st.round <= cfg.max_rounds {
         count_positions(db, &st, &mut positions);
         let mut pending: Vec<(Obs, u16, u8, f32, u8)> = Vec::with_capacity(2);
@@ -509,12 +580,32 @@ fn play_one(
             ));
         }
         let a = pa.plan(&st, db, 0, loc_pool);
+        let mix_a = pa.last_mix();
         let va = pa.last_value();
         let b = pb.plan(&st, db, 1, loc_pool);
+        let mix_b = pb.last_mix();
         let vb = pb.last_value();
         let sv = [va.unwrap_or(f32::NAN), vb.unwrap_or(f32::NAN)];
+        let mixes = [mix_a, mix_b];
         for (i, (obs, round, seat, hand_eval, pkg)) in pending.into_iter().enumerate() {
+            let sample_idx = samples_raw.len() as i64;
             samples_raw.push((obs, round, seat, hand_eval, pkg, sv[i]));
+            if cfg.policy_data {
+                if let Some((plans, probs)) = &mixes[i] {
+                    let rows = collect_policy_rows(&st, db, vocab, i, plans, probs);
+                    let decision = next_decision;
+                    next_decision += 1;
+                    for (_play, ids, dense, target) in rows {
+                        policy.push(PolicySample {
+                            sample_row: sample_idx,
+                            decision,
+                            ids,
+                            dense,
+                            target,
+                        });
+                    }
+                }
+            }
         }
         rec_rounds.push([a.clone(), b.clone()]);
         let pre_mana = [st.players[0].mana, st.players[1].mana];
@@ -601,7 +692,165 @@ fn play_one(
         game_id: gid,
         review,
         record,
+        policy,
     })
+}
+
+const _: () = assert!(POLICY_DENSE_FIELDS.len() == POLICY_DENSE_LEN);
+const _: () = assert!(POLICY_IDS_FIELDS.len() == POLICY_IDS_LEN);
+
+fn collect_policy_rows(
+    st: &crate::state::State,
+    db: &CardDb,
+    vocab: &Vocab,
+    me: usize,
+    plans: &[Plan],
+    probs: &[f32],
+) -> Vec<(Play, [u16; POLICY_IDS_LEN], [f32; POLICY_DENSE_LEN], f32)> {
+    let psum: f32 = probs.iter().copied().sum();
+    assert!(
+        (psum - 1.0).abs() < 1e-3,
+        "mix probabilities sum to {psum}, want ~1"
+    );
+    let legal = legal_plays(st, db, me, &PlanState::new(st, me));
+    let mut plays: Vec<(Play, bool)> = legal.into_iter().map(|p| (p, true)).collect();
+    for plan in plans {
+        for play in plan {
+            if !plays.iter().any(|(q, _)| q == play) {
+                plays.push((play.clone(), false));
+            }
+        }
+    }
+    plays
+        .into_iter()
+        .map(|(play, in_legal)| {
+            let target: f32 = plans
+                .iter()
+                .zip(probs.iter())
+                .map(|(plan, p)| {
+                    if plan.iter().any(|q| q == &play) {
+                        *p
+                    } else {
+                        0.0
+                    }
+                })
+                .sum();
+            let (ids, dense) = encode_policy_play(st, db, vocab, me, &play, in_legal);
+            (play, ids, dense, target)
+        })
+        .collect()
+}
+
+fn hand_card_id(st: &crate::state::State, me: usize, uid: Uid) -> Option<CardId> {
+    st.players[me]
+        .hand
+        .iter()
+        .find(|h| h.uid == uid)
+        .map(|h| h.card)
+}
+
+fn hand_card_cost(st: &crate::state::State, db: &CardDb, me: usize, uid: Uid) -> f32 {
+    st.players[me]
+        .hand
+        .iter()
+        .find(|h| h.uid == uid)
+        .map(|h| crate::game::card_cost(st, db, me, h) as f32)
+        .unwrap_or(0.0)
+}
+
+fn move_unit_card(st: &crate::state::State, uid: Uid) -> Option<CardId> {
+    st.find_uid(uid)
+        .and_then(|(p, l, s)| st.board[p][l][s].as_ref().map(|u| u.card))
+}
+
+fn encode_policy_play(
+    st: &crate::state::State,
+    db: &CardDb,
+    vocab: &Vocab,
+    me: usize,
+    play: &Play,
+    in_legal: bool,
+) -> ([u16; POLICY_IDS_LEN], [f32; POLICY_DENSE_LEN]) {
+    let mut dense = [0.0f32; POLICY_DENSE_LEN];
+    let (acting, loc_space, targets, n_choices, cost) = match play {
+        Play::Unit {
+            hand,
+            l,
+            s,
+            targets,
+            choices,
+        } => {
+            dense[0] = 1.0;
+            (
+                hand_card_id(st, me, *hand),
+                Some((*l, *s)),
+                targets.as_slice(),
+                choices.len(),
+                hand_card_cost(st, db, me, *hand),
+            )
+        }
+        Play::Spell {
+            hand,
+            targets,
+            choices,
+        } => {
+            dense[1] = 1.0;
+            (
+                hand_card_id(st, me, *hand),
+                None,
+                targets.as_slice(),
+                choices.len(),
+                hand_card_cost(st, db, me, *hand),
+            )
+        }
+        Play::Move { unit, l, s } => {
+            dense[2] = 1.0;
+            (move_unit_card(st, *unit), Some((*l, *s)), &[][..], 0, 0.0)
+        }
+    };
+    if let Some((l, s)) = loc_space {
+        if (l as usize) < LOCATIONS {
+            dense[3 + l as usize] = 1.0;
+        }
+        if (s as usize) < SPACES {
+            dense[6 + s as usize] = 1.0;
+        }
+    }
+    match targets.first() {
+        None => dense[9] = 1.0,
+        Some(Target::Char { p, l, .. }) => {
+            dense[if *p as usize == me { 10 } else { 11 }] = 1.0;
+            if (*l as usize) < LOCATIONS {
+                dense[15 + *l as usize] = 1.0;
+            }
+        }
+        Some(Target::Barrier { p, l }) => {
+            dense[if *p as usize == me { 12 } else { 13 }] = 1.0;
+            if (*l as usize) < LOCATIONS {
+                dense[15 + *l as usize] = 1.0;
+            }
+        }
+        Some(Target::Space { l, .. }) => {
+            dense[14] = 1.0;
+            if (*l as usize) < LOCATIONS {
+                dense[15 + *l as usize] = 1.0;
+            }
+        }
+    }
+    dense[18] = targets.len() as f32;
+    dense[19] = n_choices as f32;
+    dense[20] = cost;
+    dense[21] = if in_legal { 1.0 } else { 0.0 };
+
+    let acting_id = acting.map(|id| vocab.card(db, id)).unwrap_or(0);
+    let target_id = match targets.iter().find(|t| matches!(t, Target::Char { .. })) {
+        Some(Target::Char { p, l, s }) => st.board[*p as usize][*l as usize][*s as usize]
+            .as_ref()
+            .map(|u| vocab.card(db, u.card))
+            .unwrap_or(0),
+        _ => 0,
+    };
+    ([acting_id, target_id], dense)
 }
 
 fn label_for(outcome: Option<Outcome>, seat: u8, truncated: bool) -> f32 {
@@ -760,6 +1009,7 @@ fn write_shard(
     idx: usize,
     samples: &[Sample],
     games: &[GameMeta],
+    policy: &[PolicySample],
     vocab: &Vocab,
     cfg: &DatagenConfig,
     db: &CardDb,
@@ -877,6 +1127,37 @@ fn write_shard(
     });
     if let Some(features) = feat_meta {
         meta["features"] = features;
+    }
+    if cfg.policy_data {
+        let m = policy.len();
+        let mut policy_row = Vec::with_capacity(m);
+        let mut policy_ids = Vec::with_capacity(m * POLICY_IDS_LEN);
+        let mut policy_dense = Vec::with_capacity(m * POLICY_DENSE_LEN);
+        let mut policy_target = Vec::with_capacity(m);
+        let mut policy_decision = Vec::with_capacity(m);
+        for r in policy {
+            policy_row.push(r.sample_row);
+            policy_ids.extend_from_slice(&r.ids);
+            policy_dense.extend_from_slice(&r.dense);
+            policy_target.push(r.target);
+            policy_decision.push(r.decision);
+        }
+        npy::write_i64_1d(shard.join("policy_row.npy"), &policy_row)?;
+        npy::write_u16_2d(shard.join("policy_ids.npy"), m, POLICY_IDS_LEN, &policy_ids)?;
+        npy::write_f32_2d(
+            shard.join("policy_dense.npy"),
+            m,
+            POLICY_DENSE_LEN,
+            &policy_dense,
+        )?;
+        npy::write_f32_1d(shard.join("policy_target.npy"), &policy_target)?;
+        npy::write_i64_1d(shard.join("policy_decision.npy"), &policy_decision)?;
+        meta["policy"] = json!({
+            "dense_len": POLICY_DENSE_LEN,
+            "ids_len": POLICY_IDS_LEN,
+            "dense_fields": POLICY_DENSE_FIELDS,
+            "ids_fields": POLICY_IDS_FIELDS,
+        });
     }
     std::fs::write(
         shard.join("shard.json"),
@@ -1037,5 +1318,104 @@ fn count_positions(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod policy_row_tests {
+    use super::*;
+    use crate::bot::matrix::MatrixPolicy;
+    use crate::bot::Policy;
+    use crate::game::{self, Setup};
+
+    fn opening() -> (CardDb, crate::state::State, Vec<u16>) {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
+        let db = CardDb::load_dir(&dir).unwrap();
+        let load_deck = |db: &CardDb, f: &str| {
+            let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../decks")
+                .join(f);
+            db.deck(&serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap())
+                .unwrap()
+        };
+        let pigs = load_deck(&db, "three-pigs.json");
+        let arthur = load_deck(&db, "king-arthur.json");
+        let pool = db.supported_locations();
+        let mut st = game::new_game(
+            &db,
+            &Setup {
+                decks: [pigs, arthur],
+                location_pool: pool.clone(),
+                seed: 1,
+            },
+        );
+        game::mulligan(&db, &mut st, 0, 0);
+        game::mulligan(&db, &mut st, 1, 0);
+        (db, st, pool)
+    }
+
+    #[test]
+    fn policy_rows_cover_mix_plays_and_match_recomputed_targets() {
+        let (db, st, pool) = opening();
+        let vocab = Vocab::from_db(&db);
+        let mut bot = MatrixPolicy::new(1);
+        bot.worlds = 2;
+        bot.cands = 6;
+        bot.iters = 200;
+        bot.deterministic = true;
+        let _ = bot.plan(&st, &db, 0, &pool);
+        let (plans, probs) = bot.last_mix().expect("matrix stores last_mix");
+        let psum: f32 = probs.iter().sum();
+        assert!((psum - 1.0).abs() < 1e-3, "psum={psum}");
+        let rows = collect_policy_rows(&st, &db, &vocab, 0, &plans, &probs);
+        assert!(!rows.is_empty());
+        for plan in &plans {
+            for play in plan {
+                assert!(
+                    rows.iter().any(|(p, _, _, _)| p == play),
+                    "mix play {play:?} missing a policy row"
+                );
+            }
+        }
+        let mut max_t = f32::NEG_INFINITY;
+        for (play, _, _, target) in &rows {
+            assert!(
+                *target >= 0.0 && *target <= 1.0 + 1e-5,
+                "target {target} out of [0,1]"
+            );
+            let recomputed: f32 = plans
+                .iter()
+                .zip(probs.iter())
+                .map(|(plan, p)| {
+                    if plan.iter().any(|q| q == play) {
+                        *p
+                    } else {
+                        0.0
+                    }
+                })
+                .sum();
+            assert!(
+                (target - recomputed).abs() < 1e-5,
+                "target {target} != recomputed {recomputed} for {play:?}"
+            );
+            max_t = max_t.max(*target);
+        }
+        let expected_max = rows
+            .iter()
+            .map(|(play, _, _, _)| {
+                plans
+                    .iter()
+                    .zip(probs.iter())
+                    .map(|(plan, p)| {
+                        if plan.iter().any(|q| q == play) {
+                            *p
+                        } else {
+                            0.0
+                        }
+                    })
+                    .sum::<f32>()
+            })
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!((max_t - expected_max).abs() < 1e-5);
     }
 }

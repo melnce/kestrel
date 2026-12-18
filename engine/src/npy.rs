@@ -31,6 +31,7 @@ pub enum Dtype {
     U8,
     U16,
     U64,
+    I64,
 }
 
 impl Dtype {
@@ -40,6 +41,7 @@ impl Dtype {
             Dtype::U8 => "|u1",
             Dtype::U16 => "<u2",
             Dtype::U64 => "<u8",
+            Dtype::I64 => "<i8",
         }
     }
 
@@ -49,6 +51,7 @@ impl Dtype {
             Dtype::U8 => 1,
             Dtype::U16 => 2,
             Dtype::U64 => 8,
+            Dtype::I64 => 8,
         }
     }
 
@@ -58,6 +61,7 @@ impl Dtype {
             "|u1" | "u1" | "|i1" => Ok(Dtype::U8),
             "<u2" => Ok(Dtype::U16),
             "<u8" => Ok(Dtype::U64),
+            "<i8" => Ok(Dtype::I64),
             other => Err(NpyError(format!("unsupported npy dtype {other}"))),
         }
     }
@@ -159,6 +163,11 @@ pub fn write_f32_1d(path: impl AsRef<Path>, data: &[f32]) -> Result<(), NpyError
     write_npy(path, Dtype::F32, &[data.len()], &bytes)
 }
 
+pub fn write_i64_1d(path: impl AsRef<Path>, data: &[i64]) -> Result<(), NpyError> {
+    let bytes: Vec<u8> = data.iter().flat_map(|x| x.to_le_bytes()).collect();
+    write_npy(path, Dtype::I64, &[data.len()], &bytes)
+}
+
 pub struct NpyArray {
     pub dtype: Dtype,
     pub shape: Vec<usize>,
@@ -255,6 +264,17 @@ pub fn read_u64_1d(path: impl AsRef<Path>) -> Result<Vec<u64>, NpyError> {
     Ok(a.data
         .chunks_exact(8)
         .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+        .collect())
+}
+
+pub fn read_i64_1d(path: impl AsRef<Path>) -> Result<Vec<i64>, NpyError> {
+    let a = read_npy(path)?;
+    if a.dtype != Dtype::I64 {
+        return Err(NpyError("expected i64".into()));
+    }
+    Ok(a.data
+        .chunks_exact(8)
+        .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
         .collect())
 }
 

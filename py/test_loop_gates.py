@@ -8,6 +8,7 @@ from pathlib import Path
 from loop import (
     LADDER_HEADER,
     append_ladder,
+    build_datagen_cmd,
     build_gate_cmds,
     build_train_cmd,
     parse_matchup,
@@ -214,6 +215,46 @@ def _train_kwargs(tmp_path: Path, **extra):
 def test_build_train_cmd_omits_val_data_by_default(tmp_path: Path):
     cmd, _ = build_train_cmd(**_train_kwargs(tmp_path))
     assert "--val-data" not in cmd
+
+
+def test_policy_data_omitted_by_default():
+    cmd = build_datagen_cmd(
+        games=10,
+        threads=2,
+        seed=1,
+        out="data/gen0",
+        a="matrix",
+        b="matrix",
+        worlds=8,
+        cands=12,
+        deck_mix="meta=0.5,themed=0.33,random=0.17",
+        deck_pool="decks/meta",
+        same_category=0.8,
+        min_card_count=500,
+        layout=2,
+    )
+    assert "--policy-data" not in cmd
+
+
+def test_policy_data_passthrough():
+    cmd = build_datagen_cmd(
+        games=10,
+        threads=2,
+        seed=1,
+        out="data/gen0",
+        a="matrix",
+        b="matrix",
+        worlds=8,
+        cands=12,
+        deck_mix="meta=0.5,themed=0.33,random=0.17",
+        deck_pool="decks/meta",
+        same_category=0.8,
+        min_card_count=500,
+        layout=2,
+        policy_data=True,
+    )
+    assert cmd[-1] == "--policy-data"
+    assert cmd.count("--policy-data") == 1
 
 
 def test_build_train_cmd_val_data_passthrough(tmp_path: Path):

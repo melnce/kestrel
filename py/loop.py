@@ -75,6 +75,65 @@ def apply_policy_opts(spec: str, opts: str) -> str:
     return f"{spec}@{extra}"
 
 
+def build_datagen_cmd(
+    *,
+    games: int,
+    threads: int,
+    seed: int,
+    out: str | Path,
+    a: str,
+    b: str,
+    worlds: int,
+    cands: int,
+    deck_mix: str,
+    deck_pool: str,
+    same_category: float,
+    min_card_count: int,
+    layout: int,
+    coverage: str | None = None,
+    policy_data: bool = False,
+) -> list[str]:
+    cmd = [
+        "cargo",
+        "run",
+        "--release",
+        "--bin",
+        "datagen",
+        "--",
+        "--games",
+        str(games),
+        "--threads",
+        str(threads),
+        "--seed",
+        str(seed),
+        "--out",
+        str(out),
+        "--a",
+        a,
+        "--b",
+        b,
+        "--worlds",
+        str(worlds),
+        "--cands",
+        str(cands),
+        "--deck-mix",
+        deck_mix,
+        "--deck-pool",
+        deck_pool,
+        "--same-category",
+        str(same_category),
+        "--min-card-count",
+        str(min_card_count),
+        "--layout",
+        str(layout),
+    ]
+    if coverage:
+        cmd += ["--coverage", coverage]
+    if policy_data:
+        cmd.append("--policy-data")
+    return cmd
+
+
 def build_datagen_policy_specs(
     gen: int,
     root: Path,
@@ -657,6 +716,11 @@ def main() -> None:
         help="print datagen policy specs and cargo command, then exit",
     )
     ap.add_argument(
+        "--policy-data",
+        action="store_true",
+        help="pass --policy-data to datagen (per-play mix targets; default off)",
+    )
+    ap.add_argument(
         "--target",
         choices=("outcome", "mix", "lambda"),
         default="outcome",
@@ -704,51 +768,29 @@ def main() -> None:
         require_prev_net=require_prev,
     )
 
-    def datagen_cmd(a_spec: str, b_spec: str) -> list[str]:
-        cmd = [
-            "cargo",
-            "run",
-            "--release",
-            "--bin",
-            "datagen",
-            "--",
-            "--games",
-            str(args.games),
-            "--threads",
-            str(args.threads),
-            "--seed",
-            str(args.seed + gen),
-            "--out",
-            str(data_dir),
-            "--a",
-            a_spec,
-            "--b",
-            b_spec,
-            "--worlds",
-            str(args.worlds),
-            "--cands",
-            str(args.cands),
-            "--deck-mix",
-            args.deck_mix,
-            "--deck-pool",
-            args.deck_pool,
-            "--same-category",
-            str(args.same_category),
-            "--min-card-count",
-            str(args.min_card_count),
-            "--layout",
-            str(args.layout),
-        ]
-        coverage = args.coverage
-        if coverage is None and gen > 0:
-            prev_report = ROOT / "data" / f"gen{gen - 1}" / "report.json"
-            if prev_report.is_file():
-                coverage = str(prev_report)
-        if coverage:
-            cmd += ["--coverage", coverage]
-        return cmd
+    coverage = args.coverage
+    if coverage is None and gen > 0:
+        prev_report = ROOT / "data" / f"gen{gen - 1}" / "report.json"
+        if prev_report.is_file():
+            coverage = str(prev_report)
 
-    dg_cmd = datagen_cmd(a, b)
+    dg_cmd = build_datagen_cmd(
+        games=args.games,
+        threads=args.threads,
+        seed=args.seed + gen,
+        out=data_dir,
+        a=a,
+        b=b,
+        worlds=args.worlds,
+        cands=args.cands,
+        deck_mix=args.deck_mix,
+        deck_pool=args.deck_pool,
+        same_category=args.same_category,
+        min_card_count=args.min_card_count,
+        layout=args.layout,
+        coverage=coverage,
+        policy_data=args.policy_data,
+    )
     if args.print_datagen_cmd:
         print(f"datagen seat A: {a}", flush=True)
         print(f"datagen seat B: {b}", flush=True)
