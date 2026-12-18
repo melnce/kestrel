@@ -1,5 +1,6 @@
 //! A small set of distinct plans: pass, greedy, noisy greedy, optional
-//! evaluator-ranked first-play anchors, then random fill.
+//! evaluator-ranked first-play anchors, then (opt-in) vs-reply / hold / lane
+//! climbs, then random fill.
 
 use crate::bot::eval::EvalWeights;
 use crate::bot::net::ValueNet;
@@ -10,12 +11,75 @@ use crate::db::{CardDb, CardId};
 use crate::plan::{legal_plays, validate, Plan, PlanState, Play};
 use crate::rng::Rng;
 use crate::sim::random_plan;
-use crate::state::State;
+use crate::state::{State, Uid, LOCATIONS};
 
 /// Score at most this many extensions at each greedy step.
 const EXT_CAP: usize = 48;
 
 const TEMPS: &[f32] = &[0.02, 0.05, 0.1, 0.2, 0.45];
+
+/// How a plan entered [`candidates_tagged`]. Duplicates keep the first source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum CandSource {
+    Empty = 0,
+    Greedy = 1,
+    Noisy = 2,
+    Enabler = 3,
+    Anchor = 4,
+    VsReply = 5,
+    Holds = 6,
+    Lanes = 7,
+    Random = 8,
+    /// Row added after candidate generation (double oracle).
+    Oracle = 9,
+}
+
+impl CandSource {
+    pub const COUNT: usize = 10;
+    pub const ALL: [CandSource; Self::COUNT] = [
+        CandSource::Empty,
+        CandSource::Greedy,
+        CandSource::Noisy,
+        CandSource::Enabler,
+        CandSource::Anchor,
+        CandSource::VsReply,
+        CandSource::Holds,
+        CandSource::Lanes,
+        CandSource::Random,
+        CandSource::Oracle,
+    ];
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CandSource::Empty => "empty",
+            CandSource::Greedy => "greedy",
+            CandSource::Noisy => "noisy",
+            CandSource::Enabler => "enabler",
+            CandSource::Anchor => "anchor",
+            CandSource::VsReply => "vsreply",
+            CandSource::Holds => "holds",
+            CandSource::Lanes => "lanes",
+            CandSource::Random => "random",
+            CandSource::Oracle => "oracle",
+        }
+    }
+}
+
+/// Opt-in extra candidate sources. All default off (historical path).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CandExtra {
+    /// Extra climbs scored vs the opponent's greedy plan instead of pass.
+    pub vsreply: usize,
+    /// Climbs that exclude the first K hand cards of the greedy plan.
+    pub holds: usize,
+    /// One climb per location, units/moves restricted to that lane plus spells.
+    pub lanes: bool,
+}
 
 /// Up to `n` distinct plans for player `p` in `st`.
 ///
@@ -26,6 +90,10 @@ const TEMPS: &[f32] = &[0.02, 0.05, 0.1, 0.2, 0.45];
 /// When `anchors > 0`, after the enabler injection and before the random fill,
 /// start that many greedy climbs from the highest-scoring legal first plays
 /// (`rank_anchors`). `anchors = 0` is bit-identical to the historical path.
+///
+/// Opt-in sources (`vsreply`, `holds`, `lanes`) insert after anchors and
+/// before the random fill. Defaults are off; [`candidates`] is a tagged wrap
+/// with [`CandExtra::default`].
 pub fn candidates(
     st: &State,
     db: &CardDb,
@@ -38,9 +106,40 @@ pub fn candidates(
     anchors: usize,
     pnet: Option<&PolicyNet>,
 ) -> Vec<Plan> {
+    candidates_tagged(
+        st,
+        db,
+        p,
+        n,
+        rng,
+        eval,
+        net,
+        order,
+        anchors,
+        pnet,
+        CandExtra::default(),
+    )
+    .0
+}
+
+/// Like [`candidates`], with a parallel source tag per returned plan.
+pub fn candidates_tagged(
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    n: usize,
+    rng: &mut Rng,
+    eval: &EvalWeights,
+    net: Option<&ValueNet>,
+    order: bool,
+    anchors: usize,
+    pnet: Option<&PolicyNet>,
+    extra: CandExtra,
+) -> (Vec<Plan>, Vec<CandSource>) {
     let n = n.max(1);
     let mut out: Vec<Plan> = Vec::new();
-    push_unique(&mut out, Vec::new());
+    let mut srcs: Vec<CandSource> = Vec::new();
+    push_unique_tagged(&mut out, &mut srcs, Vec::new(), CandSource::Empty);
 
     let mut climbed = climb(st, db, p, rng, eval, None, net);
     if order {
@@ -48,7 +147,8 @@ pub fn candidates(
             score_vs_pass(st, db, p, pl, eval, net)
         });
     }
-    push_unique(&mut out, climbed);
+    let greedy = climbed.clone();
+    push_unique_tagged(&mut out, &mut srcs, climbed, CandSource::Greedy);
     for &temp in TEMPS {
         if out.len() >= n {
             break;
@@ -59,10 +159,10 @@ pub fn candidates(
                 score_vs_pass(st, db, p, pl, eval, net)
             });
         }
-        push_unique(&mut out, noisy);
+        push_unique_tagged(&mut out, &mut srcs, noisy, CandSource::Noisy);
     }
     if order {
-        inject_enabler_before_best_spell(st, db, p, eval, net, n, &mut out);
+        inject_enabler_before_best_spell(st, db, p, eval, net, n, &mut out, &mut srcs);
     }
     if anchors > 0 && out.len() < n {
         let legal = legal_plays(st, db, p, &PlanState::new(st, p));
@@ -79,8 +179,38 @@ pub fn candidates(
                     score_vs_pass(st, db, p, pl, eval, net)
                 });
             }
-            push_unique(&mut out, plan);
+            push_unique_tagged(&mut out, &mut srcs, plan, CandSource::Anchor);
         }
+    }
+    push_vsreply(
+        st,
+        db,
+        p,
+        n,
+        rng,
+        eval,
+        net,
+        order,
+        extra.vsreply,
+        &mut out,
+        &mut srcs,
+    );
+    push_holds(
+        st,
+        db,
+        p,
+        n,
+        rng,
+        eval,
+        net,
+        order,
+        extra.holds,
+        &greedy,
+        &mut out,
+        &mut srcs,
+    );
+    if extra.lanes {
+        push_lanes(st, db, p, n, rng, eval, net, order, &mut out, &mut srcs);
     }
     let mut attempts = 0;
     while out.len() < n && attempts < n.saturating_mul(6) {
@@ -91,10 +221,12 @@ pub fn candidates(
                 score_vs_pass(st, db, p, pl, eval, net)
             });
         }
-        push_unique(&mut out, rand);
+        push_unique_tagged(&mut out, &mut srcs, rand, CandSource::Random);
     }
     out.truncate(n);
-    out
+    srcs.truncate(out.len());
+    debug_assert_eq!(out.len(), srcs.len());
+    (out, srcs)
 }
 
 /// Rank legal root plays descending. Ties keep the original `legal` order.
@@ -145,14 +277,33 @@ pub fn prune_candidates(
     net: Option<&ValueNet>,
     order: bool,
 ) -> Vec<Plan> {
+    prune_candidates_tagged(st, db, p, plans, None, eval, net, order).0
+}
+
+/// [`prune_candidates`] keeping the first source of each surviving unique plan.
+pub fn prune_candidates_tagged(
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    plans: Vec<Plan>,
+    sources: Option<&[CandSource]>,
+    eval: &EvalWeights,
+    net: Option<&ValueNet>,
+    order: bool,
+) -> (Vec<Plan>, Vec<CandSource>) {
     let mut pruned: Vec<Plan> = Vec::new();
-    for plan in plans {
+    let mut srcs: Vec<CandSource> = Vec::new();
+    for (i, plan) in plans.into_iter().enumerate() {
         let plan = prune_plan(st, db, p, plan, order, |pl| {
             score_vs_pass(st, db, p, pl, eval, net)
         });
-        push_unique(&mut pruned, plan);
+        if push_unique(&mut pruned, plan) {
+            if let Some(s) = sources {
+                srcs.push(s.get(i).copied().unwrap_or(CandSource::Oracle));
+            }
+        }
     }
-    pruned
+    (pruned, srcs)
 }
 
 /// Try dropping each play from last to first. Drop it if the rest of the plan
@@ -246,11 +397,29 @@ pub(crate) fn climb_from<S>(
     p: usize,
     rng: &mut Rng,
     temp: Option<f32>,
-    mut plan: Plan,
-    mut score: S,
+    plan: Plan,
+    score: S,
 ) -> Plan
 where
     S: FnMut(&Plan) -> f32,
+{
+    climb_from_filtered(st, db, p, rng, temp, plan, score, |_| true)
+}
+
+/// [`climb_from`] that only considers extensions `allow` accepts.
+fn climb_from_filtered<S, F>(
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    rng: &mut Rng,
+    temp: Option<f32>,
+    mut plan: Plan,
+    mut score: S,
+    mut allow: F,
+) -> Plan
+where
+    S: FnMut(&Plan) -> f32,
+    F: FnMut(&Play) -> bool,
 {
     let mut ps = PlanState::new(st, p);
     for play in &plan {
@@ -258,7 +427,8 @@ where
     }
     let mut best = score(&plan);
     loop {
-        let legal = legal_plays(st, db, p, &ps);
+        let mut legal = legal_plays(st, db, p, &ps);
+        legal.retain(|pl| allow(pl));
         if legal.is_empty() {
             break;
         }
@@ -284,6 +454,23 @@ where
     plan
 }
 
+/// Pairwise leaf score of `plan` vs `opp_plan` (same resolve as the matrix).
+pub(crate) fn score_vs(
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    plan: &Plan,
+    opp_plan: &Plan,
+    eval: &EvalWeights,
+    net: Option<&ValueNet>,
+) -> f32 {
+    if p == 0 {
+        try_resolve_eval(st, db, p, [plan, opp_plan], eval, net)
+    } else {
+        try_resolve_eval(st, db, p, [opp_plan, plan], eval, net)
+    }
+}
+
 pub(crate) fn score_vs_pass(
     st: &State,
     db: &CardDb,
@@ -292,12 +479,7 @@ pub(crate) fn score_vs_pass(
     eval: &EvalWeights,
     net: Option<&ValueNet>,
 ) -> f32 {
-    let empty: Plan = Vec::new();
-    if p == 0 {
-        try_resolve_eval(st, db, p, [plan, &empty], eval, net)
-    } else {
-        try_resolve_eval(st, db, p, [&empty, plan], eval, net)
-    }
+    score_vs(st, db, p, plan, &Vec::new(), eval, net)
 }
 
 fn cap_plays(mut plays: Vec<Play>, cap: usize, rng: &mut Rng) -> Vec<Play> {
@@ -338,20 +520,190 @@ fn push_unique(out: &mut Vec<Plan>, plan: Plan) -> bool {
     }
 }
 
+fn push_unique_tagged(
+    out: &mut Vec<Plan>,
+    srcs: &mut Vec<CandSource>,
+    plan: Plan,
+    src: CandSource,
+) -> bool {
+    if out.iter().any(|q| q == &plan) {
+        false
+    } else {
+        out.push(plan);
+        srcs.push(src);
+        true
+    }
+}
+
 /// Keep `plan` even when `out` is already at `n`: replace the last non-empty
 /// slot so a repeat-enabler pair is not truncated away at small `n`.
-fn push_protected(out: &mut Vec<Plan>, plan: Plan, n: usize) {
+fn push_protected_tagged(
+    out: &mut Vec<Plan>,
+    srcs: &mut Vec<CandSource>,
+    plan: Plan,
+    n: usize,
+    src: CandSource,
+) {
     if out.iter().any(|q| q == &plan) {
         return;
     }
     if out.len() < n {
         out.push(plan);
+        srcs.push(src);
         return;
     }
     if n <= 1 {
         return;
     }
     out[n - 1] = plan;
+    srcs[n - 1] = src;
+}
+
+/// Softmax temperatures for `vsreply`: greedy, then 0.1, 0.3, 0.5, …
+fn vsreply_temp(i: usize) -> Option<f32> {
+    if i == 0 {
+        None
+    } else {
+        Some(0.1 + 0.2 * (i as f32 - 1.0))
+    }
+}
+
+fn play_hand(play: &Play) -> Option<Uid> {
+    match play {
+        Play::Unit { hand, .. } | Play::Spell { hand, .. } => Some(*hand),
+        Play::Move { .. } => None,
+    }
+}
+
+fn greedy_hand_cards(plan: &Plan) -> Vec<Uid> {
+    let mut seen = Vec::new();
+    for play in plan {
+        if let Some(h) = play_hand(play) {
+            if !seen.contains(&h) {
+                seen.push(h);
+            }
+        }
+    }
+    seen
+}
+
+fn play_in_lane(play: &Play, loc: u8) -> bool {
+    match play {
+        Play::Unit { l, .. } | Play::Move { l, .. } => *l == loc,
+        Play::Spell { .. } => true,
+    }
+}
+
+/// K climbs scored vs the opponent's greedy plan (computed once).
+fn push_vsreply(
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    n: usize,
+    rng: &mut Rng,
+    eval: &EvalWeights,
+    net: Option<&ValueNet>,
+    order: bool,
+    k: usize,
+    out: &mut Vec<Plan>,
+    srcs: &mut Vec<CandSource>,
+) {
+    if k == 0 || out.len() >= n {
+        return;
+    }
+    let opp = 1 - p;
+    let opp_plan = climb(st, db, opp, rng, eval, None, net);
+    for i in 0..k {
+        if out.len() >= n {
+            break;
+        }
+        let mut plan = climb_scored(st, db, p, rng, vsreply_temp(i), |pl| {
+            score_vs(st, db, p, pl, &opp_plan, eval, net)
+        });
+        if order {
+            plan = best_enabler_order(st, db, p, plan, |pl| {
+                score_vs(st, db, p, pl, &opp_plan, eval, net)
+            });
+        }
+        push_unique_tagged(out, srcs, plan, CandSource::VsReply);
+    }
+}
+
+/// One climb per of the greedy plan's first K hand cards, with that card held.
+fn push_holds(
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    n: usize,
+    rng: &mut Rng,
+    eval: &EvalWeights,
+    net: Option<&ValueNet>,
+    order: bool,
+    k: usize,
+    greedy: &Plan,
+    out: &mut Vec<Plan>,
+    srcs: &mut Vec<CandSource>,
+) {
+    if k == 0 || out.len() >= n {
+        return;
+    }
+    for &uid in greedy_hand_cards(greedy).iter().take(k) {
+        if out.len() >= n {
+            break;
+        }
+        let mut plan = climb_from_filtered(
+            st,
+            db,
+            p,
+            rng,
+            None,
+            Vec::new(),
+            |pl| score_vs_pass(st, db, p, pl, eval, net),
+            |pl| play_hand(pl) != Some(uid),
+        );
+        if order {
+            plan = best_enabler_order(st, db, p, plan, |pl| {
+                score_vs_pass(st, db, p, pl, eval, net)
+            });
+        }
+        push_unique_tagged(out, srcs, plan, CandSource::Holds);
+    }
+}
+
+/// One climb per location: unit plays/moves at that lane plus spells.
+fn push_lanes(
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    n: usize,
+    rng: &mut Rng,
+    eval: &EvalWeights,
+    net: Option<&ValueNet>,
+    order: bool,
+    out: &mut Vec<Plan>,
+    srcs: &mut Vec<CandSource>,
+) {
+    for loc in 0..LOCATIONS as u8 {
+        if out.len() >= n {
+            break;
+        }
+        let mut plan = climb_from_filtered(
+            st,
+            db,
+            p,
+            rng,
+            None,
+            Vec::new(),
+            |pl| score_vs_pass(st, db, p, pl, eval, net),
+            |pl| play_in_lane(pl, loc),
+        );
+        if order {
+            plan = best_enabler_order(st, db, p, plan, |pl| {
+                score_vs_pass(st, db, p, pl, eval, net)
+            });
+        }
+        push_unique_tagged(out, srcs, plan, CandSource::Lanes);
+    }
 }
 
 fn play_card(st: &State, p: usize, play: &Play) -> Option<CardId> {
@@ -464,6 +816,7 @@ fn inject_enabler_before_best_spell(
     net: Option<&ValueNet>,
     n: usize,
     out: &mut Vec<Plan>,
+    srcs: &mut Vec<CandSource>,
 ) {
     let ps = PlanState::new(st, p);
     let legal = legal_plays(st, db, p, &ps);
@@ -498,7 +851,7 @@ fn inject_enabler_before_best_spell(
             }
         }
         if let Some(plan) = best_plan {
-            push_protected(out, plan, n);
+            push_protected_tagged(out, srcs, plan, n, CandSource::Enabler);
         }
     }
 }
@@ -633,5 +986,244 @@ mod tests {
             covered >= want,
             "expected ≥{want} of the top-{want} anchors in the set; covered={covered} top={top:?} out={out:?}"
         );
+    }
+
+    fn tagged(
+        st: &State,
+        db: &CardDb,
+        seed: u64,
+        n: usize,
+        anchors: usize,
+        extra: CandExtra,
+    ) -> (Vec<Plan>, Vec<CandSource>) {
+        let mut rng = Rng::new(seed);
+        candidates_tagged(
+            st,
+            db,
+            0,
+            n,
+            &mut rng,
+            &EvalWeights::default(),
+            None,
+            true,
+            anchors,
+            None,
+            extra,
+        )
+    }
+
+    fn assert_valid_unique(st: &State, db: &CardDb, plans: &[Plan]) {
+        let mut seen = HashSet::new();
+        for plan in plans {
+            assert_eq!(validate(st, db, 0, plan), Ok(()), "invalid {plan:?}");
+            assert!(seen.insert(plan.clone()), "duplicate {plan:?}");
+        }
+    }
+
+    /// Extra=off tagged output matches `candidates()` (and the main snapshot).
+    #[test]
+    fn extra_off_matches_candidates_and_snapshot() {
+        for seed in [1u64, 7, 42] {
+            let (db, st) = load_opening(seed);
+            let plain = cands(&st, &db, seed, 12, 0);
+            let (tagged_plans, srcs) = tagged(&st, &db, seed, 12, 0, CandExtra::default());
+            assert_eq!(plain, tagged_plans, "seed={seed}");
+            assert_eq!(plain.len(), srcs.len());
+        }
+        // Same snapshots as candidates_anchors_zero_matches_main_snapshot.
+        let (db, st) = load_opening(1);
+        let (got, _) = tagged(&st, &db, 1, 12, 0, CandExtra::default());
+        assert_eq!(
+            format!("{got:?}"),
+            "[[], [Unit { hand: 3, l: 0, s: 0, targets: [], choices: [] }], [Unit { hand: 3, l: 2, s: 2, targets: [], choices: [] }], [Unit { hand: 3, l: 0, s: 2, targets: [], choices: [] }], [Unit { hand: 3, l: 1, s: 2, targets: [], choices: [] }], [Unit { hand: 3, l: 2, s: 0, targets: [], choices: [] }], [Unit { hand: 1, l: 0, s: 2, targets: [], choices: [] }], [Unit { hand: 1, l: 2, s: 0, targets: [], choices: [] }], [Unit { hand: 3, l: 1, s: 0, targets: [], choices: [] }], [Unit { hand: 1, l: 0, s: 0, targets: [], choices: [] }], [Unit { hand: 1, l: 2, s: 2, targets: [], choices: [] }], [Unit { hand: 1, l: 1, s: 2, targets: [], choices: [] }]]"
+        );
+    }
+
+    /// vsreply=4 on seed 1, n=24: every plan validates, no duplicates, and at
+    /// least two rows are tagged `vsreply` (they were not already produced by
+    /// greedy/noisy). Set-difference vs extra=off is the wrong metric: extra=off
+    /// fills those slots with `random_plan`, which can coincide with a vs-reply
+    /// climb.
+    #[test]
+    fn vsreply_four_valid_unique_and_adds_plans() {
+        let (db, st) = load_opening(1);
+        let extra = CandExtra {
+            vsreply: 4,
+            ..CandExtra::default()
+        };
+        let (plans, srcs) = tagged(&st, &db, 1, 24, 0, extra);
+        assert_eq!(plans.len(), srcs.len());
+        assert_valid_unique(&st, &db, &plans);
+        let n_vs = srcs.iter().filter(|s| **s == CandSource::VsReply).count();
+        assert!(
+            n_vs >= 2,
+            "expected ≥2 vsreply-tagged plans on seed 1; got {n_vs} srcs={srcs:?} plans={plans:?}"
+        );
+        let (base, base_src) = tagged(&st, &db, 1, 24, 0, CandExtra::default());
+        let prefix = srcs.iter().position(|s| *s == CandSource::VsReply).unwrap();
+        assert_eq!(&plans[..prefix], &base[..prefix]);
+        assert_eq!(&srcs[..prefix], &base_src[..prefix]);
+    }
+
+    /// holds=2: two climbs each exclude one of the greedy plan's first cards.
+    /// On seed 1 the greedy plan plays a unit, so at least one distinct hold
+    /// row exists (the climb that is not allowed to play that unit).
+    #[test]
+    fn holds_two_valid_unique_and_excludes_greedy_card() {
+        let (db, st) = load_opening(1);
+        let extra = CandExtra {
+            holds: 2,
+            ..CandExtra::default()
+        };
+        let (plans, srcs) = tagged(&st, &db, 1, 24, 0, extra);
+        assert_valid_unique(&st, &db, &plans);
+        let n_hold = srcs.iter().filter(|s| **s == CandSource::Holds).count();
+        assert!(
+            n_hold >= 1,
+            "expected ≥1 holds-tagged plan on seed 1; got {n_hold} srcs={srcs:?}"
+        );
+        let greedy: Plan = plans
+            .iter()
+            .zip(srcs.iter())
+            .find(|(_, s)| **s == CandSource::Greedy)
+            .map(|(p, _)| p.clone())
+            .unwrap_or_default();
+        let held = greedy_hand_cards(&greedy);
+        assert!(!held.is_empty(), "greedy plan should play a card");
+        let hold_plans: Vec<&Plan> = plans
+            .iter()
+            .zip(srcs.iter())
+            .filter(|(_, s)| **s == CandSource::Holds)
+            .map(|(p, _)| p)
+            .collect();
+        let omits_first = hold_plans
+            .iter()
+            .any(|p| p.iter().all(|pl| play_hand(pl) != Some(held[0])));
+        assert!(
+            omits_first,
+            "a holds climb must omit greedy's first card {:?}; holds={hold_plans:?}",
+            held[0]
+        );
+    }
+
+    /// lanes=1: one climb per location. From an empty set, seed 1 yields 3
+    /// distinct single-location plans (one unit placement per lane). Inserted
+    /// after greedy/noisy, two of those collide with already-found rows, so
+    /// `candidates_tagged` keeps ≥1 new `lanes` tag; every tagged lane plan
+    /// still uses only one location.
+    #[test]
+    fn lanes_one_valid_unique_and_three_lane_plans() {
+        let (db, st) = load_opening(1);
+        let eval = EvalWeights::default();
+        let mut isolated = Vec::new();
+        let mut iso_src = Vec::new();
+        let mut rng = Rng::new(1);
+        push_lanes(
+            &st,
+            &db,
+            0,
+            8,
+            &mut rng,
+            &eval,
+            None,
+            true,
+            &mut isolated,
+            &mut iso_src,
+        );
+        assert_eq!(
+            isolated.len(),
+            3,
+            "from empty, one climb per location; got {isolated:?}"
+        );
+        assert_valid_unique(&st, &db, &isolated);
+        assert!(iso_src.iter().all(|s| *s == CandSource::Lanes));
+
+        let extra = CandExtra {
+            lanes: true,
+            ..CandExtra::default()
+        };
+        let (plans, srcs) = tagged(&st, &db, 1, 24, 0, extra);
+        assert_valid_unique(&st, &db, &plans);
+        let lane_plans: Vec<&Plan> = plans
+            .iter()
+            .zip(srcs.iter())
+            .filter(|(_, s)| **s == CandSource::Lanes)
+            .map(|(p, _)| p)
+            .collect();
+        assert!(
+            !lane_plans.is_empty(),
+            "after greedy/noisy, ≥1 lane climb is new; srcs={srcs:?}"
+        );
+        for plan in isolated.iter().chain(lane_plans.iter().copied()) {
+            let locs: HashSet<u8> = plan
+                .iter()
+                .filter_map(|pl| match pl {
+                    Play::Unit { l, .. } | Play::Move { l, .. } => Some(*l),
+                    Play::Spell { .. } => None,
+                })
+                .collect();
+            assert!(
+                locs.len() <= 1,
+                "lane plan must not mix locations: {plan:?}"
+            );
+        }
+    }
+
+    /// Direct check that a vsreply climb is scored against the opponent greedy
+    /// plan, not vs pass. Replay `push_vsreply`'s rng: opp greedy, then our
+    /// climb, then the same enabler reorder. Sabotage that swaps in
+    /// `score_vs_pass` makes `expected == wrong` fail the `assert_ne`, or makes
+    /// `out` contain `wrong` instead of `expected`.
+    #[test]
+    fn vsreply_scores_against_opp_greedy_not_pass() {
+        let eval = EvalWeights::default();
+        let mut found = None;
+        for seed in 1u64..80 {
+            let (db, st) = load_opening(seed);
+            let mut rng_e = Rng::new(seed);
+            let opp = climb(&st, &db, 1, &mut rng_e, &eval, None, None);
+            if opp.is_empty() {
+                continue;
+            }
+            let mut expected = climb_scored(&st, &db, 0, &mut rng_e, None, |pl| {
+                score_vs(&st, &db, 0, pl, &opp, &eval, None)
+            });
+            expected = best_enabler_order(&st, &db, 0, expected, |pl| {
+                score_vs(&st, &db, 0, pl, &opp, &eval, None)
+            });
+            let mut rng_w = Rng::new(seed);
+            let _ = climb(&st, &db, 1, &mut rng_w, &eval, None, None);
+            let mut wrong = climb_scored(&st, &db, 0, &mut rng_w, None, |pl| {
+                score_vs_pass(&st, &db, 0, pl, &eval, None)
+            });
+            wrong = best_enabler_order(&st, &db, 0, wrong, |pl| {
+                score_vs_pass(&st, &db, 0, pl, &eval, None)
+            });
+            if expected != wrong {
+                found = Some((seed, db, st, expected, wrong));
+                break;
+            }
+        }
+        let (seed, db, st, expected, wrong) =
+            found.expect("no opening seed 1..80 where vs-reply greedy ≠ vs-pass greedy");
+        assert_ne!(
+            expected, wrong,
+            "seed={seed} should separate vs-reply from vs-pass"
+        );
+        let mut out = Vec::new();
+        let mut srcs = Vec::new();
+        let mut rng = Rng::new(seed);
+        push_vsreply(
+            &st, &db, 0, 8, &mut rng, &eval, None, true, 1, &mut out, &mut srcs,
+        );
+        assert!(
+            out.iter().any(|p| p == &expected),
+            "push_vsreply must include the score_vs climb; seed={seed} expected={expected:?} out={out:?}"
+        );
+        assert!(
+            !out.iter().any(|p| p == &wrong),
+            "push_vsreply must not be the vs-pass climb; seed={seed} wrong={wrong:?} out={out:?}"
+        );
+        assert_eq!(srcs, vec![CandSource::VsReply]);
     }
 }

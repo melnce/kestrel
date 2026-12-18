@@ -24,7 +24,9 @@ use crate::rng::Rng;
 use crate::sim::{random_plan, GameResult};
 use crate::state::{Outcome, Phase, State, BARRIERS_TO_LOSE};
 
-pub use candidates::{candidates, greedy_plan, prune_candidates, prune_plan};
+pub use candidates::{
+    candidates, candidates_tagged, greedy_plan, prune_candidates, prune_plan, CandExtra, CandSource,
+};
 pub use decks::{themed_deck, DeckMix, NamedDeck, ThemedPick};
 pub use determinize::{determinize, resample_chance, sample_hidden_hand};
 pub use encode::{encode, Obs, Vocab, DENSE_LEN, IDS_LEN, LAYOUT_VERSION};
@@ -34,7 +36,7 @@ pub use hidden::{
     seen_cards, unknown_hand_card, DeckInfo, OppPrior, SAMPLE_OPPONENT_CALLS,
     SAMPLE_OPPONENT_PAD_EVENTS,
 };
-pub use matrix::{regret_matching, MatrixOptions, MatrixPolicy, Solve};
+pub use matrix::{regret_matching, Cstats, MatrixOptions, MatrixPolicy, Solve};
 pub use net::{SharedNet, ValueNet};
 pub use par::parallel_map;
 pub use pnet::{encode_policy_play, PolicyNet, POLICY_DENSE_LEN, POLICY_IDS_LEN};
@@ -54,6 +56,10 @@ pub trait Policy {
     /// Final row set and mixed-strategy weights of the last solved root.
     /// `None` when the policy has no mix (greedy / random).
     fn last_mix(&self) -> Option<(Vec<Plan>, Vec<f32>)> {
+        None
+    }
+    /// Per-source mix stats of own root rows. `None` unless `cstats=1`.
+    fn cstats(&self) -> Option<&Cstats> {
         None
     }
     /// Eval / optional candidate net used by `rank_anchors` / greedy climbs.
@@ -392,9 +398,15 @@ mod policy_spec_tests {
         round_trip("matrix@mana=0");
         round_trip("matrix@anchors=6");
         round_trip("matrix@cands=16,anchors=4");
+        round_trip("matrix@vsreply=4");
+        round_trip("matrix@holds=2");
+        round_trip("matrix@lanes=1");
+        round_trip("matrix@cstats=1");
+        round_trip("matrix@cands=16,anchors=4,vsreply=4,holds=2,lanes=1,cstats=1");
         round_trip("matrix@pnet=/tmp/p.json");
         round_trip(r"matrix@pnet=C:\nets\p.json");
         round_trip("matrix@worlds=4,cands=16,anchors=8,pnet=/tmp/p.json");
+        round_trip("matrix@cands=16,anchors=4,pnet=/tmp/p.json,vsreply=4,holds=2,lanes=1,cstats=1");
     }
 
     #[test]
@@ -404,6 +416,10 @@ mod policy_spec_tests {
         assert!(opts.order);
         assert!(opts.mana);
         assert_eq!(opts.anchors, 0);
+        assert_eq!(opts.vsreply, 0);
+        assert_eq!(opts.holds, 0);
+        assert!(!opts.lanes);
+        assert!(!opts.cstats);
         assert!(opts.pnet.is_none());
         assert_eq!(spec.to_string(), "matrix");
     }

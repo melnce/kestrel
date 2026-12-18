@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::bot::candidates::{
-    candidates, climb_scored, prune_candidates, prune_plan, score_vs_pass,
+    candidates_tagged, climb_scored, prune_candidates, prune_candidates_tagged, prune_plan,
+    score_vs_pass, CandExtra, CandSource,
 };
 use crate::bot::determinize::{determinize, resample_chance, sample_hidden_hand};
 use crate::bot::eval::EvalWeights;
@@ -67,6 +68,14 @@ pub struct MatrixOptions {
     /// Optional policy-net JSON path. Parsed on the first `=`, so Windows
     /// paths like `C:\x\p.json` work. Loaded once in [`MatrixPolicy::apply_options`].
     pub pnet: Option<String>,
+    /// Extra climbs scored vs the opponent's greedy plan. Default 0 (off).
+    pub vsreply: usize,
+    /// Climbs that hold back the first K cards of the greedy plan. Default 0.
+    pub holds: usize,
+    /// One climb per location (units/moves at that lane plus spells). Default off.
+    pub lanes: bool,
+    /// Accumulate per-source mix stats on own root rows. Default off.
+    pub cstats: bool,
 }
 
 impl Default for MatrixOptions {
@@ -86,6 +95,10 @@ impl Default for MatrixOptions {
             mana: true,
             anchors: 0,
             pnet: None,
+            vsreply: 0,
+            holds: 0,
+            lanes: false,
+            cstats: false,
         }
     }
 }
@@ -143,6 +156,10 @@ impl MatrixOptions {
                     }
                     opts.pnet = Some(v.to_string());
                 }
+                "vsreply" => opts.vsreply = parse_usize(k, v)?,
+                "holds" => opts.holds = parse_usize(k, v)?,
+                "lanes" => opts.lanes = parse_bool(k, v)?,
+                "cstats" => opts.cstats = parse_bool(k, v)?,
                 other => return Err(format!("unknown matrix option {other}")),
             }
         }
@@ -185,6 +202,18 @@ impl fmt::Display for MatrixOptions {
         if let Some(p) = &self.pnet {
             parts.push(format!("pnet={p}"));
         }
+        if self.vsreply != 0 {
+            parts.push(format!("vsreply={}", self.vsreply));
+        }
+        if self.holds != 0 {
+            parts.push(format!("holds={}", self.holds));
+        }
+        if self.lanes {
+            parts.push("lanes=1".into());
+        }
+        if self.cstats {
+            parts.push("cstats=1".into());
+        }
         if self.hands != 4 {
             parts.push(format!("hands={}", self.hands));
         }
@@ -211,6 +240,86 @@ fn parse_bool(k: &str, v: &str) -> Result<bool, String> {
         "1" | "true" | "yes" => Ok(true),
         "0" | "false" | "no" => Ok(false),
         other => Err(format!("matrix option {k}={other}: want 1|0|true|false")),
+    }
+}
+
+/// Per-source mix stats for own root rows after pruning and solving.
+#[derive(Clone, Debug)]
+pub struct Cstats {
+    pub decisions: u64,
+    pub rows: [u64; CandSource::COUNT],
+    pub mix: [f64; CandSource::COUNT],
+    pub argmax: [u64; CandSource::COUNT],
+}
+
+impl Default for Cstats {
+    fn default() -> Self {
+        Cstats {
+            decisions: 0,
+            rows: [0; CandSource::COUNT],
+            mix: [0.0; CandSource::COUNT],
+            argmax: [0; CandSource::COUNT],
+        }
+    }
+}
+
+impl Cstats {
+    pub fn is_empty(&self) -> bool {
+        self.decisions == 0
+    }
+
+    pub fn merge(&mut self, other: &Cstats) {
+        self.decisions += other.decisions;
+        for i in 0..CandSource::COUNT {
+            self.rows[i] += other.rows[i];
+            self.mix[i] += other.mix[i];
+            self.argmax[i] += other.argmax[i];
+        }
+    }
+
+    fn record(&mut self, sources: &[CandSource], mix: &[f32]) {
+        self.decisions += 1;
+        if mix.is_empty() {
+            return;
+        }
+        let top = argmax(mix);
+        for (i, &p) in mix.iter().enumerate() {
+            let src = sources.get(i).copied().unwrap_or(CandSource::Oracle);
+            let idx = src.index();
+            self.rows[idx] += 1;
+            self.mix[idx] += p as f64;
+            if i == top {
+                self.argmax[idx] += 1;
+            }
+        }
+    }
+
+    /// Mix mass summed over sources for one accumulated run (should be ~decisions).
+    pub fn mix_mass(&self) -> f64 {
+        self.mix.iter().sum()
+    }
+
+    pub fn format_table(&self) -> String {
+        let n = self.decisions.max(1) as f64;
+        let mut lines = Vec::new();
+        lines.push(format!(
+            "  {:<10} {:>10} {:>10} {:>10}",
+            "source", "rows/dec", "mix mass", "argmax"
+        ));
+        for src in CandSource::ALL {
+            let i = src.index();
+            if src == CandSource::Oracle && self.rows[i] == 0 {
+                continue;
+            }
+            lines.push(format!(
+                "  {:<10} {:10.3} {:10.3} {:10.3}",
+                src.as_str(),
+                self.rows[i] as f64 / n,
+                self.mix[i] / n,
+                self.argmax[i] as f64 / n
+            ));
+        }
+        lines.join("\n")
     }
 }
 
@@ -245,6 +354,11 @@ pub struct MatrixPolicy {
     /// first `plan` when W_f must be folded).
     pnet_path: Option<String>,
     pub pnet: Option<Arc<PolicyNet>>,
+    pub vsreply: usize,
+    pub holds: usize,
+    pub lanes: bool,
+    pub cstats: bool,
+    cstats_accum: Cstats,
     /// `pᵀ A q` of the last solved root, from `me`'s view, in `[0, 1]`.
     last_root_value: Option<f32>,
     /// Final row set and row mix of the last solved root (`mine`, `p` as
@@ -277,6 +391,11 @@ impl MatrixPolicy {
             anchors: 0,
             pnet_path: None,
             pnet: None,
+            vsreply: 0,
+            holds: 0,
+            lanes: false,
+            cstats: false,
+            cstats_accum: Cstats::default(),
             last_root_value: None,
             last_root_mix: None,
         }
@@ -318,6 +437,10 @@ impl MatrixPolicy {
                 }
             }
         }
+        self.vsreply = opts.vsreply;
+        self.holds = opts.holds;
+        self.lanes = opts.lanes;
+        self.cstats = opts.cstats;
         if !opts.mana {
             self.weights.max_mana = 0.0;
             self.weights.bonus_next_round = 0.0;
@@ -400,33 +523,56 @@ impl Policy for MatrixPolicy {
             None
         };
         let leaf_net = value.as_deref();
+        let extra = CandExtra {
+            vsreply: self.vsreply,
+            holds: self.holds,
+            lanes: self.lanes,
+        };
         let pnet_arc = self.pnet.clone();
         let pnet = pnet_arc.as_deref();
-        let mine = prune_candidates(
+        let (raw_mine, raw_srcs) = candidates_tagged(
             &worlds[0],
             db,
             me,
-            candidates(
-                &worlds[0],
-                db,
-                me,
-                cands_n,
-                &mut self.rng,
-                &self.weights,
-                cand_net,
-                self.order,
-                self.anchors,
-                pnet,
-            ),
+            cands_n,
+            &mut self.rng,
             &self.weights,
             cand_net,
             self.order,
+            self.anchors,
+            pnet,
+            extra,
         );
+        let (mine, sources) = if self.cstats {
+            prune_candidates_tagged(
+                &worlds[0],
+                db,
+                me,
+                raw_mine,
+                Some(&raw_srcs),
+                &self.weights,
+                cand_net,
+                self.order,
+            )
+        } else {
+            (
+                prune_candidates(
+                    &worlds[0],
+                    db,
+                    me,
+                    raw_mine,
+                    &self.weights,
+                    cand_net,
+                    self.order,
+                ),
+                Vec::new(),
+            )
+        };
         let mut theirs: Vec<Vec<Plan>> = Vec::with_capacity(worlds.len());
         if chance_n > 1 {
             let hands_n = worlds.len() / chance_n;
             for h in 0..hands_n {
-                let cands = candidates(
+                let (cands, _) = candidates_tagged(
                     &worlds[h * chance_n],
                     db,
                     1 - me,
@@ -437,6 +583,7 @@ impl Policy for MatrixPolicy {
                     self.order,
                     self.anchors,
                     pnet,
+                    extra,
                 );
                 for _ in 0..chance_n {
                     theirs.push(cands.clone());
@@ -444,7 +591,7 @@ impl Policy for MatrixPolicy {
             }
         } else {
             for w in &worlds {
-                theirs.push(candidates(
+                let (cands, _) = candidates_tagged(
                     w,
                     db,
                     1 - me,
@@ -455,13 +602,17 @@ impl Policy for MatrixPolicy {
                     self.order,
                     self.anchors,
                     pnet,
-                ));
+                    extra,
+                );
+                theirs.push(cands);
             }
         }
         if self.use_legacy_matrix() {
-            return self.plan_pooled(st, db, me, &worlds, mine, theirs, leaf_net, t0);
+            return self.plan_pooled(st, db, me, &worlds, mine, sources, theirs, leaf_net, t0);
         }
-        self.plan_advanced(st, db, me, worlds, mine, theirs, leaf_net, chance_n, t0)
+        self.plan_advanced(
+            st, db, me, worlds, mine, sources, theirs, leaf_net, chance_n, t0,
+        )
     }
 
     fn last_value(&self) -> Option<f32> {
@@ -470,6 +621,14 @@ impl Policy for MatrixPolicy {
 
     fn last_mix(&self) -> Option<(Vec<Plan>, Vec<f32>)> {
         self.last_root_mix.clone()
+    }
+
+    fn cstats(&self) -> Option<&Cstats> {
+        if self.cstats && !self.cstats_accum.is_empty() {
+            Some(&self.cstats_accum)
+        } else {
+            None
+        }
     }
 
     fn candidate_eval(&self) -> Option<(&EvalWeights, Option<&ValueNet>)> {
@@ -490,6 +649,7 @@ impl MatrixPolicy {
         me: usize,
         worlds: &[State],
         mine: Vec<Plan>,
+        sources: Vec<CandSource>,
         theirs: Vec<Vec<Plan>>,
         leaf_net: Option<&ValueNet>,
         t0: Option<Instant>,
@@ -512,11 +672,13 @@ impl MatrixPolicy {
         let mana: Vec<i32> = mine.iter().map(|p| mana_spent(st, db, me, p)).collect();
         let kept = keep_shorter_tied_rows(&mine, &a, &mana);
         let mine: Vec<Plan> = kept.iter().map(|&i| mine[i].clone()).collect();
+        let sources = keep_sources(&sources, &kept);
         let a: Vec<Vec<f32>> = kept.iter().map(|&i| a[i].clone()).collect();
         if mine.is_empty() {
             let v = leaf_value(st, db, me, &self.weights, leaf_net).clamp(0.0, 1.0);
             self.last_root_value = Some(v);
             self.last_root_mix = Some((vec![Vec::new()], vec![1.0]));
+            self.record_cstats(&[CandSource::Empty], &[1.0]);
             log_decision(rows, cols, 0, 0, v, v, t0);
             return Vec::new();
         }
@@ -528,6 +690,7 @@ impl MatrixPolicy {
         let value = mix_value(&a, &p_me, &q_col).clamp(0.0, 1.0);
         self.last_root_value = Some(value);
         self.last_root_mix = Some((mine.clone(), p_me.clone()));
+        self.record_cstats(&sources, &p_me);
         let idx = pick_row(&mut self.rng, &p_me, self.deterministic, self.purify);
         let chosen = mine[idx.min(mine.len() - 1)].clone();
         log_decision(mine.len(), cols, 0, self.oracle_iters, value, value, t0);
@@ -552,6 +715,7 @@ impl MatrixPolicy {
         me: usize,
         worlds: Vec<State>,
         mut mine: Vec<Plan>,
+        mut sources: Vec<CandSource>,
         mut theirs: Vec<Vec<Plan>>,
         leaf_net: Option<&ValueNet>,
         chance_n: usize,
@@ -566,6 +730,7 @@ impl MatrixPolicy {
         let mana: Vec<i32> = mine.iter().map(|p| mana_spent(st, db, me, p)).collect();
         let kept = keep_shorter_tied_rows(&mine, &cmp_rows, &mana);
         mine = kept.iter().map(|&i| mine[i].clone()).collect();
+        sources = keep_sources(&sources, &kept);
         for wpay in &mut payoffs {
             *wpay = kept.iter().map(|&i| wpay[i].clone()).collect();
         }
@@ -573,6 +738,7 @@ impl MatrixPolicy {
             let v = leaf_value(st, db, me, &self.weights, leaf_net).clamp(0.0, 1.0);
             self.last_root_value = Some(v);
             self.last_root_mix = Some((vec![Vec::new()], vec![1.0]));
+            self.record_cstats(&[CandSource::Empty], &[1.0]);
             log_decision(0, 0, 0, self.oracle_iters, v, v, t0);
             return Vec::new();
         }
@@ -615,6 +781,8 @@ impl MatrixPolicy {
         let value_after = solved.value.clamp(0.0, 1.0);
         self.last_root_value = Some(value_after);
         self.last_root_mix = Some((mine.clone(), solved.p.clone()));
+        pad_oracle_sources(&mut sources, mine.len());
+        self.record_cstats(&sources, &solved.p);
         let cols_log = theirs.iter().map(|c| c.len()).max().unwrap_or(0);
         log_decision(
             mine.len(),
@@ -851,6 +1019,12 @@ impl MatrixPolicy {
             }
         }
         added
+    }
+
+    fn record_cstats(&mut self, sources: &[CandSource], mix: &[f32]) {
+        if self.cstats {
+            self.cstats_accum.record(sources, mix);
+        }
     }
 }
 
@@ -1269,6 +1443,24 @@ fn rows_close(a: &[f32], b: &[f32]) -> bool {
 
 /// Among candidates whose payoff rows match within 1e-4 everywhere, keep the
 /// shorter plan (then lower mana, then original index).
+fn keep_sources(sources: &[CandSource], kept: &[usize]) -> Vec<CandSource> {
+    if sources.is_empty() {
+        return Vec::new();
+    }
+    kept.iter()
+        .filter_map(|&i| sources.get(i).copied())
+        .collect()
+}
+
+fn pad_oracle_sources(sources: &mut Vec<CandSource>, n: usize) {
+    if sources.is_empty() {
+        return;
+    }
+    while sources.len() < n {
+        sources.push(CandSource::Oracle);
+    }
+}
+
 fn keep_shorter_tied_rows(mine: &[Plan], a: &[Vec<f32>], mana: &[i32]) -> Vec<usize> {
     let n = mine.len();
     let mut order: Vec<usize> = (0..n).collect();
@@ -1678,6 +1870,13 @@ mod tests {
             "order=0,mana=0",
             "order=0",
             "mana=0",
+            "vsreply=4",
+            "holds=2",
+            "lanes=1",
+            "cstats=1",
+            "anchors=12,vsreply=4,holds=2,lanes=1,cstats=1",
+            "pnet=/tmp/p.json",
+            "anchors=12,pnet=/tmp/p.json,vsreply=4",
         ] {
             let opts = MatrixOptions::parse(s).unwrap();
             let shown = opts.to_string();

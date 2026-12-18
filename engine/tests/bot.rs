@@ -297,6 +297,38 @@ fn default_matrix_plans_match_main() {
             v.is_finite() && (0.0..=1.0).contains(&v),
             "seed={seed} me={me} last_value {v}"
         );
+        assert!(m.cstats().is_none(), "cstats off must do no work");
+    }
+}
+
+/// Mix mass across sources sums to 1.0 per decision (± 1e-3) on seeded openings.
+#[test]
+fn cstats_mix_mass_sums_to_one_per_decision() {
+    let (db, decks, pool) = load();
+    for seed in [1u64, 7, 11, 42] {
+        let st = opening(&db, decks.clone(), pool.clone(), seed);
+        let mut m = test_matrix(1000 + seed);
+        m.cands = 12;
+        m.anchors = 4;
+        m.vsreply = 2;
+        m.holds = 1;
+        m.lanes = true;
+        m.cstats = true;
+        let _ = m.plan(&st, &db, 0, &pool);
+        let s = m.cstats().expect("cstats=1 stores stats");
+        assert_eq!(s.decisions, 1, "seed={seed}");
+        let mass = s.mix_mass();
+        assert!(
+            (mass - 1.0).abs() < 1e-3,
+            "seed={seed} mix mass {mass} table=\n{}",
+            s.format_table()
+        );
+        let rows: u64 = s.rows.iter().sum();
+        assert_eq!(
+            rows,
+            m.last_mix().unwrap().0.len() as u64,
+            "seed={seed} row count vs last_mix"
+        );
     }
 }
 
@@ -615,21 +647,24 @@ fn sample_keeps_public_hand_delta_card() {
             card: koschei,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
         },
         HandCard {
             uid: uid_a,
             card: musk,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
         },
         HandCard {
             uid: uid_b,
             card: wolf,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
         },
     ];
     st.hand_deltas = vec![(uid_k, 2, 2)];
@@ -704,21 +739,24 @@ fn sample_pins_known_hand_and_deck() {
             card: musk,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
         },
         HandCard {
             uid: uid_z,
             card: zombie,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
         },
         HandCard {
             uid: uid_u,
             card: wolf,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
         },
     ];
     st.known_hand[opp] = vec![(uid_b, musk), (uid_z, zombie)];
@@ -780,14 +818,16 @@ fn sample_does_not_pin_unknown_hand_cards() {
             card: musk,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
         },
         HandCard {
             uid: uid_u,
             card: wolf,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
         },
     ];
     st.known_hand[opp] = vec![(uid_k, musk)];
@@ -871,14 +911,16 @@ fn sample_closed_does_not_peek_morgan_or_shahryar_cards() {
             card: freeze,
             cost_delta: -2,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
         },
         HandCard {
             uid: uid_s,
             card: musk,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: Some(2), muted: false,
+            discard_before_combat: Some(2),
+            muted: false,
         },
     ];
     st.known_hand[opp].clear();
@@ -954,7 +996,8 @@ fn sample_opponent_cards_known_deck_is_submultiset() {
             card,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
         })
         .collect();
     st.players[opp].deck = rest[4..].to_vec();
@@ -1150,7 +1193,8 @@ fn arthur_state_one_seen(db: &CardDb, arthur: &[CardId], musk: CardId) -> State 
             card,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
         })
         .collect();
     st.players[opp].deck = rest[4..].to_vec();
@@ -1178,7 +1222,8 @@ fn arthur_state_seen_twice(db: &CardDb, arthur: &[CardId], musk: CardId) -> Stat
             card,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
         })
         .collect();
     st.players[opp].deck = rest[4..].to_vec();
@@ -1229,7 +1274,8 @@ fn closed_sampling_keeps_pair_of_seen_cards() {
                     card,
                     cost_delta: 0,
                     temporary: false,
-                    discard_before_combat: None, muted: false,
+                    discard_before_combat: None,
+                    muted: false,
                 })
                 .collect();
             st.players[opp].deck = rest[4..].to_vec();
@@ -1556,7 +1602,8 @@ fn own_barrier_lightning(st: &mut State, db: &CardDb) -> plan::Plan {
         card: ls,
         cost_delta: 0,
         temporary: false,
-        discard_before_combat: None, muted: false,
+        discard_before_combat: None,
+        muted: false,
     });
     vec![Play::Spell {
         hand: uid,
@@ -1629,7 +1676,8 @@ fn prune_plan_keeps_helpful_own_side_spell() {
         card: dm,
         cost_delta: 0,
         temporary: false,
-        discard_before_combat: None, muted: false,
+        discard_before_combat: None,
+        muted: false,
     });
     let plan = vec![Play::Spell {
         hand: uid,
@@ -1749,7 +1797,18 @@ fn candidates_and_matrix_play_repeat_enabler_before_spell() {
     let (db, st, pool, prop_uid, ls_uid) = prophecy_then_lightning_kill_fixture();
     let mut rng = Rng::new(1);
     // n=2 is empty + greedy only — no random luck. The pair must still appear.
-    let cands = candidates(&st, &db, 0, 2, &mut rng, &Default::default(), None, true, 0, None);
+    let cands = candidates(
+        &st,
+        &db,
+        0,
+        2,
+        &mut rng,
+        &Default::default(),
+        None,
+        true,
+        0,
+        None,
+    );
     assert!(
         cands
             .iter()
