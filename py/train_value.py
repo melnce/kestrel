@@ -46,6 +46,28 @@ from value_arch import (
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# SplitMix64 finalizer constants; same as `game_id` in engine/src/bot/datagen.rs.
+MASK64 = (1 << 64) - 1
+_MIX64_MUL1 = 0xBF58476D1CE4E5B9
+_MIX64_MUL2 = 0x94D049BB133111EB
+
+
+def mix64(z: int) -> int:
+    """SplitMix64 finalizer; arithmetic mod 2^64."""
+    z &= MASK64
+    z = ((z ^ (z >> 30)) * _MIX64_MUL1) & MASK64
+    z = ((z ^ (z >> 27)) * _MIX64_MUL2) & MASK64
+    return (z ^ (z >> 31)) & MASK64
+
+
+def _mix64_u64(z: np.ndarray) -> np.ndarray:
+    z = np.asarray(z, dtype=np.uint64)
+    mul1 = np.uint64(_MIX64_MUL1)
+    mul2 = np.uint64(_MIX64_MUL2)
+    z = (z ^ (z >> np.uint64(30))) * mul1
+    z = (z ^ (z >> np.uint64(27))) * mul2
+    return z ^ (z >> np.uint64(31))
+
 
 def find_shards(dirs: list[Path]) -> list[Path]:
     out: list[Path] = []
@@ -189,23 +211,23 @@ class RowSet(Dataset):
 
 
 def split_by_game(data: dict, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    """Train/val split that depends only on (game_id, seed), not the window.
+
+    is_val(gid) = mix64(gid ^ mix64(seed)) % 10 == 0, so a game that is val in
+    one generation stays val when later gens add shards.
+    """
     pairs = []
     gids = []
     for s, arr in enumerate(data["game_id"]):
         n = arr.shape[0]
         for r in range(n):
             pairs.append((s, r))
-            gids.append(int(arr[r]))
+            gids.append(int(arr[r]) & MASK64)
     pairs = np.asarray(pairs, dtype=np.int64)
     gids = np.asarray(gids, dtype=np.uint64)
-    unique = np.unique(gids)
-    rng = np.random.RandomState(seed)
-    rng.shuffle(unique)
-    n_val = max(1, int(round(0.1 * len(unique)))) if len(unique) > 1 else 1
-    if n_val >= len(unique) and len(unique) > 1:
-        n_val = len(unique) - 1
-    val_set = set(unique[:n_val].tolist())
-    train_m = np.array([g not in val_set for g in gids], dtype=bool)
+    mixed = _mix64_u64(gids ^ np.uint64(mix64(int(seed) & MASK64)))
+    val_m = (mixed % np.uint64(10)) == np.uint64(0)
+    train_m = ~val_m
     if not train_m.any():
         train_m[:] = True
     val_m = ~train_m
@@ -213,6 +235,58 @@ def split_by_game(data: dict, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
         val_m[0] = True
         train_m[0] = False
     return pairs[train_m], pairs[val_m]
+
+
+def all_row_pairs(data: dict) -> np.ndarray:
+    pairs = []
+    for s, arr in enumerate(data["game_id"]):
+        n = int(arr.shape[0])
+        for r in range(n):
+            pairs.append((s, r))
+    if not pairs:
+        return np.zeros((0, 2), dtype=np.int64)
+    return np.asarray(pairs, dtype=np.int64)
+
+
+def game_id_set(data: dict) -> set[int]:
+    out: set[int] = set()
+    for arr in data["game_id"]:
+        for x in np.asarray(arr).reshape(-1):
+            out.add(int(x) & MASK64)
+    return out
+
+
+def exclude_game_ids(
+    data: dict, pairs: np.ndarray, held: set[int]
+) -> tuple[np.ndarray, int]:
+    """Drop rows whose game_id is in `held`. Returns (kept pairs, n excluded)."""
+    if pairs.size == 0 or not held:
+        return pairs, 0
+    keep = []
+    n_ex = 0
+    for s, r in pairs:
+        gid = int(np.asarray(data["game_id"][int(s)])[int(r)]) & MASK64
+        if gid in held:
+            n_ex += 1
+        else:
+            keep.append((int(s), int(r)))
+    if not keep:
+        return np.zeros((0, 2), dtype=np.int64), n_ex
+    return np.asarray(keep, dtype=np.int64), n_ex
+
+
+def refuse_val_data_mismatch(data: dict, other: dict) -> None:
+    if other["vocab"] != data["vocab"]:
+        raise SystemExit("val-data vocab does not match --data")
+    if int(other["layout_version"]) != int(data["layout_version"]):
+        raise SystemExit(
+            f"val-data layout_version {other['layout_version']} != "
+            f"--data layout_version {data['layout_version']}"
+        )
+    if other["eval"] != data["eval"]:
+        raise SystemExit(
+            f"val-data eval {other['eval']} != --data eval {data['eval']}"
+        )
 
 
 def collect(data: dict, pairs: np.ndarray, key: str) -> np.ndarray:
@@ -895,6 +969,13 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--selftest", action="store_true", help="prove parity ok/fail branches without cargo")
     ap.add_argument("--data", nargs="+")
+    ap.add_argument(
+        "--val-data",
+        nargs="+",
+        default=None,
+        metavar="DIR",
+        help="frozen held-out shards; scored after training, not used for early stopping",
+    )
     ap.add_argument("--out")
     ap.add_argument("--init", default=None)
     ap.add_argument("--epochs", type=int, default=20)
@@ -970,6 +1051,18 @@ def main() -> None:
     vocab = data["vocab"]
     layout = int(data["layout_version"])
     train_pairs, val_pairs = split_by_game(data, seed=args.seed)
+    val_fixed = None
+    val_fixed_dirs: list[Path] = []
+    if args.val_data:
+        val_fixed_dirs = [Path(d) for d in args.val_data]
+        val_fixed = load_shards(find_shards(val_fixed_dirs))
+        refuse_val_data_mismatch(data, val_fixed)
+        held = game_id_set(val_fixed)
+        train_pairs, n_excl = exclude_game_ids(data, train_pairs, held)
+        print(f"excluded {n_excl} train rows overlapping --val-data by game_id")
+        if len(train_pairs) == 0:
+            raise SystemExit("no training rows left after excluding --val-data game_ids")
+        val_fixed["target"] = make_targets(val_fixed, "outcome", args.mix, args.td_lambda)
     f_card = int(data["card_features"].shape[1]) if data["card_features"] is not None else 0
     f_loc = int(data["loc_features"].shape[1]) if data["loc_features"] is not None else 0
     id_dropout = float(args.id_dropout) if uses_features(layout) else 0.0
@@ -1095,6 +1188,23 @@ def main() -> None:
 
     origin = origin_reports(data, val_pairs, y_val, val_p)
 
+    vf_net = vf_hand = None
+    if val_fixed is not None:
+        vf_pairs = all_row_pairs(val_fixed)
+        vf_loader = DataLoader(
+            RowSet(val_fixed, vf_pairs),
+            batch_size=args.batch,
+            shuffle=False,
+            num_workers=0,
+        )
+        vf_p = predict_all(model, vf_loader, device)
+        vf_y = collect(val_fixed, vf_pairs, "label")
+        vf_h = collect(val_fixed, vf_pairs, "hand_eval")
+        vf_net = metrics(vf_y, vf_p)
+        vf_hand = metrics(vf_y, vf_h)
+        print("val_fixed net       " + fmt_row("", vf_net).strip())
+        print("val_fixed hand_eval " + fmt_row("", vf_hand).strip())
+
     meta = {
         "data": [str(d) for d in data_dirs],
         "rows": data["n"],
@@ -1122,6 +1232,13 @@ def main() -> None:
         "by_matchup": origin.get("by_matchup"),
         "themed_package": origin.get("themed_package"),
     }
+    if vf_net is not None and vf_hand is not None:
+        meta["val_fixed"] = {
+            "net": vf_net,
+            "hand_eval": vf_hand,
+            "rows": int(val_fixed["n"]),
+            "data": [str(d) for d in val_fixed_dirs],
+        }
     meta = jsonable(meta)
     out = Path(args.out)
     export_json(model, vocab, meta, out)
