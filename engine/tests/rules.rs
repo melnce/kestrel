@@ -111,6 +111,32 @@ fn two_barriers_win_and_respawned_barrier_counts() {
 }
 
 #[test]
+fn losing_barrier_stays_broken_and_does_not_respawn() {
+    // 3.4: the destruction that loses the game does not respawn the barrier;
+    // it stays at 0 HP (excess lost) and later hits do not touch it.
+    let db = db();
+    let mut st = board(&db);
+    st.players[1].barriers[2] = Barrier { hp: 5, max: 40, respawned: true, shield: false };
+    st.players[1].destroyed = 1;
+    put(&mut st, 0, 2, 1, 12, 5, t());
+    put(&mut st, 0, 2, 2, 9, 5, t());
+    fight(&db, &mut st);
+    assert_eq!(st.outcome, Some(Outcome::Win(0)));
+    assert_eq!(st.players[1].destroyed, 2);
+    assert_eq!(st.players[1].barriers[2], Barrier { hp: 0, max: 40, respawned: true, shield: false });
+
+    // Second original barrier in another lane: also no respawn.
+    let mut st = board(&db);
+    put(&mut st, 0, 0, 0, 20, 5, t());
+    put(&mut st, 0, 1, 0, 27, 5, t());
+    fight(&db, &mut st);
+    assert_eq!(st.outcome, Some(Outcome::Win(0)));
+    assert_eq!(st.players[1].destroyed, 2);
+    let broken: Vec<_> = (0..2).map(|l| hp(&st, 1, l)).collect();
+    assert!(broken.contains(&0) && broken.contains(&40), "{broken:?}");
+}
+
+#[test]
 fn simultaneous_second_destruction_is_a_draw() {
     // A3
     let db = db();

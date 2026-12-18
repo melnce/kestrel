@@ -3516,6 +3516,9 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                             continue;
                         }
                         let b = &mut st.players[q].barriers[l];
+                        if b.hp <= 0 {
+                            continue; // a losing (broken, not respawned) barrier cannot be healed
+                        }
                         let before = b.hp;
                         b.hp = (b.hp.saturating_add(n)).min(b.max); // A4
                         if b.hp > before {
@@ -4570,12 +4573,20 @@ fn damage_barrier(db: &CardDb, st: &mut State, mut q: usize, l: usize, amount: i
         q = 1 - q; // Boitata
     }
     let b = &mut st.players[q].barriers[l];
+    if b.hp <= 0 {
+        return; // the losing barrier stays broken (no respawn); nothing more to hit
+    }
     if b.shield {
         b.shield = false;
         return;
     }
     b.hp -= amount;
-    if b.hp <= 0 {
+    if b.hp <= 0 && st.players[q].destroyed + 1 >= BARRIERS_TO_LOSE {
+        // 3.4: this destruction loses the game, so the barrier does not respawn;
+        // it stays at 0 HP for the final board.
+        b.hp = 0;
+        st.players[q].destroyed += 1;
+    } else if b.hp <= 0 {
         let respawn = st.locations[l].revealed
             && db.location_abilities(st.locations[l].id).iter().find_map(|a| match a {
                 Ability::Static { modifier: Modifier::BarrierRespawn { health }, .. } => Some(*health),
