@@ -17,7 +17,7 @@ pub fn unhandled(item: &Value) -> Option<String> {
 
 const CARD_KEYS: &[&str] = &[
     "id", "name", "kind", "token", "legendary", "cost", "power", "health", "alignment", "text", "traits",
-    "abilities", "gameStart", "spell", "uncastable", "gameId", "patch",
+    "abilities", "gameStart", "spell", "uncastable", "moveEachRound", "gameId", "patch",
 ];
 const LOC_KEYS: &[&str] = &["id", "name", "text", "rarity", "inRankedPool", "abilities", "patch"];
 const TRAIT_KEYS: &[&str] = &[

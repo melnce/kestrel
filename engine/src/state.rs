@@ -61,6 +61,10 @@ pub struct Unit {
     pub damage: i32,
     pub traits: Traits,
     pub moved_this_round: bool,
+    /// Keyword Move already spent this game. Effect moves do not set this.
+    /// Never reset while the unit stays in play. Dorothy ignores it (`moveEachRound`).
+    #[serde(default)]
+    pub move_used: bool,
     /// Played from hand this round (Jabberwock, Sherlock).
     #[serde(default)]
     pub played_this_round: bool,

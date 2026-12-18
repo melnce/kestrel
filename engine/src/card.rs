@@ -577,6 +577,9 @@ pub struct CardDef {
     pub game_start: Option<Body>,
     #[serde(default)]
     pub uncastable: bool,
+    /// Keyword Move once per round instead of once per game (Dorothy).
+    #[serde(default)]
+    pub move_each_round: bool,
     /// First construct this engine does not execute, filled when loading.
     #[serde(skip)]
     pub unhandled: Option<String>,

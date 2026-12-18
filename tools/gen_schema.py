@@ -210,6 +210,7 @@ CARD = obj({
     "gameStart": obj({"do": {"type": "array", "items": ref("Effect"), "minItems": 1}, "printed": STR}, ["do", "printed"]),
     "spell": obj({"do": {"type": "array", "items": ref("Effect"), "minItems": 1}, "printed": STR}, ["do", "printed"]),
     "uncastable": BOOL,
+    "moveEachRound": BOOL,
     "gameId": STR,
     "patch": STR,
 }, ["id", "name", "kind", "cost", "alignment", "text"],

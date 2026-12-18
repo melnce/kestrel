@@ -41,3 +41,7 @@ Chris's answers, verbatim where short. Newest last. A ruling supersedes printed 
 ## 2026-12-17 (En Passant onto occupied)
 
 - **En Passant may target an occupied own space (Chris, 2026-12-14 and 2026-12-17):** "you can play en passant on a field that is not free. en passant will just fizzle if the character on the targeted field is not removed or moved or killled first". Planning offers every own space (empty, occupied, or holding an own planned unit). At resolution the move only happens if the destination is free; damage only happens if the move happened (same engine binding as 2026-12-14). Supersedes the 2026-12-14 note that planning only offers free spaces.
+
+## 2026-12-18 (Move once per unit)
+
+- **Keyword Move is once per game per character (Chris, 2026-12-18):** "remove the top right boot icon when the unit moved. (is like that in game since you can only move once)" and "i think i saw roo move twice just now so only one move should be possible". A unit with Move may use the keyword Move once while it stays in play; the in-game card loses its top-right boot icon after that Move. Effect moves (Twister Toss, Magic Carpet, Conveyor Belt, En Passant, swaps, …) do not spend the keyword. Dorothy is the exception: "I can Move each round."

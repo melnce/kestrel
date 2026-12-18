@@ -496,6 +496,7 @@ fn legal_plays_on(state: &State, db: &CardDb, p: usize, ps: &PlanState) -> Vec<P
             for s in 0..SPACES {
                 if let Some(u) = &state.board[p][l][s] {
                     if crate::game::unit_traits_snap(db, state, p, l, s, &snap).movable
+                        && crate::game::unit_can_keyword_move(db, u)
                         && !ps.moved.contains(&u.uid)
                     {
                         for l2 in 0..LOCATIONS as u8 {

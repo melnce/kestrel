@@ -110,6 +110,9 @@
     "uncastable": {
      "type": "boolean"
     },
+    "moveEachRound": {
+     "type": "boolean"
+    },
     "gameId": {
      "type": "string",
      "minLength": 1

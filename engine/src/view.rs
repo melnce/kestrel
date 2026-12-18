@@ -22,6 +22,13 @@ pub fn board_unit_from(
     text: &str,
 ) -> Value {
     let def = db.card(u.card);
+    let traits = game::unit_traits(db, st, p, l, s);
+    let move_used = traits.movable
+        && if def.move_each_round {
+            u.moved_this_round
+        } else {
+            u.move_used
+        };
     json!({
         "uid": u.uid,
         "id": def.id,
@@ -32,9 +39,10 @@ pub fn board_unit_from(
         "baseHealth": u.health,
         "damage": u.damage,
         "remaining": game::unit_remaining(db, st, p, l, s),
-        "traits": traits_json(&game::unit_traits(db, st, p, l, s)),
+        "traits": traits_json(&traits),
         "owner": u.owner,
         "movedThisRound": u.moved_this_round,
+        "moveUsed": move_used,
         "text": text,
         "silenced": game::unit_silenced(db, st, p, l, s),
     })
@@ -225,6 +233,7 @@ mod tests {
             damage: 0,
             traits: c.traits,
             moved_this_round: false,
+            move_used: false,
             played_this_round: false,
             doomed: false,
             muted: false,

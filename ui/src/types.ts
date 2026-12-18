@@ -65,6 +65,7 @@ export type UnitView = {
   traits: Traits;
   owner: number;
   movedThisRound: boolean;
+  moveUsed?: boolean;
   text: string;
   silenced?: boolean;
 };

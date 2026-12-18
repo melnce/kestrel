@@ -540,7 +540,10 @@ fn pack_traits(t: &Traits) -> (u16, u32) {
 #[inline]
 fn pack_unit(u: &Unit) -> PackedUnit {
     let (trait_bits, snipe) = pack_traits(&u.traits);
-    let flags = (u.owner != 0) as u8 | ((u.muted as u8) << 1) | ((u.moved_this_round as u8) << 2);
+    let flags = (u.owner != 0) as u8
+        | ((u.muted as u8) << 1)
+        | ((u.moved_this_round as u8) << 2)
+        | ((u.move_used as u8) << 3);
     PackedUnit { card: u.card, flags, uid: u.uid, power: u.power, trait_bits, snipe }
 }
 
@@ -630,7 +633,10 @@ fn key_matches(st: &State, k: &StaticsKey) -> bool {
                     if u.card != pu.card || u.uid != pu.uid || u.power != pu.power {
                         return false;
                     }
-                    let flags = (u.owner != 0) as u8 | ((u.muted as u8) << 1) | ((u.moved_this_round as u8) << 2);
+                    let flags = (u.owner != 0) as u8
+                        | ((u.muted as u8) << 1)
+                        | ((u.moved_this_round as u8) << 2)
+                        | ((u.move_used as u8) << 3);
                     if flags != pu.flags {
                         return false;
                     }
@@ -1166,6 +1172,15 @@ pub fn unit_remaining(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> 
 
 pub fn unit_traits(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> Traits {
     with_view(db, st, |v| traits_from(v, db, st, p, l, s))
+}
+
+/// Keyword Move still available: once per game, except `moveEachRound` (Dorothy).
+pub fn unit_can_keyword_move(db: &CardDb, u: &Unit) -> bool {
+    if db.card(u.card).move_each_round {
+        !u.moved_this_round
+    } else {
+        !u.move_used
+    }
 }
 
 fn traits_from(v: &BoardView, db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> Traits {
@@ -1819,9 +1834,12 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
                 return;
             }
             let ok = st.board[p][l0][s0].as_ref().is_some_and(|u| {
-                unit_traits(db, st, p, l0, s0).movable && !u.moved_this_round
+                unit_traits(db, st, p, l0, s0).movable && unit_can_keyword_move(db, u)
             });
             if ok {
+                if let Some(u) = st.board[p][l0][s0].as_mut() {
+                    u.move_used = true;
+                }
                 let _ = move_unit(db, st, p, (l0, s0), (*l as usize, *s as usize), 0);
             }
         }
@@ -1841,6 +1859,7 @@ fn place_unit(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, card: C
         damage: 0,
         traits: c.traits.clone(),
         moved_this_round: false,
+        move_used: false,
         played_this_round: false,
         doomed: false,
         muted: false,

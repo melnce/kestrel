@@ -522,6 +522,7 @@
   "traits": {
    "movable": true
   },
+  "moveEachRound": true,
   "abilities": [
    {
     "static": {

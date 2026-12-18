@@ -57,6 +57,7 @@ fn put(st: &mut State, p: usize, l: usize, s: usize, power: i32, health: i32, tr
         damage: 0,
         traits,
         moved_this_round: false,
+        move_used: false,
         played_this_round: false,
         doomed: false,
         muted: false,

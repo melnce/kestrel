@@ -59,7 +59,7 @@
    {"on": {"event": "afterCombat"}, "zone": "hand", "printed": "If I'm in hand after combat, I transform into Hyde [5⚔️/3❤️].",
     "do": [{"op": "transform", "target": {"pick": "self"}, "into": "hyde"}]}]},
  {"id": "dorothy", "name": "Dorothy", "kind": "unit", "legendary": true, "cost": 4, "power": 3, "health": 3, "alignment": "good",
-  "text": "I can Move each round.\nI have +1⚔️/+1❤️ for each time an ally moved this game.", "traits": {"movable": true},
+  "text": "I can Move each round.\nI have +1⚔️/+1❤️ for each time an ally moved this game.", "traits": {"movable": true}, "moveEachRound": true,
   "abilities": [{"static": {"mod": "stats", "target": {"pick": "self"}, "powerAmount": {"counter": "alliesMovedThisGame"}, "healthAmount": {"counter": "alliesMovedThisGame"}},
     "printed": "I have +1⚔️/+1❤️ for each time an ally moved this game."}],
   "gameStart": {"printed": "Game Start: Add a Twister Toss to your hand. It costs 1 less.", "do": [{"op": "addToHand", "card": "twister-toss", "costDelta": -1}]}},
