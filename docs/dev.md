@@ -17,7 +17,7 @@ Deployed by Vercel from `main` via `vercel.json` + `scripts/vercel-build.sh`.
 
 Play vs-bot defaults to policy `strongest`. Options live as `STRONGEST_OPTS = "oracle=2,worlds=16,cands=16"` in `wasm/src/lib.rs`. Without a bundled net that is `matrix@oracle=2,worlds=16,cands=16` (hand-written leaf eval), same as before. Watch-bots default A to `strongest` and B to `matrix`. Planning runs in a Web Worker so the table stays interactive while the thinking indicator is shown. See [bot.md](bot.md) for the algorithm and option keys.
 
-The deployed sandbox bundles **value net v2 gen3** (residual MLP, `wasm/nets/strongest.json` from commit `1195b73` / `nets/gen3.json`). Paired SPRT vs no-net `strongest` at the same sandbox setting: **58.6%** on starter decks and **57.8%** on meta decks (H1 accepted).
+The deployed sandbox bundles **value net v3 gen10** (residual MLP with static card features, `residual_base: eval_v1`, `wasm/nets/strongest.json` from `8c91d56` / `nets/gen10.json`, git blob `386bb0522ca615414ccc209356f38d5d5368ee92`). Paired SPRT **gen10 vs bundled gen3** at the same sandbox setting (`oracle=2,worlds=16,cands=16`, meta decks, closed info): **549–451** over 1,000 games, Elo **+34** [15, 53], same ms/move (H1 accepted).
 
 ### Bundling a value net
 
