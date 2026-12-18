@@ -85,7 +85,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 
 ## 8. Movement
 
-8.1 **Move** and **Movable**: the character may move once per round during planning, as an instant planned action costing 0 mana, to any empty own space. Moves in a plan must come before any unit or spell; they take effect immediately for later plays in that plan, and at reveal they resolve before face-down marks and any card. [S 0.9: Movable is the new keyword for Move] [C 2026-12-14] ASSUMED: same location or another, and Dorothy's "I can Move each round" is the same right. [A15]
+8.1 **Move** and **Movable**: the character may move once per game per character during planning, as an instant planned action costing 0 mana, to any empty own space. Moves in a plan must come before any unit or spell; they take effect immediately for later plays in that plan, and at reveal they resolve before face-down marks and any card. [S 0.9: Movable is the new keyword for Move] [C 2026-12-14] Dorothy: once per round. [C 2026-12-18] Same location or another. [A15]
 8.2 Move effects (Twister Toss, Magic Carpet, Conveyor Belt, Flying Monkey, En Passant) are effects, not the Move keyword. A move onto an occupied space swaps when the text says so; otherwise it fails. [T] ASSUMED for non-swap texts. [A16] En Passant may be planned onto an occupied own space; it fizzles unless that space is free when it resolves. [C 2026-12-17] If the move does not happen (destination occupied or face-down, or the ally gone), a later effect that selects the moved unit via a move `as` binding finds nothing and does nothing: En Passant deals damage from the destination only if the ally actually moved there. [C 2026-12-14]
 8.3 "Moved this round/game" counts every move from any source. [M]
 
@@ -162,7 +162,7 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A12 | Simultaneous strikes; First Strike | simultaneous; First Strike first |
 | A13 | Double Attack timing | second attack right after first |
 | A14 | Which Defender defends | Defender takes attacks that would otherwise hit the barrier at its location (nothing across); the leftmost non-stunned Defender first. An attack with a character across hits that character. A Defender that tanks an attack deals damage back to the attacker like a normal blocker. |
-| A15 | Move: where to, and cost | once per round, 0 mana, any empty own space; instant, before any card in the plan (owner ruling 2026-12-14) |
+| A15 | Move: where to, and cost | once per game per character (owner ruling 2026-12-18); Dorothy: once per round; 0 mana, any empty own space; instant, before any card in the plan (owner ruling 2026-12-14) |
 | A16 | Move effect onto an occupied space without "swap" | fails; move `as` bind is inserted only if the unit actually moved (owner 2026-12-14) |
 | A17 | Trigger order | event card, then active player's L→R, then opponent's |
 | A18 | Is there a draw in round 1? | yes: 4 opening cards, then 1 drawn in round 1 |

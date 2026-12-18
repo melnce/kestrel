@@ -51,6 +51,7 @@ pub fn put_named(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, name
         damage: 0,
         traits: c.traits.clone(),
         moved_this_round: false,
+        move_used: false,
         played_this_round: false,
         doomed: false,
         muted: false,

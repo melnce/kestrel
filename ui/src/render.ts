@@ -269,7 +269,7 @@ function fieldAriaKeywords(u: UnitView): string[] {
 function fieldKeywordMarkup(u: UnitView): { classes: string; html: string } {
   const t = u.traits ?? {};
   const atk = collectSlot(t, ATK_SLOT);
-  const other = collectSlot(t, OTHER_SLOT);
+  const other = collectSlot(t, OTHER_SLOT).filter((it) => !(u.moveUsed && it.slug === "move"));
   const bottom: FieldIcon[] = [];
   if (t.deathtouch && KEYWORD_ICONS.deathtouch) {
     bottom.push(fieldIcon("Deathtouch", KEYWORD_ICONS.deathtouch));

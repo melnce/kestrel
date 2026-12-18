@@ -101,6 +101,7 @@ async function buildFieldFixture(page: Page): Promise<FieldFixture> {
     });
     const jack = makeUnit(uid++, "jack-in-the-box", 0);
     const ali = makeUnit(uid++, "ali-baba", 0, { stun: true });
+    const rooMoved = { ...makeUnit(uid++, "roo", 0), move_used: true };
     const handUid = uid++;
     snap.state.next_uid = uid;
 
@@ -108,7 +109,7 @@ async function buildFieldFixture(page: Page): Promise<FieldFixture> {
       [
         [hare, maiden, basilisk],
         [jack, ali, null],
-        [null, null, null],
+        [rooMoved, null, null],
       ],
       [
         [lancelot, quixote, fourKw],
@@ -442,5 +443,20 @@ test.describe("board field keyword icons", () => {
     const moveShot = test.info().outputPath("hare-move-icon.png");
     await hare.locator(".kw-icon.kw-move").screenshot({ path: moveShot });
     await fs.copyFile(moveShot, "/opt/cursor/artifacts/hare-move-icon.png");
+  });
+
+  test("moved unit hides the Move boot icon", async ({ page }) => {
+    await boot(page);
+    await page.locator("#modeSelect").selectOption("hotseat");
+    const raw = await buildFieldFixture(page);
+    await loadSnapshot(page, raw.snapshot);
+    const hare = unit(page, "hare");
+    await expect(hare.locator(".kw-move")).toHaveCount(1);
+    const roo = unit(page, "roo");
+    await expect(roo).toBeVisible();
+    await expect(roo.locator(".kw-move")).toHaveCount(0);
+    const shot = test.info().outputPath("move-used-boot.png");
+    await page.locator(".lanes").screenshot({ path: shot });
+    await fs.copyFile(shot, "/opt/cursor/artifacts/move-used-boot.png");
   });
 });

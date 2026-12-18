@@ -10,7 +10,8 @@
 
 ```
 Card     { id, name, kind: unit|spell, token?, legendary?, cost, power?, health?, alignment, text,
-           traits?, abilities?: [Ability], spell?: {do, printed}, gameStart?: {do, printed}, uncastable? }
+           traits?, abilities?: [Ability], spell?: {do, printed}, gameStart?: {do, printed}, uncastable?,
+           moveEachRound? }
 Location { id, name, text, rarity, abilities: [Ability] }
 Ability  = { on: Trigger, do: [Effect], if?, zone?, firstOnly?, oncePerRound?, printed }
          | { static: Modifier, printed }
@@ -40,6 +41,7 @@ Selector { pick, side, of, zone|zones, scope|atRef, filter, count, by, ref, as? 
 | `mod acrossHasTraits` | Red Knight |
 | `mod stats powerEqualsHealth` | Foot Race |
 | `counter alliesMovedThisGame` | Dorothy |
+| `moveEachRound` | Dorothy |
 | `event wouldBeDrawn` + `uncastable` | Pumpkin |
 | `event filled` + `firstOnly` | Knowledge Vault, Overloaded Circuit |
 | `is winningHere` | Treasure Cave |
