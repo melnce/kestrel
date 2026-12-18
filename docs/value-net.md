@@ -140,7 +140,7 @@ python py/train_policy.py --selftest
 cargo run --release --bin pnetcheck -- --net nets/pgen0.json --data data/smoke --rows 2000
 ```
 
-`py/loop.py --train-policy` (default off) trains `nets/pgenK.json` after the value net if that gen's shards have policy files, fine-tuning `nets/pgen{K-1}.json` when it exists. `--policy-net PATH` appends `pnet=PATH` to both datagen specs.
+`py/loop.py --train-policy` (default off) trains `nets/pgenK.json` after the value net on training-window dirs that contain policy shards (`policy_row.npy`), fine-tuning `nets/pgen{K-1}.json` when it exists; if none qualify it prints a skip line and continues. Loop `--val-data` goes only to `train_value.py`; optional `--policy-val-data DIR ...` is forwarded to `train_policy.py` as `--val-data` (each dir must have policy shards or loop exits before datagen). `--policy-net PATH` appends `pnet=PATH` to both datagen specs.
 
 ### Bootstrapped training targets
 

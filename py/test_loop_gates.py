@@ -7,6 +7,7 @@ from pathlib import Path
 
 from loop import (
     LADDER_HEADER,
+    POLICY_TRAINING_SKIP_MSG,
     append_ladder,
     apply_pnet,
     build_datagen_cmd,
@@ -14,9 +15,11 @@ from loop import (
     build_gate_cmds,
     build_train_cmd,
     build_train_policy_cmd,
+    has_policy_shards,
     parse_matchup,
     plan_ms_median,
-    shard_has_policy_data,
+    prepare_policy_train_cmd,
+    validate_policy_val_data_dirs,
 )
 
 OLD_LADDER_HEADER = [
@@ -324,11 +327,121 @@ def test_train_policy_no_init_skips_previous(tmp_path: Path):
     assert "--no-init" in line or "random" in line
 
 
-def test_shard_has_policy_data(tmp_path: Path):
-    shard = tmp_path / "000000"
-    shard.mkdir()
+def _mk_shard(data_dir: Path, *, policy_row: bool) -> None:
+    shard = data_dir / "000000"
+    shard.mkdir(parents=True)
     (shard / "dense.npy").write_bytes(b"x")
-    assert not shard_has_policy_data(tmp_path)
-    for name in ("policy_target.npy", "policy_decision.npy", "policy_svp.npy"):
-        (shard / name).write_bytes(b"x")
-    assert shard_has_policy_data(tmp_path)
+    if policy_row:
+        (shard / "policy_row.npy").write_bytes(b"x")
+
+
+def test_has_policy_shards(tmp_path: Path):
+    _mk_shard(tmp_path, policy_row=False)
+    assert not has_policy_shards(tmp_path)
+    (tmp_path / "000000" / "policy_row.npy").write_bytes(b"x")
+    assert has_policy_shards(tmp_path)
+
+
+def test_prepare_policy_train_cmd_filters_window(tmp_path: Path):
+    no_pol = tmp_path / "gen0"
+    with_pol = tmp_path / "gen1"
+    _mk_shard(no_pol, policy_row=False)
+    _mk_shard(with_pol, policy_row=True)
+    nets = tmp_path / "nets"
+    nets.mkdir()
+    prep = prepare_policy_train_cmd(
+        train_dirs=[str(no_pol), str(with_pol)],
+        root=tmp_path,
+        gen=1,
+        net_path=nets / "pgen1.json",
+        python="python",
+        epochs=3,
+        device="cpu",
+        no_init=True,
+        seed=0,
+        policy_val_data=None,
+    )
+    assert prep is not None
+    cmd, _ = prep
+    i = cmd.index("--data")
+    assert cmd[i + 1] == str(with_pol)
+    assert str(no_pol) not in cmd
+
+
+def test_prepare_policy_train_cmd_skips_when_no_policy_in_window(tmp_path: Path):
+    d = tmp_path / "gen0"
+    _mk_shard(d, policy_row=False)
+    nets = tmp_path / "nets"
+    nets.mkdir()
+    assert (
+        prepare_policy_train_cmd(
+            train_dirs=[str(d)],
+            root=tmp_path,
+            gen=0,
+            net_path=nets / "pgen0.json",
+            python="python",
+            epochs=1,
+            device="cpu",
+            no_init=True,
+            seed=0,
+            policy_val_data=None,
+        )
+        is None
+    )
+    assert POLICY_TRAINING_SKIP_MSG == "policy training: skipped (no policy shards in window)"
+
+
+def test_prepare_policy_train_cmd_no_loop_val_data_passthrough(tmp_path: Path):
+    d = tmp_path / "gen0"
+    _mk_shard(d, policy_row=True)
+    nets = tmp_path / "nets"
+    nets.mkdir()
+    prep = prepare_policy_train_cmd(
+        train_dirs=[str(d)],
+        root=tmp_path,
+        gen=0,
+        net_path=nets / "pgen0.json",
+        python="python",
+        epochs=1,
+        device="cpu",
+        no_init=True,
+        seed=0,
+        policy_val_data=None,
+    )
+    cmd, _ = prep
+    assert "--val-data" not in cmd
+
+
+def test_prepare_policy_train_cmd_policy_val_data_passthrough(tmp_path: Path):
+    d = tmp_path / "gen0"
+    hold = tmp_path / "holdout"
+    _mk_shard(d, policy_row=True)
+    _mk_shard(hold, policy_row=True)
+    nets = tmp_path / "nets"
+    nets.mkdir()
+    prep = prepare_policy_train_cmd(
+        train_dirs=[str(d)],
+        root=tmp_path,
+        gen=0,
+        net_path=nets / "pgen0.json",
+        python="python",
+        epochs=1,
+        device="cpu",
+        no_init=True,
+        seed=0,
+        policy_val_data=[str(hold), str(hold)],
+    )
+    cmd, _ = prep
+    i = cmd.index("--val-data")
+    assert cmd[i : i + 3] == ["--val-data", str(hold), str(hold)]
+
+
+def test_validate_policy_val_data_dirs_refuses_missing_shards(tmp_path: Path):
+    bad = tmp_path / "value_only"
+    _mk_shard(bad, policy_row=False)
+    try:
+        validate_policy_val_data_dirs([str(bad)])
+    except SystemExit as e:
+        assert "--policy-val-data" in str(e)
+    else:
+        raise AssertionError("expected SystemExit")

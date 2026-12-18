@@ -82,15 +82,54 @@ def apply_pnet(spec: str, path: str | None) -> str:
     return apply_policy_opts(spec, f"pnet={path}")
 
 
-def shard_has_policy_data(data_dir: Path) -> bool:
-    """True when every shard under ``data_dir`` has policy files (incl. policy_svp)."""
+POLICY_TRAINING_SKIP_MSG = "policy training: skipped (no policy shards in window)"
+
+
+def has_policy_shards(data_dir: Path) -> bool:
+    """True when any shard under ``data_dir`` has ``policy_row.npy`` (same dirs as train_policy find_shards)."""
     if not data_dir.is_dir():
         return False
     shards = sorted(p for p in data_dir.iterdir() if p.is_dir() and (p / "dense.npy").is_file())
-    if not shards:
-        return False
-    need = ("policy_target.npy", "policy_decision.npy", "policy_svp.npy")
-    return all(all((p / f).is_file() for f in need) for p in shards)
+    return any((p / "policy_row.npy").is_file() for p in shards)
+
+
+def validate_policy_val_data_dirs(dirs: list[str] | None) -> None:
+    if not dirs:
+        return
+    for raw in dirs:
+        d = Path(raw)
+        if not has_policy_shards(d):
+            raise SystemExit(f"--policy-val-data dir has no policy shards: {raw}")
+
+
+def prepare_policy_train_cmd(
+    *,
+    train_dirs: list[str],
+    root: Path,
+    gen: int,
+    net_path: Path,
+    python: str,
+    epochs: int,
+    device: str,
+    no_init: bool,
+    seed: int,
+    policy_val_data: list[str] | None,
+) -> tuple[list[str], str] | None:
+    policy_dirs = [d for d in train_dirs if has_policy_shards(Path(d))]
+    if not policy_dirs:
+        return None
+    return build_train_policy_cmd(
+        root=root,
+        gen=gen,
+        train_dirs=policy_dirs,
+        net_path=net_path,
+        python=python,
+        epochs=epochs,
+        device=device,
+        no_init=no_init,
+        seed=seed,
+        val_data=policy_val_data,
+    )
 
 
 def build_train_policy_cmd(
@@ -730,6 +769,13 @@ def main() -> None:
         metavar="DIR",
         help="passed to train_value.py as a frozen held-out set (not used for early stopping)",
     )
+    ap.add_argument(
+        "--policy-val-data",
+        nargs="+",
+        default=None,
+        metavar="DIR",
+        help="passed to train_policy.py as --val-data when --train-policy is on (not loop --val-data)",
+    )
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--worlds", type=int, default=8)
@@ -822,6 +868,7 @@ def main() -> None:
         help="train from scratch (no --init/--finetune-lr); skip layout/residual init checks",
     )
     args = ap.parse_args()
+    validate_policy_val_data_dirs(args.policy_val_data)
 
     gen = args.gen
     data_dir = ROOT / "data" / f"gen{gen}"
@@ -920,30 +967,25 @@ def main() -> None:
     run(train_cmd)
 
     if args.train_policy:
-        if shard_has_policy_data(data_dir):
-            policy_dirs = [d for d in train_dirs if shard_has_policy_data(Path(d))]
-            if not policy_dirs:
-                policy_dirs = [str(data_dir)]
-            pnet_path = ROOT / "nets" / f"pgen{gen}.json"
-            pcmd, pinit = build_train_policy_cmd(
-                root=ROOT,
-                gen=gen,
-                train_dirs=policy_dirs,
-                net_path=pnet_path,
-                python=sys.executable,
-                epochs=args.epochs,
-                device=args.device,
-                no_init=args.no_init,
-                seed=args.seed,
-                val_data=args.val_data,
-            )
+        pnet_path = ROOT / "nets" / f"pgen{gen}.json"
+        prep = prepare_policy_train_cmd(
+            train_dirs=train_dirs,
+            root=ROOT,
+            gen=gen,
+            net_path=pnet_path,
+            python=sys.executable,
+            epochs=args.epochs,
+            device=args.device,
+            no_init=args.no_init,
+            seed=args.seed,
+            policy_val_data=args.policy_val_data,
+        )
+        if prep is None:
+            print(POLICY_TRAINING_SKIP_MSG, flush=True)
+        else:
+            pcmd, pinit = prep
             print(pinit, flush=True)
             run(pcmd)
-        else:
-            print(
-                f"policy training: skipped (no policy shards in {data_dir})",
-                flush=True,
-            )
 
     results_csv = ROOT / "nets" / "results.csv"
     gate_cmds = build_gate_cmds(
