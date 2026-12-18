@@ -505,7 +505,7 @@ impl ValueNet {
     }
 }
 
-fn parse_feature_proj(
+pub(crate) fn parse_feature_proj(
     weights: &Json,
     root: &Json,
     emb: usize,
@@ -550,7 +550,7 @@ fn parse_feature_proj(
     Ok((wf_card, card_names, wf_loc, loc_names))
 }
 
-fn string_list(arr: &Vec<Json>) -> Result<Vec<String>, NetError> {
+pub(crate) fn string_list(arr: &Vec<Json>) -> Result<Vec<String>, NetError> {
     arr.iter()
         .map(|x| {
             x.as_str()
@@ -560,7 +560,7 @@ fn string_list(arr: &Vec<Json>) -> Result<Vec<String>, NetError> {
         .collect()
 }
 
-fn fold_features(
+pub(crate) fn fold_features(
     trained: &Vocab,
     play: &Vocab,
     tables: Vec<Vec<f32>>,
@@ -645,7 +645,7 @@ fn fold_features(
         .collect()
 }
 
-fn add_proj(dest: &mut [f32], w: &[f32], e: usize, f: usize, feat: &[f32]) {
+pub(crate) fn add_proj(dest: &mut [f32], w: &[f32], e: usize, f: usize, feat: &[f32]) {
     for ei in 0..e {
         let mut s = 0.0f32;
         let row = ei * f;
@@ -682,7 +682,7 @@ fn add_bag(acc: &mut [f32], table: &[f32], vn: usize, h1: usize, z: usize, ids: 
     }
 }
 
-fn relu_inplace(x: &mut [f32]) {
+pub(crate) fn relu_inplace(x: &mut [f32]) {
     for v in x {
         if *v < 0.0 {
             *v = 0.0;
@@ -706,19 +706,24 @@ pub fn logit_prob(p: f32) -> f32 {
     (p / (1.0 - p)).ln()
 }
 
-fn as_u32(v: Option<&Json>, name: &str) -> Result<u32, NetError> {
+pub(crate) fn as_u32(v: Option<&Json>, name: &str) -> Result<u32, NetError> {
     v.and_then(|x| x.as_u64())
         .map(|n| n as u32)
         .ok_or_else(|| NetError(format!("missing/invalid {name}")))
 }
 
-fn as_usize(v: Option<&Json>, name: &str) -> Result<usize, NetError> {
+pub(crate) fn as_usize(v: Option<&Json>, name: &str) -> Result<usize, NetError> {
     v.and_then(|x| x.as_u64())
         .map(|n| n as usize)
         .ok_or_else(|| NetError(format!("missing/invalid {name}")))
 }
 
-fn matrix(v: Option<&Json>, name: &str, rows: usize, cols: usize) -> Result<Vec<f32>, NetError> {
+pub(crate) fn matrix(
+    v: Option<&Json>,
+    name: &str,
+    rows: usize,
+    cols: usize,
+) -> Result<Vec<f32>, NetError> {
     let arr = v
         .and_then(|x| x.as_array())
         .ok_or_else(|| NetError(format!("{name}: expected matrix")))?;
@@ -744,7 +749,7 @@ fn matrix(v: Option<&Json>, name: &str, rows: usize, cols: usize) -> Result<Vec<
     Ok(out)
 }
 
-fn vector(v: Option<&Json>, name: &str, n: usize) -> Result<Vec<f32>, NetError> {
+pub(crate) fn vector(v: Option<&Json>, name: &str, n: usize) -> Result<Vec<f32>, NetError> {
     let arr = v
         .and_then(|x| x.as_array())
         .ok_or_else(|| NetError(format!("{name}: expected vector")))?;

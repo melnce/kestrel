@@ -75,6 +75,65 @@ def apply_policy_opts(spec: str, opts: str) -> str:
     return f"{spec}@{extra}"
 
 
+def apply_pnet(spec: str, path: str | None) -> str:
+    """Append ``pnet=PATH`` to a matrix PolicySpec. No-op when path is empty."""
+    if not path:
+        return spec
+    return apply_policy_opts(spec, f"pnet={path}")
+
+
+def shard_has_policy_data(data_dir: Path) -> bool:
+    """True when every shard under ``data_dir`` has policy files (incl. policy_svp)."""
+    if not data_dir.is_dir():
+        return False
+    shards = sorted(p for p in data_dir.iterdir() if p.is_dir() and (p / "dense.npy").is_file())
+    if not shards:
+        return False
+    need = ("policy_target.npy", "policy_decision.npy", "policy_svp.npy")
+    return all(all((p / f).is_file() for f in need) for p in shards)
+
+
+def build_train_policy_cmd(
+    *,
+    root: Path,
+    gen: int,
+    train_dirs: list[str],
+    net_path: Path,
+    python: str,
+    epochs: int,
+    device: str,
+    no_init: bool,
+    seed: int = 0,
+    val_data: list[str] | None = None,
+) -> tuple[list[str], str]:
+    """Assemble train_policy.py argv. Fine-tunes ``nets/pgen{K-1}.json`` when present."""
+    cmd = [
+        python,
+        str(root / "py" / "train_policy.py"),
+        "--data",
+        *train_dirs,
+        "--out",
+        str(net_path),
+        "--epochs",
+        str(epochs),
+        "--device",
+        device,
+        "--seed",
+        str(seed),
+    ]
+    if val_data:
+        cmd += ["--val-data", *[str(d) for d in val_data]]
+    prev = root / "nets" / f"pgen{gen - 1}.json"
+    if gen > 0 and not no_init and prev.is_file():
+        cmd += ["--init", str(prev)]
+        init_line = f"policy training: initializing weights from {prev}"
+    elif no_init:
+        init_line = "policy training: random initialization (--no-init)"
+    else:
+        init_line = "policy training: random initialization (no previous pgen)"
+    return cmd, init_line
+
+
 def build_datagen_cmd(
     *,
     games: int,
@@ -721,6 +780,17 @@ def main() -> None:
         help="pass --policy-data to datagen (per-play mix targets; default off)",
     )
     ap.add_argument(
+        "--train-policy",
+        action="store_true",
+        help="after value-net training, train a policy net if this gen has policy shards (default off)",
+    )
+    ap.add_argument(
+        "--policy-net",
+        default=None,
+        metavar="PATH",
+        help="append pnet=PATH to both datagen policy specs (default off)",
+    )
+    ap.add_argument(
         "--target",
         choices=("outcome", "mix", "lambda"),
         default="outcome",
@@ -767,6 +837,8 @@ def main() -> None:
         datagen_b_opts=args.datagen_b_opts,
         require_prev_net=require_prev,
     )
+    a = apply_pnet(a, args.policy_net)
+    b = apply_pnet(b, args.policy_net)
 
     coverage = args.coverage
     if coverage is None and gen > 0:
@@ -846,6 +918,32 @@ def main() -> None:
     )
     print(init_line, flush=True)
     run(train_cmd)
+
+    if args.train_policy:
+        if shard_has_policy_data(data_dir):
+            policy_dirs = [d for d in train_dirs if shard_has_policy_data(Path(d))]
+            if not policy_dirs:
+                policy_dirs = [str(data_dir)]
+            pnet_path = ROOT / "nets" / f"pgen{gen}.json"
+            pcmd, pinit = build_train_policy_cmd(
+                root=ROOT,
+                gen=gen,
+                train_dirs=policy_dirs,
+                net_path=pnet_path,
+                python=sys.executable,
+                epochs=args.epochs,
+                device=args.device,
+                no_init=args.no_init,
+                seed=args.seed,
+                val_data=args.val_data,
+            )
+            print(pinit, flush=True)
+            run(pcmd)
+        else:
+            print(
+                f"policy training: skipped (no policy shards in {data_dir})",
+                flush=True,
+            )
 
     results_csv = ROOT / "nets" / "results.csv"
     gate_cmds = build_gate_cmds(

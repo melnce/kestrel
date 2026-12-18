@@ -466,6 +466,7 @@ fn datagen_without_policy_data_writes_no_policy_files() {
         "policy_dense.npy",
         "policy_target.npy",
         "policy_decision.npy",
+        "policy_svp.npy",
     ] {
         assert!(
             !shard.join(name).exists(),
@@ -495,9 +496,10 @@ fn datagen_policy_data_writes_consistent_rows() {
     let shard = tmp.join("000000");
     let policy_row = npy::read_i64_1d(shard.join("policy_row.npy")).unwrap();
     let (id_rows, id_cols, policy_ids) = npy::read_u16_2d(shard.join("policy_ids.npy")).unwrap();
-    let (d_rows, d_cols, _policy_dense) = npy::read_f32_2d(shard.join("policy_dense.npy")).unwrap();
+    let (d_rows, d_cols, policy_dense) = npy::read_f32_2d(shard.join("policy_dense.npy")).unwrap();
     let policy_target = npy::read_f32_1d(shard.join("policy_target.npy")).unwrap();
     let policy_decision = npy::read_i64_1d(shard.join("policy_decision.npy")).unwrap();
+    let policy_svp = npy::read_f32_1d(shard.join("policy_svp.npy")).unwrap();
     let m = policy_row.len();
     assert_eq!(id_rows, m);
     assert_eq!(id_cols, POLICY_IDS_LEN);
@@ -506,6 +508,23 @@ fn datagen_policy_data_writes_consistent_rows() {
     assert_eq!(policy_ids.len(), m * POLICY_IDS_LEN);
     assert_eq!(policy_target.len(), m);
     assert_eq!(policy_decision.len(), m);
+    assert_eq!(policy_svp.len(), m);
+    for i in 0..m {
+        let legal = policy_dense[i * POLICY_DENSE_LEN + 21];
+        if legal < 0.5 {
+            assert!(
+                policy_svp[i].is_nan(),
+                "row {i} in_legal=0 svp={}",
+                policy_svp[i]
+            );
+        } else {
+            assert!(
+                policy_svp[i].is_finite(),
+                "row {i} in_legal=1 svp={}",
+                policy_svp[i]
+            );
+        }
+    }
     assert!(m > 0, "expected policy rows from 3 matrix games");
 
     let n_samples = npy::read_f32_1d(shard.join("label.npy")).unwrap().len();
@@ -541,5 +560,6 @@ fn datagen_policy_data_writes_consistent_rows() {
     assert_eq!(policy["ids_len"], POLICY_IDS_LEN);
     assert!(policy["dense_fields"].as_array().unwrap().len() == POLICY_DENSE_LEN);
     assert!(policy["ids_fields"].as_array().unwrap().len() == POLICY_IDS_LEN);
+    assert_eq!(policy["svp"], "policy_svp.npy");
     let _ = std::fs::remove_dir_all(&tmp);
 }
