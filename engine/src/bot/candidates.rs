@@ -4,6 +4,7 @@
 
 use crate::bot::eval::EvalWeights;
 use crate::bot::net::ValueNet;
+use crate::bot::pnet::PolicyNet;
 use crate::bot::{argmax, sample_discrete, try_resolve_eval};
 use crate::card::Effect;
 use crate::db::{CardDb, CardId};
@@ -103,6 +104,7 @@ pub fn candidates(
     net: Option<&ValueNet>,
     order: bool,
     anchors: usize,
+    pnet: Option<&PolicyNet>,
 ) -> Vec<Plan> {
     candidates_tagged(
         st,
@@ -114,6 +116,7 @@ pub fn candidates(
         net,
         order,
         anchors,
+        pnet,
         CandExtra::default(),
     )
     .0
@@ -130,6 +133,7 @@ pub fn candidates_tagged(
     net: Option<&ValueNet>,
     order: bool,
     anchors: usize,
+    pnet: Option<&PolicyNet>,
     extra: CandExtra,
 ) -> (Vec<Plan>, Vec<CandSource>) {
     let n = n.max(1);
@@ -162,7 +166,7 @@ pub fn candidates_tagged(
     }
     if anchors > 0 && out.len() < n {
         let legal = legal_plays(st, db, p, &PlanState::new(st, p));
-        let ranked = rank_anchors(st, db, p, &legal, eval, net);
+        let ranked = rank_anchors(st, db, p, &legal, eval, net, pnet);
         for (play, _) in ranked.into_iter().take(anchors) {
             if out.len() >= n {
                 break;
@@ -225,9 +229,10 @@ pub fn candidates_tagged(
     (out, srcs)
 }
 
-/// Rank legal root plays by `score_vs_pass` of the singleton plan, descending.
-/// Ties keep the original `legal` order. Later PRs may branch on a policy net
-/// here without changing the climb / `candidates` wiring.
+/// Rank legal root plays descending. Ties keep the original `legal` order.
+///
+/// With a policy net, scores are [`PolicyNet::logits`]; otherwise
+/// `score_vs_pass` of the singleton plan (historical).
 pub(crate) fn rank_anchors(
     st: &State,
     db: &CardDb,
@@ -235,14 +240,21 @@ pub(crate) fn rank_anchors(
     legal: &[Play],
     eval: &EvalWeights,
     net: Option<&ValueNet>,
+    pnet: Option<&PolicyNet>,
 ) -> Vec<(Play, f32)> {
+    let scores: Vec<f32> = if let Some(pn) = pnet {
+        pn.logits(st, db, p, legal)
+    } else {
+        legal
+            .iter()
+            .map(|play| score_vs_pass(st, db, p, &vec![play.clone()], eval, net))
+            .collect()
+    };
     let mut ranked: Vec<(usize, Play, f32)> = legal
         .iter()
+        .zip(scores.into_iter())
         .enumerate()
-        .map(|(i, play)| {
-            let s = score_vs_pass(st, db, p, &vec![play.clone()], eval, net);
-            (i, play.clone(), s)
-        })
+        .map(|(i, (play, s))| (i, play.clone(), s))
         .collect();
     ranked.sort_by(|a, b| {
         b.2.partial_cmp(&a.2)
@@ -889,6 +901,7 @@ mod tests {
             None,
             true,
             anchors,
+            None,
         )
     }
 
@@ -927,7 +940,7 @@ mod tests {
             "opening needs several legal plays, got {}",
             legal.len()
         );
-        let ranked = rank_anchors(&st, &db, 0, &legal, &EvalWeights::default(), None);
+        let ranked = rank_anchors(&st, &db, 0, &legal, &EvalWeights::default(), None, None);
         assert_eq!(ranked.len(), legal.len());
         for w in ranked.windows(2) {
             assert!(
@@ -957,7 +970,7 @@ mod tests {
         let distinct = legal.len();
         let want = 4.min(distinct);
         assert!(want >= 1, "opening has no legal plays");
-        let ranked = rank_anchors(&st, &db, 0, &legal, &EvalWeights::default(), None);
+        let ranked = rank_anchors(&st, &db, 0, &legal, &EvalWeights::default(), None, None);
         let top: Vec<Play> = ranked.iter().take(want).map(|(p, _)| p.clone()).collect();
         let out = cands(&st, &db, 1, 16, 4);
         let mut seen = HashSet::new();
@@ -994,6 +1007,7 @@ mod tests {
             None,
             true,
             anchors,
+            None,
             extra,
         )
     }

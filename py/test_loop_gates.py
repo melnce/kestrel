@@ -8,11 +8,15 @@ from pathlib import Path
 from loop import (
     LADDER_HEADER,
     append_ladder,
+    apply_pnet,
     build_datagen_cmd,
+    build_datagen_policy_specs,
     build_gate_cmds,
     build_train_cmd,
+    build_train_policy_cmd,
     parse_matchup,
     plan_ms_median,
+    shard_has_policy_data,
 )
 
 OLD_LADDER_HEADER = [
@@ -263,3 +267,68 @@ def test_build_train_cmd_val_data_passthrough(tmp_path: Path):
     )
     i = cmd.index("--val-data")
     assert cmd[i : i + 3] == ["--val-data", "data/holdout", "data/holdout2"]
+
+
+def test_policy_net_omitted_from_datagen_specs_by_default(tmp_path: Path):
+    a, b = build_datagen_policy_specs(0, tmp_path, require_prev_net=False)
+    assert a == "matrix" and b == "matrix"
+    assert "pnet=" not in a and "pnet=" not in b
+    assert apply_pnet(a, None) == a
+
+
+def test_policy_net_appended_to_both_seats():
+    a = apply_pnet("matrix@worlds=4,cands=16", "nets/pgen0.json")
+    b = apply_pnet("matrix", "nets/pgen0.json")
+    assert a == "matrix@worlds=4,cands=16,pnet=nets/pgen0.json"
+    assert b == "matrix@pnet=nets/pgen0.json"
+
+
+def test_train_policy_init_from_previous_pgen(tmp_path: Path):
+    nets = tmp_path / "nets"
+    nets.mkdir()
+    prev = nets / "pgen0.json"
+    prev.write_text("{}", encoding="utf-8")
+    cmd, line = build_train_policy_cmd(
+        root=tmp_path,
+        gen=1,
+        train_dirs=["data/gen0", "data/gen1"],
+        net_path=nets / "pgen1.json",
+        python="python",
+        epochs=5,
+        device="cpu",
+        no_init=False,
+        seed=1,
+    )
+    assert "--init" in cmd
+    assert cmd[cmd.index("--init") + 1] == str(prev)
+    assert "pgen0.json" in line
+    assert cmd[cmd.index("--out") + 1] == str(nets / "pgen1.json")
+    assert "--train-policy" not in cmd
+
+
+def test_train_policy_no_init_skips_previous(tmp_path: Path):
+    nets = tmp_path / "nets"
+    nets.mkdir()
+    (nets / "pgen0.json").write_text("{}", encoding="utf-8")
+    cmd, line = build_train_policy_cmd(
+        root=tmp_path,
+        gen=1,
+        train_dirs=["data/gen1"],
+        net_path=nets / "pgen1.json",
+        python="python",
+        epochs=5,
+        device="cpu",
+        no_init=True,
+    )
+    assert "--init" not in cmd
+    assert "--no-init" in line or "random" in line
+
+
+def test_shard_has_policy_data(tmp_path: Path):
+    shard = tmp_path / "000000"
+    shard.mkdir()
+    (shard / "dense.npy").write_bytes(b"x")
+    assert not shard_has_policy_data(tmp_path)
+    for name in ("policy_target.npy", "policy_decision.npy", "policy_svp.npy"):
+        (shard / name).write_bytes(b"x")
+    assert shard_has_policy_data(tmp_path)
