@@ -24,7 +24,7 @@ const APPLY_INFO_MASK: bool = true;
 
 /// Matrix options for the sandbox "strongest" bot. `strongest_spec()` prefixes
 /// `matrix@` or `matrix-net:<bundled>@` depending on whether a net is loaded.
-const STRONGEST_OPTS: &str = "oracle=2,worlds=16,cands=16";
+const STRONGEST_OPTS: &str = "oracle=2,worlds=16,cands=16,anchors=12";
 
 #[cfg(kestrel_bundled_net)]
 const BUNDLED_NET_BYTES: Option<&[u8]> =
