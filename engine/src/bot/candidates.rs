@@ -1,4 +1,5 @@
-//! A small set of distinct plans: pass, greedy, noisy greedy, random.
+//! A small set of distinct plans: pass, greedy, noisy greedy, optional
+//! evaluator-ranked first-play anchors, then random fill.
 
 use crate::bot::eval::EvalWeights;
 use crate::bot::net::ValueNet;
@@ -20,6 +21,10 @@ const TEMPS: &[f32] = &[0.02, 0.05, 0.1, 0.2, 0.45];
 /// When `order` is set, also inject "repeat-enabler then best spell" plans and
 /// try moving an enabler in front of a spell when that scores better. Off is
 /// the historical climb (best singleton first).
+///
+/// When `anchors > 0`, after the enabler injection and before the random fill,
+/// start that many greedy climbs from the highest-scoring legal first plays
+/// (`rank_anchors`). `anchors = 0` is bit-identical to the historical path.
 pub fn candidates(
     st: &State,
     db: &CardDb,
@@ -29,6 +34,7 @@ pub fn candidates(
     eval: &EvalWeights,
     net: Option<&ValueNet>,
     order: bool,
+    anchors: usize,
 ) -> Vec<Plan> {
     let n = n.max(1);
     let mut out: Vec<Plan> = Vec::new();
@@ -56,6 +62,24 @@ pub fn candidates(
     if order {
         inject_enabler_before_best_spell(st, db, p, eval, net, n, &mut out);
     }
+    if anchors > 0 && out.len() < n {
+        let legal = legal_plays(st, db, p, &PlanState::new(st, p));
+        let ranked = rank_anchors(st, db, p, &legal, eval, net);
+        for (play, _) in ranked.into_iter().take(anchors) {
+            if out.len() >= n {
+                break;
+            }
+            let mut plan = climb_from(st, db, p, rng, None, vec![play], |pl| {
+                score_vs_pass(st, db, p, pl, eval, net)
+            });
+            if order {
+                plan = best_enabler_order(st, db, p, plan, |pl| {
+                    score_vs_pass(st, db, p, pl, eval, net)
+                });
+            }
+            push_unique(&mut out, plan);
+        }
+    }
     let mut attempts = 0;
     while out.len() < n && attempts < n.saturating_mul(6) {
         attempts += 1;
@@ -69,6 +93,33 @@ pub fn candidates(
     }
     out.truncate(n);
     out
+}
+
+/// Rank legal root plays by `score_vs_pass` of the singleton plan, descending.
+/// Ties keep the original `legal` order. Later PRs may branch on a policy net
+/// here without changing the climb / `candidates` wiring.
+pub(crate) fn rank_anchors(
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    legal: &[Play],
+    eval: &EvalWeights,
+    net: Option<&ValueNet>,
+) -> Vec<(Play, f32)> {
+    let mut ranked: Vec<(usize, Play, f32)> = legal
+        .iter()
+        .enumerate()
+        .map(|(i, play)| {
+            let s = score_vs_pass(st, db, p, &vec![play.clone()], eval, net);
+            (i, play.clone(), s)
+        })
+        .collect();
+    ranked.sort_by(|a, b| {
+        b.2.partial_cmp(&a.2)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.0.cmp(&b.0))
+    });
+    ranked.into_iter().map(|(_, play, s)| (play, s)).collect()
 }
 
 /// Drop a play from each plan when the rest scores at least as well vs an empty
@@ -169,13 +220,32 @@ pub(crate) fn climb_scored<S>(
     p: usize,
     rng: &mut Rng,
     temp: Option<f32>,
+    score: S,
+) -> Plan
+where
+    S: FnMut(&Plan) -> f32,
+{
+    climb_from(st, db, p, rng, temp, Vec::new(), score)
+}
+
+/// Like [`climb_scored`], starting from an initial plan (plays already applied
+/// to `PlanState`). Same `EXT_CAP` and stop-when-no-improvement rule.
+pub(crate) fn climb_from<S>(
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    rng: &mut Rng,
+    temp: Option<f32>,
+    mut plan: Plan,
     mut score: S,
 ) -> Plan
 where
     S: FnMut(&Plan) -> f32,
 {
     let mut ps = PlanState::new(st, p);
-    let mut plan: Plan = Vec::new();
+    for play in &plan {
+        ps.apply(st, db, p, play);
+    }
     let mut best = score(&plan);
     loop {
         let legal = legal_plays(st, db, p, &ps);
@@ -420,5 +490,137 @@ fn inject_enabler_before_best_spell(
         if let Some(plan) = best_plan {
             push_protected(out, plan, n);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::CardDb;
+    use crate::game::{self, Setup};
+    use std::collections::HashSet;
+
+    fn load_opening(seed: u64) -> (CardDb, State) {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
+        let db = CardDb::load_dir(&dir).unwrap();
+        let load_deck = |db: &CardDb, f: &str| {
+            let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../decks")
+                .join(f);
+            db.deck(&serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap())
+                .unwrap()
+        };
+        let pigs = load_deck(&db, "three-pigs.json");
+        let arthur = load_deck(&db, "king-arthur.json");
+        let pool = db.supported_locations();
+        let mut st = game::new_game(
+            &db,
+            &Setup {
+                decks: [pigs, arthur],
+                location_pool: pool,
+                seed,
+            },
+        );
+        game::mulligan(&db, &mut st, 0, 0);
+        game::mulligan(&db, &mut st, 1, 0);
+        (db, st)
+    }
+
+    fn cands(st: &State, db: &CardDb, seed: u64, n: usize, anchors: usize) -> Vec<Plan> {
+        let mut rng = Rng::new(seed);
+        candidates(
+            st,
+            db,
+            0,
+            n,
+            &mut rng,
+            &EvalWeights::default(),
+            None,
+            true,
+            anchors,
+        )
+    }
+
+    /// Snapshots of `candidates(..., anchors=0)` on main, 2026-12-18, before
+    /// the anchors parameter. `anchors=0` must stay bit-identical.
+    #[test]
+    fn candidates_anchors_zero_matches_main_snapshot() {
+        const CASES: &[(u64, &str)] = &[
+            (
+                1,
+                "[[], [Unit { hand: 3, l: 0, s: 0, targets: [], choices: [] }], [Unit { hand: 3, l: 2, s: 2, targets: [], choices: [] }], [Unit { hand: 3, l: 0, s: 2, targets: [], choices: [] }], [Unit { hand: 3, l: 1, s: 2, targets: [], choices: [] }], [Unit { hand: 3, l: 2, s: 0, targets: [], choices: [] }], [Unit { hand: 1, l: 0, s: 2, targets: [], choices: [] }], [Unit { hand: 1, l: 2, s: 0, targets: [], choices: [] }], [Unit { hand: 3, l: 1, s: 0, targets: [], choices: [] }], [Unit { hand: 1, l: 0, s: 0, targets: [], choices: [] }], [Unit { hand: 1, l: 2, s: 2, targets: [], choices: [] }], [Unit { hand: 1, l: 1, s: 2, targets: [], choices: [] }]]",
+            ),
+            (
+                7,
+                "[[], [Unit { hand: 3, l: 0, s: 1, targets: [], choices: [] }], [Unit { hand: 4, l: 1, s: 1, targets: [], choices: [] }], [Unit { hand: 4, l: 2, s: 1, targets: [], choices: [] }], [Unit { hand: 3, l: 2, s: 1, targets: [], choices: [] }], [Unit { hand: 3, l: 0, s: 0, targets: [], choices: [] }], [Unit { hand: 3, l: 2, s: 0, targets: [], choices: [] }], [Unit { hand: 4, l: 0, s: 1, targets: [], choices: [] }], [Unit { hand: 4, l: 2, s: 0, targets: [], choices: [] }], [Unit { hand: 4, l: 1, s: 0, targets: [], choices: [] }], [Unit { hand: 3, l: 1, s: 1, targets: [], choices: [] }], [Unit { hand: 3, l: 1, s: 0, targets: [], choices: [] }]]",
+            ),
+            (42, "[[]]"),
+        ];
+        for &(seed, expected) in CASES {
+            let (db, st) = load_opening(seed);
+            let got = cands(&st, &db, seed, 12, 0);
+            assert_eq!(
+                format!("{got:?}"),
+                expected,
+                "anchors=0 snapshot drifted at seed={seed}"
+            );
+        }
+    }
+
+    #[test]
+    fn rank_anchors_sorts_by_score_desc_ties_by_legal_order() {
+        let (db, st) = load_opening(1);
+        let legal = legal_plays(&st, &db, 0, &PlanState::new(&st, 0));
+        assert!(
+            legal.len() >= 2,
+            "opening needs several legal plays, got {}",
+            legal.len()
+        );
+        let ranked = rank_anchors(&st, &db, 0, &legal, &EvalWeights::default(), None);
+        assert_eq!(ranked.len(), legal.len());
+        for w in ranked.windows(2) {
+            assert!(
+                w[0].1 >= w[1].1,
+                "not descending: {} then {}",
+                w[0].1,
+                w[1].1
+            );
+            if (w[0].1 - w[1].1).abs() <= 1e-12 {
+                let i0 = legal.iter().position(|p| p == &w[0].0).unwrap();
+                let i1 = legal.iter().position(|p| p == &w[1].0).unwrap();
+                assert!(i0 < i1, "tied scores must keep legal order: {i0} vs {i1}");
+            }
+        }
+        for (play, _) in &ranked {
+            assert!(legal.iter().any(|p| p == play));
+        }
+    }
+
+    /// Anchored climbs start from the ranked first play; `best_enabler_order`
+    /// may move that play later, so we assert the anchor is *contained* in the
+    /// plan, not that it is first.
+    #[test]
+    fn candidates_anchors_four_are_valid_unique_and_diverse() {
+        let (db, st) = load_opening(1);
+        let legal = legal_plays(&st, &db, 0, &PlanState::new(&st, 0));
+        let distinct = legal.len();
+        let want = 4.min(distinct);
+        assert!(want >= 1, "opening has no legal plays");
+        let ranked = rank_anchors(&st, &db, 0, &legal, &EvalWeights::default(), None);
+        let top: Vec<Play> = ranked.iter().take(want).map(|(p, _)| p.clone()).collect();
+        let out = cands(&st, &db, 1, 16, 4);
+        let mut seen = HashSet::new();
+        for plan in &out {
+            assert_eq!(validate(&st, &db, 0, plan), Ok(()), "invalid plan {plan:?}");
+            assert!(seen.insert(plan.clone()), "duplicate plan {plan:?}");
+        }
+        let covered = top
+            .iter()
+            .filter(|anchor| out.iter().any(|plan| plan.iter().any(|pl| pl == *anchor)))
+            .count();
+        assert!(
+            covered >= want,
+            "expected ≥{want} of the top-{want} anchors in the set; covered={covered} top={top:?} out={out:?}"
+        );
     }
 }

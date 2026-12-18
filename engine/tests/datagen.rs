@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use kestrel_engine::bot::datagen::{
-    self, record_game_indices, DatagenConfig, DeckMode, GAME_BATCH, SHARD_ROWS,
+    self, record_game_indices, DatagenConfig, DeckMode, GAME_BATCH, POLICY_DENSE_LEN,
+    POLICY_IDS_LEN, SHARD_ROWS,
 };
 use kestrel_engine::bot::{
     evaluate_weighted, parallel_map, play_game, DeckInfo, EvalVersion, EvalWeights, PolicySpec,
@@ -101,6 +102,7 @@ fn datagen_npy_byte_identical_across_thread_counts() {
         records: 0,
         layout: 2,
         hand_eval: EvalVersion::V1,
+        policy_data: false,
     };
     datagen::run(&mk(d1.clone(), 1)).unwrap();
     datagen::run(&mk(d4.clone(), 2)).unwrap();
@@ -157,6 +159,7 @@ fn datagen_npy_byte_identical_across_batch_sizes() {
         records: 0,
         layout: 2,
         hand_eval: EvalVersion::V1,
+        policy_data: false,
     };
     datagen::run(&mk(d_big.clone(), GAME_BATCH)).unwrap();
     datagen::run(&mk(d_one.clone(), 1)).unwrap();
@@ -225,6 +228,7 @@ fn cfg(out: PathBuf, threads: usize, games: u64, records: u64) -> DatagenConfig 
         records,
         layout: 2,
         hand_eval: EvalVersion::V1,
+        policy_data: false,
     }
 }
 
@@ -448,4 +452,94 @@ fn replay_records_from_env_dir() {
             other => panic!("{} unknown outcome {other}", path.display()),
         }
     }
+}
+
+#[test]
+fn datagen_without_policy_data_writes_no_policy_files() {
+    let tmp = std::env::temp_dir().join(format!("kestrel-datagen-nopolicy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    datagen::run(&cfg(tmp.clone(), 1, 2, 0)).unwrap();
+    let shard = tmp.join("000000");
+    for name in [
+        "policy_row.npy",
+        "policy_ids.npy",
+        "policy_dense.npy",
+        "policy_target.npy",
+        "policy_decision.npy",
+    ] {
+        assert!(
+            !shard.join(name).exists(),
+            "{name} must be absent without --policy-data"
+        );
+    }
+    let meta: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(shard.join("shard.json")).unwrap()).unwrap();
+    assert!(
+        meta.get("policy").is_none(),
+        "shard.json must not have a policy key"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn datagen_policy_data_writes_consistent_rows() {
+    let tmp = std::env::temp_dir().join(format!("kestrel-datagen-policy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let mut c = cfg(tmp.clone(), 1, 3, 0);
+    c.a = PolicySpec::parse("matrix").unwrap();
+    c.b = PolicySpec::parse("matrix").unwrap();
+    c.worlds = 2;
+    c.cands = 4;
+    c.policy_data = true;
+    datagen::run(&c).unwrap();
+    let shard = tmp.join("000000");
+    let policy_row = npy::read_i64_1d(shard.join("policy_row.npy")).unwrap();
+    let (id_rows, id_cols, policy_ids) = npy::read_u16_2d(shard.join("policy_ids.npy")).unwrap();
+    let (d_rows, d_cols, _policy_dense) = npy::read_f32_2d(shard.join("policy_dense.npy")).unwrap();
+    let policy_target = npy::read_f32_1d(shard.join("policy_target.npy")).unwrap();
+    let policy_decision = npy::read_i64_1d(shard.join("policy_decision.npy")).unwrap();
+    let m = policy_row.len();
+    assert_eq!(id_rows, m);
+    assert_eq!(id_cols, POLICY_IDS_LEN);
+    assert_eq!(d_rows, m);
+    assert_eq!(d_cols, POLICY_DENSE_LEN);
+    assert_eq!(policy_ids.len(), m * POLICY_IDS_LEN);
+    assert_eq!(policy_target.len(), m);
+    assert_eq!(policy_decision.len(), m);
+    assert!(m > 0, "expected policy rows from 3 matrix games");
+
+    let n_samples = npy::read_f32_1d(shard.join("label.npy")).unwrap().len();
+    for &idx in &policy_row {
+        assert!(
+            idx >= 0 && (idx as usize) < n_samples,
+            "policy_row {idx} out of {n_samples} samples"
+        );
+    }
+
+    let mut by_dec: std::collections::BTreeMap<i64, Vec<usize>> = std::collections::BTreeMap::new();
+    for (i, &d) in policy_decision.iter().enumerate() {
+        by_dec.entry(d).or_default().push(i);
+    }
+    assert!(!by_dec.is_empty());
+    for (&dec, idxs) in &by_dec {
+        let mut max_t = f32::NEG_INFINITY;
+        for &i in idxs {
+            let t = policy_target[i];
+            assert!(
+                (0.0..=1.0 + 1e-5).contains(&t),
+                "decision {dec} target {t} out of [0,1]"
+            );
+            max_t = max_t.max(t);
+        }
+        assert!(max_t >= 0.0, "decision {dec} has no targets");
+    }
+
+    let meta: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(shard.join("shard.json")).unwrap()).unwrap();
+    let policy = meta.get("policy").expect("policy key");
+    assert_eq!(policy["dense_len"], POLICY_DENSE_LEN);
+    assert_eq!(policy["ids_len"], POLICY_IDS_LEN);
+    assert!(policy["dense_fields"].as_array().unwrap().len() == POLICY_DENSE_LEN);
+    assert!(policy["ids_fields"].as_array().unwrap().len() == POLICY_IDS_LEN);
+    let _ = std::fs::remove_dir_all(&tmp);
 }

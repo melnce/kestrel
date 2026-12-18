@@ -109,6 +109,18 @@ meta: { training data, metrics, … }
 
 Shards (~200k rows) under `--out/NNNNNN/`: `dense.npy`, `ids.npy`, `game_id.npy`, `round.npy`, `seat.npy`, `label.npy`, `hand_eval.npy`, `search_value.npy`, `truncated.npy`, `deck_origin.npy`, `opp_origin.npy`, `package_assembled.npy`, `shard.json`, and for v2+ `card_features.npy` `[vocab, F_card]`, `loc_features.npy` `[vocab, F_loc]` (rows for non-locations / non-cards are zero) plus feature names in `shard.json`. Origin codes: 0 starter, 1 meta, 2 themed, 3 random (own seat / opponent). `package_assembled` is 1 when a themed seat has seen ≥2 theme-payoff and ≥2 theme-enabler cards in its hand, board, or graveyard at that Plan snapshot. `search_value` is the root matrix value (`pᵀ A q` from `me`'s view, in `[0, 1]`) of that seat's `plan` call; NaN when the policy has no search value (greedy/random). Old shards without `search_value.npy` still load (rows fall back to `label`). `shard.json` records `"eval": "eval_v1"` by default (`hand_eval.npy` from `EvalWeights::v1()`). `--hand-eval v2` writes `"eval": "eval_v2"`. Old shards without that field are treated as **eval_v1**. Mixed eval versions in one `--data` dir are refused. The net input layout (`encode.rs`) is unchanged.
 
+`--policy-data` (default **off**) adds per-play mixed-strategy targets for a later policy net. `Policy::last_mix` is `None` by default; `MatrixPolicy` stores the final row set and row mix after `keep_shorter_tied_rows` and oracle rows (the `mine` / `p` that `pick_row` sees). Empty-plan early returns store `[[], [1.0]]`. For each seat and round, legal root plays plus any mix-plan play missing from that set get a row. `target(play) = Σ_k p_k · [play ∈ plan_k]`. Files (only when the flag is on):
+
+| file | dtype | shape | meaning |
+|---|---|---|---|
+| `policy_row.npy` | i64 | `[M]` | shard-local sample-row index of this decision |
+| `policy_ids.npy` | u16 | `[M, 2]` | `acting_card`, `target_card` (shard vocab; 0 = none) |
+| `policy_dense.npy` | f32 | `[M, D]` | see `dense_fields` |
+| `policy_target.npy` | f32 | `[M]` | mix mass on plans containing this play, in `[0, 1]` |
+| `policy_decision.npy` | i64 | `[M]` | decision index within the shard (group rows) |
+
+`acting_card`: Unit/Spell = the hand card's vocab id; Move = the moving unit's card id. `target_card`: first `Target::Char` target's card id, else 0. Dense fields (`D = 22`): `kind_unit`, `kind_spell`, `kind_move`; `loc_0..2` and `space_0..2` (from `l`/`s` for Unit/Move, zeros for Spell); first-target kind `tgt_none`, `tgt_own_char`, `tgt_opp_char`, `tgt_own_barrier`, `tgt_opp_barrier`, `tgt_space`; first-target `tgt_loc_0..2`; `n_targets`; `n_choices`; `cost` (engine `card_cost` for that hand card, 0 for Move); `in_legal` (1 if the play was a root `legal_plays` entry). `shard.json` then includes `"policy": {"dense_len": D, "ids_len": 2, "dense_fields": [...], "ids_fields": [...]}`. No policy files and no `policy` key when the flag is off. This data is not trained on in this PR.
+
 ### Bootstrapped training targets
 
 `Policy::last_value` is `None` by default. `MatrixPolicy` stores the solved-root game value after each `plan` (pooled `pᵀ A q`, or the per-world / per-hand mix). Datagen records that value on the Plan snapshot taken just before `pa.plan` / `pb.plan`.
@@ -148,6 +160,8 @@ cargo run --release --bin matchup -- --a matrix-net:nets/smoke.json --b matrix -
 `datagen` also: `--decks starter|random|mix` (default mix), `--deck-mix meta=W,themed=W,random=W[,starter=W]` (overrides `--decks`), `--same-category P` (default 0.8: both seats share a mix category; otherwise independent), `--deck-pool DIR` (default `decks/meta`), `--coverage FILE` (previous `report.json`; weights random/themed cards by `1/sqrt(1+seen)`), `--min-card-count N` (default 500; list cards below that many hand/board positions), `--print-tags`, `--deck-info closed|open`, `--max-rounds R`, `--layout 1|2|3` (default 2), `--hand-eval v1|v2` (default **v1**: stored `hand_eval.npy` baseline; matrix search still uses eval_v2), `--worlds/--cands` (defaults 8×12). Truncated games (hit `--max-rounds` with no outcome) get label 0.5 and `truncated=1`.
 
 `--layout 1|2|3` (default **2**) selects the encoder. Layout 1 writes v1 dense (406) and skips feature matrices so `--decks mix --layout 1` stays byte-identical to main's `.npy`. Layout 2 writes v2 dense (460) plus `card_features.npy` / `loc_features.npy`. Layout 3 writes v3 dense (510: 6-wide own-hand slots plus 3-wide opponent-hand slots) and the same feature matrices. Old shards still train a net of that layout. Mixed-layout shard dirs are refused.
+
+`--policy-data` (default off) writes the policy-play files above. `py/loop.py --policy-data` passes it through. The datagen summary line is unchanged unless the flag is on, in which case it appends `, N policy rows`.
 
 `--decks mix` is still 50% both-starter / 50% both-random (legacy, byte-identical `.npy` with `--layout 1`). `--deck-mix` is the training mix: community lists, themed random, and fully random. Per game the first seat is drawn from the mix weights; with probability `--same-category` the second seat uses the same category.
 

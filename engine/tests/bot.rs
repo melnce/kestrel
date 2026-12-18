@@ -1749,7 +1749,7 @@ fn candidates_and_matrix_play_repeat_enabler_before_spell() {
     let (db, st, pool, prop_uid, ls_uid) = prophecy_then_lightning_kill_fixture();
     let mut rng = Rng::new(1);
     // n=2 is empty + greedy only — no random luck. The pair must still appear.
-    let cands = candidates(&st, &db, 0, 2, &mut rng, &Default::default(), None, true);
+    let cands = candidates(&st, &db, 0, 2, &mut rng, &Default::default(), None, true, 0);
     assert!(
         cands
             .iter()

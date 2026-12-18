@@ -6,6 +6,7 @@
 //!    [--deck-pool DIR] [--same-category P] [--coverage FILE] [--min-card-count N]
 //!    [--deck-info closed|open] [--max-rounds R] [--layout 1|2|3]
 //!    [--hand-eval v1|v2] [--only-game I] [--records K] [--print-tags]
+//!    [--policy-data]
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -40,12 +41,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut layout = 2u32;
     let mut hand_eval = EvalVersion::V1;
     let mut print_tags = false;
+    let mut policy_data = false;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--print-tags" => {
                 print_tags = true;
+                i += 1;
+                continue;
+            }
+            "--policy-data" => {
+                policy_data = true;
                 i += 1;
                 continue;
             }
@@ -121,6 +128,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         records,
         layout,
         hand_eval,
+        policy_data,
     };
     let decks_s = match cfg.deck_mix {
         Some(m) => m.as_arg(),
@@ -141,16 +149,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let t = Instant::now();
     let stats = datagen::run(&cfg)?;
     let secs = t.elapsed().as_secs_f64();
-    println!(
-        "{} games, {} samples, {} truncated, {} budget_hits, max_triggers {} in {} shards, {secs:.2}s ({:.2} games/s, {:.1} samples/s)",
-        stats.games,
-        stats.samples,
-        stats.truncated,
-        stats.budget_hits,
-        stats.max_triggers_per_round,
-        stats.shards,
-        stats.games_per_s,
-        stats.samples_per_s
-    );
+    if cfg.policy_data {
+        println!(
+            "{} games, {} samples, {} truncated, {} budget_hits, max_triggers {} in {} shards, {secs:.2}s ({:.2} games/s, {:.1} samples/s), {} policy rows",
+            stats.games,
+            stats.samples,
+            stats.truncated,
+            stats.budget_hits,
+            stats.max_triggers_per_round,
+            stats.shards,
+            stats.games_per_s,
+            stats.samples_per_s,
+            stats.policy_rows
+        );
+    } else {
+        println!(
+            "{} games, {} samples, {} truncated, {} budget_hits, max_triggers {} in {} shards, {secs:.2}s ({:.2} games/s, {:.1} samples/s)",
+            stats.games,
+            stats.samples,
+            stats.truncated,
+            stats.budget_hits,
+            stats.max_triggers_per_round,
+            stats.shards,
+            stats.games_per_s,
+            stats.samples_per_s
+        );
+    }
     Ok(())
 }

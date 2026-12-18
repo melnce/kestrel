@@ -60,6 +60,9 @@ pub struct MatrixOptions {
     /// Score `max_mana` / `bonus_next_round` in the hand-written eval.
     /// Default on; `mana=0` zeros those weights.
     pub mana: bool,
+    /// Start this many greedy climbs from evaluator-ranked first plays
+    /// (`rank_anchors`) before the random fill. Default 0 (historical).
+    pub anchors: usize,
 }
 
 impl Default for MatrixOptions {
@@ -77,6 +80,7 @@ impl Default for MatrixOptions {
             chance: 2,
             order: true,
             mana: true,
+            anchors: 0,
         }
     }
 }
@@ -127,6 +131,7 @@ impl MatrixOptions {
                 "chance" => opts.chance = parse_usize(k, v)?.max(1),
                 "order" => opts.order = parse_bool(k, v)?,
                 "mana" => opts.mana = parse_bool(k, v)?,
+                "anchors" => opts.anchors = parse_usize(k, v)?,
                 other => return Err(format!("unknown matrix option {other}")),
             }
         }
@@ -162,6 +167,9 @@ impl fmt::Display for MatrixOptions {
         }
         if let Some(c) = self.cands {
             parts.push(format!("cands={c}"));
+        }
+        if self.anchors != 0 {
+            parts.push(format!("anchors={}", self.anchors));
         }
         if self.hands != 4 {
             parts.push(format!("hands={}", self.hands));
@@ -217,8 +225,13 @@ pub struct MatrixPolicy {
     pub hands: usize,
     pub chance: usize,
     pub order: bool,
+    /// Evaluator-ranked first-play climbs before the random fill. 0 = off.
+    pub anchors: usize,
     /// `pᵀ A q` of the last solved root, from `me`'s view, in `[0, 1]`.
     last_root_value: Option<f32>,
+    /// Final row set and row mix of the last solved root (`mine`, `p` as
+    /// `pick_row` sees them). Empty-plan early returns store `[[], [1.0]]`.
+    last_root_mix: Option<(Vec<Plan>, Vec<f32>)>,
 }
 
 impl MatrixPolicy {
@@ -243,7 +256,9 @@ impl MatrixPolicy {
             hands: 4,
             chance: 2,
             order: true,
+            anchors: 0,
             last_root_value: None,
+            last_root_mix: None,
         }
     }
 
@@ -268,6 +283,7 @@ impl MatrixPolicy {
         self.hands = opts.hands.max(1);
         self.chance = opts.chance.max(1);
         self.order = opts.order;
+        self.anchors = opts.anchors;
         if !opts.mana {
             self.weights.max_mana = 0.0;
             self.weights.bonus_next_round = 0.0;
@@ -350,6 +366,7 @@ impl Policy for MatrixPolicy {
                 &self.weights,
                 cand_net,
                 self.order,
+                self.anchors,
             ),
             &self.weights,
             cand_net,
@@ -368,6 +385,7 @@ impl Policy for MatrixPolicy {
                     &self.weights,
                     cand_net,
                     self.order,
+                    self.anchors,
                 );
                 for _ in 0..chance_n {
                     theirs.push(cands.clone());
@@ -384,6 +402,7 @@ impl Policy for MatrixPolicy {
                     &self.weights,
                     cand_net,
                     self.order,
+                    self.anchors,
                 ));
             }
         }
@@ -395,6 +414,10 @@ impl Policy for MatrixPolicy {
 
     fn last_value(&self) -> Option<f32> {
         self.last_root_value
+    }
+
+    fn last_mix(&self) -> Option<(Vec<Plan>, Vec<f32>)> {
+        self.last_root_mix.clone()
     }
 }
 
@@ -432,6 +455,7 @@ impl MatrixPolicy {
         if mine.is_empty() {
             let v = leaf_value(st, db, me, &self.weights, leaf_net).clamp(0.0, 1.0);
             self.last_root_value = Some(v);
+            self.last_root_mix = Some((vec![Vec::new()], vec![1.0]));
             log_decision(rows, cols, 0, 0, v, v, t0);
             return Vec::new();
         }
@@ -442,6 +466,7 @@ impl MatrixPolicy {
         };
         let value = mix_value(&a, &p_me, &q_col).clamp(0.0, 1.0);
         self.last_root_value = Some(value);
+        self.last_root_mix = Some((mine.clone(), p_me.clone()));
         let idx = pick_row(&mut self.rng, &p_me, self.deterministic, self.purify);
         let chosen = mine[idx.min(mine.len() - 1)].clone();
         log_decision(mine.len(), cols, 0, self.oracle_iters, value, value, t0);
@@ -486,6 +511,7 @@ impl MatrixPolicy {
         if mine.is_empty() {
             let v = leaf_value(st, db, me, &self.weights, leaf_net).clamp(0.0, 1.0);
             self.last_root_value = Some(v);
+            self.last_root_mix = Some((vec![Vec::new()], vec![1.0]));
             log_decision(0, 0, 0, self.oracle_iters, v, v, t0);
             return Vec::new();
         }
@@ -527,6 +553,7 @@ impl MatrixPolicy {
         }
         let value_after = solved.value.clamp(0.0, 1.0);
         self.last_root_value = Some(value_after);
+        self.last_root_mix = Some((mine.clone(), solved.p.clone()));
         let cols_log = theirs.iter().map(|c| c.len()).max().unwrap_or(0);
         log_decision(
             mine.len(),

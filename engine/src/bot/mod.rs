@@ -49,6 +49,11 @@ pub trait Policy {
     fn last_value(&self) -> Option<f32> {
         None
     }
+    /// Final row set and mixed-strategy weights of the last solved root.
+    /// `None` when the policy has no mix (greedy / random).
+    fn last_mix(&self) -> Option<(Vec<Plan>, Vec<f32>)> {
+        None
+    }
 }
 
 /// Uniform random legal plays, matching `sim::random_plan` / a random 4-bit mulligan.
@@ -378,6 +383,8 @@ mod policy_spec_tests {
         round_trip("matrix@order=0,mana=0");
         round_trip("matrix@order=0");
         round_trip("matrix@mana=0");
+        round_trip("matrix@anchors=6");
+        round_trip("matrix@cands=16,anchors=4");
     }
 
     #[test]
@@ -386,6 +393,7 @@ mod policy_spec_tests {
         let opts = spec.matrix_options().unwrap();
         assert!(opts.order);
         assert!(opts.mana);
+        assert_eq!(opts.anchors, 0);
         assert_eq!(spec.to_string(), "matrix");
     }
 
