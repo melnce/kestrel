@@ -11,6 +11,7 @@ use crate::bot::determinize::{determinize, resample_chance, sample_hidden_hand};
 use crate::bot::eval::EvalWeights;
 use crate::bot::hidden::{DeckInfo, OppPrior};
 use crate::bot::net::ValueNet;
+use crate::bot::pnet::PolicyNet;
 use crate::bot::{
     argmax, leaf_value, mulligan_cost_over, sample_discrete, try_resolve_eval, Policy,
 };
@@ -63,6 +64,9 @@ pub struct MatrixOptions {
     /// Start this many greedy climbs from evaluator-ranked first plays
     /// (`rank_anchors`) before the random fill. Default 0 (historical).
     pub anchors: usize,
+    /// Optional policy-net JSON path. Parsed on the first `=`, so Windows
+    /// paths like `C:\x\p.json` work. Loaded once in [`MatrixPolicy::apply_options`].
+    pub pnet: Option<String>,
 }
 
 impl Default for MatrixOptions {
@@ -81,6 +85,7 @@ impl Default for MatrixOptions {
             order: true,
             mana: true,
             anchors: 0,
+            pnet: None,
         }
     }
 }
@@ -132,6 +137,12 @@ impl MatrixOptions {
                 "order" => opts.order = parse_bool(k, v)?,
                 "mana" => opts.mana = parse_bool(k, v)?,
                 "anchors" => opts.anchors = parse_usize(k, v)?,
+                "pnet" => {
+                    if v.is_empty() {
+                        return Err("matrix option pnet=: missing path".into());
+                    }
+                    opts.pnet = Some(v.to_string());
+                }
                 other => return Err(format!("unknown matrix option {other}")),
             }
         }
@@ -170,6 +181,9 @@ impl fmt::Display for MatrixOptions {
         }
         if self.anchors != 0 {
             parts.push(format!("anchors={}", self.anchors));
+        }
+        if let Some(p) = &self.pnet {
+            parts.push(format!("pnet={p}"));
         }
         if self.hands != 4 {
             parts.push(format!("hands={}", self.hands));
@@ -227,6 +241,10 @@ pub struct MatrixPolicy {
     pub order: bool,
     /// Evaluator-ranked first-play climbs before the random fill. 0 = off.
     pub anchors: usize,
+    /// Path recorded from `pnet=`; the net is loaded once (with a card db on
+    /// first `plan` when W_f must be folded).
+    pnet_path: Option<String>,
+    pub pnet: Option<Arc<PolicyNet>>,
     /// `pᵀ A q` of the last solved root, from `me`'s view, in `[0, 1]`.
     last_root_value: Option<f32>,
     /// Final row set and row mix of the last solved root (`mine`, `p` as
@@ -257,6 +275,8 @@ impl MatrixPolicy {
             chance: 2,
             order: true,
             anchors: 0,
+            pnet_path: None,
+            pnet: None,
             last_root_value: None,
             last_root_mix: None,
         }
@@ -284,10 +304,36 @@ impl MatrixPolicy {
         self.chance = opts.chance.max(1);
         self.order = opts.order;
         self.anchors = opts.anchors;
+        self.pnet_path = opts.pnet.clone();
+        self.pnet = None;
+        if let Some(path) = &opts.pnet {
+            match PolicyNet::load(path) {
+                Ok(n) => self.pnet = Some(Arc::new(n)),
+                Err(e) => {
+                    let msg = e.to_string();
+                    if !msg.contains("card db") {
+                        panic!("pnet={path}: {e}");
+                    }
+                    // W_f fold needs a card db; load on first `plan`.
+                }
+            }
+        }
         if !opts.mana {
             self.weights.max_mana = 0.0;
             self.weights.bonus_next_round = 0.0;
         }
+    }
+
+    fn ensure_pnet(&mut self, db: &CardDb) {
+        if self.pnet.is_some() {
+            return;
+        }
+        let Some(path) = self.pnet_path.clone() else {
+            return;
+        };
+        self.pnet = Some(Arc::new(
+            PolicyNet::load_with_db(&path, Some(db)).unwrap_or_else(|e| panic!("pnet={path}: {e}")),
+        ));
     }
 
     fn ensure_prior(&mut self, db: &CardDb) {
@@ -314,6 +360,7 @@ impl Policy for MatrixPolicy {
     fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Plan {
         let t0 = matrix_tick();
         self.ensure_prior(db);
+        self.ensure_pnet(db);
         let cands_n = self.cands.max(1);
         let prior = self.prior.as_ref();
         let chance_n = if self.solve == Solve::PerHand {
@@ -353,6 +400,8 @@ impl Policy for MatrixPolicy {
             None
         };
         let leaf_net = value.as_deref();
+        let pnet_arc = self.pnet.clone();
+        let pnet = pnet_arc.as_deref();
         let mine = prune_candidates(
             &worlds[0],
             db,
@@ -367,6 +416,7 @@ impl Policy for MatrixPolicy {
                 cand_net,
                 self.order,
                 self.anchors,
+                pnet,
             ),
             &self.weights,
             cand_net,
@@ -386,6 +436,7 @@ impl Policy for MatrixPolicy {
                     cand_net,
                     self.order,
                     self.anchors,
+                    pnet,
                 );
                 for _ in 0..chance_n {
                     theirs.push(cands.clone());
@@ -403,6 +454,7 @@ impl Policy for MatrixPolicy {
                     cand_net,
                     self.order,
                     self.anchors,
+                    pnet,
                 ));
             }
         }
@@ -418,6 +470,15 @@ impl Policy for MatrixPolicy {
 
     fn last_mix(&self) -> Option<(Vec<Plan>, Vec<f32>)> {
         self.last_root_mix.clone()
+    }
+
+    fn candidate_eval(&self) -> Option<(&EvalWeights, Option<&ValueNet>)> {
+        let net = if self.value_for_candidates {
+            self.value.as_deref()
+        } else {
+            None
+        };
+        Some((&self.weights, net))
     }
 }
 

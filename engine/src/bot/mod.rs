@@ -11,6 +11,7 @@ pub mod hidden;
 pub mod matrix;
 pub mod net;
 pub mod par;
+pub mod pnet;
 pub mod review;
 
 use std::path::PathBuf;
@@ -36,6 +37,7 @@ pub use hidden::{
 pub use matrix::{regret_matching, MatrixOptions, MatrixPolicy, Solve};
 pub use net::{SharedNet, ValueNet};
 pub use par::parallel_map;
+pub use pnet::{encode_policy_play, PolicyNet, POLICY_DENSE_LEN, POLICY_IDS_LEN};
 
 /// A player: mulligan mask, then a plan each round, from `me`'s information.
 pub trait Policy {
@@ -52,6 +54,11 @@ pub trait Policy {
     /// Final row set and mixed-strategy weights of the last solved root.
     /// `None` when the policy has no mix (greedy / random).
     fn last_mix(&self) -> Option<(Vec<Plan>, Vec<f32>)> {
+        None
+    }
+    /// Eval / optional candidate net used by `rank_anchors` / greedy climbs.
+    /// `None` when the policy has no leaf scorer (greedy / random).
+    fn candidate_eval(&self) -> Option<(&EvalWeights, Option<&ValueNet>)> {
         None
     }
 }
@@ -385,6 +392,9 @@ mod policy_spec_tests {
         round_trip("matrix@mana=0");
         round_trip("matrix@anchors=6");
         round_trip("matrix@cands=16,anchors=4");
+        round_trip("matrix@pnet=/tmp/p.json");
+        round_trip(r"matrix@pnet=C:\nets\p.json");
+        round_trip("matrix@worlds=4,cands=16,anchors=8,pnet=/tmp/p.json");
     }
 
     #[test]
@@ -394,6 +404,7 @@ mod policy_spec_tests {
         assert!(opts.order);
         assert!(opts.mana);
         assert_eq!(opts.anchors, 0);
+        assert!(opts.pnet.is_none());
         assert_eq!(spec.to_string(), "matrix");
     }
 

@@ -118,8 +118,29 @@ Shards (~200k rows) under `--out/NNNNNN/`: `dense.npy`, `ids.npy`, `game_id.npy`
 | `policy_dense.npy` | f32 | `[M, D]` | see `dense_fields` |
 | `policy_target.npy` | f32 | `[M]` | mix mass on plans containing this play, in `[0, 1]` |
 | `policy_decision.npy` | i64 | `[M]` | decision index within the shard (group rows) |
+| `policy_svp.npy` | f32 | `[M]` | `score_vs_pass` of this singleton (same eval/net as the deciding policy); NaN when `in_legal=0`. Offline baseline for `rank_anchors`. Computed after `plan()` on the cloned state, so the policy RNG is not touched. |
 
-`acting_card`: Unit/Spell = the hand card's vocab id; Move = the moving unit's card id. `target_card`: first `Target::Char` target's card id, else 0. Dense fields (`D = 22`): `kind_unit`, `kind_spell`, `kind_move`; `loc_0..2` and `space_0..2` (from `l`/`s` for Unit/Move, zeros for Spell); first-target kind `tgt_none`, `tgt_own_char`, `tgt_opp_char`, `tgt_own_barrier`, `tgt_opp_barrier`, `tgt_space`; first-target `tgt_loc_0..2`; `n_targets`; `n_choices`; `cost` (engine `card_cost` for that hand card, 0 for Move); `in_legal` (1 if the play was a root `legal_plays` entry). `shard.json` then includes `"policy": {"dense_len": D, "ids_len": 2, "dense_fields": [...], "ids_fields": [...]}`. No policy files and no `policy` key when the flag is off. This data is not trained on in this PR.
+`acting_card`: Unit/Spell = the hand card's vocab id; Move = the moving unit's card id. `target_card`: first `Target::Char` target's card id, else 0. Dense fields (`D = 22`): `kind_unit`, `kind_spell`, `kind_move`; `loc_0..2` and `space_0..2` (from `l`/`s` for Unit/Move, zeros for Spell); first-target kind `tgt_none`, `tgt_own_char`, `tgt_opp_char`, `tgt_own_barrier`, `tgt_opp_barrier`, `tgt_space`; first-target `tgt_loc_0..2`; `n_targets`; `n_choices`; `cost` (engine `card_cost` for that hand card, 0 for Move); `in_legal` (1 if the play was a root `legal_plays` entry). `shard.json` then includes `"policy": {"dense_len": D, "ids_len": 2, "dense_fields": [...], "ids_fields": [...], "svp": "policy_svp.npy"}`. No policy files and no `policy` key when the flag is off.
+
+### Policy net (`train_policy.py`)
+
+`py/train_policy.py` trains a small dual-tower net on those rows and exports JSON (`"kind": "policy"`) for `matrix@pnet=<path>`.
+
+- **State input:** the linked sample's `ids`/`dense` (`policy_row`), encoded with `value_arch.ValueNet.concat_x` (embeddings + folded static card features; layout from the shard, typically v3).
+- **Play input:** `policy_ids` (acting, target) through the same card embedding + `W_f_card`, concatenated with `policy_dense` (22).
+- **Arch (defaults):** emb 8; state trunk 128→64 (`h_s`); play tower 64 (`h_p`); head MLP on `[h_s, h_p, h_s*h_p]` → 64 → 1 logit. Flags `--emb`, `--trunk`, `--play`, `--head`. `play` must equal `trunk[-1]`.
+- **Loss:** per-decision softmax cross-entropy against `target / Σ target` within `policy_decision`, grouped with `index_add` so a decision is never split across a batch. Decisions whose targets sum to 0 are skipped. Optional `--bce-weight` (default 0) adds a per-row BCE on the raw target.
+- **Val:** `split_by_game` hashing (`mix64(gid ^ mix64(seed)) % 10 == 0`), plus `--val-data DIR` like `train_value`. Per-decision, averaged: cross-entropy; `recall@K` for K = 4, 8, 12 (share of target mass in the top-K ranked plays; ties keep row order); the same `recall@K` for `policy_svp` ranking and for a random order. Prints a table net vs svp vs random.
+- **Export / parity:** JSON includes vocab, layout, arch sizes, weights, and static feature names/`W_f` when present. After training, `pnetcheck` (a sibling of `netcheck`) must match Python logits within `1e-4` on 2000 val rows. `python py/train_policy.py --selftest` proves the ok and injected-perturbation fail paths without cargo.
+- **Bot:** `rank_anchors` uses `PolicyNet::logits` when `pnet=` is set and `anchors>0`; both seats. Unset is bit-identical. Inference lives in `engine/src/bot/pnet.rs`; `encode_policy_play` is shared with datagen.
+
+```
+python py/train_policy.py --data data/smoke --out nets/pgen0.json --epochs 10 --device cpu
+python py/train_policy.py --selftest
+cargo run --release --bin pnetcheck -- --net nets/pgen0.json --data data/smoke --rows 2000
+```
+
+`py/loop.py --train-policy` (default off) trains `nets/pgenK.json` after the value net if that gen's shards have policy files, fine-tuning `nets/pgen{K-1}.json` when it exists. `--policy-net PATH` appends `pnet=PATH` to both datagen specs.
 
 ### Bootstrapped training targets
 
@@ -161,7 +182,7 @@ cargo run --release --bin matchup -- --a matrix-net:nets/smoke.json --b matrix -
 
 `--layout 1|2|3` (default **2**) selects the encoder. Layout 1 writes v1 dense (406) and skips feature matrices so `--decks mix --layout 1` stays byte-identical to main's `.npy`. Layout 2 writes v2 dense (460) plus `card_features.npy` / `loc_features.npy`. Layout 3 writes v3 dense (510: 6-wide own-hand slots plus 3-wide opponent-hand slots) and the same feature matrices. Old shards still train a net of that layout. Mixed-layout shard dirs are refused.
 
-`--policy-data` (default off) writes the policy-play files above. `py/loop.py --policy-data` passes it through. The datagen summary line is unchanged unless the flag is on, in which case it appends `, N policy rows`.
+`--policy-data` (default off) writes the policy-play files above (including `policy_svp.npy`). `py/loop.py --policy-data` passes it through. `--train-policy` / `--policy-net` are also default off. The datagen summary line is unchanged unless `--policy-data` is on, in which case it appends `, N policy rows`.
 
 `--decks mix` is still 50% both-starter / 50% both-random (legacy, byte-identical `.npy` with `--layout 1`). `--deck-mix` is the training mix: community lists, themed random, and fully random. Per game the first seat is drawn from the mix weights; with probability `--same-category` the second seat uses the same category.
 
@@ -200,6 +221,8 @@ Later generations:
 ```
 python py/loop.py --gen K --games N --threads T
 python py/loop.py --gen K --games N --threads T --gate-sprt 0,20
+python py/loop.py --gen K --games N --threads T --policy-data --train-policy
+python py/loop.py --gen K --games N --threads T --policy-data --train-policy --policy-net nets/pgen0.json
 python py/elo.py nets/results.csv
 ```
 
