@@ -31,7 +31,7 @@ Adjudication order: owner ruling > Koin (Steam, Discord) > printed text > fan si
 3.1 A barrier starts at 20 HP. [W][C]
 3.2 When a barrier reaches 0 HP it is destroyed and immediately respawns at 40 HP, also mid-combat; Broken Gate makes it 10. [C][T]
 3.3 Damage beyond what destroys a barrier is lost. Each hit is separate: a Snipe hit and a Power hit are two hits. [C]
-3.4 A player loses when two of their barriers have been destroyed (two original barriers in different lanes, or an original barrier and then its respawn). [C]
+3.4 A player loses when two of their barriers have been destroyed (two original barriers in different lanes, or an original barrier and then its respawn). [C] The destruction that loses the game does not respawn: that barrier stays at 0 HP (excess lost) and takes no further damage or healing. Owner ruling 2026-12-18.
 3.5 ASSUMED: if both players reach their second destruction in the same event, the game is a draw (switch `simultaneous_loss = draw`). [A3]
 3.6 Healing a barrier never raises it above its current maximum (20, or 40/10 after a respawn). ASSUMED. [A4]
 
