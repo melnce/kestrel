@@ -18,7 +18,7 @@ use kestrel_engine::bot::decks::{
     load_deck_pool, load_starter_decks, matchup_pool_pair, resolve_pool_dir,
 };
 use kestrel_engine::bot::{
-    build_policy, parallel_map, play_game, DeckInfo, OppPrior, Policy, PolicySpec, ValueNet,
+    build_policy, parallel_map, play_game, Cstats, DeckInfo, OppPrior, Policy, PolicySpec, ValueNet,
 };
 use kestrel_engine::card::Kind;
 use kestrel_engine::db::{CardDb, LocId};
@@ -302,6 +302,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         print_card_stats("A", &a_name, &results, true, games);
         print_card_stats("B", &b_name, &results, false, games);
     }
+    print_cstats("A", &a_name, &results, true);
+    print_cstats("B", &b_name, &results, false);
     println!("threads {threads}");
     println!("pairing {}", if pairing { "on" } else { "off" });
     if let Some(v) = sprt_verdict {
@@ -469,6 +471,8 @@ struct GameOut {
     times_b: Vec<f64>,
     stats_a: SeatCardStats,
     stats_b: SeatCardStats,
+    cstats_a: Option<Cstats>,
+    cstats_b: Option<Cstats>,
 }
 
 #[derive(Clone, Default)]
@@ -572,6 +576,8 @@ fn run_one(
         times_b,
         stats_a,
         stats_b,
+        cstats_a: pa.cstats().cloned(),
+        cstats_b: pb.cstats().cloned(),
     }
 }
 
@@ -610,6 +616,10 @@ struct Timed<'a> {
 impl Policy for Timed<'_> {
     fn name(&self) -> String {
         self.inner.name()
+    }
+
+    fn cstats(&self) -> Option<&Cstats> {
+        self.inner.cstats()
     }
 
     fn mulligan(&mut self, st: &State, db: &CardDb, me: usize) -> u8 {
@@ -672,6 +682,29 @@ fn plan_plays(plan: &Plan, st: &State, me: usize, id: Option<u16>) -> bool {
             .iter()
             .any(|h| h.uid == hand && h.card == id)
     })
+}
+
+fn print_cstats(seat: &str, name: &str, results: &[GameOut], a: bool) {
+    let mut acc = Cstats::default();
+    let mut any = false;
+    for r in results {
+        if let Some(s) = if a {
+            r.cstats_a.as_ref()
+        } else {
+            r.cstats_b.as_ref()
+        } {
+            acc.merge(s);
+            any = true;
+        }
+    }
+    if !any {
+        return;
+    }
+    println!(
+        "candidate stats  {seat} ({name})  {} decisions",
+        acc.decisions
+    );
+    println!("{}", acc.format_table());
 }
 
 fn print_card_stats(seat: &str, name: &str, results: &[GameOut], a: bool, games: u64) {
