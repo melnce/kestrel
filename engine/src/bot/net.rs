@@ -28,13 +28,21 @@ const FORMAT_VERSION: u32 = 1;
 /// Spaces per location on one side. Board is me then opponent, location-major.
 const SPACES_PER_LOC: usize = N_BOARD / (2 * N_LOC);
 
+/// Compile-time scratch caps for the set forward. Larger nets are refused at load.
+const MAX_SET_UNIT: usize = 64;
+const MAX_SET_LOC: usize = 128;
+const MAX_SET_HAND: usize = 64;
+const MAX_SET_HIDDEN: usize = 512;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArchKind {
     Flat,
     Set,
 }
 
-/// Folded set-architecture tables. Empty slots still run through φ / χ / ω.
+/// Folded set-architecture tables.
+/// Empty slots (empty-id embedding, all-zero dense) reuse load-time φ / χ / ω
+/// outputs so the MLPs are not re-run; occupied slots still run the encoders.
 #[derive(Clone)]
 struct SetArch {
     unit: usize,
@@ -44,18 +52,32 @@ struct SetArch {
     hand_dense: usize,
     opp_hand_dense: usize,
     dense_global: usize,
+    /// φ of an empty board slot (vid 0, zero dense). Length `unit`.
+    empty_phi: Vec<f32>,
+    /// χ of an empty hand slot (vid 0, zero dense). Length `hand`.
+    empty_chi: Vec<f32>,
+    /// ω of an empty opp-hand slot. Length `hand` when `has_opp`, else empty.
+    empty_omega: Vec<f32>,
     /// `V * U`. Includes φ first-layer bias + folded board embedding.
     phi_id: Vec<f32>,
     /// Feature-major `SLOT_DENSE * U`.
     phi_dense: Vec<f32>,
-    /// `[U, U]` row-major.
+    /// `[U, U]` row-major. Kept for the test-only reference forward.
+    #[allow(dead_code)]
     phi_w2: Vec<f32>,
+    /// Feature-major `phi_w2`: `t[j * U + o] = phi_w2[o * U + j]`.
+    phi_w2_t: Vec<f32>,
     phi_b2: Vec<f32>,
     /// `V * L`. Includes ψ bias + folded location embedding.
     psi_id: Vec<f32>,
-    /// `[L, U]` row-major, own-φ slice of ψ.
+    /// `[L, U]` row-major, own-φ slice of ψ. Kept for the test-only reference.
+    #[allow(dead_code)]
     psi_own: Vec<f32>,
+    #[allow(dead_code)]
     psi_opp: Vec<f32>,
+    /// Feature-major `psi_own` / `psi_opp`.
+    psi_own_t: Vec<f32>,
+    psi_opp_t: Vec<f32>,
     /// Feature-major `LOC_DENSE * L`.
     psi_dense: Vec<f32>,
     /// `V * H`. Includes χ bias + folded hand embedding.
@@ -75,7 +97,11 @@ struct SetArch {
     /// Feature-major `G * h1`.
     global_w: Vec<f32>,
     b1: Vec<f32>,
+    /// Row-major rest weights. Kept for the test-only reference forward.
+    #[allow(dead_code)]
     rest_w: Vec<Vec<f32>>,
+    /// Feature-major rest weights: `rest_w_t[i][j * out + o] = rest_w[i][o * in + j]`.
+    rest_w_t: Vec<Vec<f32>>,
     rest_b: Vec<Vec<f32>>,
     rest_out: Vec<usize>,
     h1: usize,
@@ -725,6 +751,18 @@ impl ValueNet {
         if set_unit == 0 || set_loc == 0 || set_hand == 0 {
             return Err("arch.set_unit / set_loc / set_hand must be > 0".into());
         }
+        if set_unit > MAX_SET_UNIT || set_loc > MAX_SET_LOC || set_hand > MAX_SET_HAND {
+            return Err(format!(
+                "set arch set_unit={set_unit} set_loc={set_loc} set_hand={set_hand} exceed compile-time caps {MAX_SET_UNIT}/{MAX_SET_LOC}/{MAX_SET_HAND}"
+            )
+            .into());
+        }
+        if hidden.iter().any(|&h| h > MAX_SET_HIDDEN) {
+            return Err(format!(
+                "set arch hidden {hidden:?} exceeds compile-time cap {MAX_SET_HIDDEN}"
+            )
+            .into());
+        }
         let hd = hand_dense_for(layout);
         let ohd = opp_hand_dense_for(layout);
         let n_opp = n_opp_hand_for(layout);
@@ -893,6 +931,16 @@ impl ValueNet {
             return Err(format!("set trunk folded {col} cols, expected {inn}").into());
         }
 
+        // Same op order as the per-call φ / χ / ω MLPs on empty-id + zero dense.
+        let empty_phi = empty_phi_from_tables(&phi_id, &phi_w[1], &phi_b[1], set_unit);
+        let empty_chi = empty_relu_id(&chi_id, set_hand);
+        let empty_omega = if has_opp {
+            empty_relu_id(&omega_id, set_hand)
+        } else {
+            Vec::new()
+        };
+        let rest_w_t = transpose_rest(&parsed_w[1..], &dims[1..]);
+
         let set = SetArch {
             unit: set_unit,
             loc: set_loc,
@@ -901,11 +949,17 @@ impl ValueNet {
             hand_dense: hd,
             opp_hand_dense: ohd,
             dense_global,
+            empty_phi,
+            empty_chi,
+            empty_omega,
             phi_id,
             phi_dense,
             phi_w2: phi_w[1].clone(),
+            phi_w2_t: transpose_mat(&phi_w[1], set_unit, set_unit),
             phi_b2: phi_b[1].clone(),
             psi_id,
+            psi_own_t: transpose_mat(&psi_own, set_loc, set_unit),
+            psi_opp_t: transpose_mat(&psi_opp, set_loc, set_unit),
             psi_own,
             psi_opp,
             psi_dense,
@@ -922,6 +976,7 @@ impl ValueNet {
             global_w,
             b1: parsed_b[0].clone(),
             rest_w: parsed_w[1..].to_vec(),
+            rest_w_t,
             rest_b: parsed_b[1..].to_vec(),
             rest_out: dims[2..].to_vec(),
             h1,
@@ -961,6 +1016,225 @@ impl ValueNet {
     }
 
     fn logit_set(&self, obs: &Obs) -> f32 {
+        let s = self.set.as_ref().expect("set arch");
+        let vn = self.vocab_n;
+        let u = s.unit;
+        let ldim = s.loc;
+        let hdim = s.hand;
+        let h1 = s.h1;
+
+        let mut phi = [0.0f32; N_BOARD * MAX_SET_UNIT];
+        let mut h2 = [0.0f32; MAX_SET_UNIT];
+        for slot in 0..N_BOARD {
+            let d0 = slot * SLOT_DENSE;
+            let dst = &mut phi[slot * u..(slot + 1) * u];
+            if obs.ids[slot] == VOCAB_EMPTY && dense_all_zero(&obs.dense[d0..d0 + SLOT_DENSE]) {
+                dst.copy_from_slice(&s.empty_phi);
+                continue;
+            }
+            let vid = map_vid(obs.ids[slot], vn);
+            dst.copy_from_slice(&s.phi_id[vid * u..(vid + 1) * u]);
+            for j in 0..SLOT_DENSE {
+                let x = obs.dense[d0 + j];
+                if x == 0.0 {
+                    continue;
+                }
+                saxpy_col(dst, &s.phi_dense[j * u..(j + 1) * u], x);
+            }
+            relu_inplace(dst);
+            h2[..u].copy_from_slice(&s.phi_b2);
+            for j in 0..u {
+                let x = dst[j];
+                if x == 0.0 {
+                    continue;
+                }
+                saxpy_col(&mut h2[..u], &s.phi_w2_t[j * u..(j + 1) * u], x);
+            }
+            relu_inplace(&mut h2[..u]);
+            dst.copy_from_slice(&h2[..u]);
+        }
+
+        let mut loc_out = [0.0f32; N_LOC * MAX_SET_LOC];
+        let mut own = [0.0f32; MAX_SET_UNIT];
+        let mut opp = [0.0f32; MAX_SET_UNIT];
+        for loc in 0..N_LOC {
+            own[..u].fill(0.0);
+            opp[..u].fill(0.0);
+            let own0 = loc * SPACES_PER_LOC;
+            let opp0 = N_LOC * SPACES_PER_LOC + loc * SPACES_PER_LOC;
+            for k in 0..SPACES_PER_LOC {
+                for j in 0..u {
+                    own[j] += phi[(own0 + k) * u + j];
+                    opp[j] += phi[(opp0 + k) * u + j];
+                }
+            }
+            let vid = map_vid(obs.ids[ID_LOC + loc], vn);
+            let dst = &mut loc_out[loc * ldim..(loc + 1) * ldim];
+            dst.copy_from_slice(&s.psi_id[vid * ldim..(vid + 1) * ldim]);
+            for j in 0..u {
+                let xo = own[j];
+                if xo != 0.0 {
+                    saxpy_col(dst, &s.psi_own_t[j * ldim..(j + 1) * ldim], xo);
+                }
+                let xp = opp[j];
+                if xp != 0.0 {
+                    saxpy_col(dst, &s.psi_opp_t[j * ldim..(j + 1) * ldim], xp);
+                }
+            }
+            let d0 = DENSE_LOC + loc * LOC_DENSE;
+            for j in 0..LOC_DENSE {
+                let x = obs.dense[d0 + j];
+                if x == 0.0 {
+                    continue;
+                }
+                saxpy_col(dst, &s.psi_dense[j * ldim..(j + 1) * ldim], x);
+            }
+            relu_inplace(dst);
+        }
+
+        let mut hand_sum = [0.0f32; MAX_SET_HAND];
+        let mut hand_max = [f32::NEG_INFINITY; MAX_SET_HAND];
+        let mut hslot = [0.0f32; MAX_SET_HAND];
+        let id_hand = ID_HAND;
+        for slot in 0..N_HAND {
+            let d0 = DENSE_HAND + slot * s.hand_dense;
+            let h = &mut hslot[..hdim];
+            if obs.ids[id_hand + slot] == VOCAB_EMPTY
+                && dense_all_zero(&obs.dense[d0..d0 + s.hand_dense])
+            {
+                h.copy_from_slice(&s.empty_chi);
+            } else {
+                let vid = map_vid(obs.ids[id_hand + slot], vn);
+                h.copy_from_slice(&s.chi_id[vid * hdim..(vid + 1) * hdim]);
+                for j in 0..s.hand_dense {
+                    let x = obs.dense[d0 + j];
+                    if x == 0.0 {
+                        continue;
+                    }
+                    saxpy_col(h, &s.chi_dense[j * hdim..(j + 1) * hdim], x);
+                }
+                relu_inplace(h);
+            }
+            for o in 0..hdim {
+                hand_sum[o] += h[o];
+                if h[o] > hand_max[o] {
+                    hand_max[o] = h[o];
+                }
+            }
+        }
+
+        let mut acc = [0.0f32; MAX_SET_HIDDEN];
+        acc[..h1].copy_from_slice(&s.b1);
+        saxpy_block(&mut acc[..h1], &s.loc_w, &loc_out[..N_LOC * ldim], h1);
+        saxpy_block(&mut acc[..h1], &s.hand_sum_w, &hand_sum[..hdim], h1);
+        saxpy_block(&mut acc[..h1], &s.hand_max_w, &hand_max[..hdim], h1);
+
+        if s.has_opp {
+            let mut opp_sum = [0.0f32; MAX_SET_HAND];
+            let mut opp_max = [f32::NEG_INFINITY; MAX_SET_HAND];
+            for slot in 0..N_HAND {
+                let d0 = DENSE_OPP_HAND + slot * s.opp_hand_dense;
+                let h = &mut hslot[..hdim];
+                if obs.ids[ID_OPP_HAND + slot] == VOCAB_EMPTY
+                    && dense_all_zero(&obs.dense[d0..d0 + s.opp_hand_dense])
+                {
+                    h.copy_from_slice(&s.empty_omega);
+                } else {
+                    let vid = map_vid(obs.ids[ID_OPP_HAND + slot], vn);
+                    h.copy_from_slice(&s.omega_id[vid * hdim..(vid + 1) * hdim]);
+                    for j in 0..s.opp_hand_dense {
+                        let x = obs.dense[d0 + j];
+                        if x == 0.0 {
+                            continue;
+                        }
+                        saxpy_col(h, &s.omega_dense[j * hdim..(j + 1) * hdim], x);
+                    }
+                    relu_inplace(h);
+                }
+                for o in 0..hdim {
+                    opp_sum[o] += h[o];
+                    if h[o] > opp_max[o] {
+                        opp_max[o] = h[o];
+                    }
+                }
+            }
+            saxpy_block(&mut acc[..h1], &s.opp_sum_w, &opp_sum[..hdim], h1);
+            saxpy_block(&mut acc[..h1], &s.opp_max_w, &opp_max[..hdim], h1);
+        }
+
+        add_bag(
+            &mut acc[..h1],
+            &s.bag_table,
+            vn,
+            h1,
+            0,
+            &obs.ids[self.id_deck..self.id_deck + N_DECK],
+        );
+        add_bag(
+            &mut acc[..h1],
+            &s.bag_table,
+            vn,
+            h1,
+            1,
+            &obs.ids[self.id_own_gy..self.id_own_gy + N_GY],
+        );
+        add_bag(
+            &mut acc[..h1],
+            &s.bag_table,
+            vn,
+            h1,
+            2,
+            &obs.ids[self.id_opp_gy..self.id_opp_gy + N_GY],
+        );
+        add_bag(
+            &mut acc[..h1],
+            &s.bag_table,
+            vn,
+            h1,
+            3,
+            &obs.ids[self.id_leg..self.id_leg + N_LEG],
+        );
+
+        let g0 = s.dense_global;
+        let gn = s.global_w.len() / h1;
+        for j in 0..gn {
+            let x = obs.dense[g0 + j];
+            if x == 0.0 {
+                continue;
+            }
+            saxpy_col(&mut acc[..h1], &s.global_w[j * h1..(j + 1) * h1], x);
+        }
+
+        relu_inplace(&mut acc[..h1]);
+        let mut buf = [[0.0f32; MAX_SET_HIDDEN]; 2];
+        buf[0][..h1].copy_from_slice(&acc[..h1]);
+        let mut src = 0usize;
+        let mut in_n = h1;
+        for i in 0..s.rest_w_t.len() {
+            let out_n = s.rest_out[i];
+            let dst = 1 - src;
+            let inp = buf[src];
+            buf[dst][..out_n].copy_from_slice(&s.rest_b[i]);
+            let wt = &s.rest_w_t[i];
+            for j in 0..in_n {
+                let x = inp[j];
+                if x == 0.0 {
+                    continue;
+                }
+                saxpy_col(&mut buf[dst][..out_n], &wt[j * out_n..j * out_n + out_n], x);
+            }
+            if i + 1 < s.rest_w_t.len() {
+                relu_inplace(&mut buf[dst][..out_n]);
+            }
+            src = dst;
+            in_n = out_n;
+        }
+        buf[src][0]
+    }
+
+    /// Allocating reference forward. Same op order as the original `logit_set`.
+    #[cfg(test)]
+    pub(crate) fn logit_set_reference(&self, obs: &Obs) -> f32 {
         let s = self.set.as_ref().expect("set arch");
         let vn = self.vocab_n;
         let u = s.unit;
@@ -1247,15 +1521,121 @@ fn map_vid(id: u16, vn: usize) -> usize {
 }
 
 fn saxpy_block(acc: &mut [f32], w: &[f32], x: &[f32], h1: usize) {
+    let acc = &mut acc[..h1];
     for (j, &xj) in x.iter().enumerate() {
         if xj == 0.0 {
             continue;
         }
-        let base = j * h1;
-        for h in 0..h1 {
-            acc[h] += w[base + h] * xj;
+        saxpy_col(acc, &w[j * h1..j * h1 + h1], xj);
+    }
+}
+
+#[inline(always)]
+fn saxpy_col(acc: &mut [f32], col: &[f32], x: f32) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if saxpy_avx2_ok() {
+            unsafe { saxpy_col_avx2(acc, col, x) };
+            return;
         }
     }
+    saxpy_col_scalar(acc, col, x);
+}
+
+#[inline(always)]
+fn saxpy_col_scalar(acc: &mut [f32], col: &[f32], x: f32) {
+    let n = acc.len();
+    debug_assert_eq!(col.len(), n);
+    for h in 0..n {
+        acc[h] += col[h] * x;
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+fn saxpy_avx2_ok() -> bool {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OK.get_or_init(|| std::is_x86_feature_detected!("avx2"))
+}
+
+/// `acc[h] += col[h] * x` with AVX2 mul+add (two roundings, same as scalar).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn saxpy_col_avx2(acc: &mut [f32], col: &[f32], x: f32) {
+    use std::arch::x86_64::*;
+    let n = acc.len();
+    debug_assert_eq!(col.len(), n);
+    let xv = _mm256_set1_ps(x);
+    let mut h = 0usize;
+    while h + 8 <= n {
+        let a = _mm256_loadu_ps(acc.as_ptr().add(h));
+        let c = _mm256_loadu_ps(col.as_ptr().add(h));
+        let y = _mm256_add_ps(a, _mm256_mul_ps(c, xv));
+        _mm256_storeu_ps(acc.as_mut_ptr().add(h), y);
+        h += 8;
+    }
+    while h < n {
+        *acc.get_unchecked_mut(h) += *col.get_unchecked(h) * x;
+        h += 1;
+    }
+}
+
+/// `dims` is `[in, out0, out1, ...]` for the rest stack (first value = h1).
+fn transpose_rest(ws: &[Vec<f32>], dims: &[usize]) -> Vec<Vec<f32>> {
+    ws.iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let in_n = dims[i];
+            let out_n = dims[i + 1];
+            let mut t = vec![0.0f32; in_n * out_n];
+            for o in 0..out_n {
+                for j in 0..in_n {
+                    t[j * out_n + o] = w[o * in_n + j];
+                }
+            }
+            t
+        })
+        .collect()
+}
+
+fn transpose_mat(w: &[f32], out_n: usize, in_n: usize) -> Vec<f32> {
+    let mut t = vec![0.0f32; in_n * out_n];
+    for o in 0..out_n {
+        for j in 0..in_n {
+            t[j * out_n + o] = w[o * in_n + j];
+        }
+    }
+    t
+}
+
+#[inline]
+fn dense_all_zero(x: &[f32]) -> bool {
+    for &v in x {
+        if v != 0.0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// φ of empty-id + zero dense, same op order as the per-call MLP.
+fn empty_phi_from_tables(phi_id: &[f32], phi_w2: &[f32], phi_b2: &[f32], u: usize) -> Vec<f32> {
+    let mut dst = phi_id[..u].to_vec();
+    relu_inplace(&mut dst);
+    let mut h2 = phi_b2.to_vec();
+    for o in 0..u {
+        let row = o * u;
+        for j in 0..u {
+            h2[o] += phi_w2[row + j] * dst[j];
+        }
+    }
+    relu_inplace(&mut h2);
+    h2
+}
+
+fn empty_relu_id(id_table: &[f32], dim: usize) -> Vec<f32> {
+    let mut h = id_table[..dim].to_vec();
+    relu_inplace(&mut h);
+    h
 }
 
 pub(crate) fn parse_feature_proj(
@@ -1429,9 +1809,7 @@ fn add_bag(acc: &mut [f32], table: &[f32], vn: usize, h1: usize, z: usize, ids: 
         let vid = id as usize;
         let vid = if vid < vn { vid } else { 1 };
         let base = (z * vn + vid) * h1;
-        for h in 0..h1 {
-            acc[h] += table[base + h];
-        }
+        saxpy_col(acc, &table[base..base + h1], 1.0);
     }
 }
 
@@ -1520,3 +1898,425 @@ pub(crate) fn vector(v: Option<&Json>, name: &str, n: usize) -> Result<Vec<f32>,
 
 /// Shared net handle for `MatrixPolicy`.
 pub type SharedNet = Arc<ValueNet>;
+
+#[cfg(test)]
+mod set_fast_tests {
+    use super::*;
+    use crate::bot::encode::{
+        encode_layout, layout_json_for, HAND_DENSE, OPP_HAND_DENSE, SLOT_DENSE as SD,
+    };
+    use crate::db::CardDb;
+    use crate::game::{self, Setup};
+    use crate::rng::Rng;
+    use crate::sim::random_plan;
+    use crate::state::{HandCard, Phase, Unit, LOCATIONS, SPACES};
+    use std::path::Path;
+
+    fn fill_pat(rows: usize, cols: usize, salt: u32) -> Vec<Vec<f32>> {
+        (0..rows)
+            .map(|r| {
+                (0..cols)
+                    .map(|c| {
+                        let v = r
+                            .wrapping_mul(17)
+                            .wrapping_add(c.wrapping_mul(13))
+                            .wrapping_add(salt as usize);
+                        (v % 21) as f32 * 0.03 - 0.3
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn fill_vec(n: usize, salt: u32) -> Vec<f32> {
+        (0..n)
+            .map(|i| {
+                let v = i.wrapping_mul(19).wrapping_add(salt as usize);
+                (v % 21) as f32 * 0.03 - 0.3
+            })
+            .collect()
+    }
+
+    /// Default set encoder dims (32 / 64 / 32) with a modest trunk.
+    fn default_dim_set_json() -> String {
+        let e = 8usize;
+        let u = 32usize;
+        let l = 64usize;
+        let h = 32usize;
+        let h1 = 64usize;
+        let h2 = 32usize;
+        let inn = set_trunk_in_dim(e, l, h, LAYOUT_VERSION);
+        let vn = 4usize;
+        let z = fill_pat(vn, e, 1);
+        serde_json::json!({
+            "format_version": 1,
+            "encoding": layout_json_for(LAYOUT_VERSION),
+            "vocab": ["", "<unknown>", "<unrevealed>", "dummy"],
+            "arch": {
+                "kind": "set",
+                "emb": e,
+                "hidden": [h1, h2],
+                "set_unit": u,
+                "set_loc": l,
+                "set_hand": h
+            },
+            "weights": {
+                "emb_board": z.clone(),
+                "emb_loc": fill_pat(vn, e, 2),
+                "emb_hand": fill_pat(vn, e, 3),
+                "emb_deck": fill_pat(vn, e, 4),
+                "emb_own_gy": fill_pat(vn, e, 5),
+                "emb_opp_gy": fill_pat(vn, e, 6),
+                "emb_leg": fill_pat(vn, e, 7),
+                "phi": [
+                    { "w": fill_pat(u, e + SD, 8), "b": fill_vec(u, 9) },
+                    { "w": fill_pat(u, u, 10), "b": fill_vec(u, 11) },
+                ],
+                "psi": [{ "w": fill_pat(l, 2 * u + e + LOC_DENSE, 12), "b": fill_vec(l, 13) }],
+                "chi": [{ "w": fill_pat(h, e + HAND_DENSE, 14), "b": fill_vec(h, 15) }],
+                "omega": [{ "w": fill_pat(h, e + OPP_HAND_DENSE, 16), "b": fill_vec(h, 17) }],
+                "layers": [
+                    { "w": fill_pat(h1, inn, 18), "b": fill_vec(h1, 19) },
+                    { "w": fill_pat(h2, h1, 20), "b": fill_vec(h2, 21) },
+                    { "w": fill_pat(1, h2, 22), "b": [0.05] },
+                ]
+            },
+            "meta": { "test": true }
+        })
+        .to_string()
+    }
+
+    fn load_trained_set(db: &CardDb) -> Option<ValueNet> {
+        let p = Path::new("/tmp/kestrel-set-net/set.json");
+        if p.is_file() {
+            Some(ValueNet::load_with_db(p, Some(db)).expect("trained set net"))
+        } else {
+            None
+        }
+    }
+
+    fn load_sets() -> CardDb {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
+        CardDb::load_dir(&dir).expect("cards/sets")
+    }
+
+    fn load_deck(db: &CardDb, name: &str) -> Vec<crate::db::CardId> {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../decks")
+            .join(name);
+        db.deck(&serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap())
+            .unwrap()
+    }
+
+    fn put_named(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, name: &str) {
+        let id = db.id(name).expect(name);
+        let c = db.card(id);
+        let uid = st.alloc_uid();
+        st.board[p][l][s] = Some(Unit {
+            uid,
+            card: id,
+            owner: p as u8,
+            power: c.power,
+            health: c.health,
+            damage: 0,
+            traits: c.traits.clone(),
+            moved_this_round: false,
+            move_used: false,
+            played_this_round: false,
+            doomed: false,
+            muted: false,
+            eor_power: 0,
+            eor_health: 0,
+            eor_grant: Default::default(),
+        });
+    }
+
+    fn into_hand(st: &mut State, p: usize, card: crate::db::CardId) {
+        let uid = st.alloc_uid();
+        st.players[p].hand.push(HandCard {
+            uid,
+            card,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+            muted: false,
+        });
+    }
+
+    fn empty_board(db: &CardDb) -> State {
+        let v = db.id("musketeer").unwrap();
+        let leg = db.id("king-arthur").unwrap();
+        let deck: Vec<u16> = std::iter::once(leg)
+            .chain(std::iter::repeat(v).take(24))
+            .collect();
+        let blank = db.loc_id("loc-the-well").unwrap();
+        let mut st = game::new_game(
+            db,
+            &Setup {
+                decks: [deck.clone(), deck],
+                location_pool: vec![blank; 3],
+                seed: 7,
+            },
+        );
+        game::mulligan(db, &mut st, 0, 0);
+        game::mulligan(db, &mut st, 1, 0);
+        for p in 0..2 {
+            st.players[p].hand.clear();
+            st.players[p].graveyard.clear();
+        }
+        st.priority = 0;
+        for loc in st.locations.iter_mut() {
+            loc.id = blank;
+            loc.revealed = true;
+        }
+        st
+    }
+
+    fn collect_plan_obs(db: &CardDb, net: &ValueNet, n: usize, seed: u64) -> Vec<Obs> {
+        let d0 = load_deck(db, "three-pigs.json");
+        let d1 = load_deck(db, "king-arthur.json");
+        let pool = db.supported_locations();
+        let mut out = Vec::with_capacity(n);
+        let mut game_seed = seed;
+        while out.len() < n {
+            let mut st = game::new_game(
+                db,
+                &Setup {
+                    decks: [d0.clone(), d1.clone()],
+                    location_pool: pool.clone(),
+                    seed: game_seed,
+                },
+            );
+            let mut rng = Rng::new(game_seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 1);
+            game::mulligan(db, &mut st, 0, rng.below(16) as u8);
+            game::mulligan(db, &mut st, 1, rng.below(16) as u8);
+            while st.phase == Phase::Plan && st.round <= 200 && out.len() < n {
+                for me in 0..2 {
+                    if out.len() >= n {
+                        break;
+                    }
+                    let mut obs = Obs::default();
+                    encode_layout(&st, db, me, &net.vocab, &mut obs, net.layout_version);
+                    out.push(obs);
+                }
+                if out.len() >= n {
+                    break;
+                }
+                let a = random_plan(&st, db, 0, &mut rng);
+                let b = random_plan(&st, db, 1, &mut rng);
+                game::resolve_round(db, &mut st, [&a, &b]);
+            }
+            game_seed += 1;
+        }
+        out
+    }
+
+    fn assert_encoder_empty_slots_are_zero_dense(obs: &Obs) {
+        for slot in 0..N_BOARD {
+            if obs.ids[slot] == VOCAB_EMPTY {
+                let d0 = slot * SLOT_DENSE;
+                assert!(
+                    dense_all_zero(&obs.dense[d0..d0 + SLOT_DENSE]),
+                    "empty board slot {slot} has nonzero dense"
+                );
+            }
+        }
+        for slot in 0..N_HAND {
+            if obs.ids[ID_HAND + slot] == VOCAB_EMPTY {
+                let d0 = DENSE_HAND + slot * HAND_DENSE;
+                assert!(
+                    dense_all_zero(&obs.dense[d0..d0 + HAND_DENSE]),
+                    "empty hand slot {slot} has nonzero dense"
+                );
+            }
+            if obs.ids[ID_OPP_HAND + slot] == VOCAB_EMPTY {
+                let d0 = DENSE_OPP_HAND + slot * OPP_HAND_DENSE;
+                assert!(
+                    dense_all_zero(&obs.dense[d0..d0 + OPP_HAND_DENSE]),
+                    "empty opp-hand slot {slot} has nonzero dense"
+                );
+            }
+        }
+    }
+
+    fn parity(net: &ValueNet, obs: &[Obs]) -> (f32, usize) {
+        let mut max_abs = 0.0f32;
+        let mut n_exact = 0usize;
+        for o in obs {
+            let a = net.logit(o);
+            let b = net.logit_set_reference(o);
+            let d = (a - b).abs();
+            if d > max_abs {
+                max_abs = d;
+            }
+            if a.to_bits() == b.to_bits() {
+                n_exact += 1;
+            }
+        }
+        (max_abs, n_exact)
+    }
+
+    #[test]
+    fn logit_set_matches_reference_on_midgame_and_full_boards() {
+        let net = ValueNet::from_json(&default_dim_set_json()).unwrap();
+        assert_eq!(net.kind, ArchKind::Set);
+        let db = load_sets();
+        let mut obs = collect_plan_obs(&db, &net, 2000, 42);
+        assert_eq!(obs.len(), 2000);
+
+        let mut full = empty_board(&db);
+        for p in 0..2 {
+            for l in 0..LOCATIONS {
+                for s in 0..SPACES {
+                    put_named(&db, &mut full, p, l, s, "musketeer");
+                }
+            }
+            let card = db.id("musketeer").unwrap();
+            while full.players[p].hand.len() < N_HAND {
+                into_hand(&mut full, p, card);
+            }
+        }
+        let mut full_obs = Obs::default();
+        encode_layout(&full, &db, 0, &net.vocab, &mut full_obs, net.layout_version);
+        let mut full_opp = Obs::default();
+        encode_layout(&full, &db, 1, &net.vocab, &mut full_opp, net.layout_version);
+        obs.push(full_obs);
+        obs.push(full_opp);
+
+        let mut empty = Obs::default();
+        obs.push(empty.clone());
+        empty.dense[0] = 1.0;
+        obs.push(empty);
+
+        for o in &obs[..obs.len() - 1] {
+            assert_encoder_empty_slots_are_zero_dense(o);
+        }
+        let dirty = obs.last().unwrap();
+        assert_eq!(dirty.ids[0], VOCAB_EMPTY);
+        assert_ne!(dirty.dense[0], 0.0);
+
+        let n = obs.len();
+        let (max_abs, n_exact) = parity(&net, &obs);
+        assert!(
+            n_exact == n || max_abs <= 1e-5,
+            "set logit vs reference: {n_exact}/{n} exact, max abs {max_abs}"
+        );
+
+        if let Some(trained) = load_trained_set(&db) {
+            let mut tobs = collect_plan_obs(&db, &trained, 2000, 42);
+            let mut tfull = Obs::default();
+            encode_layout(
+                &full,
+                &db,
+                0,
+                &trained.vocab,
+                &mut tfull,
+                trained.layout_version,
+            );
+            tobs.push(tfull);
+            let (tmax, texact) = parity(&trained, &tobs);
+            assert!(
+                texact == tobs.len() || tmax <= 1e-5,
+                "trained set logit vs reference: {texact}/{} exact, max abs {tmax}",
+                tobs.len()
+            );
+            eprintln!(
+                "patterned {n} obs {n_exact} exact max_abs {max_abs:.3e}; trained {} obs {texact} exact max_abs {tmax:.3e}",
+                tobs.len()
+            );
+        } else {
+            eprintln!("patterned {n} obs {n_exact} exact max_abs {max_abs:.3e}");
+        }
+    }
+
+    #[test]
+    fn empty_id_nonzero_dense_is_not_the_empty_cache() {
+        let net = ValueNet::from_json(&default_dim_set_json()).unwrap();
+        let empty = Obs::default();
+        let mut dirty = Obs::default();
+        dirty.dense[0] = 1.0;
+        let a = net.logit(&empty);
+        let b = net.logit(&dirty);
+        assert_ne!(
+            a.to_bits(),
+            b.to_bits(),
+            "empty-id + nonzero dense must not reuse the empty φ cache"
+        );
+        assert_eq!(b.to_bits(), net.logit_set_reference(&dirty).to_bits());
+        assert_eq!(a.to_bits(), net.logit_set_reference(&empty).to_bits());
+    }
+
+    /// `cargo test --release -p kestrel-engine --lib set_forward_timing -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn set_forward_timing() {
+        use std::time::Instant;
+        let db = load_sets();
+        let set_path = Path::new("/tmp/kestrel-set-net/set.json");
+        let net = if set_path.is_file() {
+            ValueNet::load_with_db(set_path, Some(&db)).expect("trained set net")
+        } else {
+            ValueNet::from_json(&default_dim_set_json()).unwrap()
+        };
+        assert_eq!(net.kind, ArchKind::Set);
+        let obs = collect_plan_obs(&db, &net, 256, 9);
+        let mut st = empty_board(&db);
+        put_named(&db, &mut st, 0, 0, 0, "musketeer");
+
+        fn median_ns(mut times: Vec<u64>) -> u64 {
+            times.sort_unstable();
+            times[times.len() / 2]
+        }
+        fn bench(label: &str, mut f: impl FnMut() -> f32) -> u64 {
+            for _ in 0..200 {
+                let _ = f();
+            }
+            let mut times = Vec::with_capacity(10_000);
+            let mut acc = 0.0f32;
+            for _ in 0..10_000 {
+                let t = Instant::now();
+                acc += f();
+                times.push(t.elapsed().as_nanos() as u64);
+            }
+            let med = median_ns(times);
+            eprintln!("{label} median {med} ns/eval  checksum {acc}");
+            med
+        }
+
+        let empty = Obs::default();
+        let _ = bench("set logit empty-obs (fast)", || net.logit(&empty));
+        let _ = bench("set logit empty-obs (reference)", || {
+            net.logit_set_reference(&empty)
+        });
+        let nobs = obs.len();
+        let mut i = 0usize;
+        let set_logit = bench("set logit mixed (fast)", || {
+            let z = net.logit(&obs[i % nobs]);
+            i += 1;
+            z
+        });
+        i = 0;
+        let set_ref = bench("set logit (reference)", || {
+            let z = net.logit_set_reference(&obs[i % nobs]);
+            i += 1;
+            z
+        });
+        let set_value = bench("set value (encode+fast)", || net.value(&st, &db, 0));
+
+        let flat_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wasm/nets/strongest.json");
+        if flat_path.is_file() {
+            let flat = ValueNet::load_with_db(&flat_path, Some(&db)).expect("flat strongest");
+            assert_eq!(flat.kind, ArchKind::Flat);
+            let mut fobs = Obs::default();
+            encode_layout(&st, &db, 0, &flat.vocab, &mut fobs, flat.layout_version);
+            let flat_logit = bench("flat logit (strongest)", || flat.logit(&fobs));
+            let flat_value = bench("flat value (encode+folded)", || flat.value(&st, &db, 0));
+            eprintln!(
+                "ratio set/flat logit {:.2}  set-fast/reference {:.2}  set-value/flat-value {:.2}",
+                set_logit as f64 / flat_logit as f64,
+                set_logit as f64 / set_ref as f64,
+                set_value as f64 / flat_value as f64
+            );
+        }
+    }
+}
