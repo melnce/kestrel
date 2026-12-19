@@ -24,7 +24,7 @@ const APPLY_INFO_MASK: bool = true;
 
 /// Matrix options for the sandbox "strongest" bot. `strongest_spec()` prefixes
 /// `matrix@` or `matrix-net:<bundled>@` depending on whether a net is loaded.
-const STRONGEST_OPTS: &str = "oracle=2,worlds=16,cands=16,anchors=12";
+const STRONGEST_OPTS: &str = "oracle=2,worlds=8,cands=32,anchors=16";
 
 #[cfg(kestrel_bundled_net)]
 const BUNDLED_NET_BYTES: Option<&[u8]> =
@@ -115,10 +115,10 @@ fn net_label(net: &ValueNet, json_len: usize) -> String {
 fn strongest_description_for(net: Option<&ValueNet>, json_len: Option<usize>) -> String {
     match (net, json_len) {
         (Some(net), Some(len)) => format!(
-            "Strongest: value net {} + double oracle, 16x16",
+            "Strongest: value net {} + double oracle, 8x32",
             net_label(net, len)
         ),
-        _ => "Strongest: double oracle, 16 worlds x 16 candidates (~0.2-0.6 s per round)".into(),
+        _ => "Strongest: double oracle, 8 worlds x 32 candidates (~0.25-0.7 s per round)".into(),
     }
 }
 
@@ -1322,10 +1322,10 @@ mod tests {
         assert!(desc.contains("double oracle"), "{desc}");
         if strongest_net().is_some() {
             assert!(desc.contains("value net"), "{desc}");
-            assert!(desc.contains("16x16"), "{desc}");
+            assert!(desc.contains("8x32"), "{desc}");
         } else {
-            assert!(desc.contains("16 worlds"), "{desc}");
-            assert!(desc.contains("16 candidates"), "{desc}");
+            assert!(desc.contains("8 worlds"), "{desc}");
+            assert!(desc.contains("32 candidates"), "{desc}");
         }
     }
 
@@ -1335,8 +1335,8 @@ mod tests {
         let spec = PolicySpec::parse(&spec_s).unwrap();
         let opts = spec.matrix_options().expect("matrix spec");
         assert_eq!(opts.oracle_iters, 2);
-        assert_eq!(opts.worlds, Some(16));
-        assert_eq!(opts.cands, Some(16));
+        assert_eq!(opts.worlds, Some(8));
+        assert_eq!(opts.cands, Some(32));
         if strongest_net().is_some() {
             assert!(spec_s.starts_with("matrix-net:<bundled>@"), "{spec_s}");
         } else {
@@ -1944,18 +1944,18 @@ mod tests {
         let named = ValueNet::from_json_with_db(&v.to_string(), Some(db())).unwrap();
         assert_eq!(
             strongest_description_for(Some(&named), Some(v.to_string().len())),
-            "Strongest: value net gen3 + double oracle, 16x16"
+            "Strongest: value net gen3 + double oracle, 8x32"
         );
         v["meta"].as_object_mut().unwrap().remove("name");
         let unnamed = ValueNet::from_json_with_db(&v.to_string(), Some(db())).unwrap();
         let desc = strongest_description_for(Some(&unnamed), Some(2_700_000));
         assert_eq!(
-            desc, "Strongest: value net (2.7 MB) + double oracle, 16x16",
+            desc, "Strongest: value net (2.7 MB) + double oracle, 8x32",
             "{desc}"
         );
         assert_eq!(
             strongest_description_for(None, None),
-            "Strongest: double oracle, 16 worlds x 16 candidates (~0.2-0.6 s per round)"
+            "Strongest: double oracle, 8 worlds x 32 candidates (~0.25-0.7 s per round)"
         );
     }
 
