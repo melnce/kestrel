@@ -1355,16 +1355,19 @@ mod tests {
     /// Sandbox ships `wasm/nets/strongest.json` at build time; a parse failure
     /// silently falls back to plain matrix (see `strongest_spec_parses_like_matchup`).
     #[test]
-    fn bundled_strongest_net_loads_layout_v3() {
+    fn bundled_strongest_net_loads_set_arch() {
+        use kestrel_engine::bot::ArchKind;
+
         let bytes =
             bundled_net_bytes().expect("wasm/nets/strongest.json should be bundled at build time");
         assert!(!bytes.is_empty(), "bundled net should not be empty");
         let net = strongest_net().expect("bundled strongest net should parse and load, not fall back to matrix");
-        assert_eq!(net.layout_version, 3, "sandbox gen10 uses encoding layout v3");
+        assert_eq!(net.kind, ArchKind::Set, "sandbox gen13d uses set architecture");
+        assert_eq!(net.layout_version, 3, "sandbox gen13d uses encoding layout v3");
         assert_eq!(
             net.residual_base,
             kestrel_engine::bot::eval::EvalVersion::V1,
-            "gen10 residual_base"
+            "gen13d residual_base"
         );
         let spec_s = strongest_spec();
         assert!(
