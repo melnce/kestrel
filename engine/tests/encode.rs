@@ -3,11 +3,12 @@
 mod common;
 
 use kestrel_engine::bot::encode::{
-    encode, encode_layout, encode_v1, encode_v2, layout_json_for, Obs, Vocab, DENSE_GLOBAL,
-    DENSE_GLOBAL_V2, DENSE_HAND, DENSE_LEN, DENSE_LEN_V1, DENSE_LEN_V2, DENSE_OPP_HAND, HAND_DENSE,
-    HAND_DENSE_V2, HAND_HEALTH_DELTA, HAND_POWER_DELTA, IDS_LEN, IDS_LEN_V2, ID_HAND, ID_LOC,
-    ID_OPP_HAND, LAYOUT_VERSION, LAYOUT_VERSION_V2, N_HAND, N_SLOTS, N_SLOTS_V2, OPP_HAND_DENSE,
-    OPP_HAND_HEALTH_DELTA, OPP_HAND_POWER_DELTA, OPP_HAND_PRESENT, VOCAB_UNREVEALED,
+    encode, encode_layout, encode_v1, encode_v2, layout_json_for, set_trunk_in_dim, Obs, Vocab,
+    DENSE_GLOBAL, DENSE_GLOBAL_V2, DENSE_HAND, DENSE_LEN, DENSE_LEN_V1, DENSE_LEN_V2,
+    DENSE_OPP_HAND, HAND_DENSE, HAND_DENSE_V2, HAND_HEALTH_DELTA, HAND_POWER_DELTA, IDS_LEN,
+    IDS_LEN_V2, ID_HAND, ID_LOC, ID_OPP_HAND, LAYOUT_VERSION, LAYOUT_VERSION_V2, N_HAND, N_SLOTS,
+    N_SLOTS_V2, OPP_HAND_DENSE, OPP_HAND_HEALTH_DELTA, OPP_HAND_POWER_DELTA, OPP_HAND_PRESENT,
+    VOCAB_UNREVEALED,
 };
 use kestrel_engine::bot::features::{N_ALIGN, N_BOARD_TRIG, N_ENABLER, N_TRIG, SYNERGY_DENSE};
 use kestrel_engine::bot::{known_hand, unknown_hand_card};
@@ -112,6 +113,8 @@ fn layout_lengths_are_fixed() {
     assert_eq!(DENSE_GLOBAL_V2, 388);
     assert_eq!(DENSE_GLOBAL, 438);
     assert_eq!(DENSE_OPP_HAND, 408);
+    // set trunk: 3*64 loc + 32*2 hand + 32*2 opp-hand + 4*8 bags + 72 globals
+    assert_eq!(set_trunk_in_dim(8, 64, 32, LAYOUT_VERSION), 424);
 }
 
 #[test]

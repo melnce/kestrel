@@ -18,6 +18,8 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 
 from value_arch import (
+    ARCH_FLAT,
+    ARCH_SET,
     DENSE_LEN,
     DENSE_LEN_V2,
     DENSE_OPP_HAND,
@@ -29,17 +31,23 @@ from value_arch import (
     LAYOUT_VERSION,
     LAYOUT_VERSION_V1,
     LAYOUT_VERSION_V2,
+    SET_HAND_DEFAULT,
+    SET_LOC_DEFAULT,
+    SET_UNIT_DEFAULT,
+    SetValueNet,
     ValueNet,
     accuracy,
     brier,
     dense_len_for,
     dense_v2_to_v3,
+    export_json,
     ids_len_for,
     ids_v2_to_v3,
-    export_json,
     load_init,
     log_loss,
     logit_prob_t,
+    n_parameters,
+    parse_arch_kind,
     roc_auc,
     uses_features,
 )
@@ -492,6 +500,40 @@ def perturb_output_bias(model: ValueNet, delta: float = 0.5) -> None:
         model.layers[-1].bias[0] += delta
 
 
+def make_model(
+    vocab_n: int,
+    emb: int,
+    hidden: list[int],
+    layout: int,
+    f_card: int,
+    f_loc: int,
+    arch: str,
+    set_unit: int,
+    set_loc: int,
+    set_hand: int,
+) -> ValueNet:
+    if arch == ARCH_SET:
+        return SetValueNet(
+            vocab_n,
+            emb,
+            hidden,
+            layout_version=layout,
+            f_card=f_card,
+            f_loc=f_loc,
+            set_unit=set_unit,
+            set_loc=set_loc,
+            set_hand=set_hand,
+        )
+    return ValueNet(
+        vocab_n,
+        emb,
+        hidden,
+        layout_version=layout,
+        f_card=f_card,
+        f_loc=f_loc,
+    )
+
+
 MIGRATE_LIMIT = 1e-5
 
 
@@ -719,19 +761,15 @@ def rust_migrated_net_parity(
     return diff
 
 
-def selftest() -> None:
-    """Prove unperturbed preds match and a bias perturb is detected, without cargo."""
-    model = ValueNet(8, 4, [8, 4])
-    rng = np.random.RandomState(0)
-    dense = rng.randn(16, DENSE_LEN).astype(np.float32)
-    ids = rng.randint(0, 8, size=(16, IDS_LEN), dtype=np.int64)
+def _selftest_parity_model(model: ValueNet, dense: np.ndarray, ids: np.ndarray, tag: str) -> tuple[float, float]:
+    """Unperturbed match, length-mismatch fail, bias perturb fail, restore."""
     with torch.no_grad():
         py = model.predict_proba(torch.from_numpy(dense), torch.from_numpy(ids)).cpu().numpy()
     rs = py.copy()
     d1 = check_parity_ok(py, rs)
     try:
         compare_preds(py, rs[: max(len(rs) - 1, 0)])
-        raise ParityError("selftest broken: length mismatch did not fail")
+        raise ParityError(f"selftest {tag} broken: length mismatch did not fail")
     except ParityError as e:
         if "length mismatch" not in str(e):
             raise
@@ -743,6 +781,18 @@ def selftest() -> None:
     with torch.no_grad():
         py3 = model.predict_proba(torch.from_numpy(dense), torch.from_numpy(ids)).cpu().numpy()
     check_parity_ok(py3, rs)
+    return d1, d2
+
+
+def selftest() -> None:
+    """Prove unperturbed preds match and a bias perturb is detected, without cargo."""
+    rng = np.random.RandomState(0)
+    dense = rng.randn(16, DENSE_LEN).astype(np.float32)
+    ids = rng.randint(0, 8, size=(16, IDS_LEN), dtype=np.int64)
+    model = ValueNet(8, 4, [8, 4])
+    d1, d2 = _selftest_parity_model(model, dense, ids, "flat")
+    set_model = SetValueNet(8, 4, [8, 4], set_unit=8, set_loc=8, set_hand=8)
+    d1s, d2s = _selftest_parity_model(set_model, dense, ids, "set")
 
     y = np.array([1.0, 1.0, 1.0], dtype=np.float64)
     sv = np.array([0.4, 0.6, 0.8], dtype=np.float64)
@@ -761,20 +811,23 @@ def selftest() -> None:
     if not np.allclose(lam, [0.8625, 0.95, 1.0], atol=1e-6):
         raise ParityError(f"selftest lambda_targets {lam}")
     hand = np.full((16,), 0.5, dtype=np.float32)
-    model.residual = True
-    model.zero_last_layer()
-    with torch.no_grad():
-        z = model.forward(torch.from_numpy(dense), torch.from_numpy(ids)).cpu().numpy()
-        pr = model.predict_proba(
-            torch.from_numpy(dense),
-            torch.from_numpy(ids),
-            hand_eval=torch.from_numpy(hand),
-        ).cpu().numpy()
-    if float(np.max(np.abs(z))) > 1e-5:
-        raise ParityError(f"selftest residual zero last layer logit {float(np.max(np.abs(z)))}")
-    if float(np.max(np.abs(pr - 0.5))) > 1e-5:
-        raise ParityError(f"selftest residual equals hand_eval {pr[:3]}")
-    model.residual = False
+    for tag, m in (("flat", model), ("set", set_model)):
+        m.residual = True
+        m.zero_last_layer()
+        with torch.no_grad():
+            z = m.forward(torch.from_numpy(dense), torch.from_numpy(ids)).cpu().numpy()
+            pr = m.predict_proba(
+                torch.from_numpy(dense),
+                torch.from_numpy(ids),
+                hand_eval=torch.from_numpy(hand),
+            ).cpu().numpy()
+        if float(np.max(np.abs(z))) > 1e-5:
+            raise ParityError(
+                f"selftest {tag} residual zero last layer logit {float(np.max(np.abs(z)))}"
+            )
+        if float(np.max(np.abs(pr - 0.5))) > 1e-5:
+            raise ParityError(f"selftest {tag} residual equals hand_eval {pr[:3]}")
+        m.residual = False
     try:
         refuse_residual_from_nonresidual(False, True, "nets/gen0.json")
         raise ParityError("selftest broken: residual init refusal did not fire")
@@ -792,6 +845,50 @@ def selftest() -> None:
             raise ParityError(str(e)) from e
     if shard_eval_version({}) != EVAL_V1 or shard_eval_version({"eval": "eval_v2"}) != EVAL_V2:
         raise ParityError("selftest shard_eval_version")
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        vocab = [str(i) for i in range(8)]
+        flat_path = tmp / "flat.json"
+        set_path = tmp / "set.json"
+        export_json(ValueNet(8, 4, [8, 4]), vocab, {"test": True}, flat_path)
+        export_json(
+            SetValueNet(8, 4, [8, 4], set_unit=8, set_loc=8, set_hand=8),
+            vocab,
+            {"test": True},
+            set_path,
+        )
+        flat_obj = json.loads(flat_path.read_text(encoding="utf-8"))
+        if "kind" in flat_obj.get("arch", {}):
+            raise ParityError("selftest broken: flat export wrote arch.kind")
+        set_obj = json.loads(set_path.read_text(encoding="utf-8"))
+        if parse_arch_kind(set_obj.get("arch")) != ARCH_SET:
+            raise ParityError("selftest broken: set export missing arch.kind")
+        try:
+            load_init(flat_path, 8, 4, [8, 4], torch.device("cpu"), LAYOUT_VERSION, kind=ARCH_SET)
+            raise ParityError("selftest broken: flat→set init refusal did not fire")
+        except SystemExit as e:
+            if "do not mix architectures" not in str(e):
+                raise ParityError(str(e)) from e
+        try:
+            load_init(set_path, 8, 4, [8, 4], torch.device("cpu"), LAYOUT_VERSION, kind=ARCH_FLAT)
+            raise ParityError("selftest broken: set→flat init refusal did not fire")
+        except SystemExit as e:
+            if "do not mix architectures" not in str(e):
+                raise ParityError(str(e)) from e
+        loaded_set = load_init(
+            set_path,
+            8,
+            4,
+            [8, 4],
+            torch.device("cpu"),
+            LAYOUT_VERSION,
+            kind=ARCH_SET,
+            set_unit=8,
+            set_loc=8,
+            set_hand=8,
+        )
+        if not isinstance(loaded_set, SetValueNet):
+            raise ParityError("selftest broken: load_init set did not return SetValueNet")
     mig = migrate_v2_v3_selftest()
     cargo_mig = migrate_v2_v3_datagen_selftest()
     extra = f"  v2→v3 max abs diff {mig:.3e}"
@@ -799,6 +896,7 @@ def selftest() -> None:
         extra += f"  datagen {cargo_mig:.3e}"
     print(
         f"selftest ok  unperturbed diff {d1:.3e}  perturbed-bias diff {d2:.3e}  "
+        f"set unperturbed {d1s:.3e}  set perturbed-bias {d2s:.3e}  "
         f"mix/lambda/residual ok{extra}"
     )
 
@@ -989,6 +1087,30 @@ def main() -> None:
     )
     ap.add_argument("--emb", type=int, default=16)
     ap.add_argument("--hidden", default="256,128")
+    ap.add_argument(
+        "--arch",
+        choices=(ARCH_FLAT, ARCH_SET),
+        default=ARCH_FLAT,
+        help="value-net architecture (default flat; set = shared per-unit encoders)",
+    )
+    ap.add_argument(
+        "--set-unit",
+        type=int,
+        default=SET_UNIT_DEFAULT,
+        help=f"set-arch unit encoder width φ (default {SET_UNIT_DEFAULT})",
+    )
+    ap.add_argument(
+        "--set-loc",
+        type=int,
+        default=SET_LOC_DEFAULT,
+        help=f"set-arch location encoder width ψ (default {SET_LOC_DEFAULT})",
+    )
+    ap.add_argument(
+        "--set-hand",
+        type=int,
+        default=SET_HAND_DEFAULT,
+        help=f"set-arch hand encoder width χ/ω (default {SET_HAND_DEFAULT})",
+    )
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--weight-decay", type=float, default=1e-4)
     ap.add_argument("--patience", type=int, default=3)
@@ -1066,6 +1188,7 @@ def main() -> None:
     f_card = int(data["card_features"].shape[1]) if data["card_features"] is not None else 0
     f_loc = int(data["loc_features"].shape[1]) if data["loc_features"] is not None else 0
     id_dropout = float(args.id_dropout) if uses_features(layout) else 0.0
+    arch = parse_arch_kind({"kind": args.arch})
     print(
         f"rows {data['n']}  shards {data['n_shards']}  vocab {len(vocab)}  "
         f"layout v{layout}  F_card {f_card}  F_loc {f_loc}  "
@@ -1075,21 +1198,42 @@ def main() -> None:
         + (f" mix={args.mix}" if args.target == "mix" else "")
         + (f" lambda={args.td_lambda}" if args.target == "lambda" else "")
         + ("  residual" if args.residual else "")
+        + f"  arch {arch}"
+        + (
+            f"  set_unit={args.set_unit} set_loc={args.set_loc} set_hand={args.set_hand}"
+            if arch == ARCH_SET
+            else ""
+        )
     )
 
     init_residual = False
     if args.init:
-        model = load_init(Path(args.init), len(vocab), args.emb, hidden, device, layout)
-        init_residual = bool(model.residual)
-        refuse_residual_from_nonresidual(init_residual, bool(args.residual), args.init)
-    else:
-        model = ValueNet(
+        model = load_init(
+            Path(args.init),
             len(vocab),
             args.emb,
             hidden,
-            layout_version=layout,
-            f_card=f_card,
-            f_loc=f_loc,
+            device,
+            layout,
+            kind=arch,
+            set_unit=args.set_unit,
+            set_loc=args.set_loc,
+            set_hand=args.set_hand,
+        )
+        init_residual = bool(model.residual)
+        refuse_residual_from_nonresidual(init_residual, bool(args.residual), args.init)
+    else:
+        model = make_model(
+            len(vocab),
+            args.emb,
+            hidden,
+            layout,
+            f_card,
+            f_loc,
+            arch,
+            args.set_unit,
+            args.set_loc,
+            args.set_hand,
         ).to(device)
     residual = bool(args.residual or init_residual)
     model.residual = residual
@@ -1112,6 +1256,8 @@ def main() -> None:
             data["loc_feat_names"],
         )
         model.to(device)
+    n_params = n_parameters(model)
+    print(f"params {n_params}")
 
     train_loader = DataLoader(
         RowSet(data, train_pairs),
@@ -1130,6 +1276,7 @@ def main() -> None:
 
     best_state = None
     best_loss = float("inf")
+    best_epoch = 0
     bad = 0
     for epoch in range(1, args.epochs + 1):
         model.train()
@@ -1155,6 +1302,7 @@ def main() -> None:
         print(f"epoch {epoch:02d}  train_bce {total / max(n, 1):.4f}  val_logloss {vl:.4f}")
         if vl < best_loss - 1e-6:
             best_loss = vl
+            best_epoch = epoch
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
             bad = 0
         else:
@@ -1216,6 +1364,12 @@ def main() -> None:
         "weight_decay": args.weight_decay,
         "emb": args.emb,
         "hidden": hidden,
+        "arch": arch,
+        "set_unit": args.set_unit if arch == ARCH_SET else None,
+        "set_loc": args.set_loc if arch == ARCH_SET else None,
+        "set_hand": args.set_hand if arch == ARCH_SET else None,
+        "params": n_params,
+        "best_epoch": best_epoch,
         "id_dropout": id_dropout,
         "layout_version": layout,
         "target": args.target,

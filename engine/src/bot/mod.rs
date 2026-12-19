@@ -37,7 +37,7 @@ pub use hidden::{
     SAMPLE_OPPONENT_PAD_EVENTS,
 };
 pub use matrix::{regret_matching, Cstats, MatrixOptions, MatrixPolicy, Solve};
-pub use net::{SharedNet, ValueNet};
+pub use net::{ArchKind, SharedNet, ValueNet};
 pub use par::parallel_map;
 pub use pnet::{encode_policy_play, PolicyNet, POLICY_DENSE_LEN, POLICY_IDS_LEN};
 

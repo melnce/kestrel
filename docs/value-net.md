@@ -84,6 +84,31 @@ Concatenated vector `x` (length `in_dim(E) = 45E + 510`, so **1230** at `E=16`; 
 
 Then MLP: `ReLU` hidden layers (default **256, 128**) → 1 logit → **sigmoid** = `P(me wins)`. Draw labels are 0.5.
 
+**Set architecture** (`train_value.py --arch set`; JSON `"arch": {"kind": "set", "set_unit", "set_loc", "set_hand", …}`). Opt-in; default remains the flat MLP. Same layout-v3 inputs, embeddings, and folded `W_f`. Empty board/hand slots (id 0 / zeros from `encode.rs`) still run through the shared encoders — they are not masked.
+
+1. **Unit encoder φ** (shared by all 18 board slots): `[card_emb(id) (+ W_f · feat), slot_dense(18)]` → Linear → ReLU → Linear → ReLU. Width `--set-unit` (default **32**). Board order is me then opponent, location-major then space, so own spaces at location `l` are slots `l·3 .. l·3+2` and opponent spaces are `9 + l·3 ..`.
+2. **Location block ψ** (shared by the 3 locations): `[sum φ over own 3 spaces, sum φ over opp 3 spaces, loc_emb(l) (+ W_f · feat), loc_dense(8)]` → Linear → ReLU. Width `--set-loc` (default **64**). The three location vectors are concatenated in order (locations are not pooled).
+3. **Hand encoder χ** (shared by own 10 hand slots): `[card_emb, hand_dense(6)]` → Linear → ReLU, width `--set-hand` (default **32**); pool **sum and max** → 64. **Opp known hand ω** (shared by 10 slots): `[card_emb, opp_hand_dense(3)]` → Linear → ReLU (same width); sum+max pool. Unknown opp-hand slots are id 0 / zeros and still go through ω.
+4. **Rest:** own-deck / own-gy / opp-gy / legendary bags (id 0 skipped) and global dense, exactly as the flat net.
+5. **Trunk:** concat `[ψ_0, ψ_1, ψ_2, hand_sum, hand_max, opp_sum, opp_max, bags, globals]` → MLP `--hidden` (smoke default **128,64**) → 1 logit. `--residual` is unchanged.
+
+Flat nets omit `arch.kind` (or may set `kind: "flat"`). `--init` refuses mixing flat and set. `loop.py` passes `--arch` / `--set-unit` / `--set-loc` / `--set-hand` through to `train_value.py` when given; loop defaults are unchanged (flat).
+
+Layer shapes at the defaults (`E=8`, layout v3, `set_unit=32`, `set_loc=64`, `set_hand=32`, hidden `128,64`):
+
+| layer | weight |
+|---|---|
+| φ₀ | `[32, E+18]` |
+| φ₁ | `[32, 32]` |
+| ψ | `[64, 2·32 + E + 8]` |
+| χ | `[32, E+6]` |
+| ω | `[32, E+3]` |
+| trunk₀ | `[128, 3·64 + 64 + 64 + 4E + 72]` = `[128, 424]` at `E=8` |
+| trunk₁ | `[64, 128]` |
+| out | `[1, 64]` |
+
+Rust folds φ/χ/ω embeddings and trunk bag columns at load, same as the flat `W1` fold. `ValueNet::value` / `value_residual` / matrix-net / wasm load paths dispatch on `kind` and stay bit-identical for flat JSON.
+
 **Residual** (`--residual`): the exported logit is `logit(clamp(hand_eval, 1e-4, 1−1e-4)) + net(x)`. The last layer is initialised to zero so an untrained residual net equals the hand-written eval. `net.json` stores `"residual": true` and `"residual_base": "eval_v1"` or `"eval_v2"` — the eval version that produced the shard `hand_eval` baseline. Missing `residual_base` is **eval_v1** (pre-mana weights), so existing residual nets (including `wasm/nets/strongest.json`) stay pinned. At Rust inference, `leaf_value` adds `logit(evaluate_weighted(..., residual_base.weights()))` for that same leaf state and seat; it does **not** use the matrix `mana` / Default weights. A net without `"residual"` behaves as today. Eval versions: **eval_v1** is the frozen weights before `max_mana` / `bonus_next_round`; **eval_v2** is the current `EvalWeights::default()` (those terms at 0.04 and 0.013). Plain matrix and greedy use eval_v2. Datagen writes `hand_eval.npy` with **eval_v1 by default** (`--hand-eval v2` to opt in) so `loop.py` can keep fine-tuning residual nets on a sliding window of older shards without a retrain. Matrix search inside datagen may still use eval_v2; only the stored baseline is pinned.
 
 Python (`py/value_arch.py`) and Rust (`engine/src/bot/net.rs`) implement this function. At Rust load time, features are folded into the embedding tables **indexed by the current db vocabulary**: a card the net was trained on gets `emb[its trained index] + W_f·feat`; a card the net never saw gets `emb[<unknown>] + W_f·feat(card)`. Then each embedding row is multiplied by the matching `W1` slice so eval is still **row lookups + `dense × W1_dense` + the remaining layers** (inference cost stays ~the same as v1). v1 nets skip `W_f` and encode with the v1 dense layout. v2 nets encode with 4-wide hand slots and no opponent-hand block. v3 adds own-hand deltas and reserved opponent-hand slots (same `emb_hand` table).
@@ -96,12 +121,14 @@ residual: true                                    # omitted unless --residual
 residual_base: "eval_v1" | "eval_v2"              # residual only; missing → eval_v1
 encoding: { layout_version, dense_len, ids_len, n_board, … }
 vocab: [string]
-  arch: { emb, hidden: [256, 128], f_card, f_loc }   # f_* on v2+
+  arch: { emb, hidden: [256, 128], f_card, f_loc }   # f_* on v2+; kind omitted = flat
+  # set: arch.kind = "set", set_unit, set_loc, set_hand
 features: { card: [names], loc: [names] }         # v2+; W_f mapped by name at load
 weights:
   emb_board, emb_loc, emb_hand, emb_deck, emb_own_gy, emb_opp_gy, emb_leg   # [V, E]
   W_f_card, W_f_loc   # v2+, [E, F]
-  layers: [ { w: [out, in], b: [out] }, … ]
+  # set only: phi, psi, chi, omega  (arrays of {w, b})
+  layers: [ { w: [out, in], b: [out] }, … ]  # flat = first MLP; set = trunk
 meta: { training data, metrics, … }
 ```
 
@@ -161,9 +188,10 @@ python py/train_value.py --data data/smoke --out nets/smoke.json --epochs 5 --de
 python py/train_value.py --data data/smoke --out nets/mix.json --target mix --mix 0.5 --device cpu
 python py/train_value.py --data data/smoke --out nets/lam.json --target lambda --lambda 0.75 --device cpu
 python py/train_value.py --data data/smoke --out nets/res.json --target lambda --lambda 0.75 --residual --device cpu
+python py/train_value.py --data data/smoke --out nets/set.json --arch set --emb 8 --hidden 128,64 --device cpu
 ```
 
-`py/loop.py` passes `--target`, `--mix`, `--lambda`, `--residual` through to training. Defaults are unchanged (`outcome`, no residual). `--residual --init` of a non-residual net is refused (retrain from scratch, like a v1 net into v2). The first residual generation in the loop needs `--no-init` so training does not load the prior non-residual checkpoint.
+`py/loop.py` passes `--target`, `--mix`, `--lambda`, `--residual`, and `--arch` / `--set-unit` / `--set-loc` / `--set-hand` through to training. Defaults are unchanged (`outcome`, no residual, **flat**). `--residual --init` of a non-residual net is refused (retrain from scratch, like a v1 net into v2). `--init` of a flat net into `--arch set` (or the reverse) is refused. The first residual generation in the loop needs `--no-init` so training does not load the prior non-residual checkpoint.
 
 ## Commands
 
@@ -240,21 +268,29 @@ Windows PowerShell: see `py/README.md`.
 
 ## Honesty
 
-The smoke net is a plumbing check. It is **not** a strength claim. `train_value.py` runs a Rust/Python parity check (max abs diff `1e-4`; lengths must match) and perturbs the **output bias** so the fail-path does not depend on a live ReLU. `python py/train_value.py --selftest` proves both branches without cargo.
+The smoke net is a plumbing check. It is **not** a strength claim. `train_value.py` runs a Rust/Python parity check (max abs diff `1e-4`; lengths must match) and perturbs the **output bias** so the fail-path does not depend on a live ReLU. `python py/train_value.py --selftest` proves both branches without cargo, for **flat and set** archs, plus `--init` mixing refusal.
 
 Datagen plays games in batches of 2,000 (RAM-bounded), writes shards as they fill, and prints per-batch progress. `.npy` output is independent of `--threads` and batch size for a given seed.
 
 ## Measured in this PR (smoke only)
 
-Commands and numbers are from this workspace (`--release`). The smoke net was trained on 300 games / 5 CPU epochs with `--id-dropout 0.2`; **do not treat it as a strength gain**.
+Commands and numbers are from this workspace (`--release`). **Not a strength claim.** Same 4000-game layout-v3 shard, same seed/split, `--emb 8 --hidden 128,64 --weight-decay 1e-3 --target lambda --lambda 0.75 --residual --id-dropout 0.2`, no `--init`.
 
 | check | result |
 |---|---|
-| `cargo test --release --workspace` | all pass; `statics_exactness` hashes unchanged |
-| `cargo check -p kestrel-wasm --target wasm32-unknown-unknown` | ok |
-| datagen 300 games, worlds 4 × cands 8, seed 1, 4 threads | **5838** samples, 0 truncated, **9.67 games/s**, 188.1 samples/s; shards include `card_features.npy` / `loc_features.npy` |
-| `train_value.py --epochs 5 --device cpu --id-dropout 0.2` | val net logloss **0.6877** AUC **0.5556** vs hand_eval **0.7402 / 0.6904**; parity max abs diff **1.2e-7**; output-bias perturb raised the gap to **0.12** |
-| `python py/train_value.py --selftest` | unperturbed diff 0; bias perturb ~0.12 |
-| `matchup --a matrix-net:<v2 smoke> --b matrix --games 50 --seed 1` | A **13** / B **36** / draws 1; A win rate **0.2600** Wilson [0.1587, 0.3955]; median **81.40 ms** (net) vs **53.20 ms** (matrix) |
-| v1 dummy net `matchup` 10 games | loads and plays (A 1 / B 9) |
-| `ValueNet::value` encode+folded | v1 **~24.8 µs/eval**, v2 **~26.7 µs/eval**; folded `forward` v1 **~22.0 µs**, v2 **~24.0 µs** |
+| `cargo test --release --workspace` | 0 failed; `statics_exactness` hashes unchanged; existing flat JSON (`kind` omitted) still loads |
+| `cd py && python -m pytest -q` | 48 passed |
+| `python py/train_value.py --selftest` | ok both archs: unperturbed diff 0; bias perturb ~0.12; `--init` mix refused |
+| datagen 4000 games, `matrix@worlds=4,cands=12`, seed 1, `--deck-mix meta=0.5,themed=0.33,random=0.17 --deck-pool decks/meta --layout 3` | **78858** samples, 0 truncated, **4.68 games/s**, 855.31s |
+| flat vs set (same data/seed/split) | see table below |
+| sabotage: unique φ on board slot 0 in Rust only | parity **fails** (max abs **0.019** on 64/64 rows); restored max abs **1.16e-7** |
+| `matchup` 400 paired, `matrix-net:<set>@worlds=4,cands=12` vs `<flat>`, `--deck-pool decks/meta`, seed 1 | A (set) **217** / B (flat) **183**; pair score **0.5425** [0.5004, 0.5846]; Elo **+30** [0.3, 59]; median plan **62.18 ms** (set) vs **39.53 ms** (flat). Noisy; no claim. |
+
+Flat vs set on the same 78858 rows (val 8676, seed 0 split):
+
+| | params | best epoch | val logloss | AUC | acc | brier | parity max abs | forward median | `value` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| flat | 139305 | 13 (stop 16) | **0.5726** | 0.7677 | 0.6840 | 0.1964 | 3.55e-7 | **8.41 µs** | 10.90 µs |
+| set (`32/64/32`) | **90185** | 14 (stop 17) | 0.5737 | 0.7657 | 0.6865 | 0.1969 | 2.40e-7 | 45.19 µs | 47.55 µs |
+
+Set did **not** beat flat logloss on this smoke (Δ +0.0011). ~35% fewer params; ~5.4× slower folded `forward` (set still allocates scratch per eval). Hand-eval baseline: logloss 0.6450 / AUC 0.7192. `loop.py` only forwards `--arch` / `--set-*` when given; defaults stay flat.
