@@ -178,3 +178,107 @@ fn sprt_identical_for_any_thread_count() {
     assert_eq!(v1, v4);
     assert!(v1.is_some(), "{t1}");
 }
+
+fn write_tiny_net(path: &std::path::Path) {
+    use kestrel_engine::bot::encode::{in_dim_for, layout_json_for, LAYOUT_VERSION};
+    let e = 2usize;
+    let inn = in_dim_for(e, LAYOUT_VERSION);
+    let z4 = vec![vec![0.0f32; e]; 4];
+    let w1 = vec![vec![0.0f32; inn]; 2];
+    let json = serde_json::json!({
+        "format_version": 1,
+        "encoding": layout_json_for(LAYOUT_VERSION),
+        "vocab": ["", "<unknown>", "<unrevealed>", "dummy"],
+        "arch": { "emb": e, "hidden": [2] },
+        "weights": {
+            "emb_board": z4.clone(),
+            "emb_loc": z4.clone(),
+            "emb_hand": z4.clone(),
+            "emb_deck": z4.clone(),
+            "emb_own_gy": z4.clone(),
+            "emb_opp_gy": z4.clone(),
+            "emb_leg": z4,
+            "layers": [
+                { "w": w1, "b": [0.0, 0.0] },
+                { "w": [[1.0, 0.0]], "b": [0.0] },
+            ]
+        },
+        "meta": { "test": true }
+    });
+    std::fs::write(path, json.to_string()).unwrap();
+}
+
+fn parse_matchup_counts(text: &str) -> (u32, u32, u32, u32) {
+    let line = games_line(text);
+    let mut a = None;
+    let mut b = None;
+    let mut draws = None;
+    let mut capped = None;
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    for (i, p) in parts.iter().enumerate() {
+        if *p == "A" {
+            a = parts.get(i + 2).and_then(|s| s.parse().ok());
+        }
+        if *p == "B" {
+            b = parts.get(i + 2).and_then(|s| s.parse().ok());
+        }
+        if *p == "draws" {
+            draws = parts.get(i + 1).and_then(|s| s.parse().ok());
+        }
+        if *p == "capped" {
+            capped = parts.get(i + 1).and_then(|s| s.parse().ok());
+        }
+    }
+    (
+        a.expect(line),
+        b.expect(line),
+        draws.expect(line),
+        capped.expect(line),
+    )
+}
+
+/// Ensemble of identical members vs the single net, same seeds, must match.
+#[test]
+fn matrix_net_plus_ensemble_matches_single_net() {
+    let dir = std::env::temp_dir().join(format!("kestrel-matchup-ens-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let net = dir.join("tiny.json");
+    write_tiny_net(&net);
+    let net_s = net.to_str().unwrap();
+    let single = format!("matrix-net:{net_s}@worlds=1,cands=2");
+    let ens = format!("matrix-net:{net_s}+{net_s}@worlds=1,cands=2");
+    let a_ens = stdout_text(&[
+        "--a",
+        &ens,
+        "--b",
+        &single,
+        "--games",
+        "20",
+        "--seed",
+        "7",
+        "--threads",
+        "1",
+        "--pairing",
+        "off",
+    ]);
+    let a_single = stdout_text(&[
+        "--a",
+        &single,
+        "--b",
+        &single,
+        "--games",
+        "20",
+        "--seed",
+        "7",
+        "--threads",
+        "1",
+        "--pairing",
+        "off",
+    ]);
+    let ens_c = parse_matchup_counts(&a_ens);
+    let single_c = parse_matchup_counts(&a_single);
+    assert_eq!(
+        ens_c, single_c,
+        "ensemble of identical members vs single must match single vs single\nens:\n{a_ens}\nsingle:\n{a_single}"
+    );
+}
