@@ -9,6 +9,7 @@ per-row BCE on the raw mix target.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import shutil
 import subprocess
@@ -34,15 +35,30 @@ from policy_arch import (
 )
 from train_value import (
     MASK64,
-    PARITY_LIMIT,
     ParityError,
     _mix64_u64,
-    check_parity_must_fail,
-    check_parity_ok,
     compare_preds,
     find_shards,
     mix64,
 )
+
+POLICY_PARITY_LIMIT = 1e-3
+
+
+def check_policy_parity_ok(py, rs) -> float:
+    diff = compare_preds(py, rs)
+    if diff > POLICY_PARITY_LIMIT:
+        raise ParityError(
+            f"parity FAIL max abs diff {diff:.6g} (limit {POLICY_PARITY_LIMIT})"
+        )
+    return diff
+
+
+def check_policy_parity_must_fail(py, rs) -> float:
+    diff = compare_preds(py, rs)
+    if diff <= POLICY_PARITY_LIMIT:
+        raise ParityError("parity check is broken: perturbing a weight did not fail")
+    return diff
 from value_arch import LAYOUT_VERSION, dense_len_for, ids_len_for, uses_features
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -458,14 +474,14 @@ def parity_check(net_path: Path, data_dir: Path, model: PolicyNet, device: torch
     shards = find_shards([data_dir])
     data = load_policy_shards(shards)
     dense, ids, play_ids, play_dense = first_policy_rows(data, rows)
-    model.eval()
+    cpu_model = copy.deepcopy(model).cpu().float().eval()
     with torch.no_grad():
         py = (
-            model(
-                torch.from_numpy(dense).to(device),
-                torch.from_numpy(ids.astype(np.int64)).to(device),
-                torch.from_numpy(play_ids.astype(np.int64)).to(device),
-                torch.from_numpy(play_dense).to(device),
+            cpu_model(
+                torch.from_numpy(dense),
+                torch.from_numpy(ids.astype(np.int64)),
+                torch.from_numpy(play_ids.astype(np.int64)),
+                torch.from_numpy(play_dense),
             )
             .cpu()
             .numpy()
@@ -491,8 +507,13 @@ def parity_check(net_path: Path, data_dir: Path, model: PolicyNet, device: torch
         print(proc.stderr)
         raise ParityError(f"pnetcheck failed with code {proc.returncode}")
     rs = np.array([float(x) for x in proc.stdout.split() if x.strip()], dtype=np.float64)
-    diff = check_parity_ok(py, rs)
-    print(f"parity ok  max abs logit diff {diff:.3e}  (limit {PARITY_LIMIT})  rows {len(py)}")
+    diff = check_policy_parity_ok(py, rs)
+    max_abs_logit = float(np.max(np.abs(np.concatenate([py.reshape(-1), rs.reshape(-1)]))))
+    print(
+        f"parity ok  max abs logit diff {diff:.3e}  max |logit| {max_abs_logit:.3e}  "
+        f"(limit {POLICY_PARITY_LIMIT})  rows {len(py)}",
+        flush=True,
+    )
 
 
 def perturb_head_bias(model: PolicyNet, delta: float = 0.5) -> None:
@@ -519,7 +540,7 @@ def selftest() -> None:
             torch.from_numpy(play_dense),
         ).cpu().numpy()
     rs = py.copy()
-    d1 = check_parity_ok(py, rs)
+    d1 = check_policy_parity_ok(py, rs)
     try:
         compare_preds(py, rs[: max(len(rs) - 1, 0)])
         raise ParityError("selftest broken: length mismatch did not fail")
@@ -534,7 +555,7 @@ def selftest() -> None:
             torch.from_numpy(play_ids),
             torch.from_numpy(play_dense),
         ).cpu().numpy()
-    d2 = check_parity_must_fail(py2, rs)
+    d2 = check_policy_parity_must_fail(py2, rs)
     perturb_head_bias(model, -0.5)
     with torch.no_grad():
         py3 = model(
@@ -543,7 +564,7 @@ def selftest() -> None:
             torch.from_numpy(play_ids),
             torch.from_numpy(play_dense),
         ).cpu().numpy()
-    check_parity_ok(py3, rs)
+    check_policy_parity_ok(py3, rs)
 
     # Hand-built recall@K (also covered by pytest).
     scores = np.array([0.1, 0.9, 0.5, 0.0], dtype=np.float64)

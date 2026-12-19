@@ -17,10 +17,14 @@ from policy_arch import (
     recall_at_k,
 )
 from train_policy import (
+    POLICY_PARITY_LIMIT,
+    check_policy_parity_must_fail,
+    check_policy_parity_ok,
     collate_decisions,
     load_policy_shards,
     split_policy_by_game,
 )
+from train_value import ParityError
 from train_value import MASK64, mix64
 from value_arch import (
     DENSE_LEN,
@@ -32,6 +36,17 @@ from value_arch import (
     dense_len_for,
     ids_len_for,
 )
+
+
+def test_policy_parity_limit_pass_and_fail():
+    base = np.array([0.0, 1.0, -2.0], dtype=np.float32)
+    py = base.copy()
+    rs_ok = py + 5e-4
+    assert check_policy_parity_ok(py, rs_ok) == pytest.approx(5e-4)
+    rs_fail = py + 5e-3
+    with pytest.raises(ParityError, match=str(POLICY_PARITY_LIMIT)):
+        check_policy_parity_ok(py, rs_fail)
+    assert check_policy_parity_must_fail(py, rs_fail) == pytest.approx(5e-3)
 
 
 def test_recall_at_k_hand_built():
