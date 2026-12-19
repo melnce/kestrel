@@ -1901,6 +1901,32 @@ mod tests {
     }
 
     #[test]
+    fn strongest_from_inline_ensemble_json() {
+        let member: Value = serde_json::from_str(FIXTURE_NET_JSON).unwrap();
+        let ens = json!({ "ensemble": [member.clone(), member] });
+        let bytes = ens.to_string();
+        let net = ValueNet::from_bytes_with_db(bytes.as_bytes(), Some(db()))
+            .expect("sandbox must load inline ensemble json");
+        assert_eq!(
+            net.members.len(),
+            2,
+            "fixture ensemble should keep both members"
+        );
+        let mut rng_seed = 7u64;
+        let g = loop {
+            if let Some(g) = play_to_midgame(rng_seed, 3, 6) {
+                break g;
+            }
+            rng_seed += 1;
+            assert!(rng_seed < 80, "no mid-game state");
+        };
+        let plan = g
+            .strongest_plan(0, 9_000 + rng_seed, Some(Arc::new(net)))
+            .expect("strongest policy from inline ensemble");
+        assert_eq!(plan::validate(&g.state, db(), 0, &plan), Ok(()));
+    }
+
+    #[test]
     fn fixture_net_is_small_and_residual() {
         assert!(
             FIXTURE_NET_JSON.len() < 1_000_000,

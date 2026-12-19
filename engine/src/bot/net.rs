@@ -35,6 +35,7 @@ pub enum ArchKind {
 }
 
 /// Folded set-architecture tables. Empty slots still run through φ / χ / ω.
+#[derive(Clone)]
 struct SetArch {
     unit: usize,
     loc: usize,
@@ -104,6 +105,11 @@ impl From<&str> for NetError {
 }
 
 /// P(me wins) in `(0, 1)`. Draw is trained as 0.5.
+///
+/// When [`Self::members`] is non-empty this is an ensemble: [`Self::leaf_score`]
+/// is `sigmoid(mean of member logits)`. A single net has `members` empty and
+/// takes the same residual / `value` path as before (bit-identical).
+#[derive(Clone)]
 pub struct ValueNet {
     pub vocab: Vocab,
     pub emb: usize,
@@ -139,6 +145,8 @@ pub struct ValueNet {
     id_own_gy: usize,
     id_opp_gy: usize,
     id_leg: usize,
+    /// Ensemble members. Empty for a single net.
+    pub members: Vec<ValueNet>,
 }
 
 impl std::fmt::Debug for ValueNet {
@@ -150,6 +158,7 @@ impl std::fmt::Debug for ValueNet {
             .field("kind", &self.kind)
             .field("residual", &self.residual)
             .field("residual_base", &self.residual_base)
+            .field("members", &self.members.len())
             .finish()
     }
 }
@@ -174,15 +183,77 @@ impl ValueNet {
         Self::from_json_with_db(text, db)
     }
 
+    fn from_ensemble_value(ens: &Json, db: Option<&CardDb>) -> Result<Self, NetError> {
+        let arr = ens
+            .as_array()
+            .ok_or_else(|| NetError("ensemble must be an array".into()))?;
+        if arr.is_empty() {
+            return Err("empty ensemble".into());
+        }
+        let mut members = Vec::with_capacity(arr.len());
+        for (i, item) in arr.iter().enumerate() {
+            if item.get("ensemble").is_some() {
+                return Err(format!("nested ensemble at member {i}").into());
+            }
+            let m = Self::from_value(item, db)
+                .map_err(|e| NetError(format!("ensemble member {i}: {e}")))?;
+            if !m.members.is_empty() {
+                return Err(format!("nested ensemble at member {i}").into());
+            }
+            members.push(m);
+        }
+        Self::from_members(members)
+    }
+
     pub fn load(path: impl AsRef<Path>) -> Result<Self, NetError> {
         Self::load_with_db(path, None)
     }
 
     pub fn load_with_db(path: impl AsRef<Path>, db: Option<&CardDb>) -> Result<Self, NetError> {
         let path = path.as_ref();
+        let s = path.to_string_lossy();
+        if s.contains('+') {
+            let parts: Vec<&str> = s.split('+').collect();
+            let mut members = Vec::with_capacity(parts.len());
+            for (i, p) in parts.iter().enumerate() {
+                if p.is_empty() {
+                    return Err(format!("ensemble member {i}: empty path").into());
+                }
+                let m = Self::load_one_file(Path::new(p), db)
+                    .map_err(|e| NetError(format!("ensemble member {i} ({p}): {e}")))?;
+                if !m.members.is_empty() {
+                    return Err(format!("nested ensemble at member {i} ({p})").into());
+                }
+                members.push(m);
+            }
+            return Self::from_members(members);
+        }
+        Self::load_one_file(path, db)
+    }
+
+    fn load_one_file(path: &Path, db: Option<&CardDb>) -> Result<Self, NetError> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("reading {}: {e}", path.display()))?;
         Self::from_json_with_db(&text, db)
+    }
+
+    /// Wrap loaded member nets. Rejects an empty list or a nested ensemble.
+    pub fn from_members(members: Vec<ValueNet>) -> Result<Self, NetError> {
+        if members.is_empty() {
+            return Err("empty ensemble".into());
+        }
+        for (i, m) in members.iter().enumerate() {
+            if !m.members.is_empty() {
+                return Err(format!("nested ensemble at member {i}").into());
+            }
+        }
+        let mut ens = members[0].clone();
+        ens.members = members;
+        Ok(ens)
+    }
+
+    pub fn is_ensemble(&self) -> bool {
+        !self.members.is_empty()
     }
 
     pub fn from_arc_load(path: impl AsRef<Path>) -> Result<Arc<Self>, NetError> {
@@ -197,6 +268,9 @@ impl ValueNet {
     }
 
     fn from_value(v: &Json, db: Option<&CardDb>) -> Result<Self, NetError> {
+        if let Some(ens) = v.get("ensemble") {
+            return Self::from_ensemble_value(ens, db);
+        }
         let format = as_u32(v.get("format_version"), "format_version")?;
         if format != FORMAT_VERSION {
             return Err(format!("net format_version {format}, compiled {FORMAT_VERSION}").into());
@@ -474,6 +548,7 @@ impl ValueNet {
             id_own_gy,
             id_opp_gy,
             id_leg,
+            members: Vec::new(),
         })
     }
 
@@ -496,6 +571,41 @@ impl ValueNet {
         let mut obs = Obs::default();
         encode_layout(st, db, me, &self.vocab, &mut obs, self.layout_version);
         sigmoid(self.logit(&obs) + logit_prob(hand_eval))
+    }
+
+    /// Score a non-terminal leaf. Ensemble: `sigmoid(mean of member logits)`,
+    /// each member using its own vocab/layout and residual term. A single net
+    /// (empty `members`) uses the same residual / `value` path as before.
+    pub fn leaf_score(&self, st: &State, db: &CardDb, me: usize) -> f32 {
+        if self.members.is_empty() {
+            if self.residual {
+                let h =
+                    crate::bot::eval::evaluate_weighted(st, db, me, &self.residual_base.weights());
+                return self.value_residual(st, db, me, h);
+            }
+            return self.value(st, db, me);
+        }
+        let n = self.members.len() as f32;
+        let mut sum = 0.0f32;
+        let mut obs = Obs::default();
+        let mut encoded = false;
+        for i in 0..self.members.len() {
+            let m = &self.members[i];
+            let reuse = encoded
+                && self.members[i - 1].layout_version == m.layout_version
+                && self.members[i - 1].vocab.strings == m.vocab.strings;
+            if !reuse {
+                encode_layout(st, db, me, &m.vocab, &mut obs, m.layout_version);
+                encoded = true;
+            }
+            let mut z = m.logit(&obs);
+            if m.residual {
+                let h = crate::bot::eval::evaluate_weighted(st, db, me, &m.residual_base.weights());
+                z += logit_prob(h);
+            }
+            sum += z;
+        }
+        sigmoid(sum / n)
     }
 
     pub fn dense_len(&self) -> usize {
@@ -846,6 +956,7 @@ impl ValueNet {
             id_own_gy: id_own_gy_for(layout),
             id_opp_gy: id_opp_gy_for(layout),
             id_leg: id_leg_for(layout),
+            members: Vec::new(),
         })
     }
 

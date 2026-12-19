@@ -210,6 +210,9 @@ pub(crate) fn resolve_leaf(
 /// (`eval_v1` when the json omitted it), not `weights`, so a Default eval
 /// change cannot silently shift an existing residual net. Non-residual nets
 /// and no-net leaves still use `weights` (plain matrix / greedy: eval_v2).
+/// Ensembles (`ValueNet::members` non-empty) average member logits via
+/// [`ValueNet::leaf_score`]; a single net takes that same helper's empty-members
+/// path, which is the residual / `value` branch above.
 pub fn leaf_value(
     st: &State,
     db: &CardDb,
@@ -231,11 +234,7 @@ pub fn leaf_value(
         return 1.0;
     }
     if let Some(n) = net {
-        if n.residual {
-            let h = eval::evaluate_weighted(st, db, me, &n.residual_base.weights());
-            return n.value_residual(st, db, me, h);
-        }
-        return n.value(st, db, me);
+        return n.leaf_score(st, db, me);
     }
     eval::evaluate_weighted(st, db, me, weights)
 }
@@ -393,6 +392,7 @@ mod policy_spec_tests {
         round_trip("greedy");
         round_trip("matrix");
         round_trip("matrix-net:nets/a.json");
+        round_trip("matrix-net:a.json+b.json@worlds=4");
     }
 
     #[test]

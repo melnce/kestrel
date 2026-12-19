@@ -2,14 +2,23 @@
 
 mod common;
 
+use std::path::PathBuf;
+use std::time::Instant;
+
 use kestrel_engine::bot::encode::{
     encode, encode_layout, in_dim, in_dim_for, layout_json, layout_json_for, set_trunk_in_dim,
     v3_inserted_x_cols, x_col_for_dense, Obs, DENSE_GLOBAL, DENSE_LEN, DENSE_LEN_V1, DENSE_LEN_V2,
     IDS_LEN, LAYOUT_VERSION, LAYOUT_VERSION_V1, LAYOUT_VERSION_V2, SLOT_DENSE,
 };
 use kestrel_engine::bot::features::FeatureLayout;
-use kestrel_engine::bot::net::{sigmoid, ArchKind, ValueNet};
-use kestrel_engine::bot::{evaluate, evaluate_weighted, leaf_value, EvalVersion, EvalWeights};
+use kestrel_engine::bot::net::{logit_prob, sigmoid, ArchKind, ValueNet};
+use kestrel_engine::bot::{
+    evaluate, evaluate_weighted, leaf_value, EvalVersion, EvalWeights, PolicySpec,
+};
+use kestrel_engine::game::{self, Setup};
+use kestrel_engine::rng::Rng;
+use kestrel_engine::sim::random_plan;
+use kestrel_engine::state::{Phase, State};
 
 fn zeros_matrix(rows: usize, cols: usize) -> Vec<Vec<f32>> {
     vec![vec![0.0; cols]; rows]
@@ -561,4 +570,345 @@ fn flat_net_without_kind_is_unchanged() {
     let got = net.forward(&obs);
     let want = sigmoid(1.0);
     assert!((got - want).abs() < 1e-6, "got {got} want {want}");
+}
+
+fn ensemble_json(members: &[String]) -> String {
+    let arr: Vec<serde_json::Value> = members
+        .iter()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    serde_json::json!({ "ensemble": arr }).to_string()
+}
+
+fn perturb_output_bias(json: &str, delta: f32) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(json).unwrap();
+    let last = v["weights"]["layers"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap();
+    let b = last["b"].as_array_mut().unwrap();
+    let x = b[0].as_f64().unwrap() as f32 + delta;
+    b[0] = serde_json::json!(x);
+    v.to_string()
+}
+
+fn member_logit(net: &ValueNet, st: &State, db: &kestrel_engine::db::CardDb, me: usize) -> f32 {
+    let mut obs = Obs::default();
+    encode_layout(st, db, me, &net.vocab, &mut obs, net.layout_version);
+    let z = net.logit(&obs);
+    if net.residual {
+        z + logit_prob(evaluate_weighted(st, db, me, &net.residual_base.weights()))
+    } else {
+        z
+    }
+}
+
+/// Planning-phase states from seeded random games, same shape as datagen's
+/// per-round snapshots (mulligan, then `random_plan` / `resolve_round`).
+fn datagen_style_states(n: usize, seed: u64) -> (kestrel_engine::db::CardDb, Vec<State>) {
+    let db = common::load_sets();
+    let load_deck = |db: &kestrel_engine::db::CardDb, f: &str| {
+        let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../decks")
+            .join(f);
+        db.deck(&serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap())
+            .unwrap()
+    };
+    let pigs = load_deck(&db, "three-pigs.json");
+    let arthur = load_deck(&db, "king-arthur.json");
+    let pool = db.supported_locations();
+    let mut states = Vec::with_capacity(n);
+    let mut g = 0u64;
+    while states.len() < n {
+        let mut st = game::new_game(
+            &db,
+            &Setup {
+                decks: [pigs.clone(), arthur.clone()],
+                location_pool: pool.clone(),
+                seed: seed.wrapping_add(g),
+            },
+        );
+        game::mulligan(&db, &mut st, 0, 0);
+        game::mulligan(&db, &mut st, 1, 0);
+        let mut rng = Rng::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (g + 1));
+        while st.phase == Phase::Plan && states.len() < n {
+            states.push(st.clone());
+            let a = random_plan(&st, &db, 0, &mut rng);
+            let b = random_plan(&st, &db, 1, &mut rng);
+            game::resolve_round(&db, &mut st, [&a, &b]);
+        }
+        g += 1;
+        assert!(g < 10_000, "could not collect {n} plan states");
+    }
+    (db, states)
+}
+
+#[test]
+fn ensemble_of_one_matches_member_bit_identical() {
+    let json = tiny_json(zeros_matrix(2, in_dim(2)), vec![0.0, 0.0], Vec::new());
+    let single = ValueNet::from_json(&json).unwrap();
+    let ens = ValueNet::from_json(&ensemble_json(&[json.clone()])).unwrap();
+    assert_eq!(ens.members.len(), 1);
+    let (db, states) = datagen_style_states(200, 11);
+    let w = EvalWeights::default();
+    assert!(states.len() >= 200);
+    for (i, st) in states.iter().enumerate() {
+        for me in 0..2 {
+            let a = leaf_value(st, &db, me, &w, Some(&single));
+            let b = leaf_value(st, &db, me, &w, Some(&ens));
+            assert_eq!(
+                a.to_bits(),
+                b.to_bits(),
+                "ensemble of one vs member state {i} me {me}: {a} vs {b}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ensemble_of_same_net_twice_matches_within_1e6() {
+    let json = tiny_json(zeros_matrix(2, in_dim(2)), vec![0.0, 0.0], Vec::new());
+    let single = ValueNet::from_json(&json).unwrap();
+    let ens = ValueNet::from_json(&ensemble_json(&[json.clone(), json])).unwrap();
+    assert_eq!(ens.members.len(), 2);
+    let (db, states) = datagen_style_states(200, 13);
+    let w = EvalWeights::default();
+    for (i, st) in states.iter().enumerate() {
+        for me in 0..2 {
+            let a = leaf_value(st, &db, me, &w, Some(&single));
+            let b = leaf_value(st, &db, me, &w, Some(&ens));
+            assert!(
+                (a - b).abs() <= 1e-6,
+                "two copies vs member state {i} me {me}: {a} vs {b}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ensemble_two_nets_is_sigmoid_mean_logits_including_mixed_residual() {
+    let base = tiny_json(zeros_matrix(2, in_dim(2)), vec![0.0, 0.0], Vec::new());
+    let biased = perturb_output_bias(&base, 0.75);
+    let residual = tiny_residual_json(Some("eval_v2"));
+    let a = ValueNet::from_json(&base).unwrap();
+    let b = ValueNet::from_json(&biased).unwrap();
+    let r = ValueNet::from_json(&residual).unwrap();
+    assert!(!a.residual && !b.residual && r.residual);
+
+    let ens_ab = ValueNet::from_json(&ensemble_json(&[base.clone(), biased])).unwrap();
+    let ens_ar = ValueNet::from_json(&ensemble_json(&[base, residual])).unwrap();
+    let (db, states) = datagen_style_states(80, 17);
+    let w = EvalWeights::default();
+    let mut saw_diff = false;
+    for (i, st) in states.iter().enumerate() {
+        for me in 0..2 {
+            let z_a = member_logit(&a, st, &db, me);
+            let z_b = member_logit(&b, st, &db, me);
+            let z_r = member_logit(&r, st, &db, me);
+            let want_ab = sigmoid(0.5 * (z_a + z_b));
+            let want_ar = sigmoid(0.5 * (z_a + z_r));
+            let got_ab = leaf_value(st, &db, me, &w, Some(&ens_ab));
+            let got_ar = leaf_value(st, &db, me, &w, Some(&ens_ar));
+            assert!(
+                (got_ab - want_ab).abs() <= 1e-6,
+                "ab state {i} me {me}: got {got_ab} want {want_ab}"
+            );
+            assert!(
+                (got_ar - want_ar).abs() <= 1e-6,
+                "residual+flat state {i} me {me}: got {got_ar} want {want_ar}"
+            );
+            if (z_a - z_b).abs() > 1e-4 || (z_a - z_r).abs() > 1e-4 {
+                saw_diff = true;
+            }
+        }
+    }
+    assert!(
+        saw_diff,
+        "members must disagree on some state so the mean is observable"
+    );
+}
+
+#[test]
+fn policy_spec_matrix_net_plus_paths_round_trip() {
+    let s = "matrix-net:a.json+b.json@worlds=4";
+    let p = PolicySpec::parse(s).expect(s);
+    assert_eq!(p.to_string(), s);
+    let p2 = PolicySpec::parse(&p.to_string()).expect("reparse");
+    assert_eq!(p, p2);
+}
+
+#[test]
+fn from_bytes_accepts_inline_ensemble_and_rejects_empty_and_nested() {
+    let json = tiny_json(zeros_matrix(2, in_dim(2)), vec![0.0, 0.0], Vec::new());
+    let ens = ensemble_json(&[json.clone(), json.clone()]);
+    let net = ValueNet::from_bytes_with_db(ens.as_bytes(), None).unwrap();
+    assert_eq!(net.members.len(), 2);
+
+    let empty = serde_json::json!({ "ensemble": [] }).to_string();
+    let err = ValueNet::from_bytes_with_db(empty.as_bytes(), None).unwrap_err();
+    assert!(
+        err.0.contains("empty") || err.0.contains("ensemble"),
+        "empty ensemble error: {}",
+        err.0
+    );
+
+    let member: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let nested = serde_json::json!({
+        "ensemble": [{ "ensemble": [member] }]
+    })
+    .to_string();
+    let err = ValueNet::from_bytes_with_db(nested.as_bytes(), None).unwrap_err();
+    assert!(
+        err.0.contains("nested") && (err.0.contains('0') || err.0.contains("member")),
+        "nested ensemble error: {}",
+        err.0
+    );
+}
+
+#[test]
+fn load_plus_paths_matches_inline_ensemble_and_names_bad_member() {
+    let a_json = tiny_json(zeros_matrix(2, in_dim(2)), vec![0.0, 0.0], Vec::new());
+    let b_json = perturb_output_bias(&a_json, 0.5);
+    let dir = std::env::temp_dir().join(format!("kestrel-ens-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let pa = dir.join("a.json");
+    let pb = dir.join("b.json");
+    std::fs::write(&pa, &a_json).unwrap();
+    std::fs::write(&pb, &b_json).unwrap();
+    let joined = format!("{}+{}", pa.display(), pb.display());
+    let from_plus = ValueNet::load_with_db(&joined, None).unwrap();
+    let from_inline = ValueNet::from_json(&ensemble_json(&[a_json, b_json])).unwrap();
+    assert_eq!(from_plus.members.len(), 2);
+    assert_eq!(from_inline.members.len(), 2);
+    let (db, states) = datagen_style_states(40, 19);
+    let w = EvalWeights::default();
+    for st in &states {
+        let x = leaf_value(st, &db, 0, &w, Some(&from_plus));
+        let y = leaf_value(st, &db, 0, &w, Some(&from_inline));
+        assert!((x - y).abs() <= 1e-6, "{x} vs {y}");
+    }
+    let missing = dir.join("nope.json");
+    let bad = format!("{}+{}", pa.display(), missing.display());
+    let err = ValueNet::load_with_db(&bad, None).unwrap_err();
+    assert!(
+        err.0.contains('1') && err.0.contains("nope.json"),
+        "member path/index in error: {}",
+        err.0
+    );
+    let nested_path = dir.join("nested.json");
+    std::fs::write(
+        &nested_path,
+        ensemble_json(&[tiny_json(
+            zeros_matrix(2, in_dim(2)),
+            vec![0.0, 0.0],
+            Vec::new(),
+        )]),
+    )
+    .unwrap();
+    let nested_join = format!("{}+{}", pa.display(), nested_path.display());
+    let err = ValueNet::load_with_db(&nested_join, None).unwrap_err();
+    assert!(
+        err.0.contains("nested") && err.0.contains('1'),
+        "nested via + path: {}",
+        err.0
+    );
+}
+
+#[test]
+fn ensemble_leaf_ns_per_eval() {
+    let json = tiny_json(zeros_matrix(2, in_dim(2)), vec![0.0, 0.0], Vec::new());
+    let n1 = ValueNet::from_json(&json).unwrap();
+    let n2 = ValueNet::from_json(&ensemble_json(&[json.clone(), json.clone()])).unwrap();
+    let n3 = ValueNet::from_json(&ensemble_json(&[json.clone(), json.clone(), json])).unwrap();
+    let (db, states) = datagen_style_states(32, 23);
+    let w = EvalWeights::default();
+    let bench = |net: &ValueNet, label: &str| {
+        let mut acc = 0.0f32;
+        for st in &states {
+            acc += leaf_value(st, &db, 0, &w, Some(net));
+        }
+        let iters = 2_000u32;
+        let t = Instant::now();
+        for _ in 0..iters {
+            for st in &states {
+                acc += leaf_value(st, &db, 0, &w, Some(net));
+            }
+        }
+        let n = (iters as u64) * (states.len() as u64);
+        let ns = t.elapsed().as_nanos() as f64 / n as f64;
+        // Per-call median on one mid-game state (clock-granularity noisy; mean loop is the number).
+        let st = &states[states.len() / 2];
+        let mut times = Vec::with_capacity(2_000);
+        for _ in 0..2_000 {
+            let t = Instant::now();
+            acc += leaf_value(st, &db, 0, &w, Some(net));
+            times.push(t.elapsed().as_nanos() as u64);
+        }
+        times.sort_unstable();
+        let med = times[times.len() / 2];
+        println!(
+            "ensemble leaf_value {label}: mean {ns:.1} ns/leaf over {n}  median {med} ns/leaf (checksum {acc})"
+        );
+        (ns, med)
+    };
+    let (m1, d1) = bench(&n1, "1 member");
+    let (m2, d2) = bench(&n2, "2 members");
+    let (m3, d3) = bench(&n3, "3 members");
+    println!("ensemble leaf_value summary  mean_ns 1={m1:.1} 2={m2:.1} 3={m3:.1}  median_ns 1={d1} 2={d2} 3={d3}");
+}
+
+fn netcheck_cmd() -> std::process::Command {
+    let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_netcheck"));
+    c.current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".."));
+    c
+}
+
+#[test]
+fn netcheck_skips_ensemble_and_still_checks_a_single_net() {
+    let json = tiny_json(zeros_matrix(2, in_dim(2)), vec![0.0, 0.0], Vec::new());
+    let dir = std::env::temp_dir().join(format!("kestrel-netcheck-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let single_path = dir.join("single.json");
+    let ens_path = dir.join("ens.json");
+    std::fs::write(&single_path, &json).unwrap();
+    std::fs::write(&ens_path, ensemble_json(&[json.clone(), json])).unwrap();
+
+    let ens_out = netcheck_cmd()
+        .args([
+            "--net",
+            ens_path.to_str().unwrap(),
+            "--data",
+            dir.to_str().unwrap(),
+            "--rows",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    let ens_err = String::from_utf8_lossy(&ens_out.stderr);
+    let ens_stdout = String::from_utf8_lossy(&ens_out.stdout);
+    assert!(
+        ens_out.status.success(),
+        "netcheck ensemble should skip, not fail\nstdout:{ens_stdout}\nstderr:{ens_err}"
+    );
+    assert!(
+        ens_err.to_ascii_lowercase().contains("ensemble"),
+        "netcheck should say ensemble: {ens_err}"
+    );
+
+    let single_out = netcheck_cmd()
+        .args([
+            "--net",
+            single_path.to_str().unwrap(),
+            "--data",
+            dir.to_str().unwrap(),
+            "--rows",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !single_out.status.success(),
+        "single-net netcheck with empty data dir should still fail as before"
+    );
 }

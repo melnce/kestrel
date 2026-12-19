@@ -41,6 +41,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let db = CardDb::load_dir(&cards).ok();
     let net = ValueNet::load_with_db(&net_path, db.as_ref())?;
+    if net.is_ensemble() {
+        eprintln!(
+            "netcheck: {} is an ensemble of {} members; skipping (check each member separately)",
+            net_path.display(),
+            net.members.len()
+        );
+        return Ok(());
+    }
     let net_dense = net.dense_len();
     let net_ids = net.ids_len();
     let loaded = load_first_rows(&data, rows, net_dense, net_ids, net.residual);
