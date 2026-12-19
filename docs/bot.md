@@ -37,6 +37,10 @@ as `matrix@…` or, when `wasm/nets/strongest.json` is present at build time, `m
 | `purify` | unset | if the top row weight ≥ this, play it; else sample |
 | `worlds` | CLI / 8 | override world count (`pooled` / `world`) |
 | `cands` | CLI / 12 | override candidate count |
+| `deep` | `0` | After the round-1 solve, replace the leaf of the top-K own rows and top-K opp columns (by mix mass, ties by index) with the value of a small next-round matrix game. `0` is today's one-round leaf (bit-identical, no extra rng). Only `solve=pooled` with `oracle=0`; other modes error. Enabled default K is 6 (`deep=6`). |
+| `deep_cands` | `4` | Candidates per seat in each depth-2 sub-game (no anchors). |
+| `deep_iters` | `300` | Regret-matching iterations for each depth-2 sub-game. |
+| `deep_mix` | `1.0` | Blend `A ← (1−a)·A + a·v₂` before the re-solve. `1` replaces the leaf. |
 | `hands` | `4` | opponent hand/deck draws (`solve=hand`; worlds = hands × chance) |
 | `chance` | `2` | location/rng draws per hand (`solve=hand`) |
 | `order` | `1` | `1` = inject repeat-enabler-before-spell candidates and reorder in `prune_plan`; `0` = historical climb (best singleton first) |
@@ -48,7 +52,7 @@ as `matrix@…` or, when `wasm/nets/strongest.json` is present at build time, `m
 | `lanes` | `0` | After holds, one `score_vs_pass` climb per location restricted to unit plays/moves at that location plus spells (3 extra plans). |
 | `cstats` | `0` | `1` = accumulate per-source mix stats on own root rows after pruning and solving; `matchup` prints a table when any policy has stats. |
 
-Examples: `matrix@solve=hand`, `matrix@oracle=2`, `matrix@solve=hand,oracle=2`, `matrix-net:nets/a.json@solve=hand`, `matrix@anchors=8`, `matrix@anchors=12,pnet=nets/pgen0.json`, `matrix@anchors=12,vsreply=4,holds=2,lanes=1,cstats=1`. Set `KESTREL_MATRIX_LOG=1` to log per decision: matrix size, oracle iterations used, game value before/after oracle, ms. The greedy candidate still scores as if the opponent passes; `determinize` is `sample_hidden_hand` then `resample_chance` and is bit-identical to before.
+Examples: `matrix@solve=hand`, `matrix@oracle=2`, `matrix@solve=hand,oracle=2`, `matrix-net:nets/a.json@solve=hand`, `matrix@anchors=8`, `matrix@anchors=12,pnet=nets/pgen0.json`, `matrix@anchors=12,vsreply=4,holds=2,lanes=1,cstats=1`, `matrix@worlds=4,cands=24,anchors=12,deep=6`. Set `KESTREL_MATRIX_LOG=1` to log per decision: matrix size, oracle iterations used, game value before/after oracle, ms. The greedy candidate still scores as if the opponent passes; `determinize` is `sample_hidden_hand` then `resample_chance` and is bit-identical to before.
 
 ## Deck information (`DeckInfo`)
 

@@ -188,9 +188,22 @@ pub(crate) fn try_resolve_eval(
     weights: &EvalWeights,
     net: Option<&ValueNet>,
 ) -> f32 {
+    resolve_leaf(st, db, me, plans, weights, net).1
+}
+
+/// Resolve `plans` on a clone of `st` and return the leaf together with its score.
+pub(crate) fn resolve_leaf(
+    st: &State,
+    db: &CardDb,
+    me: usize,
+    plans: [&Plan; 2],
+    weights: &EvalWeights,
+    net: Option<&ValueNet>,
+) -> (State, f32) {
     let mut fork = st.clone();
     game::resolve_round(db, &mut fork, plans);
-    leaf_value(&fork, db, me, weights, net)
+    let v = leaf_value(&fork, db, me, weights, net);
+    (fork, v)
 }
 
 /// Score a leaf. Residual nets use the eval version in `residual_base`
@@ -407,6 +420,10 @@ mod policy_spec_tests {
         round_trip(r"matrix@pnet=C:\nets\p.json");
         round_trip("matrix@worlds=4,cands=16,anchors=8,pnet=/tmp/p.json");
         round_trip("matrix@cands=16,anchors=4,pnet=/tmp/p.json,vsreply=4,holds=2,lanes=1,cstats=1");
+        round_trip("matrix@deep=6");
+        round_trip("matrix@deep=6,deep_cands=8");
+        round_trip("matrix@deep=6,deep_cands=8,deep_iters=100,deep_mix=0.5");
+        round_trip("matrix@worlds=4,cands=24,deep=6,anchors=12");
     }
 
     #[test]
@@ -421,6 +438,10 @@ mod policy_spec_tests {
         assert!(!opts.lanes);
         assert!(!opts.cstats);
         assert!(opts.pnet.is_none());
+        assert_eq!(opts.deep, 0);
+        assert_eq!(opts.deep_cands, 4);
+        assert_eq!(opts.deep_iters, 300);
+        assert_eq!(opts.deep_mix, 1.0);
         assert_eq!(spec.to_string(), "matrix");
     }
 
@@ -443,6 +464,16 @@ mod policy_spec_tests {
     fn parse_unknown_key_is_error() {
         let e = PolicySpec::parse("matrix@foo=1").unwrap_err();
         assert!(e.contains("unknown"), "{e}");
+    }
+
+    #[test]
+    fn parse_deep_rejects_unsupported_modes() {
+        let e = PolicySpec::parse("matrix@solve=hand,deep=6").unwrap_err();
+        assert!(e.contains("solve=pooled"), "{e}");
+        let e = PolicySpec::parse("matrix@oracle=2,deep=6").unwrap_err();
+        assert!(e.contains("oracle=0"), "{e}");
+        let e = PolicySpec::parse("matrix@solve=world,deep=6").unwrap_err();
+        assert!(e.contains("solve=world"), "{e}");
     }
 
     #[test]

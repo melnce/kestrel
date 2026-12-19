@@ -2066,3 +2066,138 @@ fn collect_chosen_damage_destroy<'a>(
         }
     }
 }
+
+fn mix_sum(m: &MatrixPolicy) -> f32 {
+    m.last_mix().expect("matrix stores last_mix").1.iter().sum()
+}
+
+/// `deep=K` re-solves a valid mixed strategy and actually searches a next round
+/// on ordinary openings (`last_deep_max_delta` is the sabotage tripwire).
+#[test]
+fn deep_resolves_a_normalized_mix_and_changes_nonterminal_leaves() {
+    let (db, decks, pool) = load();
+    let mut saw_refine = false;
+    for seed in [1u64, 7, 11, 42] {
+        let st = opening(&db, decks.clone(), pool.clone(), seed);
+        let mut m = test_matrix(1000 + seed);
+        m.deep = 6;
+        m.deep_cands = 4;
+        m.deep_iters = 80;
+        m.deterministic = true;
+        let _ = m.plan(&st, &db, 0, &pool);
+        let s = mix_sum(&m);
+        assert!(
+            (s - 1.0).abs() < 1e-4,
+            "seed={seed} mix sum {s} mix={:?}",
+            m.last_mix().unwrap().1
+        );
+        assert!(
+            m.last_deep_max_delta().is_some(),
+            "seed={seed}: deep should record a delta"
+        );
+        if m.last_deep_subgames() > 0 {
+            saw_refine = true;
+        }
+        if m.last_deep_max_delta().unwrap() > 1e-4 {
+            saw_refine = true;
+        }
+    }
+    assert!(saw_refine, "expected a depth-2 sub-game on an opening");
+    // Sabotage tripwire: v₂ = round-1 A leaves max_delta at 0.
+    let mut m = test_matrix(1000 + 7);
+    m.deep = 6;
+    m.deep_cands = 4;
+    m.deep_iters = 80;
+    m.deterministic = true;
+    let st = opening(&db, decks.clone(), pool.clone(), 7);
+    let _ = m.plan(&st, &db, 0, &pool);
+    let delta = m.last_deep_max_delta().expect("deep records |v2-A|");
+    assert!(
+        delta > 1e-4,
+        "depth-2 value must differ from the round-1 leaf (delta={delta}; sabotage: return A unchanged)"
+    );
+}
+
+fn put_named(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, name: &str) {
+    let id = db.id(name).expect(name);
+    let c = db.card(id);
+    let uid = st.alloc_uid();
+    st.board[p][l][s] = Some(Unit {
+        uid,
+        card: id,
+        owner: p as u8,
+        power: c.power,
+        health: c.health,
+        damage: 0,
+        traits: c.traits.clone(),
+        moved_this_round: false,
+        move_used: false,
+        played_this_round: false,
+        doomed: false,
+        muted: false,
+        eor_power: 0,
+        eor_health: 0,
+        eor_grant: Default::default(),
+    });
+}
+
+/// Both seats empty-handed, P0 is one unblocked hit from losing: every resolved
+/// pair is terminal, so `deep` must keep the exact 0/1 value and skip sub-games.
+#[test]
+fn deep_keeps_exact_terminal_leaf() {
+    let (db, decks, pool) = load();
+    let blank = db.loc_id("loc-the-well").unwrap();
+    let mut st = game::new_game(
+        &db,
+        &Setup {
+            decks,
+            location_pool: vec![blank; 3],
+            seed: 3,
+        },
+    );
+    game::mulligan(&db, &mut st, 0, 0);
+    game::mulligan(&db, &mut st, 1, 0);
+    for p in 0..2 {
+        st.players[p].hand.clear();
+        st.players[p].graveyard.clear();
+        st.gy_delta[p].clear();
+        st.gy_muted[p].clear();
+    }
+    st.priority = 0;
+    for loc in st.locations.iter_mut() {
+        loc.id = blank;
+        loc.revealed = true;
+    }
+    st.players[0].destroyed = 1;
+    for l in 0..LOCATIONS {
+        st.players[0].barriers[l].hp = 1;
+        put_named(&db, &mut st, 1, l, 0, "paul-bunyan");
+    }
+
+    let mut m = test_matrix(9);
+    m.worlds = 2;
+    m.cands = 4;
+    m.deep = 6;
+    m.deep_cands = 4;
+    m.deep_iters = 50;
+    m.deterministic = true;
+    m.deck_info = DeckInfo::Open;
+    let _ = m.plan(&st, &db, 0, &pool);
+    let s = mix_sum(&m);
+    assert!((s - 1.0).abs() < 1e-4, "mix sum {s}");
+    assert_eq!(
+        m.last_deep_subgames(),
+        0,
+        "terminal leaves must not spawn a depth-2 sub-game"
+    );
+    let v = m.last_value().expect("value");
+    assert!(
+        (v - 0.0).abs() < 1e-5,
+        "P0 is already one barrier from losing into unblocked 10-power units; value {v}"
+    );
+    assert!(
+        m.last_deep_max_delta().unwrap_or(1.0) < 1e-6,
+        "terminal v2 must equal the round-1 exact value, delta={:?}",
+        m.last_deep_max_delta()
+    );
+}
