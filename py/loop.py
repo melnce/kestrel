@@ -232,6 +232,15 @@ def build_datagen_cmd(
     return cmd
 
 
+def resolve_selfplay_net(raw: str | None) -> Path | None:
+    if raw is None:
+        return None
+    path = Path(raw)
+    if not path.is_file():
+        raise SystemExit(f"missing self-play net {path}")
+    return path
+
+
 def build_datagen_policy_specs(
     gen: int,
     root: Path,
@@ -239,8 +248,12 @@ def build_datagen_policy_specs(
     datagen_a_opts: str = "",
     datagen_b_opts: str = "",
     require_prev_net: bool = True,
+    selfplay_net: Path | None = None,
 ) -> tuple[str, str]:
-    if gen == 0:
+    if selfplay_net is not None:
+        base = f"matrix-net:{selfplay_net}"
+        a = b = base
+    elif gen == 0:
         base = "matrix"
         a = b = base
     else:
@@ -837,6 +850,12 @@ def main() -> None:
         help="append pnet=PATH to both datagen policy specs (default off)",
     )
     ap.add_argument(
+        "--selfplay-net",
+        default=None,
+        metavar="PATH",
+        help="use PATH for both self-play seats (matrix-net:PATH); default gen{K-1}",
+    )
+    ap.add_argument(
         "--target",
         choices=("outcome", "mix", "lambda"),
         default="outcome",
@@ -876,6 +895,7 @@ def main() -> None:
     data_dir.mkdir(parents=True, exist_ok=True)
     (ROOT / "nets").mkdir(parents=True, exist_ok=True)
 
+    selfplay_net = resolve_selfplay_net(args.selfplay_net)
     require_prev = not args.print_datagen_cmd
     a, b = build_datagen_policy_specs(
         gen,
@@ -883,6 +903,7 @@ def main() -> None:
         datagen_a_opts=args.datagen_a_opts,
         datagen_b_opts=args.datagen_b_opts,
         require_prev_net=require_prev,
+        selfplay_net=selfplay_net,
     )
     a = apply_pnet(a, args.policy_net)
     b = apply_pnet(b, args.policy_net)

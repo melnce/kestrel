@@ -6,8 +6,10 @@ import csv
 from pathlib import Path
 
 from loop import (
+    DATAGEN_SPECS_HEADER,
     LADDER_HEADER,
     POLICY_TRAINING_SKIP_MSG,
+    append_datagen_specs,
     append_ladder,
     apply_pnet,
     build_datagen_cmd,
@@ -19,6 +21,7 @@ from loop import (
     parse_matchup,
     plan_ms_median,
     prepare_policy_train_cmd,
+    resolve_selfplay_net,
     validate_policy_val_data_dirs,
 )
 
@@ -277,6 +280,58 @@ def test_policy_net_omitted_from_datagen_specs_by_default(tmp_path: Path):
     assert a == "matrix" and b == "matrix"
     assert "pnet=" not in a and "pnet=" not in b
     assert apply_pnet(a, None) == a
+
+
+def test_build_datagen_policy_specs_gen_uses_previous_net(tmp_path: Path):
+    nets = tmp_path / "nets"
+    nets.mkdir()
+    prev = nets / "gen2.json"
+    prev.write_text("{}", encoding="utf-8")
+    a, b = build_datagen_policy_specs(3, tmp_path, require_prev_net=True)
+    expect = f"matrix-net:{prev}"
+    assert a == expect and b == expect
+
+
+def test_build_datagen_policy_specs_selfplay_net_overrides_prev(tmp_path: Path):
+    nets = tmp_path / "nets"
+    nets.mkdir()
+    best = nets / "best.json"
+    best.write_text("{}", encoding="utf-8")
+    (nets / "gen2.json").write_text("{}", encoding="utf-8")
+    a, b = build_datagen_policy_specs(
+        3,
+        tmp_path,
+        require_prev_net=False,
+        selfplay_net=best,
+        datagen_a_opts="oracle=2",
+        datagen_b_opts="worlds=4,cands=8",
+    )
+    assert a == f"matrix-net:{best}@oracle=2"
+    assert b == f"matrix-net:{best}@worlds=4,cands=8"
+
+
+def test_selfplay_net_recorded_in_datagen_specs_csv(tmp_path: Path):
+    best = tmp_path / "nets" / "best.json"
+    best.parent.mkdir(parents=True)
+    best.write_text("{}", encoding="utf-8")
+    a, b = build_datagen_policy_specs(1, tmp_path, selfplay_net=best, require_prev_net=False)
+    csv_path = tmp_path / "datagen_specs.csv"
+    append_datagen_specs(csv_path, [1, "2020-01-01T00:00:00+00:00", a, b])
+    with csv_path.open(encoding="utf-8", newline="") as f:
+        rows = list(csv.reader(f))
+    assert rows[0] == DATAGEN_SPECS_HEADER
+    assert rows[1][2:] == [str(a), str(b)]
+    assert str(best) in rows[1][2]
+
+
+def test_resolve_selfplay_net_refuses_missing_file(tmp_path: Path):
+    missing = tmp_path / "nope.json"
+    try:
+        resolve_selfplay_net(str(missing))
+    except SystemExit as e:
+        assert "missing self-play net" in str(e)
+    else:
+        raise AssertionError("expected SystemExit")
 
 
 def test_policy_net_appended_to_both_seats():
