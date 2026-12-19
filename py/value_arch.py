@@ -61,6 +61,13 @@ LAYOUT_VERSION_V2 = 2
 FORMAT_VERSION = 1
 EVAL_V1 = "eval_v1"
 EVAL_V2 = "eval_v2"
+ARCH_FLAT = "flat"
+ARCH_SET = "set"
+SET_UNIT_DEFAULT = 32
+SET_LOC_DEFAULT = 64
+SET_HAND_DEFAULT = 32
+# Board: me then opponent, location-major then space (engine/src/bot/encode.rs).
+SPACES_PER_LOC = N_BOARD // (2 * N_LOC)
 
 ID_BOARD = 0
 ID_LOC = N_BOARD
@@ -155,6 +162,36 @@ def in_dim(e: int, layout: int = LAYOUT_VERSION) -> int:
         + N_BAGS * e
         + g
     )
+
+
+def set_trunk_in_dim(
+    e: int,
+    set_loc: int,
+    set_hand: int,
+    layout: int = LAYOUT_VERSION,
+) -> int:
+    """Trunk concat width for the set architecture. Matches encode.rs."""
+    n_opp = n_opp_hand_for(layout)
+    g = global_dense_for(layout)
+    loc_part = N_LOC * set_loc
+    hand_part = 2 * set_hand
+    opp_part = 2 * set_hand if n_opp else 0
+    return loc_part + hand_part + opp_part + N_BAGS * e + g
+
+
+def parse_arch_kind(arch: dict | None) -> str:
+    if not arch:
+        return ARCH_FLAT
+    k = arch.get("kind")
+    if k is None or k == ARCH_FLAT:
+        return ARCH_FLAT
+    if k == ARCH_SET:
+        return ARCH_SET
+    raise SystemExit(f"arch.kind {k!r} unknown (want flat or set)")
+
+
+def n_parameters(model: nn.Module) -> int:
+    return int(sum(p.numel() for p in model.parameters()))
 
 
 def v3_inserted_x_cols(e: int) -> list[int]:
@@ -258,7 +295,52 @@ def _feat_rows(table: torch.Tensor, orig_ids: torch.Tensor) -> torch.Tensor:
     return feat * valid.unsqueeze(-1).to(feat.dtype)
 
 
+def _init_embed_tables(
+    module: nn.Module,
+    vocab_n: int,
+    emb: int,
+    hidden: list[int],
+    layout_version: int,
+    f_card: int,
+    f_loc: int,
+) -> None:
+    """Shared embedding tables, W_f, feature buffers, residual flags."""
+    if not hidden:
+        raise ValueError("hidden must be non-empty")
+    module.vocab_n = vocab_n
+    module.emb = emb
+    module.hidden = list(hidden)
+    module.layout_version = int(layout_version)
+    module.f_card = int(f_card)
+    module.f_loc = int(f_loc)
+    module.emb_board = nn.Embedding(vocab_n, emb)
+    module.emb_loc = nn.Embedding(vocab_n, emb)
+    module.emb_hand = nn.Embedding(vocab_n, emb)
+    module.emb_deck = nn.Embedding(vocab_n, emb)
+    module.emb_own_gy = nn.Embedding(vocab_n, emb)
+    module.emb_opp_gy = nn.Embedding(vocab_n, emb)
+    module.emb_leg = nn.Embedding(vocab_n, emb)
+    module.W_f_card = nn.Linear(f_card, emb, bias=False) if f_card > 0 else None
+    module.W_f_loc = nn.Linear(f_loc, emb, bias=False) if f_loc > 0 else None
+    if f_card > 0:
+        module.register_buffer("card_feat_table", torch.zeros(vocab_n, f_card))
+    else:
+        module.register_buffer("card_feat_table", torch.zeros(vocab_n, 1))
+    if f_loc > 0:
+        module.register_buffer("loc_feat_table", torch.zeros(vocab_n, f_loc))
+    else:
+        module.register_buffer("loc_feat_table", torch.zeros(vocab_n, 1))
+    module.card_feat_names = []
+    module.loc_feat_names = []
+    module.residual = False
+    # Missing residual_base on load is eval_v1 (the eval existing residual nets
+    # were trained against). train_value.py overwrites this from shard metadata.
+    module.residual_base = EVAL_V1
+
+
 class ValueNet(nn.Module):
+    kind = ARCH_FLAT
+
     def __init__(
         self,
         vocab_n: int,
@@ -269,39 +351,9 @@ class ValueNet(nn.Module):
         f_loc: int = 0,
     ):
         super().__init__()
-        if not hidden:
-            raise ValueError("hidden must be non-empty")
-        self.vocab_n = vocab_n
-        self.emb = emb
-        self.hidden = list(hidden)
-        self.layout_version = int(layout_version)
-        self.f_card = int(f_card)
-        self.f_loc = int(f_loc)
-        self.emb_board = nn.Embedding(vocab_n, emb)
-        self.emb_loc = nn.Embedding(vocab_n, emb)
-        self.emb_hand = nn.Embedding(vocab_n, emb)
-        self.emb_deck = nn.Embedding(vocab_n, emb)
-        self.emb_own_gy = nn.Embedding(vocab_n, emb)
-        self.emb_opp_gy = nn.Embedding(vocab_n, emb)
-        self.emb_leg = nn.Embedding(vocab_n, emb)
-        self.W_f_card = nn.Linear(f_card, emb, bias=False) if f_card > 0 else None
-        self.W_f_loc = nn.Linear(f_loc, emb, bias=False) if f_loc > 0 else None
+        _init_embed_tables(self, vocab_n, emb, hidden, layout_version, f_card, f_loc)
         dims = [in_dim(emb, self.layout_version)] + list(hidden) + [1]
         self.layers = nn.ModuleList(nn.Linear(a, b) for a, b in zip(dims, dims[1:]))
-        if f_card > 0:
-            self.register_buffer("card_feat_table", torch.zeros(vocab_n, f_card))
-        else:
-            self.register_buffer("card_feat_table", torch.zeros(vocab_n, 1))
-        if f_loc > 0:
-            self.register_buffer("loc_feat_table", torch.zeros(vocab_n, f_loc))
-        else:
-            self.register_buffer("loc_feat_table", torch.zeros(vocab_n, 1))
-        self.card_feat_names: list[str] = []
-        self.loc_feat_names: list[str] = []
-        self.residual = False
-        # Missing residual_base on load is eval_v1 (the eval existing residual nets
-        # were trained against). train_value.py overwrites this from shard metadata.
-        self.residual_base = EVAL_V1
 
     def zero_last_layer(self) -> None:
         """Untrained residual net equals the hand eval (logit 0 + logit(hand))."""
@@ -483,6 +535,240 @@ class ValueNet(nn.Module):
         return torch.sigmoid(z)
 
 
+def _linear_specs(modules: nn.ModuleList) -> list[dict]:
+    return [
+        {
+            "w": layer.weight.detach().cpu().tolist(),
+            "b": layer.bias.detach().cpu().tolist(),
+        }
+        for layer in modules
+    ]
+
+
+def _copy_linear_specs(modules: nn.ModuleList, specs: list) -> None:
+    if len(modules) != len(specs):
+        raise ValueError(f"layer count {len(modules)} != {len(specs)}")
+    for layer, spec in zip(modules, specs):
+        layer.weight.copy_(torch.tensor(spec["w"]))
+        layer.bias.copy_(torch.tensor(spec["b"]))
+
+
+class SetValueNet(ValueNet):
+    """Deep-Sets value net: shared per-unit / per-location / per-hand encoders.
+
+    Empty board and hand slots (id 0 / zeros from encode.rs) still run through
+    the shared encoders φ / χ / ω. They are not masked out.
+    """
+
+    kind = ARCH_SET
+
+    def __init__(
+        self,
+        vocab_n: int,
+        emb: int,
+        hidden: list[int],
+        layout_version: int = LAYOUT_VERSION,
+        f_card: int = 0,
+        f_loc: int = 0,
+        set_unit: int = SET_UNIT_DEFAULT,
+        set_loc: int = SET_LOC_DEFAULT,
+        set_hand: int = SET_HAND_DEFAULT,
+    ):
+        nn.Module.__init__(self)
+        _init_embed_tables(self, vocab_n, emb, hidden, layout_version, f_card, f_loc)
+        if set_unit < 1 or set_loc < 1 or set_hand < 1:
+            raise ValueError("set_unit, set_loc, set_hand must be >= 1")
+        self.set_unit = int(set_unit)
+        self.set_loc = int(set_loc)
+        self.set_hand = int(set_hand)
+        hd = hand_dense_for(self.layout_version)
+        ohd = opp_hand_dense_for(self.layout_version)
+        n_opp = n_opp_hand_for(self.layout_version)
+        u = self.set_unit
+        # φ: [card_emb (+ W_f), slot_dense] → Linear → ReLU → Linear → ReLU
+        self.phi = nn.ModuleList(
+            [
+                nn.Linear(emb + SLOT_DENSE, u),
+                nn.Linear(u, u),
+            ]
+        )
+        # ψ: [sum φ own, sum φ opp, loc_emb (+ W_f), loc_dense] → Linear → ReLU
+        self.psi = nn.ModuleList(
+            [nn.Linear(2 * u + emb + LOC_DENSE, self.set_loc)]
+        )
+        # χ: [card_emb, hand_dense] → Linear → ReLU; pool sum+max
+        self.chi = nn.ModuleList([nn.Linear(emb + hd, self.set_hand)])
+        self.omega = (
+            nn.ModuleList([nn.Linear(emb + ohd, self.set_hand)]) if n_opp else None
+        )
+        dims = [set_trunk_in_dim(emb, self.set_loc, self.set_hand, self.layout_version)]
+        dims.extend(self.hidden)
+        dims.append(1)
+        self.layers = nn.ModuleList(nn.Linear(a, b) for a, b in zip(dims, dims[1:]))
+
+    def _card_emb(
+        self,
+        table: nn.Embedding,
+        orig: torch.Tensor,
+        dropped: torch.Tensor,
+        use_card: bool,
+    ) -> torch.Tensor:
+        feat = _feat_rows(self.card_feat_table, orig) if use_card else dropped.new_zeros(
+            dropped.size(0), 1
+        )
+        return self._slot(table, dropped, feat, self.W_f_card if use_card else None)
+
+    def _loc_emb(
+        self,
+        orig: torch.Tensor,
+        dropped: torch.Tensor,
+        use_loc: bool,
+    ) -> torch.Tensor:
+        feat = _feat_rows(self.loc_feat_table, orig) if use_loc else dropped.new_zeros(
+            dropped.size(0), 1
+        )
+        return self._slot(
+            self.emb_loc, dropped, feat, self.W_f_loc if use_loc else None
+        )
+
+    def concat_x(self, dense: torch.Tensor, ids: torch.Tensor, id_dropout: float = 0.0) -> torch.Tensor:
+        """Set trunk input (not the flat concatenated-x). Used by tests."""
+        return self._set_parts(dense, ids, id_dropout=id_dropout)[0]
+
+    def _set_parts(
+        self,
+        dense: torch.Tensor,
+        ids: torch.Tensor,
+        id_dropout: float = 0.0,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        orig = _map_ids(ids, self.vocab_n)
+        dropped = _apply_id_dropout(orig, id_dropout, self.training)
+        dropped = _map_ids(dropped, self.vocab_n)
+        dense = dense.float()
+        use_card = self.W_f_card is not None and self.f_card > 0
+        use_loc = self.W_f_loc is not None and self.f_loc > 0
+        bsz = dense.size(0)
+        d = 0
+        phi_in = []
+        for s in range(N_BOARD):
+            e = self._card_emb(
+                self.emb_board,
+                orig[:, ID_BOARD + s],
+                dropped[:, ID_BOARD + s],
+                use_card,
+            )
+            feat_d = dense[:, d : d + SLOT_DENSE]
+            d += SLOT_DENSE
+            phi_in.append(torch.cat([e, feat_d], dim=1))
+        phi_in = torch.stack(phi_in, dim=1)
+        h = F.relu(self.phi[0](phi_in))
+        phi = F.relu(self.phi[1](h))
+
+        loc_out = []
+        id_hand, id_opp_hand, id_deck, id_own_gy, id_opp_gy, id_leg = id_offsets(
+            self.layout_version
+        )
+        for loc in range(N_LOC):
+            own = phi[:, loc * SPACES_PER_LOC : (loc + 1) * SPACES_PER_LOC].sum(dim=1)
+            opp0 = N_LOC * SPACES_PER_LOC + loc * SPACES_PER_LOC
+            opp = phi[:, opp0 : opp0 + SPACES_PER_LOC].sum(dim=1)
+            e = self._loc_emb(
+                orig[:, ID_LOC + loc],
+                dropped[:, ID_LOC + loc],
+                use_loc,
+            )
+            feat_d = dense[:, d : d + LOC_DENSE]
+            d += LOC_DENSE
+            loc_in = torch.cat([own, opp, e, feat_d], dim=1)
+            loc_out.append(F.relu(self.psi[0](loc_in)))
+        loc_cat = torch.cat(loc_out, dim=1)
+
+        hd = hand_dense_for(self.layout_version)
+        chi_in = []
+        for s in range(N_HAND):
+            e = self._card_emb(
+                self.emb_hand,
+                orig[:, id_hand + s],
+                dropped[:, id_hand + s],
+                use_card,
+            )
+            feat_d = dense[:, d : d + hd]
+            d += hd
+            chi_in.append(torch.cat([e, feat_d], dim=1))
+        chi = F.relu(self.chi[0](torch.stack(chi_in, dim=1)))
+        hand_pool = torch.cat([chi.sum(dim=1), chi.amax(dim=1)], dim=1)
+
+        parts = [loc_cat, hand_pool]
+        n_opp = n_opp_hand_for(self.layout_version)
+        ohd = opp_hand_dense_for(self.layout_version)
+        if n_opp and id_opp_hand is not None and self.omega is not None:
+            omega_in = []
+            for s in range(n_opp):
+                e = self._card_emb(
+                    self.emb_hand,
+                    orig[:, id_opp_hand + s],
+                    dropped[:, id_opp_hand + s],
+                    use_card,
+                )
+                feat_d = dense[:, d : d + ohd]
+                d += ohd
+                omega_in.append(torch.cat([e, feat_d], dim=1))
+            omega = F.relu(self.omega[0](torch.stack(omega_in, dim=1)))
+            parts.append(torch.cat([omega.sum(dim=1), omega.amax(dim=1)], dim=1))
+        elif n_opp:
+            d += n_opp * ohd
+
+        bags = [
+            self._bag(
+                self.emb_deck,
+                dropped,
+                orig,
+                self.card_feat_table,
+                self.W_f_card if use_card else None,
+                slice(id_deck, id_deck + N_DECK),
+            ),
+            self._bag(
+                self.emb_own_gy,
+                dropped,
+                orig,
+                self.card_feat_table,
+                self.W_f_card if use_card else None,
+                slice(id_own_gy, id_own_gy + N_GY),
+            ),
+            self._bag(
+                self.emb_opp_gy,
+                dropped,
+                orig,
+                self.card_feat_table,
+                self.W_f_card if use_card else None,
+                slice(id_opp_gy, id_opp_gy + N_GY),
+            ),
+            self._bag(
+                self.emb_leg,
+                dropped,
+                orig,
+                self.card_feat_table,
+                self.W_f_card if use_card else None,
+                slice(id_leg, id_leg + N_LEG),
+            ),
+        ]
+        parts.extend(bags)
+        parts.append(dense[:, d:])
+        x = torch.cat(parts, dim=1)
+        want = set_trunk_in_dim(self.emb, self.set_loc, self.set_hand, self.layout_version)
+        if x.size(1) != want:
+            raise RuntimeError(f"set trunk in_dim {x.size(1)} != {want} (batch {bsz})")
+        return x, phi
+
+    def forward(self, dense: torch.Tensor, ids: torch.Tensor, id_dropout: float = 0.0) -> torch.Tensor:
+        x, _phi = self._set_parts(dense, ids, id_dropout=id_dropout)
+        for i, layer in enumerate(self.layers):
+            x = layer(x)
+            if i + 1 < len(self.layers):
+                x = F.relu(x)
+        return x.squeeze(-1)
+
+
 def layout_dict(layout_version: int = LAYOUT_VERSION) -> dict:
     g = global_dense_for(layout_version)
     dlen = dense_len_for(layout_version)
@@ -536,19 +822,26 @@ def export_json(model: ValueNet, vocab: list[str], meta: dict, path: Path) -> No
         "emb_own_gy": model.emb_own_gy.weight.detach().cpu().tolist(),
         "emb_opp_gy": model.emb_opp_gy.weight.detach().cpu().tolist(),
         "emb_leg": model.emb_leg.weight.detach().cpu().tolist(),
-        "layers": [
-            {
-                "w": layer.weight.detach().cpu().tolist(),
-                "b": layer.bias.detach().cpu().tolist(),
-            }
-            for layer in model.layers
-        ],
+        "layers": _linear_specs(model.layers),
     }
     if model.W_f_card is not None:
         weights["W_f_card"] = model.W_f_card.weight.detach().cpu().tolist()
     if model.W_f_loc is not None:
         weights["W_f_loc"] = model.W_f_loc.weight.detach().cpu().tolist()
+    kind = getattr(model, "kind", ARCH_FLAT)
+    if kind == ARCH_SET:
+        weights["phi"] = _linear_specs(model.phi)
+        weights["psi"] = _linear_specs(model.psi)
+        weights["chi"] = _linear_specs(model.chi)
+        if model.omega is not None:
+            weights["omega"] = _linear_specs(model.omega)
     arch = {"emb": model.emb, "hidden": model.hidden}
+    # Flat nets omit kind (or may load kind: "flat") so existing JSON stays bit-identical.
+    if kind == ARCH_SET:
+        arch["kind"] = ARCH_SET
+        arch["set_unit"] = model.set_unit
+        arch["set_loc"] = model.set_loc
+        arch["set_hand"] = model.set_hand
     if model.f_card:
         arch["f_card"] = model.f_card
     if model.f_loc:
@@ -570,7 +863,19 @@ def export_json(model: ValueNet, vocab: list[str], meta: dict, path: Path) -> No
     path.write_text(json.dumps(obj), encoding="utf-8")
 
 
-def load_init(path: Path, vocab_n: int, emb: int, hidden: list[int], device: torch.device, layout_version: int) -> ValueNet:
+def load_init(
+    path: Path,
+    vocab_n: int,
+    emb: int,
+    hidden: list[int],
+    device: torch.device,
+    layout_version: int,
+    *,
+    kind: str = ARCH_FLAT,
+    set_unit: int = SET_UNIT_DEFAULT,
+    set_loc: int = SET_LOC_DEFAULT,
+    set_hand: int = SET_HAND_DEFAULT,
+) -> ValueNet:
     obj = json.loads(path.read_text(encoding="utf-8"))
     init_layout = int(obj.get("encoding", {}).get("layout_version", LAYOUT_VERSION_V1))
     migrate_v2_to_v3 = init_layout == LAYOUT_VERSION_V2 and layout_version == LAYOUT_VERSION
@@ -580,6 +885,16 @@ def load_init(path: Path, vocab_n: int, emb: int, hidden: list[int], device: tor
             "retrain from scratch when switching to v2 (no --init from a v1 net)"
         )
     arch = obj["arch"]
+    init_kind = parse_arch_kind(arch)
+    want_kind = parse_arch_kind({"kind": kind} if kind else {})
+    if init_kind != want_kind:
+        raise SystemExit(
+            f"--init is arch {init_kind} but --arch {want_kind}; do not mix architectures"
+        )
+    if init_kind == ARCH_SET and migrate_v2_to_v3:
+        raise SystemExit(
+            "--init set net does not migrate v2→v3; retrain from scratch (no --init)"
+        )
     if arch["emb"] != emb or list(arch["hidden"]) != list(hidden):
         raise SystemExit(
             f"--init arch emb={arch['emb']} hidden={arch['hidden']} "
@@ -591,7 +906,28 @@ def load_init(path: Path, vocab_n: int, emb: int, hidden: list[int], device: tor
         )
     f_card = int(arch.get("f_card", 0))
     f_loc = int(arch.get("f_loc", 0))
-    model = ValueNet(vocab_n, emb, hidden, layout_version=layout_version, f_card=f_card, f_loc=f_loc)
+    if init_kind == ARCH_SET:
+        iu = int(arch.get("set_unit", SET_UNIT_DEFAULT))
+        il = int(arch.get("set_loc", SET_LOC_DEFAULT))
+        ih = int(arch.get("set_hand", SET_HAND_DEFAULT))
+        if iu != set_unit or il != set_loc or ih != set_hand:
+            raise SystemExit(
+                f"--init arch set_unit={iu} set_loc={il} set_hand={ih} "
+                f"does not match --set-unit {set_unit} --set-loc {set_loc} --set-hand {set_hand}"
+            )
+        model = SetValueNet(
+            vocab_n,
+            emb,
+            hidden,
+            layout_version=layout_version,
+            f_card=f_card,
+            f_loc=f_loc,
+            set_unit=set_unit,
+            set_loc=set_loc,
+            set_hand=set_hand,
+        )
+    else:
+        model = ValueNet(vocab_n, emb, hidden, layout_version=layout_version, f_card=f_card, f_loc=f_loc)
     w = obj["weights"]
     with torch.no_grad():
         model.emb_board.weight.copy_(torch.tensor(w["emb_board"]))
@@ -605,12 +941,24 @@ def load_init(path: Path, vocab_n: int, emb: int, hidden: list[int], device: tor
             model.W_f_card.weight.copy_(torch.tensor(w["W_f_card"]))
         if model.W_f_loc is not None and "W_f_loc" in w:
             model.W_f_loc.weight.copy_(torch.tensor(w["W_f_loc"]))
-        for i, (layer, spec) in enumerate(zip(model.layers, w["layers"])):
-            wt = torch.tensor(spec["w"])
-            if migrate_v2_to_v3 and i == 0:
-                wt = torch.from_numpy(expand_w1_v2_to_v3(wt.numpy(), emb))
-            layer.weight.copy_(wt)
-            layer.bias.copy_(torch.tensor(spec["b"]))
+        if init_kind == ARCH_SET:
+            _copy_linear_specs(model.phi, w["phi"])
+            _copy_linear_specs(model.psi, w["psi"])
+            _copy_linear_specs(model.chi, w["chi"])
+            if model.omega is not None:
+                if "omega" not in w:
+                    raise SystemExit("--init set net missing weights.omega (v3 opp-hand encoder)")
+                _copy_linear_specs(model.omega, w["omega"])
+            for layer, spec in zip(model.layers, w["layers"]):
+                layer.weight.copy_(torch.tensor(spec["w"]))
+                layer.bias.copy_(torch.tensor(spec["b"]))
+        else:
+            for i, (layer, spec) in enumerate(zip(model.layers, w["layers"])):
+                wt = torch.tensor(spec["w"])
+                if migrate_v2_to_v3 and i == 0:
+                    wt = torch.from_numpy(expand_w1_v2_to_v3(wt.numpy(), emb))
+                layer.weight.copy_(wt)
+                layer.bias.copy_(torch.tensor(spec["b"]))
     feat = obj.get("features") or {}
     model.card_feat_names = list(feat.get("card") or [])
     model.loc_feat_names = list(feat.get("loc") or [])

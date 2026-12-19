@@ -96,6 +96,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "ValueNet::forward {ns:.1} ns/eval  (folded, layout {}, checksum {acc})",
                 net.layout_version
             );
+            let mut times = Vec::with_capacity(10_000);
+            for _ in 0..10_000 {
+                let t = Instant::now();
+                let _ = net.forward(&obs);
+                times.push(t.elapsed().as_nanos() as u64);
+            }
+            times.sort_unstable();
+            let med = times[times.len() / 2];
+            eprintln!(
+                "ValueNet::forward median {:.1} ns/eval over 10k (layout {})",
+                med as f64, net.layout_version
+            );
         }
         if let Some(db) = db.as_ref() {
             let load = |f: &str| {

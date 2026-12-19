@@ -195,6 +195,21 @@ pub fn in_dim_for(e: usize, layout: u32) -> usize {
     )
 }
 
+/// Trunk input width for the opt-in set architecture (`arch.kind = "set"`).
+///
+/// Concat order: 3 location vectors (`set_loc` each), own-hand sum+max
+/// (`2 * set_hand`), opponent-hand sum+max when the layout has opp-hand slots,
+/// four bag embeddings, then global dense. Board empty slots still run through
+/// the shared unit encoder; they are not skipped.
+pub fn set_trunk_in_dim(e: usize, set_loc: usize, set_hand: usize, layout: u32) -> usize {
+    let n_opp = n_opp_hand_for(layout);
+    N_LOC * set_loc
+        + 2 * set_hand
+        + if n_opp > 0 { 2 * set_hand } else { 0 }
+        + N_BAGS * e
+        + global_dense_for(layout)
+}
+
 pub fn in_dim_globals(e: usize, global_dense: usize) -> usize {
     in_dim_full(e, global_dense, HAND_DENSE, N_HAND, OPP_HAND_DENSE)
 }

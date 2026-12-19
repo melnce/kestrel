@@ -225,6 +225,17 @@ def _train_kwargs(tmp_path: Path, **extra):
 def test_build_train_cmd_omits_val_data_by_default(tmp_path: Path):
     cmd, _ = build_train_cmd(**_train_kwargs(tmp_path))
     assert "--val-data" not in cmd
+    assert "--arch" not in cmd
+
+
+def test_build_train_cmd_arch_passthrough(tmp_path: Path):
+    cmd, _ = build_train_cmd(
+        **_train_kwargs(tmp_path, arch="set", set_unit=16, set_loc=32, set_hand=16)
+    )
+    assert cmd[cmd.index("--arch") + 1] == "set"
+    assert cmd[cmd.index("--set-unit") + 1] == "16"
+    assert cmd[cmd.index("--set-loc") + 1] == "32"
+    assert cmd[cmd.index("--set-hand") + 1] == "16"
 
 
 def test_policy_data_omitted_by_default():

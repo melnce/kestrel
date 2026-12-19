@@ -503,6 +503,10 @@ def build_train_cmd(
     hidden: str | None,
     weight_decay: float | None,
     val_data: list[str] | None = None,
+    arch: str | None = None,
+    set_unit: int | None = None,
+    set_loc: int | None = None,
+    set_hand: int | None = None,
 ) -> tuple[list[str], str]:
     """Assemble train_value.py argv and a one-line init summary (for logging)."""
     train_cmd = [
@@ -590,6 +594,14 @@ def build_train_cmd(
         train_cmd += ["--hidden", str(hidden)]
     if weight_decay is not None:
         train_cmd += ["--weight-decay", str(weight_decay)]
+    if arch is not None:
+        train_cmd += ["--arch", arch]
+    if set_unit is not None:
+        train_cmd += ["--set-unit", str(set_unit)]
+    if set_loc is not None:
+        train_cmd += ["--set-loc", str(set_loc)]
+    if set_hand is not None:
+        train_cmd += ["--set-hand", str(set_hand)]
     return train_cmd, init_line
 
 
@@ -804,6 +816,15 @@ def main() -> None:
     ap.add_argument("--hidden", default=None)
     ap.add_argument("--weight-decay", type=float, default=None)
     ap.add_argument(
+        "--arch",
+        choices=("flat", "set"),
+        default=None,
+        help="passed to train_value.py (default flat there)",
+    )
+    ap.add_argument("--set-unit", type=int, default=None)
+    ap.add_argument("--set-loc", type=int, default=None)
+    ap.add_argument("--set-hand", type=int, default=None)
+    ap.add_argument(
         "--layout",
         type=int,
         choices=(1, 2, 3),
@@ -983,6 +1004,10 @@ def main() -> None:
         hidden=args.hidden,
         weight_decay=args.weight_decay,
         val_data=args.val_data,
+        arch=args.arch,
+        set_unit=args.set_unit,
+        set_loc=args.set_loc,
+        set_hand=args.set_hand,
     )
     print(init_line, flush=True)
     run(train_cmd)
