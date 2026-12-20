@@ -39,6 +39,20 @@ fn main() {
             println!("cargo:rustc-cfg=kestrel_bundled_net");
         }
     }
+
+    // Optional sandbox policy net. Drop `wasm/nets/strongest_pnet.json` and rebuild
+    // to bake it into the wasm module. Absent or empty → strongest has no pnet
+    // (rank_anchors stays evaluator-ranked). Do not put `pnet=` in STRONGEST_OPTS.
+    let pnet_path = manifest.join("nets/strongest_pnet.json");
+    println!("cargo:rerun-if-changed={}", pnet_path.display());
+    println!("cargo:rustc-check-cfg=cfg(kestrel_bundled_pnet)");
+    if pnet_path.is_file() {
+        let bytes = fs::read(&pnet_path).expect("read wasm/nets/strongest_pnet.json");
+        if !bytes.is_empty() {
+            fs::write(out.join("strongest_pnet.json"), &bytes).expect("write strongest_pnet.json");
+            println!("cargo:rustc-cfg=kestrel_bundled_pnet");
+        }
+    }
 }
 
 fn git_sha(manifest: &Path) -> String {

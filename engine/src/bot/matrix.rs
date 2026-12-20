@@ -472,6 +472,16 @@ impl MatrixPolicy {
         self
     }
 
+    /// Attach an already-loaded policy net (wasm bundled bytes, tests).
+    ///
+    /// Does not set `pnet_path`, so [`Self::ensure_pnet`] will not try to load a
+    /// filesystem path. Call after [`Self::apply_options`]: that method clears
+    /// `pnet` when applying `pnet=` / a missing path.
+    pub fn with_pnet(mut self, pnet: Arc<PolicyNet>) -> Self {
+        self.pnet = Some(pnet);
+        self
+    }
+
     pub fn apply_options(&mut self, opts: &MatrixOptions) {
         if let Some(w) = opts.worlds {
             self.worlds = w.max(1);
@@ -2285,5 +2295,40 @@ mod tests {
             (v_h - 0.5).abs() < 0.05,
             "per-hand value {v_h} p={p_h:?} q={q_h:?}"
         );
+    }
+
+    #[test]
+    fn with_pnet_attaches_loaded_net_without_a_path() {
+        let json = crate::bot::pnet::tiny_policy_json();
+        let net = PolicyNet::from_json(&json).expect("tiny pnet");
+        let m = MatrixPolicy::new(1).with_pnet(Arc::new(net));
+        assert!(m.pnet.is_some());
+        assert!(m.pnet_path.is_none());
+    }
+
+    #[test]
+    fn apply_options_pnet_path_still_loads_from_filesystem() {
+        let json = crate::bot::pnet::tiny_policy_json();
+        let path = std::env::temp_dir().join(format!(
+            "kestrel-tiny-pnet-{}-{}.json",
+            std::process::id(),
+            0x9e37u32
+        ));
+        std::fs::write(&path, &json).expect("write temp pnet");
+        let mut m = MatrixPolicy::new(1);
+        let opts = MatrixOptions::parse(&format!("pnet={}", path.display())).unwrap();
+        m.apply_options(&opts);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(m.pnet_path, opts.pnet);
+        assert!(
+            m.pnet.is_some(),
+            "native pnet=path must still load in apply_options"
+        );
+        // with_pnet after apply_options replaces the loaded net and does not
+        // clear the recorded path (ensure_pnet is a no-op when pnet is Some).
+        let replacement = PolicyNet::from_json(&json).expect("tiny pnet");
+        let m = m.with_pnet(Arc::new(replacement));
+        assert!(m.pnet.is_some());
+        assert_eq!(m.pnet_path, opts.pnet);
     }
 }
