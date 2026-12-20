@@ -215,7 +215,7 @@ a.deck-viewer-link:hover {
   color: var(--gold);
 }
 .player-mana-badge {
-  flex: 0 0 3.75rem;
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -240,6 +240,36 @@ a.deck-viewer-link:hover {
 }
 .player-mana-badge .mana-fig {
   font-variant-numeric: tabular-nums;
+}
+.player-mana-badge .deck-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.12rem;
+  padding-left: 0.2rem;
+  margin-left: 0.05rem;
+  border-left: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.player-mana-badge .deck-glyph {
+  width: 0.55rem;
+  height: 0.7rem;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  background: linear-gradient(135deg, transparent 45%, currentColor 46%, currentColor 55%, transparent 56%);
+  opacity: 0.85;
+  flex-shrink: 0;
+}
+.player-mana-badge .deck-count.owner-a {
+  color: var(--a);
+}
+.player-mana-badge .deck-count.owner-b {
+  color: var(--b);
+}
+.player-mana-badge .deck-count.deck-count-empty {
+  color: #e85d5d;
+}
+.player-mana-badge .deck-count.deck-count-empty .deck-glyph {
+  border-color: #e85d5d;
 }
 #revealOrderHeader {
   font-weight: 700;
