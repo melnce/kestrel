@@ -270,7 +270,7 @@ fn sandman_and_location_cost_modifiers() {
 }
 
 #[test]
-fn loc_anti_magic_vault_strips_printed_not_grants() {
+fn loc_anti_magic_vault_strips_printed_and_grants() {
     let db = load_sets();
     assert_supported(&db, "loc-anti-magic-vault");
     let mut st = board(&db);
@@ -280,7 +280,8 @@ fn loc_anti_magic_vault_strips_printed_not_grants() {
     if let Some(u) = st.board[0][0][0].as_mut() {
         u.traits.defender = true; // grant
     }
-    assert!(traits(&db, &st, 0, 0, 0).defender, "granted defender remains");
+    // Owner ruling 2026-12-20 (A33): granted keywords are removed too.
+    assert!(!traits(&db, &st, 0, 0, 0).defender, "granted defender stripped");
 
     st.players[0].mana = 10;
     let r = into_hand(&mut st, 0, db.id("rumple").unwrap());

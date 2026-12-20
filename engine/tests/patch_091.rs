@@ -392,3 +392,44 @@ fn loc_nottingham_battlements_first_per_player() {
     assert_eq!(traits(&db, x, 1, 0, 2).snipe, Some(2), "P1 first");
     assert_eq!(traits(&db, x, 1, 0, 1).snipe, None, "P1 second");
 }
+
+#[test]
+fn vault_stripped_printed_shield_does_not_block() {
+    // Owner report 2026-12-20: Shield Maiden (printed Shield) at Anti-Magic Vault
+    // survived a 3-power hit because the stripped Shield still sat in stored traits.
+    let db = load_sets();
+    for prio in 0..2 {
+        let mut st = board(&db);
+        loc(&db, &mut st, 2, "loc-anti-magic-vault");
+        st.priority = prio;
+        put_named(&db, &mut st, 0, 2, 0, "shield-maiden");
+        put_named(&db, &mut st, 1, 2, 0, "fairy-godmother");
+        assert!(!traits(&db, &st, 0, 2, 0).shield, "vault strips printed Shield");
+        go(&db, &mut st, vec![], vec![]);
+        assert!(st.board[0][2][0].is_none(), "Shield Maiden must die at the Vault (prio {prio})");
+        assert!(st.board[1][2][0].is_none(), "Fairy Godmother takes 3 and dies (prio {prio})");
+    }
+}
+
+#[test]
+fn vault_strips_granted_shield_too() {
+    // Owner ruling 2026-12-20: "lose all abilities" removes granted keywords too.
+    let db = load_sets();
+    for prio in 0..2 {
+        let mut st = board(&db);
+        loc(&db, &mut st, 2, "loc-anti-magic-vault");
+        st.priority = prio;
+        put_named(&db, &mut st, 0, 2, 0, "shield-maiden");
+        put_named(&db, &mut st, 1, 2, 0, "fairy-godmother");
+        {
+            let fg = st.board[1][2][0].as_mut().unwrap();
+            fg.traits.shield = true; // granted earlier (Blessed Grounds / Defense Matrix)
+            fg.traits.trample = true;
+        }
+        let t = traits(&db, &st, 1, 2, 0);
+        assert!(!t.shield && !t.trample, "vault strips granted keywords");
+        go(&db, &mut st, vec![], vec![]);
+        assert!(st.board[1][2][0].is_none(), "granted Shield must not block at the Vault (prio {prio})");
+        assert!(st.board[0][2][0].is_none(), "Shield Maiden dies too (prio {prio})");
+    }
+}
