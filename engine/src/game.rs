@@ -350,30 +350,34 @@ fn draw_card_id(st: &mut State, p: usize) -> Option<CardId> {
 }
 
 /// 4.2: swap the cards whose bit is set in `mask` (bit i = hand index i).
-/// Swapped cards return to the deck before the replacements are drawn (A5).
+/// The replacements are drawn first, then the swapped cards are shuffled back
+/// into the deck, so a swapped card can never come straight back (A5).
 pub fn mulligan(db: &CardDb, st: &mut State, p: usize, mask: u8) {
     assert_eq!(st.phase, Phase::Mulligan);
     assert!(!st.players[p].mulliganed, "player {p} already mulliganed");
     let hand = std::mem::take(&mut st.players[p].hand);
     let mut keep = Vec::new();
-    let mut n = 0;
+    let mut back = Vec::new();
     for (i, h) in hand.into_iter().enumerate() {
         if mask & (1 << i) != 0 {
             st.forget_known_hand(p, h.uid);
-            pad_deck(st, p);
-            st.players[p].deck.push(h.card);
-            st.deck_delta[p].push((0, 0));
-            st.deck_muted[p].push(h.muted);
-            n += 1;
+            back.push(h);
         } else {
             keep.push(h);
         }
     }
     st.players[p].hand = keep;
-    for _ in 0..n {
-        let card = draw_card_id(st, p).expect("deck refilled");
+    for _ in 0..back.len() {
+        let Some(card) = draw_card_id(st, p) else { break };
         let uid = st.alloc_uid();
         st.players[p].hand.push(HandCard { uid, card, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false });
+    }
+    // Draws pick a uniformly random deck index, so appending is a shuffle-in.
+    for h in back {
+        pad_deck(st, p);
+        st.players[p].deck.push(h.card);
+        st.deck_delta[p].push((0, 0));
+        st.deck_muted[p].push(h.muted);
     }
     st.players[p].mulliganed = true;
     if st.players[0].mulliganed && st.players[1].mulliganed {

@@ -38,7 +38,7 @@ Adjudication order: owner ruling > Koin (Steam, Discord) > printed text > fan si
 ## 4. Game start
 
 4.1 Round-1 priority is a uniform random coin flip; the other player gets no compensation. [C]
-4.2 Each player draws 4 cards and may mulligan: swap any subset once for random cards from the deck. [W][S: "how many cards your opponent replaced"] ASSUMED: swapped cards return to the deck before the replacements are drawn (switch `mulligan_return = before`). [A5]
+4.2 Each player draws 4 cards and may mulligan: swap any subset once for random cards from the deck. [W][S: "how many cards your opponent replaced"] ASSUMED: the replacements are drawn first, then the swapped cards are shuffled back into the deck, so a swapped card cannot be redrawn (Hearthstone/LoR style; owner ruling 2026-12-20, no official source found). [A5]
 4.3 Each Legendary's **Game Start** power resolves once at the start of round 1 (adds a card to hand, summons tokens). [W][T] ASSUMED: priority player's Game Start first. [A6]
 
 ## 5. Round structure
@@ -152,7 +152,7 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A2 | Which space faces which? | space i faces space i |
 | A3 | Simultaneous second barrier loss? | draw |
 | A4 | Barrier heal cap | current max (20/40/10) |
-| A5 | Mulligan return timing | before redraw |
+| A5 | Mulligan return timing | after redraw (swapped cards cannot come back; owner 2026-12-20) |
 | A6 | Game Start order | priority player first |
 | A7 | Start-of-round effects order | priority player first |
 | A8 | Planned unit's space filled before it resolves | random empty space there, else back to hand |
