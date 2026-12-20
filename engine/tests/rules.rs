@@ -92,6 +92,36 @@ fn unblocked_hits_barrier_and_breaking_hit_overflow_is_lost() {
     assert!(st.outcome.is_none());
 }
 
+/// 4.2 / A5 (owner 2026-12-20): replacements are drawn before the swapped
+/// cards go back, so a mulliganed card can never be redrawn.
+#[test]
+fn mulligan_never_redraws_swapped_cards() {
+    let db = db();
+    let v = db.id("vanilla").unwrap();
+    let leg = db.id("leg").unwrap();
+    let bolt = db.id("bolt").unwrap();
+    let deck: Vec<u16> = std::iter::once(leg).chain(std::iter::repeat(v).take(24)).collect();
+    let plain = db.loc_id("plain").unwrap();
+    for seed in 0..64 {
+        let mut st = game::new_game(&db, &Setup { decks: [deck.clone(), deck.clone()], location_pool: vec![plain; 3], seed });
+        // Hand: 4 Bolts. Deck: 4 Vanillas. Swap all four.
+        for h in st.players[0].hand.iter_mut() {
+            h.card = bolt;
+        }
+        st.players[0].deck = vec![v; 4];
+        st.deck_delta[0] = vec![(0, 0); 4];
+        st.deck_muted[0] = vec![false; 4];
+        game::mulligan(&db, &mut st, 0, 0b1111);
+        let hand: Vec<u16> = st.players[0].hand.iter().map(|h| h.card).collect();
+        assert_eq!(hand, vec![v; 4], "seed {seed}: a swapped Bolt came back");
+        let mut d = st.players[0].deck.clone();
+        d.sort();
+        assert_eq!(d, vec![bolt; 4], "seed {seed}: swapped cards must be back in the deck");
+        assert_eq!(st.deck_delta[0].len(), 4);
+        assert_eq!(st.deck_muted[0].len(), 4);
+    }
+}
+
 #[test]
 fn two_barriers_win_and_respawned_barrier_counts() {
     let db = db();
