@@ -356,26 +356,45 @@ test("watch: save after two rounds keeps full record", async ({ page }) => {
     .poll(
       async () => {
         const n = (await readRecord(page)).rounds.length;
-        if (n >= 2) return n;
+        if (n >= 2) return true;
         const stepBtn = page.locator("#watchStepBtn");
         if (await stepBtn.isVisible()) {
           await stepBtn.click();
-          return n;
+        } else {
+          const skip = page.locator("#revealSkip");
+          if (await skip.isVisible()) await skip.click();
         }
-        const skip = page.locator("#revealSkip");
-        if (await skip.isVisible()) {
-          await skip.click();
-          return n;
-        }
-        return n;
+        return false;
       },
-      { timeout: 120_000, message: "expected two resolved watch rounds" },
+      { timeout: 120_000, message: "expected at least two resolved watch rounds" },
     )
-    .toBe(2);
+    .toBe(true);
+
+  await page.locator("#watchPauseBtn").click();
+
+  let stableRounds = 0;
+  await expect
+    .poll(
+      async () => {
+        const a = (await readRecord(page)).rounds.length;
+        await page.waitForTimeout(1000);
+        const b = (await readRecord(page)).rounds.length;
+        if (a === b && a >= 2) {
+          stableRounds = a;
+          return true;
+        }
+        return false;
+      },
+      { timeout: 30_000, message: "record round count stable for 1s after pause" },
+    )
+    .toBe(true);
+
+  const n = stableRounds;
+  expect(n).toBeGreaterThanOrEqual(2);
 
   await expect(page.locator("#saveGameBtn")).toBeVisible();
   const saved = await saveGameDownload(page);
-  expect(saved.rounds.length).toBe(2);
+  expect(saved.rounds.length).toBe(n);
   expect(saved.meta.from).toBeUndefined();
   expect(saved.start).toBe(expectedStart);
 });
