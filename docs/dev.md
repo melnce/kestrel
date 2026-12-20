@@ -23,6 +23,10 @@ The deployed sandbox bundles **value net gen13d** (residual **set** architecture
 
 Copy a trained `net.json` to `wasm/nets/strongest.json` and rebuild wasm (`wasm-pack` / `npm run build`). `build.rs` embeds the file (like card data) and `strongest` becomes `matrix-net:<bundled>@oracle=2,worlds=8,cands=32,anchors=16` — same search options, net leaf. The JSON is parsed **once** (lazy static) on first use; a residual net still adds the hand eval at each leaf, as native does. A net trained on an older card db loads against the bundled db the same way native `ValueNet::load_with_db` does (unknown ids → `<unknown>`, `W_f` features matched by name). If the file is missing, empty, or fails to parse, `strongest` stays the no-net matrix spec; the sandbox logs one `console.warn` and never traps.
 
+### Bundling a policy net
+
+Copy a trained policy-net JSON (`kind: policy`) to `wasm/nets/strongest_pnet.json` and rebuild. `build.rs` embeds it when the file is present and non-empty (`cfg(kestrel_bundled_pnet)`), the same way as the value net. Wasm sets `MatrixPolicy.pnet` from the parsed bytes (`with_pnet`) after `apply_options`; it does **not** put `pnet=<path>` in `STRONGEST_OPTS`. Strongest attaches the pnet only when the value net is also bundled. Missing, empty, or unloadable → `rank_anchors` stays evaluator-ranked; one `console.warn`. Do not commit the file (gitignored) until a measured sandbox test.
+
 Do not commit `wasm/nets/strongest.json` (gitignored). Measured `wasm-pack --release` (`ui/pkg/kestrel_wasm_bg.wasm`):
 
 | bundle | wasm | gzip |

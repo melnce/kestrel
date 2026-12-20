@@ -635,6 +635,44 @@ impl PolicyNet {
     }
 }
 
+/// Minimal layout-v1 policy-net JSON with zero weights. Engine / wasm tests.
+#[cfg(test)]
+pub(crate) fn tiny_policy_json() -> String {
+    use crate::bot::encode::layout_json_for;
+    const EMB: usize = 1;
+    const H: usize = 1;
+    let vocab_n = 3usize;
+    let inn = in_dim_for(EMB, LAYOUT_VERSION_V1);
+    let zeros_mat = |rows: usize, cols: usize| serde_json::json!(vec![vec![0.0f64; cols]; rows]);
+    let zeros_vec = |n: usize| serde_json::json!(vec![0.0f64; n]);
+    let emb_table = || zeros_mat(vocab_n, EMB);
+    serde_json::json!({
+        "kind": KIND,
+        "format_version": FORMAT_VERSION,
+        "encoding": layout_json_for(LAYOUT_VERSION_V1),
+        "vocab": ["", "<unknown>", "<unrevealed>"],
+        "arch": { "emb": EMB, "trunk": [H], "play": H, "head": H },
+        "weights": {
+            "emb_board": emb_table(),
+            "emb_loc": emb_table(),
+            "emb_hand": emb_table(),
+            "emb_deck": emb_table(),
+            "emb_own_gy": emb_table(),
+            "emb_opp_gy": emb_table(),
+            "emb_leg": emb_table(),
+            "emb_play": emb_table(),
+            "trunk": [{ "w": zeros_mat(H, inn), "b": zeros_vec(H) }],
+            "play": [{ "w": zeros_mat(H, 2 * EMB + POLICY_DENSE_LEN), "b": zeros_vec(H) }],
+            "head": [
+                { "w": zeros_mat(H, 3 * H), "b": zeros_vec(H) },
+                { "w": zeros_mat(1, H), "b": zeros_vec(1) },
+            ],
+        },
+        "meta": { "name": "tiny-pnet" },
+    })
+    .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -643,6 +681,14 @@ mod tests {
     fn from_json_rejects_value_kind() {
         let err = PolicyNet::from_json(r#"{"kind":"value","format_version":1}"#).unwrap_err();
         assert!(err.to_string().contains("kind"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn from_json_accepts_tiny_layout_v1() {
+        let net = PolicyNet::from_json(&tiny_policy_json()).expect("tiny policy json");
+        assert_eq!(net.emb, 1);
+        assert_eq!(net.layout_version, LAYOUT_VERSION_V1);
+        assert_eq!(net.trunk, vec![1]);
     }
 
     #[test]
