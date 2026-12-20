@@ -508,6 +508,64 @@ fn tiny_set_json(phi_b2: Vec<f32>, psi_w0_00: f32, trunk_w1_00: f32) -> String {
     .to_string()
 }
 
+fn tiny_set2_json(rho_b: Vec<f32>, psi_w_rho_sum0: f32, trunk_w1_00: f32) -> String {
+    let e = 2usize;
+    let u = 2usize;
+    let l = 2usize;
+    let h = 2usize;
+    let p = 2usize;
+    let hidden = 2usize;
+    let inn = set_trunk_in_dim(e, l, h, LAYOUT_VERSION);
+    let z4 = zeros_matrix(4, e);
+    let phi0 = zeros_matrix(u, e + SLOT_DENSE);
+    let phi1 = zeros_matrix(u, u);
+    // ψ in: 4u + 2p + e + 8 = 8 + 4 + 2 + 8 = 22
+    let mut psi0 = zeros_matrix(l, 4 * u + 2 * p + e + 8);
+    psi0[0][4 * u] = psi_w_rho_sum0; // sum_ρ dim 0
+    let rho0 = zeros_matrix(p, 2 * u);
+    let chi0 = zeros_matrix(h, e + 6);
+    let omega0 = zeros_matrix(h, e + 3);
+    let mut w1 = zeros_matrix(hidden, inn);
+    w1[0][0] = trunk_w1_00;
+    serde_json::json!({
+        "format_version": 1,
+        "encoding": layout_json(),
+        "vocab": ["", "<unknown>", "<unrevealed>", "dummy"],
+        "arch": {
+            "kind": "set2",
+            "emb": e,
+            "hidden": [hidden],
+            "set_unit": u,
+            "set_loc": l,
+            "set_hand": h,
+            "set_pair": p
+        },
+        "weights": {
+            "emb_board": z4.clone(),
+            "emb_loc": z4.clone(),
+            "emb_hand": z4.clone(),
+            "emb_deck": z4.clone(),
+            "emb_own_gy": z4.clone(),
+            "emb_opp_gy": z4.clone(),
+            "emb_leg": z4,
+            "phi": [
+                { "w": phi0, "b": [0.0, 0.0] },
+                { "w": phi1, "b": [0.0, 0.0] },
+            ],
+            "rho": [{ "w": rho0, "b": rho_b }],
+            "psi": [{ "w": psi0, "b": [0.0, 0.0] }],
+            "chi": [{ "w": chi0, "b": [0.0, 0.0] }],
+            "omega": [{ "w": omega0, "b": [0.0, 0.0] }],
+            "layers": [
+                { "w": w1, "b": [0.0, 0.0] },
+                { "w": [[1.0, 0.0]], "b": [0.0] },
+            ]
+        },
+        "meta": { "test": true }
+    })
+    .to_string()
+}
+
 #[test]
 fn set_empty_zero_net_is_half() {
     let json = tiny_set_json(vec![0.0, 0.0], 0.0, 0.0);
@@ -540,6 +598,56 @@ fn set_kind_flat_still_loads_as_flat() {
     assert_eq!(net.kind, ArchKind::Flat);
     let got = net.forward(&Obs::default());
     assert!((got - 0.5).abs() < 1e-6);
+}
+
+#[test]
+fn set2_empty_zero_net_is_half() {
+    let json = tiny_set2_json(vec![0.0, 0.0], 0.0, 0.0);
+    let net = ValueNet::from_json(&json).unwrap();
+    assert_eq!(net.kind, ArchKind::Set2);
+    let got = net.forward(&Obs::default());
+    assert!((got - 0.5).abs() < 1e-6, "got {got}");
+}
+
+#[test]
+fn set2_empty_rho_pairs_contribute() {
+    // φ = 0; ρ = relu([1, 0]) on every pair (including empty-empty cache).
+    // 9 pairs → sum_ρ[0] = 9. ψ attends to that; trunk logit = 9.
+    let json = tiny_set2_json(vec![1.0, 0.0], 1.0, 1.0);
+    let net = ValueNet::from_json(&json).unwrap();
+    assert_eq!(net.kind, ArchKind::Set2);
+    let got = net.forward(&Obs::default());
+    let want = sigmoid(9.0);
+    assert!((got - want).abs() < 1e-5, "got {got} want {want}");
+}
+
+#[test]
+fn set2_python_export_logits_match() {
+    let json = include_str!("fixtures/set2_export.json");
+    let net = ValueNet::from_json(json).unwrap();
+    assert_eq!(net.kind, ArchKind::Set2);
+    let v: serde_json::Value = serde_json::from_str(json).unwrap();
+    let empty_want = v["meta"]["empty_logit"].as_f64().unwrap() as f32;
+    let empty_got = net.logit(&Obs::default());
+    assert!(
+        (empty_got - empty_want).abs() < 1e-4,
+        "empty logit {empty_got} vs python {empty_want}"
+    );
+    for (i, row) in v["meta"]["rows"].as_array().unwrap().iter().enumerate() {
+        let mut obs = Obs::default();
+        for (j, x) in row["dense"].as_array().unwrap().iter().enumerate() {
+            obs.dense[j] = x.as_f64().unwrap() as f32;
+        }
+        for (j, x) in row["ids"].as_array().unwrap().iter().enumerate() {
+            obs.ids[j] = x.as_u64().unwrap() as u16;
+        }
+        let want = row["logit"].as_f64().unwrap() as f32;
+        let got = net.logit(&obs);
+        assert!(
+            (got - want).abs() < 1e-4,
+            "row {i} logit {got} vs python {want}"
+        );
+    }
 }
 
 #[test]

@@ -238,6 +238,16 @@ def test_build_train_cmd_arch_passthrough(tmp_path: Path):
     assert cmd[cmd.index("--set-hand") + 1] == "16"
 
 
+def test_build_train_cmd_set2_passthrough(tmp_path: Path):
+    cmd, _ = build_train_cmd(
+        **_train_kwargs(
+            tmp_path, arch="set2", set_unit=16, set_loc=32, set_hand=16, set_pair=24
+        )
+    )
+    assert cmd[cmd.index("--arch") + 1] == "set2"
+    assert cmd[cmd.index("--set-pair") + 1] == "24"
+
+
 def test_policy_data_omitted_by_default():
     cmd = build_datagen_cmd(
         games=10,

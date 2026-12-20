@@ -13,16 +13,21 @@ import torch
 from value_arch import (
     ARCH_FLAT,
     ARCH_SET,
+    ARCH_SET2,
     DENSE_LEN,
     IDS_LEN,
     LAYOUT_VERSION,
+    LOC_DENSE,
     N_BOARD,
+    N_LOC,
     SET_HAND_DEFAULT,
     SET_LOC_DEFAULT,
+    SET_PAIR_DEFAULT,
     SET_UNIT_DEFAULT,
     SLOT_DENSE,
     SPACES_PER_LOC,
     SetValueNet,
+    SetValueNet2,
     ValueNet,
     export_json,
     load_init,
@@ -37,6 +42,7 @@ def test_parse_arch_kind():
     assert parse_arch_kind({"emb": 8}) == ARCH_FLAT
     assert parse_arch_kind({"kind": "flat"}) == ARCH_FLAT
     assert parse_arch_kind({"kind": "set"}) == ARCH_SET
+    assert parse_arch_kind({"kind": "set2"}) == ARCH_SET2
     with pytest.raises(SystemExit):
         parse_arch_kind({"kind": "transformer"})
 
@@ -181,3 +187,157 @@ def test_set_trunk_in_dim_defaults():
     model = SetValueNet(8, 8, [16, 8])
     assert n_parameters(model) > 0
     assert model.kind == ARCH_SET
+
+
+def test_set2_export_roundtrip_and_init_refuses_mix():
+    torch.manual_seed(0)
+    model = SetValueNet2(8, 4, [8, 4], set_unit=8, set_loc=8, set_hand=8, set_pair=8)
+    rng = np.random.RandomState(0)
+    dense = rng.randn(4, DENSE_LEN).astype(np.float32)
+    ids = rng.randint(0, 8, size=(4, IDS_LEN), dtype=np.int64)
+    model.eval()
+    with torch.no_grad():
+        p0 = model.predict_proba(torch.from_numpy(dense), torch.from_numpy(ids)).cpu().numpy()
+        loc_in = model._psi_loc_in(
+            torch.zeros(1, N_BOARD, 8),
+            0,
+            torch.zeros(1, 4),
+            torch.zeros(1, LOC_DENSE),
+        )
+    assert loc_in.shape == (1, 4 * 8 + 2 * 8 + 4 + LOC_DENSE)
+    vocab = [str(i) for i in range(8)]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "set2.json"
+        export_json(model, vocab, {"t": 1}, path)
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        assert obj["arch"]["kind"] == ARCH_SET2
+        assert obj["arch"]["set_pair"] == 8
+        assert "rho" in obj["weights"]
+        loaded = load_init(
+            path,
+            8,
+            4,
+            [8, 4],
+            torch.device("cpu"),
+            LAYOUT_VERSION,
+            kind=ARCH_SET2,
+            set_unit=8,
+            set_loc=8,
+            set_hand=8,
+            set_pair=8,
+        )
+        with pytest.raises(SystemExit, match="do not mix architectures"):
+            load_init(path, 8, 4, [8, 4], torch.device("cpu"), LAYOUT_VERSION, kind=ARCH_SET)
+        with pytest.raises(SystemExit, match="do not mix architectures"):
+            load_init(path, 8, 4, [8, 4], torch.device("cpu"), LAYOUT_VERSION, kind=ARCH_FLAT)
+        set_path = Path(tmp) / "set.json"
+        export_json(
+            SetValueNet(8, 4, [8, 4], set_unit=8, set_loc=8, set_hand=8),
+            vocab,
+            {},
+            set_path,
+        )
+        with pytest.raises(SystemExit, match="do not mix architectures"):
+            load_init(
+                set_path,
+                8,
+                4,
+                [8, 4],
+                torch.device("cpu"),
+                LAYOUT_VERSION,
+                kind=ARCH_SET2,
+                set_unit=8,
+                set_loc=8,
+                set_hand=8,
+                set_pair=8,
+            )
+    loaded.eval()
+    with torch.no_grad():
+        p1 = loaded.predict_proba(torch.from_numpy(dense), torch.from_numpy(ids)).cpu().numpy()
+    assert np.max(np.abs(p0 - p1)) < 1e-6
+    assert loaded.kind == ARCH_SET2
+    assert isinstance(loaded, SetValueNet2)
+
+
+def test_set2_same_location_permutation_invariant():
+    torch.manual_seed(1)
+    model = SetValueNet2(8, 4, [8, 4], set_unit=8, set_loc=8, set_hand=8, set_pair=8)
+    rng = np.random.RandomState(2)
+    dense = rng.randn(1, DENSE_LEN).astype(np.float32)
+    ids = rng.randint(0, 8, size=(1, IDS_LEN), dtype=np.int64)
+    d2 = dense.copy()
+    i2 = ids.copy()
+    d2[0, 0:SLOT_DENSE], d2[0, SLOT_DENSE : 2 * SLOT_DENSE] = (
+        dense[0, SLOT_DENSE : 2 * SLOT_DENSE].copy(),
+        dense[0, 0:SLOT_DENSE].copy(),
+    )
+    i2[0, 0], i2[0, 1] = ids[0, 1], ids[0, 0]
+    model.eval()
+    with torch.no_grad():
+        p = model.predict_proba(torch.from_numpy(dense), torch.from_numpy(ids)).cpu().numpy()
+        p2 = model.predict_proba(torch.from_numpy(d2), torch.from_numpy(i2)).cpu().numpy()
+    assert np.max(np.abs(p - p2)) < 1e-6
+
+
+def test_set2_own_opp_swap_changes_output():
+    """ρ is own-vs-opp; swapping an own unit with the facing opp unit is not a no-op."""
+    torch.manual_seed(3)
+    model = SetValueNet2(8, 4, [8, 4], set_unit=8, set_loc=8, set_hand=8, set_pair=8)
+    dense = np.zeros((1, DENSE_LEN), dtype=np.float32)
+    ids = np.zeros((1, IDS_LEN), dtype=np.int64)
+    ids[0, 0] = 3
+    ids[0, N_LOC * SPACES_PER_LOC] = 5
+    dense[0, 0] = 1.0
+    dense[0, N_LOC * SPACES_PER_LOC * SLOT_DENSE] = 1.0
+    d2 = dense.copy()
+    i2 = ids.copy()
+    opp0 = N_LOC * SPACES_PER_LOC
+    d2[0, 0:SLOT_DENSE], d2[0, opp0 * SLOT_DENSE : (opp0 + 1) * SLOT_DENSE] = (
+        dense[0, opp0 * SLOT_DENSE : (opp0 + 1) * SLOT_DENSE].copy(),
+        dense[0, 0:SLOT_DENSE].copy(),
+    )
+    i2[0, 0], i2[0, opp0] = ids[0, opp0], ids[0, 0]
+    model.eval()
+    with torch.no_grad():
+        p = model.predict_proba(torch.from_numpy(dense), torch.from_numpy(ids)).item()
+        p2 = model.predict_proba(torch.from_numpy(d2), torch.from_numpy(i2)).item()
+    assert abs(p - p2) > 1e-6
+
+
+def test_set2_empty_slots_run_through_rho():
+    """Empty-empty pairs still contribute: 9 pairs × ρ bias 1 → sum_ρ[0] = 9."""
+    model = SetValueNet2(8, 4, [2], set_unit=4, set_loc=4, set_hand=4, set_pair=4)
+    with torch.no_grad():
+        model.phi[0].weight.zero_()
+        model.phi[0].bias.zero_()
+        model.phi[1].weight.zero_()
+        model.phi[1].bias.zero_()
+        model.rho[0].weight.zero_()
+        model.rho[0].bias.zero_()
+        model.rho[0].bias[0] = 1.0
+        model.psi[0].weight.zero_()
+        model.psi[0].bias.zero_()
+        # sum_ρ starts after sum/max own (8) and sum/max opp (8)
+        model.psi[0].weight[0, 16] = 1.0
+        for layer in model.layers:
+            layer.weight.zero_()
+            layer.bias.zero_()
+        model.layers[0].weight[0, 0] = 1.0
+        model.layers[-1].weight[0, 0] = 1.0
+    dense = torch.zeros(1, DENSE_LEN)
+    ids = torch.zeros(1, IDS_LEN, dtype=torch.int64)
+    model.eval()
+    with torch.no_grad():
+        z = model.forward(dense, ids).item()
+    assert z == pytest.approx(9.0, abs=1e-4)
+
+
+def test_set2_psi_in_dim_and_defaults():
+    model = SetValueNet2(8, 8, [16, 8])
+    assert model.kind == ARCH_SET2
+    assert model.set_pair == SET_PAIR_DEFAULT
+    u, p, e = model.set_unit, model.set_pair, model.emb
+    assert model.psi[0].in_features == 4 * u + 2 * p + e + LOC_DENSE
+    assert model.rho[0].in_features == 2 * u
+    assert model.rho[0].out_features == p
+    assert n_parameters(model) > 0

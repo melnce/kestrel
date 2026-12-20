@@ -179,6 +179,116 @@ fn sprt_identical_for_any_thread_count() {
     assert!(v1.is_some(), "{t1}");
 }
 
+fn write_tiny_set_net(path: &std::path::Path) {
+    use kestrel_engine::bot::encode::{
+        layout_json_for, set_trunk_in_dim, LAYOUT_VERSION, SLOT_DENSE,
+    };
+    let e = 2usize;
+    let u = 2usize;
+    let l = 2usize;
+    let h = 2usize;
+    let inn = set_trunk_in_dim(e, l, h, LAYOUT_VERSION);
+    let z4 = vec![vec![0.0f32; e]; 4];
+    let phi0 = vec![vec![0.0f32; e + SLOT_DENSE]; u];
+    let phi1 = vec![vec![0.0f32; u]; u];
+    let psi0 = vec![vec![0.0f32; 2 * u + e + 8]; l];
+    let chi0 = vec![vec![0.0f32; e + 6]; h];
+    let omega0 = vec![vec![0.0f32; e + 3]; h];
+    let w1 = vec![vec![0.0f32; inn]; 2];
+    let json = serde_json::json!({
+        "format_version": 1,
+        "encoding": layout_json_for(LAYOUT_VERSION),
+        "vocab": ["", "<unknown>", "<unrevealed>", "dummy"],
+        "arch": {
+            "kind": "set",
+            "emb": e,
+            "hidden": [2],
+            "set_unit": u,
+            "set_loc": l,
+            "set_hand": h
+        },
+        "weights": {
+            "emb_board": z4.clone(),
+            "emb_loc": z4.clone(),
+            "emb_hand": z4.clone(),
+            "emb_deck": z4.clone(),
+            "emb_own_gy": z4.clone(),
+            "emb_opp_gy": z4.clone(),
+            "emb_leg": z4,
+            "phi": [
+                { "w": phi0, "b": [0.0, 0.0] },
+                { "w": phi1, "b": [0.0, 0.0] },
+            ],
+            "psi": [{ "w": psi0, "b": [0.0, 0.0] }],
+            "chi": [{ "w": chi0, "b": [0.0, 0.0] }],
+            "omega": [{ "w": omega0, "b": [0.0, 0.0] }],
+            "layers": [
+                { "w": w1, "b": [0.0, 0.0] },
+                { "w": [[1.0, 0.0]], "b": [0.0] },
+            ]
+        },
+        "meta": { "test": true }
+    });
+    std::fs::write(path, json.to_string()).unwrap();
+}
+
+fn write_tiny_set2_net(path: &std::path::Path) {
+    use kestrel_engine::bot::encode::{
+        layout_json_for, set_trunk_in_dim, LAYOUT_VERSION, SLOT_DENSE,
+    };
+    let e = 2usize;
+    let u = 2usize;
+    let l = 2usize;
+    let h = 2usize;
+    let p = 2usize;
+    let inn = set_trunk_in_dim(e, l, h, LAYOUT_VERSION);
+    let z4 = vec![vec![0.0f32; e]; 4];
+    let phi0 = vec![vec![0.0f32; e + SLOT_DENSE]; u];
+    let phi1 = vec![vec![0.0f32; u]; u];
+    let psi0 = vec![vec![0.0f32; 4 * u + 2 * p + e + 8]; l];
+    let rho0 = vec![vec![0.0f32; 2 * u]; p];
+    let chi0 = vec![vec![0.0f32; e + 6]; h];
+    let omega0 = vec![vec![0.0f32; e + 3]; h];
+    let w1 = vec![vec![0.0f32; inn]; 2];
+    let json = serde_json::json!({
+        "format_version": 1,
+        "encoding": layout_json_for(LAYOUT_VERSION),
+        "vocab": ["", "<unknown>", "<unrevealed>", "dummy"],
+        "arch": {
+            "kind": "set2",
+            "emb": e,
+            "hidden": [2],
+            "set_unit": u,
+            "set_loc": l,
+            "set_hand": h,
+            "set_pair": p
+        },
+        "weights": {
+            "emb_board": z4.clone(),
+            "emb_loc": z4.clone(),
+            "emb_hand": z4.clone(),
+            "emb_deck": z4.clone(),
+            "emb_own_gy": z4.clone(),
+            "emb_opp_gy": z4.clone(),
+            "emb_leg": z4,
+            "phi": [
+                { "w": phi0, "b": [0.0, 0.0] },
+                { "w": phi1, "b": [0.0, 0.0] },
+            ],
+            "rho": [{ "w": rho0, "b": [0.0, 0.0] }],
+            "psi": [{ "w": psi0, "b": [0.0, 0.0] }],
+            "chi": [{ "w": chi0, "b": [0.0, 0.0] }],
+            "omega": [{ "w": omega0, "b": [0.0, 0.0] }],
+            "layers": [
+                { "w": w1, "b": [0.0, 0.0] },
+                { "w": [[1.0, 0.0]], "b": [0.0] },
+            ]
+        },
+        "meta": { "test": true }
+    });
+    std::fs::write(path, json.to_string()).unwrap();
+}
+
 fn write_tiny_net(path: &std::path::Path) {
     use kestrel_engine::bot::encode::{in_dim_for, layout_json_for, LAYOUT_VERSION};
     let e = 2usize;
@@ -280,5 +390,61 @@ fn matrix_net_plus_ensemble_matches_single_net() {
     assert_eq!(
         ens_c, single_c,
         "ensemble of identical members vs single must match single vs single\nens:\n{a_ens}\nsingle:\n{a_single}"
+    );
+}
+
+/// Seeded matchup with a set fixture must complete (bit-identical to the
+/// pre-set2 baseline when the fixture is the same zero net).
+#[test]
+fn seeded_matchup_set_fixture_completes() {
+    let dir = std::env::temp_dir().join(format!("kestrel-matchup-set-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let net = dir.join("set.json");
+    write_tiny_set_net(&net);
+    let spec = format!("matrix-net:{}@worlds=1,cands=2", net.to_str().unwrap());
+    let text = stdout_text(&[
+        "--a",
+        &spec,
+        "--b",
+        "greedy",
+        "--games",
+        "8",
+        "--seed",
+        "1",
+        "--threads",
+        "1",
+        "--pairing",
+        "off",
+    ]);
+    assert!(
+        text.contains("8 games;"),
+        "set fixture matchup should complete:\n{text}"
+    );
+}
+
+#[test]
+fn seeded_matchup_set2_fixture_completes() {
+    let dir = std::env::temp_dir().join(format!("kestrel-matchup-set2-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let net = dir.join("set2.json");
+    write_tiny_set2_net(&net);
+    let spec = format!("matrix-net:{}@worlds=1,cands=2", net.to_str().unwrap());
+    let text = stdout_text(&[
+        "--a",
+        &spec,
+        "--b",
+        "greedy",
+        "--games",
+        "8",
+        "--seed",
+        "1",
+        "--threads",
+        "1",
+        "--pairing",
+        "off",
+    ]);
+    assert!(
+        text.contains("8 games;"),
+        "set2 fixture matchup should complete:\n{text}"
     );
 }
