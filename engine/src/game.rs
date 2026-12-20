@@ -1193,40 +1193,19 @@ fn traits_from(v: &BoardView, db: &CardDb, st: &State, p: usize, l: usize, s: us
     let o = &v.ov[p][l][s];
     let mut t = u.traits;
     let strip_printed = o.strip_printed || u.muted;
-    if strip_printed || o.suppress_rebirth {
-        // A33: strip keyword traits printed on the card, keep grants and stun.
-        if strip_printed {
-            if printed.first_strike {
-                t.first_strike = false;
-            }
-            if printed.double_attack {
-                t.double_attack = false;
-            }
-            if printed.trample {
-                t.trample = false;
-            }
-            if printed.deathtouch {
-                t.deathtouch = false;
-            }
-            if printed.defender {
-                t.defender = false;
-            }
-            if printed.shield {
-                t.shield = false;
-            }
-            if printed.movable {
-                t.movable = false;
-            }
-            if printed.snipe.is_some() {
-                t.snipe = None;
-            }
-            if printed.temporary {
-                t.temporary = false;
-            }
-        }
-        if printed.rebirth && (strip_printed || o.suppress_rebirth) {
-            t.rebirth = false;
-        }
+    if strip_printed {
+        // A33 (owner ruling 2026-12-20): losing all abilities removes every
+        // keyword, printed or granted (Blessed Grounds, Defense Matrix, auras).
+        // Stat buffs stay; Stun is a status, not an ability. Temporary is a
+        // lifetime marker: only a printed one is stripped (as before).
+        return Traits {
+            stun: t.stun || o.extra.stun,
+            temporary: (t.temporary && !printed.temporary) || o.extra.temporary,
+            ..Traits::default()
+        };
+    }
+    if o.suppress_rebirth && printed.rebirth {
+        t.rebirth = false;
     }
     t.merge(&o.extra);
     t
@@ -4491,8 +4470,13 @@ fn damage_unit(db: &CardDb, st: &mut State, q: usize, l: usize, s: usize, amount
     if prevent_damage(db, st, q, l, s, src) {
         return (0, 0, before > 0 && !doomed);
     }
+    // A10/A33: only an effective Shield absorbs. A printed Shield stripped by
+    // removeAbilities / mute (Anti-Magic Vault, Holy Water) stays in the stored
+    // traits but must not block the hit.
+    let shielded = st.board[q][l][s].as_ref().is_some_and(|u| u.traits.shield)
+        && unit_traits(db, st, q, l, s).shield;
     let Some(u) = st.board[q][l][s].as_mut() else { return (0, 0, false) };
-    if u.traits.shield {
+    if shielded {
         u.traits.shield = false; // A10: one whole damage event
         return (0, 0, true);
     }

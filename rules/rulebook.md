@@ -68,7 +68,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 6.7a **Copy** (`copyOf`): the copy is the source card with the source's current power, max health and traits (buffs included) but undamaged; it does not trigger the source's On Reveal unless the effect says so. ASSUMED. [A27]
 6.8 Stat buffs persist through graveyard, hand and deck; Shield and Double Attack grants do not. [M: roadmap AMA] ASSUMED applies to 0.9. [A11]
 6.9 Stat layering: printed stats, then permanent buffs, then continuous static `stats` modifiers, then end-of-round buffs; `powerEqualsHealth` applies last and sets Power to current Health (max Health minus damage on the unit). Cost modifiers cannot reduce a cost below 0. Static modifiers are recomputed from the current board and switch off when their source dies, is suppressed/silenced, or its location is ruined or unrevealed. ASSUMED. [A32] Owner ruling 2026-12-15.
-6.10 `removeAbilities` and `suppress` remove triggered and static abilities and keyword traits printed on the card, but not buffs or traits granted by other effects. ASSUMED. [A33]
+6.10 `removeAbilities` (Anti-Magic Vault, Holy Water, Prince Charming) removes triggered and static abilities and every keyword trait, printed or granted by other effects (Blessed Grounds, Defense Matrix, King Arthur, auras), including keywords granted while the unit is stripped. Stat buffs, damage and Stun stay; a granted Temporary stays. A stripped Shield does not absorb damage. [S: owner ruling 2026-12-20 (Shield Maiden vs Fairy Godmother at Anti-Magic Vault); no official source found] `suppress` (Count Orlok, Morgiana) only stops the named ability kinds. [A33]
 6.11 Once a card loses all its abilities, they stay gone, even if it returns to hand, deck, or graveyard, and when it is played or summoned again. This includes Van Helsing's Holy Water and standing at a revealed Anti-Magic Vault (the unit is marked at that moment; leaving the Vault does not restore abilities). Stat buffs and damage are not kept off the board; tokens that leave play still vanish. [S: Steam v0.9.1 patch notes, 2026-12-16]
 
 ## 7. Combat
@@ -180,7 +180,7 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A30 | Ruin a location | it loses all abilities for the rest of the game |
 | A31 | `delayed.at: beforeCombat` | same round, after reveals, before combat |
 | A32 | Stat / cost layering | printed → permanent buffs → static stats → end-of-round; `powerEqualsHealth` last (current Health); cost ≥ 0 |
-| A33 | `removeAbilities` / `suppress` | strip printed triggered/static abilities and printed keyword traits; grants stay |
+| A33 | `removeAbilities` / `suppress` | strip triggered/static abilities and all keyword traits, printed or granted (owner ruling 2026-12-20); buffs and Stun stay |
 | A34 | Location `thisRound` cost | only the round that location is revealed |
 | A35 | `repeatAbilities` who | unit/emblem: controller's allies; location: both; repeats skip gates |
 | A36 | `healBecomesDamage` | replace the heal amount with damage to that target |
