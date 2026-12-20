@@ -1500,9 +1500,11 @@ function bind(): void {
   });
   $("saveGameOutcomeBtn").addEventListener("click", () => $("saveGameBtn").click());
   $("undoRoundBtn").addEventListener("click", () => {
-    if (!undoSnap) return;
+    if (!undoSnap || !game) return;
     gameHistory = popLastRound(gameHistory);
-    bootGame(Game.fromSnapshot(undoSnap), { keepHistory: true });
+    const rec = game.record();
+    const n = (JSON.parse(rec) as RecordJson).rounds.length;
+    bootGame(Game.fromRecord(rec, Math.max(0, n - 1)), { keepHistory: true });
   });
   $("menuBtn").addEventListener("click", () => {
     watchPlaying = false;
