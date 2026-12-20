@@ -686,12 +686,20 @@ function playerManaNumerator(
   return pl.mana;
 }
 
-function fillSideManaBadge(el: HTMLElement, p: 0 | 1, view: GameView, opts: SideManaOpts): void {
+function fillSideManaBadge(
+  el: HTMLElement,
+  p: 0 | 1,
+  view: GameView,
+  opts: SideManaOpts,
+  deckCountId: string,
+): void {
   const pl = view.players[p]!;
   const num = playerManaNumerator(p, view, opts);
   const letter = ownerLetter(p);
+  const ownerClass = `owner-${letter.toLowerCase()}`;
+  const deckN = pl.deckCount;
   el.hidden = false;
-  el.className = `player-mana-badge owner-${letter.toLowerCase()}`;
+  el.className = `player-mana-badge ${ownerClass}`;
   el.replaceChildren();
   const letterEl = document.createElement("span");
   letterEl.className = "side-letter";
@@ -700,7 +708,19 @@ function fillSideManaBadge(el: HTMLElement, p: 0 | 1, view: GameView, opts: Side
   const fig = document.createElement("span");
   fig.className = "mana-fig";
   fig.textContent = `${num}/${pl.maxMana}`;
-  el.append(letterEl, fig);
+  const deckEl = document.createElement("span");
+  deckEl.id = deckCountId;
+  deckEl.className = `deck-count ${ownerClass}${deckN === 0 ? " deck-count-empty" : ""}`;
+  deckEl.title = "Cards left in deck";
+  deckEl.setAttribute("aria-label", `Player ${letter}: ${deckN} cards left in deck`);
+  const deckGlyph = document.createElement("span");
+  deckGlyph.className = "deck-glyph";
+  deckGlyph.setAttribute("aria-hidden", "true");
+  const deckNum = document.createElement("span");
+  deckNum.className = "deck-num";
+  deckNum.textContent = String(deckN);
+  deckEl.append(deckGlyph, deckNum);
+  el.append(letterEl, fig, deckEl);
   el.setAttribute("aria-label", `Player ${letter} mana ${num} of ${pl.maxMana}`);
 }
 
@@ -716,6 +736,6 @@ export function paintSideMana(view: GameView | null, bottom: 0 | 1, opts: SideMa
     return;
   }
   const topP = (bottom === 0 ? 1 : 0) as 0 | 1;
-  fillSideManaBadge(bottomEl, bottom, view, opts);
-  fillSideManaBadge(topEl, topP, view, opts);
+  fillSideManaBadge(bottomEl, bottom, view, opts, "bottomDeckCount");
+  fillSideManaBadge(topEl, topP, view, opts, "topDeckCount");
 }
