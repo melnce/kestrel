@@ -32,12 +32,14 @@ const SPACES_PER_LOC: usize = N_BOARD / (2 * N_LOC);
 const MAX_SET_UNIT: usize = 64;
 const MAX_SET_LOC: usize = 128;
 const MAX_SET_HAND: usize = 64;
+const MAX_SET_PAIR: usize = 64;
 const MAX_SET_HIDDEN: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArchKind {
     Flat,
     Set,
+    Set2,
 }
 
 /// Folded set-architecture tables.
@@ -58,6 +60,20 @@ struct SetArch {
     empty_chi: Vec<f32>,
     /// ω of an empty opp-hand slot. Length `hand` when `has_opp`, else empty.
     empty_omega: Vec<f32>,
+    /// set2: ρ width. 0 for `ArchKind::Set`.
+    pair: usize,
+    /// set2: ρ of two empty φ vectors. Length `pair`.
+    empty_rho: Vec<f32>,
+    /// Feature-major `U * P` for the own half of ρ. Empty for set.
+    rho_own_t: Vec<f32>,
+    rho_opp_t: Vec<f32>,
+    rho_b: Vec<f32>,
+    /// Feature-major `U * L` for max-own / max-opp slices of ψ. Empty for set.
+    psi_own_max_t: Vec<f32>,
+    psi_opp_max_t: Vec<f32>,
+    /// Feature-major `P * L` for sum-ρ / max-ρ slices of ψ. Empty for set.
+    psi_rho_sum_t: Vec<f32>,
+    psi_rho_max_t: Vec<f32>,
     /// `V * U`. Includes φ first-layer bias + folded board embedding.
     phi_id: Vec<f32>,
     /// Feature-major `SLOT_DENSE * U`.
@@ -449,7 +465,7 @@ impl ValueNet {
         let vn = play_vocab.len();
         let vocab = play_vocab;
 
-        if kind == ArchKind::Set {
+        if kind == ArchKind::Set || kind == ArchKind::Set2 {
             return Self::from_value_set(
                 v,
                 weights,
@@ -463,6 +479,7 @@ impl ValueNet {
                 vn,
                 dense_len,
                 ids_len,
+                kind,
             );
         }
 
@@ -646,6 +663,7 @@ impl ValueNet {
         match self.kind {
             ArchKind::Flat => self.logit_flat(obs),
             ArchKind::Set => self.logit_set(obs),
+            ArchKind::Set2 => self.logit_set2(obs),
         }
     }
 
@@ -741,6 +759,7 @@ impl ValueNet {
         vn: usize,
         dense_len: usize,
         ids_len: usize,
+        kind: ArchKind,
     ) -> Result<Self, NetError> {
         let arch = v
             .get("arch")
@@ -748,12 +767,26 @@ impl ValueNet {
         let set_unit = as_usize(arch.get("set_unit"), "arch.set_unit")?;
         let set_loc = as_usize(arch.get("set_loc"), "arch.set_loc")?;
         let set_hand = as_usize(arch.get("set_hand"), "arch.set_hand")?;
+        let set_pair = if kind == ArchKind::Set2 {
+            as_usize(arch.get("set_pair"), "arch.set_pair")?
+        } else {
+            0
+        };
         if set_unit == 0 || set_loc == 0 || set_hand == 0 {
             return Err("arch.set_unit / set_loc / set_hand must be > 0".into());
+        }
+        if kind == ArchKind::Set2 && set_pair == 0 {
+            return Err("arch.set_pair must be > 0".into());
         }
         if set_unit > MAX_SET_UNIT || set_loc > MAX_SET_LOC || set_hand > MAX_SET_HAND {
             return Err(format!(
                 "set arch set_unit={set_unit} set_loc={set_loc} set_hand={set_hand} exceed compile-time caps {MAX_SET_UNIT}/{MAX_SET_LOC}/{MAX_SET_HAND}"
+            )
+            .into());
+        }
+        if set_pair > MAX_SET_PAIR {
+            return Err(format!(
+                "set2 arch set_pair={set_pair} exceeds compile-time cap {MAX_SET_PAIR}"
             )
             .into());
         }
@@ -775,8 +808,17 @@ impl ValueNet {
             "phi",
             &[(set_unit, emb + SLOT_DENSE), (set_unit, set_unit)],
         )?;
-        let (psi_w, psi_b) =
-            parse_named_mlp(weights, "psi", &[(set_loc, 2 * set_unit + emb + LOC_DENSE)])?;
+        let psi_inn = if kind == ArchKind::Set2 {
+            4 * set_unit + 2 * set_pair + emb + LOC_DENSE
+        } else {
+            2 * set_unit + emb + LOC_DENSE
+        };
+        let (psi_w, psi_b) = parse_named_mlp(weights, "psi", &[(set_loc, psi_inn)])?;
+        let (rho_w, rho_b_layers) = if kind == ArchKind::Set2 {
+            parse_named_mlp(weights, "rho", &[(set_pair, 2 * set_unit)])?
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let (chi_w, chi_b) = parse_named_mlp(weights, "chi", &[(set_hand, emb + hd)])?;
         let (omega_w, omega_b) = if has_opp {
             parse_named_mlp(weights, "omega", &[(set_hand, emb + ohd)])?
@@ -825,9 +867,12 @@ impl ValueNet {
             vn,
             SLOT_DENSE,
         );
-        let psi_inn = 2 * set_unit + emb + LOC_DENSE;
         let mut psi_id = vec![0.0f32; vn * set_loc];
-        let col_emb = 2 * set_unit;
+        let col_emb = if kind == ArchKind::Set2 {
+            4 * set_unit + 2 * set_pair
+        } else {
+            2 * set_unit
+        };
         for vid in 0..vn {
             for o in 0..set_loc {
                 let mut s = psi_b[0][o];
@@ -840,20 +885,57 @@ impl ValueNet {
         }
         let mut psi_own = vec![0.0f32; set_loc * set_unit];
         let mut psi_opp = vec![0.0f32; set_loc * set_unit];
-        for o in 0..set_loc {
-            let row = o * psi_inn;
-            for j in 0..set_unit {
-                psi_own[o * set_unit + j] = psi_w[0][row + j];
-                psi_opp[o * set_unit + j] = psi_w[0][row + set_unit + j];
+        let (psi_own_max, psi_opp_max, psi_rho_sum, psi_rho_max) = if kind == ArchKind::Set2 {
+            let mut own_max = vec![0.0f32; set_loc * set_unit];
+            let mut opp_max = vec![0.0f32; set_loc * set_unit];
+            let mut rho_sum = vec![0.0f32; set_loc * set_pair];
+            let mut rho_max = vec![0.0f32; set_loc * set_pair];
+            for o in 0..set_loc {
+                let row = o * psi_inn;
+                for j in 0..set_unit {
+                    psi_own[o * set_unit + j] = psi_w[0][row + j];
+                    own_max[o * set_unit + j] = psi_w[0][row + set_unit + j];
+                    psi_opp[o * set_unit + j] = psi_w[0][row + 2 * set_unit + j];
+                    opp_max[o * set_unit + j] = psi_w[0][row + 3 * set_unit + j];
+                }
+                let rho0 = 4 * set_unit;
+                for j in 0..set_pair {
+                    rho_sum[o * set_pair + j] = psi_w[0][row + rho0 + j];
+                    rho_max[o * set_pair + j] = psi_w[0][row + rho0 + set_pair + j];
+                }
             }
-        }
+            (own_max, opp_max, rho_sum, rho_max)
+        } else {
+            for o in 0..set_loc {
+                let row = o * psi_inn;
+                for j in 0..set_unit {
+                    psi_own[o * set_unit + j] = psi_w[0][row + j];
+                    psi_opp[o * set_unit + j] = psi_w[0][row + set_unit + j];
+                }
+            }
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        };
         let mut psi_dense = vec![0.0f32; LOC_DENSE * set_loc];
-        let col_d = 2 * set_unit + emb;
+        let col_d = col_emb + emb;
         for j in 0..LOC_DENSE {
             for o in 0..set_loc {
                 psi_dense[j * set_loc + o] = psi_w[0][o * psi_inn + col_d + j];
             }
         }
+        let (rho_own_t, rho_opp_t, rho_b) = if kind == ArchKind::Set2 {
+            let mut own_t = vec![0.0f32; set_unit * set_pair];
+            let mut opp_t = vec![0.0f32; set_unit * set_pair];
+            for o in 0..set_pair {
+                let row = o * (2 * set_unit);
+                for j in 0..set_unit {
+                    own_t[j * set_pair + o] = rho_w[0][row + j];
+                    opp_t[j * set_pair + o] = rho_w[0][row + set_unit + j];
+                }
+            }
+            (own_t, opp_t, rho_b_layers[0].clone())
+        } else {
+            (Vec::new(), Vec::new(), Vec::new())
+        };
         let (chi_id, chi_dense) =
             fold_encoder_first(&chi_w[0], &chi_b[0], &emb_tables[2], set_hand, emb, vn, hd);
         let (omega_id, omega_dense) = if has_opp {
@@ -939,6 +1021,21 @@ impl ValueNet {
         } else {
             Vec::new()
         };
+        let empty_rho = if kind == ArchKind::Set2 {
+            let p = set_pair;
+            let mut h = rho_b.clone();
+            for j in 0..set_unit {
+                let x = empty_phi[j];
+                if x != 0.0 {
+                    saxpy_col(&mut h, &rho_own_t[j * p..(j + 1) * p], x);
+                    saxpy_col(&mut h, &rho_opp_t[j * p..(j + 1) * p], x);
+                }
+            }
+            relu_inplace(&mut h);
+            h
+        } else {
+            Vec::new()
+        };
         let rest_w_t = transpose_rest(&parsed_w[1..], &dims[1..]);
 
         let set = SetArch {
@@ -952,6 +1049,31 @@ impl ValueNet {
             empty_phi,
             empty_chi,
             empty_omega,
+            pair: set_pair,
+            empty_rho,
+            rho_own_t,
+            rho_opp_t,
+            rho_b,
+            psi_own_max_t: if kind == ArchKind::Set2 {
+                transpose_mat(&psi_own_max, set_loc, set_unit)
+            } else {
+                Vec::new()
+            },
+            psi_opp_max_t: if kind == ArchKind::Set2 {
+                transpose_mat(&psi_opp_max, set_loc, set_unit)
+            } else {
+                Vec::new()
+            },
+            psi_rho_sum_t: if kind == ArchKind::Set2 {
+                transpose_mat(&psi_rho_sum, set_loc, set_pair)
+            } else {
+                Vec::new()
+            },
+            psi_rho_max_t: if kind == ArchKind::Set2 {
+                transpose_mat(&psi_rho_max, set_loc, set_pair)
+            } else {
+                Vec::new()
+            },
             phi_id,
             phi_dense,
             phi_w2: phi_w[1].clone(),
@@ -989,7 +1111,7 @@ impl ValueNet {
             layout_version: layout,
             residual,
             residual_base,
-            kind: ArchKind::Set,
+            kind,
             set: Some(Box::new(set)),
             slot_table: Vec::new(),
             bag_table: Vec::new(),
@@ -1079,6 +1201,298 @@ impl ValueNet {
                 let xp = opp[j];
                 if xp != 0.0 {
                     saxpy_col(dst, &s.psi_opp_t[j * ldim..(j + 1) * ldim], xp);
+                }
+            }
+            let d0 = DENSE_LOC + loc * LOC_DENSE;
+            for j in 0..LOC_DENSE {
+                let x = obs.dense[d0 + j];
+                if x == 0.0 {
+                    continue;
+                }
+                saxpy_col(dst, &s.psi_dense[j * ldim..(j + 1) * ldim], x);
+            }
+            relu_inplace(dst);
+        }
+
+        let mut hand_sum = [0.0f32; MAX_SET_HAND];
+        let mut hand_max = [f32::NEG_INFINITY; MAX_SET_HAND];
+        let mut hslot = [0.0f32; MAX_SET_HAND];
+        let id_hand = ID_HAND;
+        for slot in 0..N_HAND {
+            let d0 = DENSE_HAND + slot * s.hand_dense;
+            let h = &mut hslot[..hdim];
+            if obs.ids[id_hand + slot] == VOCAB_EMPTY
+                && dense_all_zero(&obs.dense[d0..d0 + s.hand_dense])
+            {
+                h.copy_from_slice(&s.empty_chi);
+            } else {
+                let vid = map_vid(obs.ids[id_hand + slot], vn);
+                h.copy_from_slice(&s.chi_id[vid * hdim..(vid + 1) * hdim]);
+                for j in 0..s.hand_dense {
+                    let x = obs.dense[d0 + j];
+                    if x == 0.0 {
+                        continue;
+                    }
+                    saxpy_col(h, &s.chi_dense[j * hdim..(j + 1) * hdim], x);
+                }
+                relu_inplace(h);
+            }
+            for o in 0..hdim {
+                hand_sum[o] += h[o];
+                if h[o] > hand_max[o] {
+                    hand_max[o] = h[o];
+                }
+            }
+        }
+
+        let mut acc = [0.0f32; MAX_SET_HIDDEN];
+        acc[..h1].copy_from_slice(&s.b1);
+        saxpy_block(&mut acc[..h1], &s.loc_w, &loc_out[..N_LOC * ldim], h1);
+        saxpy_block(&mut acc[..h1], &s.hand_sum_w, &hand_sum[..hdim], h1);
+        saxpy_block(&mut acc[..h1], &s.hand_max_w, &hand_max[..hdim], h1);
+
+        if s.has_opp {
+            let mut opp_sum = [0.0f32; MAX_SET_HAND];
+            let mut opp_max = [f32::NEG_INFINITY; MAX_SET_HAND];
+            for slot in 0..N_HAND {
+                let d0 = DENSE_OPP_HAND + slot * s.opp_hand_dense;
+                let h = &mut hslot[..hdim];
+                if obs.ids[ID_OPP_HAND + slot] == VOCAB_EMPTY
+                    && dense_all_zero(&obs.dense[d0..d0 + s.opp_hand_dense])
+                {
+                    h.copy_from_slice(&s.empty_omega);
+                } else {
+                    let vid = map_vid(obs.ids[ID_OPP_HAND + slot], vn);
+                    h.copy_from_slice(&s.omega_id[vid * hdim..(vid + 1) * hdim]);
+                    for j in 0..s.opp_hand_dense {
+                        let x = obs.dense[d0 + j];
+                        if x == 0.0 {
+                            continue;
+                        }
+                        saxpy_col(h, &s.omega_dense[j * hdim..(j + 1) * hdim], x);
+                    }
+                    relu_inplace(h);
+                }
+                for o in 0..hdim {
+                    opp_sum[o] += h[o];
+                    if h[o] > opp_max[o] {
+                        opp_max[o] = h[o];
+                    }
+                }
+            }
+            saxpy_block(&mut acc[..h1], &s.opp_sum_w, &opp_sum[..hdim], h1);
+            saxpy_block(&mut acc[..h1], &s.opp_max_w, &opp_max[..hdim], h1);
+        }
+
+        add_bag(
+            &mut acc[..h1],
+            &s.bag_table,
+            vn,
+            h1,
+            0,
+            &obs.ids[self.id_deck..self.id_deck + N_DECK],
+        );
+        add_bag(
+            &mut acc[..h1],
+            &s.bag_table,
+            vn,
+            h1,
+            1,
+            &obs.ids[self.id_own_gy..self.id_own_gy + N_GY],
+        );
+        add_bag(
+            &mut acc[..h1],
+            &s.bag_table,
+            vn,
+            h1,
+            2,
+            &obs.ids[self.id_opp_gy..self.id_opp_gy + N_GY],
+        );
+        add_bag(
+            &mut acc[..h1],
+            &s.bag_table,
+            vn,
+            h1,
+            3,
+            &obs.ids[self.id_leg..self.id_leg + N_LEG],
+        );
+
+        let g0 = s.dense_global;
+        let gn = s.global_w.len() / h1;
+        for j in 0..gn {
+            let x = obs.dense[g0 + j];
+            if x == 0.0 {
+                continue;
+            }
+            saxpy_col(&mut acc[..h1], &s.global_w[j * h1..(j + 1) * h1], x);
+        }
+
+        relu_inplace(&mut acc[..h1]);
+        let mut buf = [[0.0f32; MAX_SET_HIDDEN]; 2];
+        buf[0][..h1].copy_from_slice(&acc[..h1]);
+        let mut src = 0usize;
+        let mut in_n = h1;
+        for i in 0..s.rest_w_t.len() {
+            let out_n = s.rest_out[i];
+            let dst = 1 - src;
+            let inp = buf[src];
+            buf[dst][..out_n].copy_from_slice(&s.rest_b[i]);
+            let wt = &s.rest_w_t[i];
+            for j in 0..in_n {
+                let x = inp[j];
+                if x == 0.0 {
+                    continue;
+                }
+                saxpy_col(&mut buf[dst][..out_n], &wt[j * out_n..j * out_n + out_n], x);
+            }
+            if i + 1 < s.rest_w_t.len() {
+                relu_inplace(&mut buf[dst][..out_n]);
+            }
+            src = dst;
+            in_n = out_n;
+        }
+        buf[src][0]
+    }
+
+    fn logit_set2(&self, obs: &Obs) -> f32 {
+        let s = self.set.as_ref().expect("set2 arch");
+        let vn = self.vocab_n;
+        let u = s.unit;
+        let p = s.pair;
+        let ldim = s.loc;
+        let hdim = s.hand;
+        let h1 = s.h1;
+
+        let mut phi = [0.0f32; N_BOARD * MAX_SET_UNIT];
+        let mut h2 = [0.0f32; MAX_SET_UNIT];
+        for slot in 0..N_BOARD {
+            let d0 = slot * SLOT_DENSE;
+            let dst = &mut phi[slot * u..(slot + 1) * u];
+            if obs.ids[slot] == VOCAB_EMPTY && dense_all_zero(&obs.dense[d0..d0 + SLOT_DENSE]) {
+                dst.copy_from_slice(&s.empty_phi);
+                continue;
+            }
+            let vid = map_vid(obs.ids[slot], vn);
+            dst.copy_from_slice(&s.phi_id[vid * u..(vid + 1) * u]);
+            for j in 0..SLOT_DENSE {
+                let x = obs.dense[d0 + j];
+                if x == 0.0 {
+                    continue;
+                }
+                saxpy_col(dst, &s.phi_dense[j * u..(j + 1) * u], x);
+            }
+            relu_inplace(dst);
+            h2[..u].copy_from_slice(&s.phi_b2);
+            for j in 0..u {
+                let x = dst[j];
+                if x == 0.0 {
+                    continue;
+                }
+                saxpy_col(&mut h2[..u], &s.phi_w2_t[j * u..(j + 1) * u], x);
+            }
+            relu_inplace(&mut h2[..u]);
+            dst.copy_from_slice(&h2[..u]);
+        }
+
+        let mut loc_out = [0.0f32; N_LOC * MAX_SET_LOC];
+        let mut own_sum = [0.0f32; MAX_SET_UNIT];
+        let mut own_max = [0.0f32; MAX_SET_UNIT];
+        let mut opp_sum = [0.0f32; MAX_SET_UNIT];
+        let mut opp_max = [0.0f32; MAX_SET_UNIT];
+        let mut rho_sum = [0.0f32; MAX_SET_PAIR];
+        let mut rho_max = [0.0f32; MAX_SET_PAIR];
+        let mut pair = [0.0f32; MAX_SET_PAIR];
+        for loc in 0..N_LOC {
+            own_sum[..u].fill(0.0);
+            opp_sum[..u].fill(0.0);
+            own_max[..u].fill(f32::NEG_INFINITY);
+            opp_max[..u].fill(f32::NEG_INFINITY);
+            rho_sum[..p].fill(0.0);
+            rho_max[..p].fill(f32::NEG_INFINITY);
+            let own0 = loc * SPACES_PER_LOC;
+            let opp0 = N_LOC * SPACES_PER_LOC + loc * SPACES_PER_LOC;
+            for k in 0..SPACES_PER_LOC {
+                for j in 0..u {
+                    let xo = phi[(own0 + k) * u + j];
+                    own_sum[j] += xo;
+                    if xo > own_max[j] {
+                        own_max[j] = xo;
+                    }
+                    let xp = phi[(opp0 + k) * u + j];
+                    opp_sum[j] += xp;
+                    if xp > opp_max[j] {
+                        opp_max[j] = xp;
+                    }
+                }
+            }
+            for i in 0..SPACES_PER_LOC {
+                let own_slot = own0 + i;
+                let own_empty = obs.ids[own_slot] == VOCAB_EMPTY
+                    && dense_all_zero(
+                        &obs.dense[own_slot * SLOT_DENSE..own_slot * SLOT_DENSE + SLOT_DENSE],
+                    );
+                for j in 0..SPACES_PER_LOC {
+                    let opp_slot = opp0 + j;
+                    let opp_empty = obs.ids[opp_slot] == VOCAB_EMPTY
+                        && dense_all_zero(
+                            &obs.dense[opp_slot * SLOT_DENSE..opp_slot * SLOT_DENSE + SLOT_DENSE],
+                        );
+                    let rho = &mut pair[..p];
+                    if own_empty && opp_empty {
+                        rho.copy_from_slice(&s.empty_rho);
+                    } else {
+                        rho.copy_from_slice(&s.rho_b);
+                        let a = &phi[own_slot * u..(own_slot + 1) * u];
+                        let b = &phi[opp_slot * u..(opp_slot + 1) * u];
+                        for t in 0..u {
+                            let xa = a[t];
+                            if xa != 0.0 {
+                                saxpy_col(rho, &s.rho_own_t[t * p..(t + 1) * p], xa);
+                            }
+                            let xb = b[t];
+                            if xb != 0.0 {
+                                saxpy_col(rho, &s.rho_opp_t[t * p..(t + 1) * p], xb);
+                            }
+                        }
+                        relu_inplace(rho);
+                    }
+                    for t in 0..p {
+                        rho_sum[t] += rho[t];
+                        if rho[t] > rho_max[t] {
+                            rho_max[t] = rho[t];
+                        }
+                    }
+                }
+            }
+            let vid = map_vid(obs.ids[ID_LOC + loc], vn);
+            let dst = &mut loc_out[loc * ldim..(loc + 1) * ldim];
+            dst.copy_from_slice(&s.psi_id[vid * ldim..(vid + 1) * ldim]);
+            for j in 0..u {
+                let xo = own_sum[j];
+                if xo != 0.0 {
+                    saxpy_col(dst, &s.psi_own_t[j * ldim..(j + 1) * ldim], xo);
+                }
+                let xm = own_max[j];
+                if xm != 0.0 {
+                    saxpy_col(dst, &s.psi_own_max_t[j * ldim..(j + 1) * ldim], xm);
+                }
+                let xp = opp_sum[j];
+                if xp != 0.0 {
+                    saxpy_col(dst, &s.psi_opp_t[j * ldim..(j + 1) * ldim], xp);
+                }
+                let xn = opp_max[j];
+                if xn != 0.0 {
+                    saxpy_col(dst, &s.psi_opp_max_t[j * ldim..(j + 1) * ldim], xn);
+                }
+            }
+            for j in 0..p {
+                let xs = rho_sum[j];
+                if xs != 0.0 {
+                    saxpy_col(dst, &s.psi_rho_sum_t[j * ldim..(j + 1) * ldim], xs);
+                }
+                let xm = rho_max[j];
+                if xm != 0.0 {
+                    saxpy_col(dst, &s.psi_rho_max_t[j * ldim..(j + 1) * ldim], xm);
                 }
             }
             let d0 = DENSE_LOC + loc * LOC_DENSE;
@@ -1442,7 +1856,8 @@ fn parse_arch_kind(arch: &Json) -> Result<ArchKind, NetError> {
     match arch.get("kind").and_then(|x| x.as_str()) {
         None | Some("flat") => Ok(ArchKind::Flat),
         Some("set") => Ok(ArchKind::Set),
-        Some(other) => Err(format!("arch.kind {other} unknown (want flat or set)").into()),
+        Some("set2") => Ok(ArchKind::Set2),
+        Some(other) => Err(format!("arch.kind {other} unknown (want flat, set, or set2)").into()),
     }
 }
 
@@ -1986,6 +2401,57 @@ mod set_fast_tests {
         .to_string()
     }
 
+    fn default_dim_set2_json() -> String {
+        let e = 8usize;
+        let u = 32usize;
+        let l = 64usize;
+        let h = 32usize;
+        let p = 32usize;
+        let h1 = 64usize;
+        let h2 = 32usize;
+        let inn = set_trunk_in_dim(e, l, h, LAYOUT_VERSION);
+        let vn = 4usize;
+        let z = fill_pat(vn, e, 1);
+        serde_json::json!({
+            "format_version": 1,
+            "encoding": layout_json_for(LAYOUT_VERSION),
+            "vocab": ["", "<unknown>", "<unrevealed>", "dummy"],
+            "arch": {
+                "kind": "set2",
+                "emb": e,
+                "hidden": [h1, h2],
+                "set_unit": u,
+                "set_loc": l,
+                "set_hand": h,
+                "set_pair": p
+            },
+            "weights": {
+                "emb_board": z.clone(),
+                "emb_loc": fill_pat(vn, e, 2),
+                "emb_hand": fill_pat(vn, e, 3),
+                "emb_deck": fill_pat(vn, e, 4),
+                "emb_own_gy": fill_pat(vn, e, 5),
+                "emb_opp_gy": fill_pat(vn, e, 6),
+                "emb_leg": fill_pat(vn, e, 7),
+                "phi": [
+                    { "w": fill_pat(u, e + SD, 8), "b": fill_vec(u, 9) },
+                    { "w": fill_pat(u, u, 10), "b": fill_vec(u, 11) },
+                ],
+                "rho": [{ "w": fill_pat(p, 2 * u, 23), "b": fill_vec(p, 24) }],
+                "psi": [{ "w": fill_pat(l, 4 * u + 2 * p + e + LOC_DENSE, 12), "b": fill_vec(l, 13) }],
+                "chi": [{ "w": fill_pat(h, e + HAND_DENSE, 14), "b": fill_vec(h, 15) }],
+                "omega": [{ "w": fill_pat(h, e + OPP_HAND_DENSE, 16), "b": fill_vec(h, 17) }],
+                "layers": [
+                    { "w": fill_pat(h1, inn, 18), "b": fill_vec(h1, 19) },
+                    { "w": fill_pat(h2, h1, 20), "b": fill_vec(h2, 21) },
+                    { "w": fill_pat(1, h2, 22), "b": [0.05] },
+                ]
+            },
+            "meta": { "test": true }
+        })
+        .to_string()
+    }
+
     fn load_trained_set(db: &CardDb) -> Option<ValueNet> {
         let p = Path::new("/tmp/kestrel-set-net/set.json");
         if p.is_file() {
@@ -2246,6 +2712,22 @@ mod set_fast_tests {
         assert_eq!(a.to_bits(), net.logit_set_reference(&empty).to_bits());
     }
 
+    #[test]
+    fn set2_empty_id_nonzero_dense_is_not_the_empty_cache() {
+        let net = ValueNet::from_json(&default_dim_set2_json()).unwrap();
+        assert_eq!(net.kind, ArchKind::Set2);
+        let empty = Obs::default();
+        let mut dirty = Obs::default();
+        dirty.dense[0] = 1.0;
+        let a = net.logit(&empty);
+        let b = net.logit(&dirty);
+        assert_ne!(
+            a.to_bits(),
+            b.to_bits(),
+            "empty-id + nonzero dense must not reuse the empty φ/ρ caches"
+        );
+    }
+
     /// `cargo test --release -p kestrel-engine --lib set_forward_timing -- --ignored --nocapture`
     #[test]
     #[ignore]
@@ -2305,18 +2787,47 @@ mod set_fast_tests {
 
         let flat_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wasm/nets/strongest.json");
         if flat_path.is_file() {
-            let flat = ValueNet::load_with_db(&flat_path, Some(&db)).expect("flat strongest");
-            assert_eq!(flat.kind, ArchKind::Flat);
-            let mut fobs = Obs::default();
-            encode_layout(&st, &db, 0, &flat.vocab, &mut fobs, flat.layout_version);
-            let flat_logit = bench("flat logit (strongest)", || flat.logit(&fobs));
-            let flat_value = bench("flat value (encode+folded)", || flat.value(&st, &db, 0));
-            eprintln!(
-                "ratio set/flat logit {:.2}  set-fast/reference {:.2}  set-value/flat-value {:.2}",
-                set_logit as f64 / flat_logit as f64,
-                set_logit as f64 / set_ref as f64,
-                set_value as f64 / flat_value as f64
-            );
+            let bundled = ValueNet::load_with_db(&flat_path, Some(&db)).expect("bundled strongest");
+            if bundled.kind == ArchKind::Flat {
+                let mut fobs = Obs::default();
+                encode_layout(
+                    &st,
+                    &db,
+                    0,
+                    &bundled.vocab,
+                    &mut fobs,
+                    bundled.layout_version,
+                );
+                let flat_logit = bench("flat logit (strongest)", || bundled.logit(&fobs));
+                let flat_value = bench("flat value (encode+folded)", || bundled.value(&st, &db, 0));
+                eprintln!(
+                    "ratio set/flat logit {:.2}  set-fast/reference {:.2}  set-value/flat-value {:.2}",
+                    set_logit as f64 / flat_logit as f64,
+                    set_logit as f64 / set_ref as f64,
+                    set_value as f64 / flat_value as f64
+                );
+            } else {
+                eprintln!("bundled strongest is {:?}; skip flat timing", bundled.kind);
+                eprintln!(
+                    "set-fast/reference {:.2}",
+                    set_logit as f64 / set_ref as f64
+                );
+            }
         }
+
+        let set2 = ValueNet::from_json(&default_dim_set2_json()).unwrap();
+        assert_eq!(set2.kind, ArchKind::Set2);
+        let mut i2 = 0usize;
+        let nobs2 = obs.len();
+        let set2_logit = bench("set2 logit mixed (fast)", || {
+            let z = set2.logit(&obs[i2 % nobs2]);
+            i2 += 1;
+            z
+        });
+        let _ = bench("set2 logit empty-obs (fast)", || set2.logit(&empty));
+        eprintln!(
+            "ratio set2/set logit {:.2}",
+            set2_logit as f64 / set_logit as f64
+        );
     }
 }

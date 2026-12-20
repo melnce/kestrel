@@ -92,7 +92,9 @@ Then MLP: `ReLU` hidden layers (default **256, 128**) → 1 logit → **sigmoid*
 4. **Rest:** own-deck / own-gy / opp-gy / legendary bags (id 0 skipped) and global dense, exactly as the flat net.
 5. **Trunk:** concat `[ψ_0, ψ_1, ψ_2, hand_sum, hand_max, opp_sum, opp_max, bags, globals]` → MLP `--hidden` (smoke default **128,64**) → 1 logit. `--residual` is unchanged.
 
-Flat nets omit `arch.kind` (or may set `kind: "flat"`). `--init` refuses mixing flat and set. `loop.py` passes `--arch` / `--set-unit` / `--set-loc` / `--set-hand` through to `train_value.py` when given; loop defaults are unchanged (flat).
+**Set2** (`train_value.py --arch set2`; JSON `"kind": "set2"` plus `set_pair`). Same φ / χ / ω / trunk as set. ψ input per location is `[sum φ own, max φ own, sum φ opp, max φ opp, sum_ij ρ(φ_own_i, φ_opp_j), max_ij ρ(φ_own_i, φ_opp_j), loc_emb, loc_dense]`. ρ(a, b) = ReLU(Linear([a, b])) with width `--set-pair` (default **32**), shared across the 9 own×opp pairs at a location. Max is element-wise after ReLU, same as hand pooling. Empty slots still run through φ and all 9 ρ pairs; Rust caches φ/χ/ω of an empty slot and ρ of two empty slots.
+
+Flat nets omit `arch.kind` (or may set `kind: "flat"`). `--init` refuses mixing flat, set, and set2. `loop.py` passes `--arch` / `--set-unit` / `--set-loc` / `--set-hand` / `--set-pair` through to `train_value.py` when given; loop defaults are unchanged (flat).
 
 Layer shapes at the defaults (`E=8`, layout v3, `set_unit=32`, `set_loc=64`, `set_hand=32`, hidden `128,64`):
 
@@ -100,7 +102,8 @@ Layer shapes at the defaults (`E=8`, layout v3, `set_unit=32`, `set_loc=64`, `se
 |---|---|
 | φ₀ | `[32, E+18]` |
 | φ₁ | `[32, 32]` |
-| ψ | `[64, 2·32 + E + 8]` |
+| ψ | `[64, 2·32 + E + 8]` (set2: `[64, 4·32 + 2·32 + E + 8]`) |
+| ρ (set2) | `[32, 2·32]` |
 | χ | `[32, E+6]` |
 | ω | `[32, E+3]` |
 | trunk₀ | `[128, 3·64 + 64 + 64 + 4E + 72]` = `[128, 424]` at `E=8` |
@@ -123,11 +126,12 @@ encoding: { layout_version, dense_len, ids_len, n_board, … }
 vocab: [string]
   arch: { emb, hidden: [256, 128], f_card, f_loc }   # f_* on v2+; kind omitted = flat
   # set: arch.kind = "set", set_unit, set_loc, set_hand
+  # set2: arch.kind = "set2", plus set_pair
 features: { card: [names], loc: [names] }         # v2+; W_f mapped by name at load
 weights:
   emb_board, emb_loc, emb_hand, emb_deck, emb_own_gy, emb_opp_gy, emb_leg   # [V, E]
   W_f_card, W_f_loc   # v2+, [E, F]
-  # set only: phi, psi, chi, omega  (arrays of {w, b})
+  # set: phi, psi, chi, omega  (arrays of {w, b}); set2 adds rho
   layers: [ { w: [out, in], b: [out] }, … ]  # flat = first MLP; set = trunk
 meta: { training data, metrics, … }
 ```
@@ -189,9 +193,10 @@ python py/train_value.py --data data/smoke --out nets/mix.json --target mix --mi
 python py/train_value.py --data data/smoke --out nets/lam.json --target lambda --lambda 0.75 --device cpu
 python py/train_value.py --data data/smoke --out nets/res.json --target lambda --lambda 0.75 --residual --device cpu
 python py/train_value.py --data data/smoke --out nets/set.json --arch set --emb 8 --hidden 128,64 --device cpu
+python py/train_value.py --data data/smoke --out nets/set2.json --arch set2 --emb 8 --hidden 128,64 --device cpu
 ```
 
-`py/loop.py` passes `--target`, `--mix`, `--lambda`, `--residual`, and `--arch` / `--set-unit` / `--set-loc` / `--set-hand` through to training. Defaults are unchanged (`outcome`, no residual, **flat**). `--residual --init` of a non-residual net is refused (retrain from scratch, like a v1 net into v2). `--init` of a flat net into `--arch set` (or the reverse) is refused. The first residual generation in the loop needs `--no-init` so training does not load the prior non-residual checkpoint.
+`py/loop.py` passes `--target`, `--mix`, `--lambda`, `--residual`, and `--arch` / `--set-unit` / `--set-loc` / `--set-hand` / `--set-pair` through to training. Defaults are unchanged (`outcome`, no residual, **flat**). `--residual --init` of a non-residual net is refused (retrain from scratch, like a v1 net into v2). `--init` of a flat net into `--arch set` or `--arch set2` (or mixing set and set2) is refused. The first residual generation in the loop needs `--no-init` so training does not load the prior non-residual checkpoint.
 
 ## Commands
 
@@ -268,7 +273,7 @@ Windows PowerShell: see `py/README.md`.
 
 ## Honesty
 
-The smoke net is a plumbing check. It is **not** a strength claim. `train_value.py` runs a Rust/Python parity check (max abs diff `1e-4`; lengths must match) and perturbs the **output bias** so the fail-path does not depend on a live ReLU. `python py/train_value.py --selftest` proves both branches without cargo, for **flat and set** archs, plus `--init` mixing refusal.
+The smoke net is a plumbing check. It is **not** a strength claim. `train_value.py` runs a Rust/Python parity check (max abs diff `1e-4`; lengths must match) and perturbs the **output bias** so the fail-path does not depend on a live ReLU. `python py/train_value.py --selftest` proves both branches without cargo, for **flat, set, and set2** archs, plus `--init` mixing refusal.
 
 Datagen plays games in batches of 2,000 (RAM-bounded), writes shards as they fill, and prints per-batch progress. `.npy` output is independent of `--threads` and batch size for a given seed.
 

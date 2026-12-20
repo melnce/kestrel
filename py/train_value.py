@@ -20,6 +20,7 @@ from torch.utils.data import DataLoader, Dataset
 from value_arch import (
     ARCH_FLAT,
     ARCH_SET,
+    ARCH_SET2,
     DENSE_LEN,
     DENSE_LEN_V2,
     DENSE_OPP_HAND,
@@ -33,8 +34,10 @@ from value_arch import (
     LAYOUT_VERSION_V2,
     SET_HAND_DEFAULT,
     SET_LOC_DEFAULT,
+    SET_PAIR_DEFAULT,
     SET_UNIT_DEFAULT,
     SetValueNet,
+    SetValueNet2,
     ValueNet,
     accuracy,
     brier,
@@ -46,6 +49,7 @@ from value_arch import (
     load_init,
     log_loss,
     logit_prob_t,
+    is_set_kind,
     n_parameters,
     parse_arch_kind,
     roc_auc,
@@ -511,6 +515,7 @@ def make_model(
     set_unit: int,
     set_loc: int,
     set_hand: int,
+    set_pair: int = SET_PAIR_DEFAULT,
 ) -> ValueNet:
     if arch == ARCH_SET:
         return SetValueNet(
@@ -523,6 +528,19 @@ def make_model(
             set_unit=set_unit,
             set_loc=set_loc,
             set_hand=set_hand,
+        )
+    if arch == ARCH_SET2:
+        return SetValueNet2(
+            vocab_n,
+            emb,
+            hidden,
+            layout_version=layout,
+            f_card=f_card,
+            f_loc=f_loc,
+            set_unit=set_unit,
+            set_loc=set_loc,
+            set_hand=set_hand,
+            set_pair=set_pair,
         )
     return ValueNet(
         vocab_n,
@@ -793,6 +811,8 @@ def selftest() -> None:
     d1, d2 = _selftest_parity_model(model, dense, ids, "flat")
     set_model = SetValueNet(8, 4, [8, 4], set_unit=8, set_loc=8, set_hand=8)
     d1s, d2s = _selftest_parity_model(set_model, dense, ids, "set")
+    set2_model = SetValueNet2(8, 4, [8, 4], set_unit=8, set_loc=8, set_hand=8, set_pair=8)
+    d1s2, d2s2 = _selftest_parity_model(set2_model, dense, ids, "set2")
 
     y = np.array([1.0, 1.0, 1.0], dtype=np.float64)
     sv = np.array([0.4, 0.6, 0.8], dtype=np.float64)
@@ -811,7 +831,7 @@ def selftest() -> None:
     if not np.allclose(lam, [0.8625, 0.95, 1.0], atol=1e-6):
         raise ParityError(f"selftest lambda_targets {lam}")
     hand = np.full((16,), 0.5, dtype=np.float32)
-    for tag, m in (("flat", model), ("set", set_model)):
+    for tag, m in (("flat", model), ("set", set_model), ("set2", set2_model)):
         m.residual = True
         m.zero_last_layer()
         with torch.no_grad():
@@ -850,6 +870,7 @@ def selftest() -> None:
         vocab = [str(i) for i in range(8)]
         flat_path = tmp / "flat.json"
         set_path = tmp / "set.json"
+        set2_path = tmp / "set2.json"
         export_json(ValueNet(8, 4, [8, 4]), vocab, {"test": True}, flat_path)
         export_json(
             SetValueNet(8, 4, [8, 4], set_unit=8, set_loc=8, set_hand=8),
@@ -857,12 +878,23 @@ def selftest() -> None:
             {"test": True},
             set_path,
         )
+        export_json(
+            SetValueNet2(8, 4, [8, 4], set_unit=8, set_loc=8, set_hand=8, set_pair=8),
+            vocab,
+            {"test": True},
+            set2_path,
+        )
         flat_obj = json.loads(flat_path.read_text(encoding="utf-8"))
         if "kind" in flat_obj.get("arch", {}):
             raise ParityError("selftest broken: flat export wrote arch.kind")
         set_obj = json.loads(set_path.read_text(encoding="utf-8"))
         if parse_arch_kind(set_obj.get("arch")) != ARCH_SET:
             raise ParityError("selftest broken: set export missing arch.kind")
+        set2_obj = json.loads(set2_path.read_text(encoding="utf-8"))
+        if parse_arch_kind(set2_obj.get("arch")) != ARCH_SET2:
+            raise ParityError("selftest broken: set2 export missing arch.kind")
+        if "rho" not in set2_obj.get("weights", {}):
+            raise ParityError("selftest broken: set2 export missing weights.rho")
         try:
             load_init(flat_path, 8, 4, [8, 4], torch.device("cpu"), LAYOUT_VERSION, kind=ARCH_SET)
             raise ParityError("selftest broken: flat→set init refusal did not fire")
@@ -872,6 +904,24 @@ def selftest() -> None:
         try:
             load_init(set_path, 8, 4, [8, 4], torch.device("cpu"), LAYOUT_VERSION, kind=ARCH_FLAT)
             raise ParityError("selftest broken: set→flat init refusal did not fire")
+        except SystemExit as e:
+            if "do not mix architectures" not in str(e):
+                raise ParityError(str(e)) from e
+        try:
+            load_init(
+                set_path,
+                8,
+                4,
+                [8, 4],
+                torch.device("cpu"),
+                LAYOUT_VERSION,
+                kind=ARCH_SET2,
+                set_unit=8,
+                set_loc=8,
+                set_hand=8,
+                set_pair=8,
+            )
+            raise ParityError("selftest broken: set→set2 init refusal did not fire")
         except SystemExit as e:
             if "do not mix architectures" not in str(e):
                 raise ParityError(str(e)) from e
@@ -887,8 +937,23 @@ def selftest() -> None:
             set_loc=8,
             set_hand=8,
         )
-        if not isinstance(loaded_set, SetValueNet):
+        if not isinstance(loaded_set, SetValueNet) or isinstance(loaded_set, SetValueNet2):
             raise ParityError("selftest broken: load_init set did not return SetValueNet")
+        loaded_set2 = load_init(
+            set2_path,
+            8,
+            4,
+            [8, 4],
+            torch.device("cpu"),
+            LAYOUT_VERSION,
+            kind=ARCH_SET2,
+            set_unit=8,
+            set_loc=8,
+            set_hand=8,
+            set_pair=8,
+        )
+        if not isinstance(loaded_set2, SetValueNet2):
+            raise ParityError("selftest broken: load_init set2 did not return SetValueNet2")
     mig = migrate_v2_v3_selftest()
     cargo_mig = migrate_v2_v3_datagen_selftest()
     extra = f"  v2→v3 max abs diff {mig:.3e}"
@@ -897,6 +962,7 @@ def selftest() -> None:
     print(
         f"selftest ok  unperturbed diff {d1:.3e}  perturbed-bias diff {d2:.3e}  "
         f"set unperturbed {d1s:.3e}  set perturbed-bias {d2s:.3e}  "
+        f"set2 unperturbed {d1s2:.3e}  set2 perturbed-bias {d2s2:.3e}  "
         f"mix/lambda/residual ok{extra}"
     )
 
@@ -1089,9 +1155,9 @@ def main() -> None:
     ap.add_argument("--hidden", default="256,128")
     ap.add_argument(
         "--arch",
-        choices=(ARCH_FLAT, ARCH_SET),
+        choices=(ARCH_FLAT, ARCH_SET, ARCH_SET2),
         default=ARCH_FLAT,
-        help="value-net architecture (default flat; set = shared per-unit encoders)",
+        help="value-net architecture (default flat; set = Deep Sets; set2 = pairwise ρ + max)",
     )
     ap.add_argument(
         "--set-unit",
@@ -1110,6 +1176,12 @@ def main() -> None:
         type=int,
         default=SET_HAND_DEFAULT,
         help=f"set-arch hand encoder width χ/ω (default {SET_HAND_DEFAULT})",
+    )
+    ap.add_argument(
+        "--set-pair",
+        type=int,
+        default=SET_PAIR_DEFAULT,
+        help=f"set2 pairwise ρ width (default {SET_PAIR_DEFAULT})",
     )
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--weight-decay", type=float, default=1e-4)
@@ -1201,7 +1273,8 @@ def main() -> None:
         + f"  arch {arch}"
         + (
             f"  set_unit={args.set_unit} set_loc={args.set_loc} set_hand={args.set_hand}"
-            if arch == ARCH_SET
+            + (f" set_pair={args.set_pair}" if arch == ARCH_SET2 else "")
+            if is_set_kind(arch)
             else ""
         )
     )
@@ -1219,6 +1292,7 @@ def main() -> None:
             set_unit=args.set_unit,
             set_loc=args.set_loc,
             set_hand=args.set_hand,
+            set_pair=args.set_pair,
         )
         init_residual = bool(model.residual)
         refuse_residual_from_nonresidual(init_residual, bool(args.residual), args.init)
@@ -1234,6 +1308,7 @@ def main() -> None:
             args.set_unit,
             args.set_loc,
             args.set_hand,
+            args.set_pair,
         ).to(device)
     residual = bool(args.residual or init_residual)
     model.residual = residual
@@ -1365,9 +1440,10 @@ def main() -> None:
         "emb": args.emb,
         "hidden": hidden,
         "arch": arch,
-        "set_unit": args.set_unit if arch == ARCH_SET else None,
-        "set_loc": args.set_loc if arch == ARCH_SET else None,
-        "set_hand": args.set_hand if arch == ARCH_SET else None,
+        "set_unit": args.set_unit if is_set_kind(arch) else None,
+        "set_loc": args.set_loc if is_set_kind(arch) else None,
+        "set_hand": args.set_hand if is_set_kind(arch) else None,
+        "set_pair": args.set_pair if arch == ARCH_SET2 else None,
         "params": n_params,
         "best_epoch": best_epoch,
         "id_dropout": id_dropout,

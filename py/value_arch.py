@@ -63,9 +63,11 @@ EVAL_V1 = "eval_v1"
 EVAL_V2 = "eval_v2"
 ARCH_FLAT = "flat"
 ARCH_SET = "set"
+ARCH_SET2 = "set2"
 SET_UNIT_DEFAULT = 32
 SET_LOC_DEFAULT = 64
 SET_HAND_DEFAULT = 32
+SET_PAIR_DEFAULT = 32
 # Board: me then opponent, location-major then space (engine/src/bot/encode.rs).
 SPACES_PER_LOC = N_BOARD // (2 * N_LOC)
 
@@ -187,7 +189,13 @@ def parse_arch_kind(arch: dict | None) -> str:
         return ARCH_FLAT
     if k == ARCH_SET:
         return ARCH_SET
-    raise SystemExit(f"arch.kind {k!r} unknown (want flat or set)")
+    if k == ARCH_SET2:
+        return ARCH_SET2
+    raise SystemExit(f"arch.kind {k!r} unknown (want flat, set, or set2)")
+
+
+def is_set_kind(kind: str) -> bool:
+    return kind in (ARCH_SET, ARCH_SET2)
 
 
 def n_parameters(model: nn.Module) -> int:
@@ -573,6 +581,7 @@ class SetValueNet(ValueNet):
         set_unit: int = SET_UNIT_DEFAULT,
         set_loc: int = SET_LOC_DEFAULT,
         set_hand: int = SET_HAND_DEFAULT,
+        set_pair: int | None = None,
     ):
         nn.Module.__init__(self)
         _init_embed_tables(self, vocab_n, emb, hidden, layout_version, f_card, f_loc)
@@ -592,10 +601,19 @@ class SetValueNet(ValueNet):
                 nn.Linear(u, u),
             ]
         )
-        # ψ: [sum φ own, sum φ opp, loc_emb (+ W_f), loc_dense] → Linear → ReLU
-        self.psi = nn.ModuleList(
-            [nn.Linear(2 * u + emb + LOC_DENSE, self.set_loc)]
-        )
+        # set:  ψ input [sum φ own, sum φ opp, loc_emb, loc_dense]
+        # set2: ψ input [sum/max φ own, sum/max φ opp, sum/max ρ, loc_emb, loc_dense]
+        if set_pair is not None:
+            if set_pair < 1:
+                raise ValueError("set_pair must be >= 1")
+            self.set_pair = int(set_pair)
+            self.rho = nn.ModuleList([nn.Linear(2 * u, self.set_pair)])
+            psi_in = 4 * u + 2 * self.set_pair + emb + LOC_DENSE
+        else:
+            self.set_pair = 0
+            self.rho = None
+            psi_in = 2 * u + emb + LOC_DENSE
+        self.psi = nn.ModuleList([nn.Linear(psi_in, self.set_loc)])
         # χ: [card_emb, hand_dense] → Linear → ReLU; pool sum+max
         self.chi = nn.ModuleList([nn.Linear(emb + hd, self.set_hand)])
         self.omega = (
@@ -630,6 +648,19 @@ class SetValueNet(ValueNet):
         return self._slot(
             self.emb_loc, dropped, feat, self.W_f_loc if use_loc else None
         )
+
+    def _psi_loc_in(
+        self,
+        phi: torch.Tensor,
+        loc: int,
+        loc_emb: torch.Tensor,
+        feat_d: torch.Tensor,
+    ) -> torch.Tensor:
+        """ψ input at one location: [sum φ own, sum φ opp, loc_emb, loc_dense]."""
+        own = phi[:, loc * SPACES_PER_LOC : (loc + 1) * SPACES_PER_LOC].sum(dim=1)
+        opp0 = N_LOC * SPACES_PER_LOC + loc * SPACES_PER_LOC
+        opp = phi[:, opp0 : opp0 + SPACES_PER_LOC].sum(dim=1)
+        return torch.cat([own, opp, loc_emb, feat_d], dim=1)
 
     def concat_x(self, dense: torch.Tensor, ids: torch.Tensor, id_dropout: float = 0.0) -> torch.Tensor:
         """Set trunk input (not the flat concatenated-x). Used by tests."""
@@ -669,9 +700,6 @@ class SetValueNet(ValueNet):
             self.layout_version
         )
         for loc in range(N_LOC):
-            own = phi[:, loc * SPACES_PER_LOC : (loc + 1) * SPACES_PER_LOC].sum(dim=1)
-            opp0 = N_LOC * SPACES_PER_LOC + loc * SPACES_PER_LOC
-            opp = phi[:, opp0 : opp0 + SPACES_PER_LOC].sum(dim=1)
             e = self._loc_emb(
                 orig[:, ID_LOC + loc],
                 dropped[:, ID_LOC + loc],
@@ -679,7 +707,7 @@ class SetValueNet(ValueNet):
             )
             feat_d = dense[:, d : d + LOC_DENSE]
             d += LOC_DENSE
-            loc_in = torch.cat([own, opp, e, feat_d], dim=1)
+            loc_in = self._psi_loc_in(phi, loc, e, feat_d)
             loc_out.append(F.relu(self.psi[0](loc_in)))
         loc_cat = torch.cat(loc_out, dim=1)
 
@@ -769,6 +797,72 @@ class SetValueNet(ValueNet):
         return x.squeeze(-1)
 
 
+class SetValueNet2(SetValueNet):
+    """Set architecture plus pairwise own-vs-opponent ρ and max pooling.
+
+    ψ input per location:
+    [sum φ own, max φ own, sum φ opp, max φ opp,
+     sum_ij ρ(φ_own_i, φ_opp_j), max_ij ρ(φ_own_i, φ_opp_j),
+     loc_emb, loc_dense]
+    with ρ(a, b) = ReLU(Linear([a, b])), width set_pair, shared across pairs.
+    Empty slots still run through φ and through all 9 ρ pairs.
+    """
+
+    kind = ARCH_SET2
+
+    def __init__(
+        self,
+        vocab_n: int,
+        emb: int,
+        hidden: list[int],
+        layout_version: int = LAYOUT_VERSION,
+        f_card: int = 0,
+        f_loc: int = 0,
+        set_unit: int = SET_UNIT_DEFAULT,
+        set_loc: int = SET_LOC_DEFAULT,
+        set_hand: int = SET_HAND_DEFAULT,
+        set_pair: int = SET_PAIR_DEFAULT,
+    ):
+        super().__init__(
+            vocab_n,
+            emb,
+            hidden,
+            layout_version=layout_version,
+            f_card=f_card,
+            f_loc=f_loc,
+            set_unit=set_unit,
+            set_loc=set_loc,
+            set_hand=set_hand,
+            set_pair=set_pair,
+        )
+
+    def _psi_loc_in(
+        self,
+        phi: torch.Tensor,
+        loc: int,
+        loc_emb: torch.Tensor,
+        feat_d: torch.Tensor,
+    ) -> torch.Tensor:
+        own_slots = phi[:, loc * SPACES_PER_LOC : (loc + 1) * SPACES_PER_LOC]
+        opp0 = N_LOC * SPACES_PER_LOC + loc * SPACES_PER_LOC
+        opp_slots = phi[:, opp0 : opp0 + SPACES_PER_LOC]
+        own_sum = own_slots.sum(dim=1)
+        own_max = own_slots.amax(dim=1)
+        opp_sum = opp_slots.sum(dim=1)
+        opp_max = opp_slots.amax(dim=1)
+        # 9 pairs, i own × j opp, order (i, j) = (0,0), (0,1), (0,2), (1,0), ...
+        bsz, nsp, u = own_slots.shape
+        a = own_slots.unsqueeze(2).expand(bsz, nsp, nsp, u).reshape(bsz, nsp * nsp, u)
+        b = opp_slots.unsqueeze(1).expand(bsz, nsp, nsp, u).reshape(bsz, nsp * nsp, u)
+        rho = F.relu(self.rho[0](torch.cat([a, b], dim=-1)))
+        rho_sum = rho.sum(dim=1)
+        rho_max = rho.amax(dim=1)
+        return torch.cat(
+            [own_sum, own_max, opp_sum, opp_max, rho_sum, rho_max, loc_emb, feat_d],
+            dim=1,
+        )
+
+
 def layout_dict(layout_version: int = LAYOUT_VERSION) -> dict:
     g = global_dense_for(layout_version)
     dlen = dense_len_for(layout_version)
@@ -829,12 +923,14 @@ def export_json(model: ValueNet, vocab: list[str], meta: dict, path: Path) -> No
     if model.W_f_loc is not None:
         weights["W_f_loc"] = model.W_f_loc.weight.detach().cpu().tolist()
     kind = getattr(model, "kind", ARCH_FLAT)
-    if kind == ARCH_SET:
+    if is_set_kind(kind):
         weights["phi"] = _linear_specs(model.phi)
         weights["psi"] = _linear_specs(model.psi)
         weights["chi"] = _linear_specs(model.chi)
         if model.omega is not None:
             weights["omega"] = _linear_specs(model.omega)
+        if kind == ARCH_SET2:
+            weights["rho"] = _linear_specs(model.rho)
     arch = {"emb": model.emb, "hidden": model.hidden}
     # Flat nets omit kind (or may load kind: "flat") so existing JSON stays bit-identical.
     if kind == ARCH_SET:
@@ -842,6 +938,12 @@ def export_json(model: ValueNet, vocab: list[str], meta: dict, path: Path) -> No
         arch["set_unit"] = model.set_unit
         arch["set_loc"] = model.set_loc
         arch["set_hand"] = model.set_hand
+    elif kind == ARCH_SET2:
+        arch["kind"] = ARCH_SET2
+        arch["set_unit"] = model.set_unit
+        arch["set_loc"] = model.set_loc
+        arch["set_hand"] = model.set_hand
+        arch["set_pair"] = model.set_pair
     if model.f_card:
         arch["f_card"] = model.f_card
     if model.f_loc:
@@ -875,6 +977,7 @@ def load_init(
     set_unit: int = SET_UNIT_DEFAULT,
     set_loc: int = SET_LOC_DEFAULT,
     set_hand: int = SET_HAND_DEFAULT,
+    set_pair: int = SET_PAIR_DEFAULT,
 ) -> ValueNet:
     obj = json.loads(path.read_text(encoding="utf-8"))
     init_layout = int(obj.get("encoding", {}).get("layout_version", LAYOUT_VERSION_V1))
@@ -891,9 +994,9 @@ def load_init(
         raise SystemExit(
             f"--init is arch {init_kind} but --arch {want_kind}; do not mix architectures"
         )
-    if init_kind == ARCH_SET and migrate_v2_to_v3:
+    if is_set_kind(init_kind) and migrate_v2_to_v3:
         raise SystemExit(
-            "--init set net does not migrate v2→v3; retrain from scratch (no --init)"
+            f"--init {init_kind} net does not migrate v2→v3; retrain from scratch (no --init)"
         )
     if arch["emb"] != emb or list(arch["hidden"]) != list(hidden):
         raise SystemExit(
@@ -926,6 +1029,29 @@ def load_init(
             set_loc=set_loc,
             set_hand=set_hand,
         )
+    elif init_kind == ARCH_SET2:
+        iu = int(arch.get("set_unit", SET_UNIT_DEFAULT))
+        il = int(arch.get("set_loc", SET_LOC_DEFAULT))
+        ih = int(arch.get("set_hand", SET_HAND_DEFAULT))
+        ip = int(arch.get("set_pair", SET_PAIR_DEFAULT))
+        if iu != set_unit or il != set_loc or ih != set_hand or ip != set_pair:
+            raise SystemExit(
+                f"--init arch set_unit={iu} set_loc={il} set_hand={ih} set_pair={ip} "
+                f"does not match --set-unit {set_unit} --set-loc {set_loc} "
+                f"--set-hand {set_hand} --set-pair {set_pair}"
+            )
+        model = SetValueNet2(
+            vocab_n,
+            emb,
+            hidden,
+            layout_version=layout_version,
+            f_card=f_card,
+            f_loc=f_loc,
+            set_unit=set_unit,
+            set_loc=set_loc,
+            set_hand=set_hand,
+            set_pair=set_pair,
+        )
     else:
         model = ValueNet(vocab_n, emb, hidden, layout_version=layout_version, f_card=f_card, f_loc=f_loc)
     w = obj["weights"]
@@ -941,10 +1067,14 @@ def load_init(
             model.W_f_card.weight.copy_(torch.tensor(w["W_f_card"]))
         if model.W_f_loc is not None and "W_f_loc" in w:
             model.W_f_loc.weight.copy_(torch.tensor(w["W_f_loc"]))
-        if init_kind == ARCH_SET:
+        if is_set_kind(init_kind):
             _copy_linear_specs(model.phi, w["phi"])
             _copy_linear_specs(model.psi, w["psi"])
             _copy_linear_specs(model.chi, w["chi"])
+            if init_kind == ARCH_SET2:
+                if "rho" not in w:
+                    raise SystemExit("--init set2 net missing weights.rho")
+                _copy_linear_specs(model.rho, w["rho"])
             if model.omega is not None:
                 if "omega" not in w:
                     raise SystemExit("--init set net missing weights.omega (v3 opp-hand encoder)")
