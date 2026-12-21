@@ -9,10 +9,11 @@ use kestrel_engine::snapshot;
 use kestrel_engine::state::State;
 
 /// FNV-1a of `snapshot::save` for each seed `0..300`.
-/// Regenerated after vod-g2 (#103) plus On Reveal vs foreign auras (A69).
-/// vs vod-g2 main: expect seed 94 only (Tweedledum `copyOf` at Windmill Ridge).
-/// vod-g2 vs billy-chain had already drifted 9, 28, 191, 216, 275 (Char targets).
+/// Regenerated vs origin/main @ 26697c5 (#101 billy-chain + #103 vod-g2).
 /// Dump: `tests/statics_exactness.expected`.
+/// Drift vs main: seed 94 only (Tweedledum `copyOf` self at Windmill Ridge —
+/// A69 skips location Defender on the revealing unit, so Tweedledee does not
+/// stamp stored defender).
 const EXPECTED: [u64; 300] = [
     0x49746641aaa27aca, 0x918b90e35e46e970, 0x51b1082459ad3e2e, 0xf4bf03cd67822d30,
     0x09d977506171ff65, 0xb092a9fd210921c8, 0x4c4f7574f23b386e, 0x1ab096df9f377892,
