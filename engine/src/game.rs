@@ -1658,17 +1658,21 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
         checked[p] = plan[..n].to_vec();
         accepted[p] = n;
     }
-    // 5.4 Reveal. Moves are instant (owner 2026-12-14): both players' planned
-    // Moves resolve first (priority player, then the other; each in plan
-    // order) before face-down marks and before any card. Character targets
-    // bind from each player's planning view (own Moves applied, opponent's
-    // not; 5.3/5.4), then track by uid. A39 then binds own planned units into
-    // that player's map as they enter.
+    // 5.4 Reveal. Face-down planned characters occupy their spaces from the
+    // start of reveal (A38) and count toward `filled`. Planned Moves still
+    // resolve before any card (owner 2026-12-14), after those marks, so a
+    // Move can complete a fill while another planned unit is still face-down
+    // (owner 2026-12-21, live client). Character targets bind from each
+    // player's planning view (own Moves applied, opponent's not; 5.3/5.4),
+    // then track by uid. A39 then binds own planned units into that player's
+    // map as they enter.
     let order = [st.priority as usize, 1 - st.priority as usize];
     let mut chosen_chars = [
         snapshot_char_targets(st, &checked[0], 0),
         snapshot_char_targets(st, &checked[1], 1),
     ];
+    place_face_down_plans(st, &checked);
+    check_fills(db, st, 0);
     let mut move_chars = HashMap::new();
     for p in order {
         for play in &checked[p] {
@@ -1686,7 +1690,6 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
             }
         }
     }
-    place_face_down_plans(st, &checked);
     for p in order {
         for play in &checked[p] {
             if st.is_over() {
@@ -1958,6 +1961,7 @@ fn move_unit(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (u
     st.moves_this_game[p] += 1;
     st.any_moved_this_round = true;
     fire_moved(db, st, uid, from, depth);
+    check_fills(db, st, depth);
     true
 }
 
@@ -1987,12 +1991,14 @@ fn swap_units(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (
         st.any_moved_this_round = true;
         fire_moved(db, st, uid_a, from, depth);
         fire_moved(db, st, uid_b, to, depth);
+        check_fills(db, st, depth);
     } else {
         st.board[p][to.0][to.1] = Some(ua);
         stamp_muted_if_stripped(db, st, p, to.0, to.1);
         st.moves_this_game[p] += 1;
         st.any_moved_this_round = true;
         fire_moved(db, st, uid_a, from, depth);
+        check_fills(db, st, depth);
     }
     true
 }
@@ -2696,7 +2702,9 @@ fn fire_location_event(
             if !want(&on) {
                 continue;
             }
-            let loc_global = *first_only && matches!(&on, Trigger::Filled { .. });
+            // `filled` + `firstOnly` is owned by `check_fills` (once per game,
+            // both sides on a same-checkpoint tie). Skip the per-event gate.
+            let is_filled = matches!(&on, Trigger::Filled { .. });
             if let Some((side, scope, filter, player)) = subj_side_scope_filter(&on) {
                 // `actor` is the event owner; `side` is relative to the location's
                 // "you" (the acting player). Filter the event subject when present.
@@ -2719,7 +2727,16 @@ fn fire_location_event(
             ctx.subject = subject_uid;
             ctx.subject_card = subject_card.or_else(|| subject.as_ref().map(|u| u.card));
             ctx.ability_index = i as u16;
-            run_triggered(db, st, effects.as_slice(), cond.as_ref(), *first_only, *once_per_round, loc_global, &mut ctx);
+            run_triggered(
+                db,
+                st,
+                effects.as_slice(),
+                cond.as_ref(),
+                if is_filled { false } else { *first_only },
+                *once_per_round,
+                false,
+                &mut ctx,
+            );
         }
     }
 }
@@ -2749,10 +2766,57 @@ fn fire_spell_played(db: &CardDb, st: &mut State, p: usize, card: CardId) {
     }
 }
 
-fn fire_filled(db: &CardDb, st: &mut State, p: usize, l: usize, depth: u32) {
-    if st.empty_spaces(p, l).is_empty() {
-        fire_location_event(db, st, l, |t| matches!(t, Trigger::Filled { .. }), None, None, p, depth);
+fn location_has_filled(db: &CardDb, st: &State, l: usize) -> bool {
+    db.location_abilities(st.locations[l].id).iter().any(|ab| {
+        matches!(ab, Ability::Triggered { on: Trigger::Filled { .. }, .. })
+    })
+}
+
+fn filled_is_first_only(db: &CardDb, st: &State, l: usize) -> bool {
+    db.location_abilities(st.locations[l].id).iter().any(|ab| {
+        matches!(ab, Ability::Triggered { on: Trigger::Filled { .. }, first_only: true, .. })
+    })
+}
+
+/// After any occupation that can fill a side (play, summon, rebirth, token,
+/// planned Move, effect move, face-down marks): fire `filled` for every live
+/// location whose ability has not yet fired. Same check-point + both sides
+/// filled = both fire, priority first. `firstOnly` is once per game except
+/// that tie. Face-down planned characters count (A38).
+fn check_fills(db: &CardDb, st: &mut State, depth: u32) {
+    if depth > MAX_DEPTH {
+        return;
     }
+    let order = [st.priority as usize, 1 - st.priority as usize];
+    for l in 0..LOCATIONS {
+        if !loc_live(st, l) || !location_has_filled(db, st, l) {
+            continue;
+        }
+        let first_only = filled_is_first_only(db, st, l);
+        if first_only && st.loc_first_only[l] & 0x80 != 0 {
+            continue;
+        }
+        let prio_filled = st.empty_spaces(order[0], l).is_empty();
+        let other_filled = st.empty_spaces(order[1], l).is_empty();
+        if !prio_filled && !other_filled {
+            continue;
+        }
+        if first_only {
+            st.loc_first_only[l] = 0x80;
+        }
+        if prio_filled && other_filled {
+            fire_location_event(db, st, l, |t| matches!(t, Trigger::Filled { .. }), None, None, order[0], depth);
+            fire_location_event(db, st, l, |t| matches!(t, Trigger::Filled { .. }), None, None, order[1], depth);
+        } else if prio_filled {
+            fire_location_event(db, st, l, |t| matches!(t, Trigger::Filled { .. }), None, None, order[0], depth);
+        } else {
+            fire_location_event(db, st, l, |t| matches!(t, Trigger::Filled { .. }), None, None, order[1], depth);
+        }
+    }
+}
+
+fn fire_filled(db: &CardDb, st: &mut State, _p: usize, _l: usize, depth: u32) {
+    check_fills(db, st, depth);
 }
 
 fn fire_before_combat(db: &CardDb, st: &mut State) {
