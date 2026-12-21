@@ -9,17 +9,19 @@ use kestrel_engine::snapshot;
 use kestrel_engine::state::State;
 
 /// FNV-1a of `snapshot::save` for each seed `0..300`.
-/// Regenerated: Big Billy Goat Gruff token added (ids after billy-goat-gruff shifted); billy chain abilities now resolve.
+/// Regenerated after merging billy-chain: Char targets bind from each player's
+/// planning view (own Moves applied, opponent's not). Drifted vs billy-chain
+/// main: seeds 9, 28, 191, 216, 275 (opponent Char target on a planned Move).
 /// Dump: `tests/statics_exactness.expected`.
 const EXPECTED: [u64; 300] = [
     0x49746641aaa27aca, 0x918b90e35e46e970, 0x51b1082459ad3e2e, 0xf4bf03cd67822d30,
     0x09d977506171ff65, 0xb092a9fd210921c8, 0x4c4f7574f23b386e, 0x1ab096df9f377892,
-    0xce358da13052a76f, 0x5ed910be36fcdd5e, 0xdf0a8a417df09252, 0x5509b896fda2dd72,
+    0xce358da13052a76f, 0x2870b86071518c0a, 0xdf0a8a417df09252, 0x5509b896fda2dd72,
     0x65a9cd0c5965a074, 0x72a73046e6d584c6, 0x79be5d9186268292, 0x58e95894af3628f1,
     0x18b313d9764ae5a6, 0xcf3abc20074a05b8, 0xb31160a1fb318b20, 0xcdd09eb2ac6430a1,
     0x175f60ee869fec01, 0x2f22f5c3c9973165, 0x141eaca7b6bb990f, 0x8bd6d526bde6b027,
     0xe2ad5c6b764742fc, 0x30ccb7128972b0c8, 0x37840062bf9d3e35, 0xc1ad20d1e376a7ea,
-    0x7e1338f933d2ccc6, 0x19921e2b912630e7, 0x85f1644b4c3ef8ec, 0x07130bd32d97e8d3,
+    0x08e335669fa1a67b, 0x19921e2b912630e7, 0x85f1644b4c3ef8ec, 0x07130bd32d97e8d3,
     0xf177291ec325aef4, 0x069a6b2f8764e4cc, 0xdeb49beecd8ce415, 0x93f92cd9deaca5b9,
     0x1157ba4921a6e6e6, 0xcae4123439a85ce0, 0x5edca4d76a5b40de, 0x74286b6e2ee9a6f2,
     0xa48aa9af38078440, 0x0f98599b23e90b07, 0x72467679d1e30769, 0x9cbe936e63207de4,
@@ -59,14 +61,14 @@ const EXPECTED: [u64; 300] = [
     0x74f11f3bd17acc45, 0xebce3abc2a8e1720, 0x028ef5bf81b69447, 0x17a65c627d5dfdb4,
     0xbe1432619117b013, 0x3bd20c1886202099, 0x4a4455d0d6117993, 0x0cbb5b7d5fc07138,
     0x1b6189c65fbb4e2a, 0xb5813990eee2936d, 0xf4e5ef5811869369, 0xdd95c0af033f5186,
-    0xd0f8c18016876d79, 0x5249f2133180d2a4, 0x339ef2d026473170, 0x26d7eeddde302603,
+    0xd0f8c18016876d79, 0x5249f2133180d2a4, 0x339ef2d026473170, 0xa0535bc13a774361,
     0x0a6d996386e8e820, 0x2da2f8329b0637c7, 0x7127a9e61d567a53, 0x7b3d558651e7a97a,
     0xc09147366e8eca3b, 0xde3ea864edebad59, 0x16820593b82f7489, 0x085ab3310d50ae24,
     0xc1a96ba23e4cbf02, 0x796db9d6c9d14cfa, 0x397f9477f24a4162, 0xdbcca9bbfa7ba457,
     0x82ae4c0d6fe087da, 0x91326bb59e072ec0, 0xdecc1eaa0b8e4457, 0xaae6e14981c44266,
     0xa1e9613f6609ef71, 0x410126a24b6d478d, 0xe5955d3ef9ba3e62, 0x52c3b140281940fe,
     0x8b8b9bac89c95332, 0x87b82eafc9b2e815, 0xab1c1982dea80ce4, 0xa46eab3152439fc5,
-    0xde310c0e1dd17963, 0x2f1dff460fba2504, 0x3389856d014f427d, 0x22e96deb32505cae,
+    0x12f5e6d3eb150ab4, 0x2f1dff460fba2504, 0x3389856d014f427d, 0x22e96deb32505cae,
     0xc59ca103117787f9, 0x672b9198cd5fcc47, 0xbb07c4d1db08845e, 0xb185e8a25f780170,
     0x113da7b3392d8ee6, 0xaf6fde92ef4c4750, 0x562f302de09404d6, 0x0a0bb8d9874246d1,
     0x5730b1acd307de3d, 0xf196a0018e141acf, 0x79496dc2b5b94249, 0xc04be2b9f5b86b84,
@@ -80,7 +82,7 @@ const EXPECTED: [u64; 300] = [
     0xda988b619686fd25, 0x327754b6fa5fe541, 0x9f22380c6bdae425, 0x2ad61382ce3645fe,
     0xec0202340e46674a, 0xe1cbadf8ad4b92aa, 0x2a2503b8f56fa922, 0xb056cc193fa59868,
     0x336a3967747b79c2, 0x50a9ec61dc33401c, 0x5d7cd12421fb9edd, 0xb2e86ba0bff95c3b,
-    0x221e9b27cd12d8c3, 0xdfdb48cef33a9d5e, 0x839ebfd0dbd861da, 0x828ff0068c882653,
+    0x221e9b27cd12d8c3, 0xdfdb48cef33a9d5e, 0x839ebfd0dbd861da, 0x2675fa625f7970a5,
     0x995a2d3c3ca23909, 0x61dbad5fa2847870, 0x75314b888ab38f99, 0x42a697ec8c0ab3f4,
     0x5e7f5b854f56a82f, 0x731708353501928f, 0x8112986bb7c0afa6, 0x75d37ec17d5e6d90,
     0xf80b62b8702b5894, 0xf0b31269b3fcb2b7, 0x366722b56a6ea190, 0x10e46cf4187a5eba,
@@ -88,6 +90,7 @@ const EXPECTED: [u64; 300] = [
     0x30bf529010b961f8, 0x9833f4c90028d37d, 0x525a1ace7bf73a75, 0x63203458e9206612,
     0x325d057d23992569, 0xd2d9079550888721, 0x0c421973920460b4, 0xc6263b6efa5b64a9,
 ];
+
 fn load_sets() -> CardDb {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
     CardDb::load_dir(&dir).expect("cards/sets")

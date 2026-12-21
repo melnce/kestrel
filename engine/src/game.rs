@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::card::{Ability, Amount, Condition, Effect, Filter, HealAmount, Kind, Modifier, Of, Pick, Scope, Selector, Side, Traits, Trigger, Where, Zone};
 use crate::db::{CardDb, CardId, LocId};
-use crate::plan::{Plan, Play, Target};
+use crate::plan::{Plan, PlanState, Play, Target};
 use crate::rng::Rng;
 use crate::state::*;
 
@@ -71,8 +71,9 @@ struct Ctx {
     prev_space: Option<usize>,
     /// Set when a resolving spell returns itself to hand (Eeyore's Tail).
     spell_to_hand: bool,
-    /// `Target::Char` positions → uid. Snapshot at start of reveal; own units
-    /// that enter from this plan are inserted at their planned space (A39).
+    /// `Target::Char` positions → uid. Per-player snapshot of that player's
+    /// planning view (own Moves applied, opponent's not); own units that
+    /// enter from this plan are inserted at their planned space (A39).
     chosen_chars: HashMap<(u8, u8, u8), Uid>,
 }
 
@@ -1626,9 +1627,14 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
     // 5.4 Reveal. Moves are instant (owner 2026-12-14): both players' planned
     // Moves resolve first (priority player, then the other; each in plan
     // order) before face-down marks and before any card. Character targets
-    // are the uids that stood on those spaces after the Moves; A39 then binds
-    // own planned units into the map as they enter.
+    // bind from each player's planning view (own Moves applied, opponent's
+    // not; 5.3/5.4), then track by uid. A39 then binds own planned units into
+    // that player's map as they enter.
     let order = [st.priority as usize, 1 - st.priority as usize];
+    let mut chosen_chars = [
+        snapshot_char_targets(st, &checked[0], 0),
+        snapshot_char_targets(st, &checked[1], 1),
+    ];
     let mut move_chars = HashMap::new();
     for p in order {
         for play in &checked[p] {
@@ -1646,7 +1652,6 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
             }
         }
     }
-    let mut chosen_chars = snapshot_char_targets(st, &checked);
     place_face_down_plans(st, &checked);
     for p in order {
         for play in &checked[p] {
@@ -1657,7 +1662,7 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
                 continue;
             }
             let label = steps.is_some().then(|| play_label(db, st, p, play));
-            resolve_play(db, st, p, play, &mut chosen_chars);
+            resolve_play(db, st, p, play, &mut chosen_chars[p]);
             settle(db, st);
             if let Some(label) = label {
                 push_labeled(&mut steps, label, st);
@@ -1717,19 +1722,26 @@ fn place_face_down_plans(st: &mut State, plans: &[Plan; 2]) {
     }
 }
 
-fn snapshot_char_targets(st: &State, plans: &[Plan; 2]) -> HashMap<(u8, u8, u8), Uid> {
+/// Bind this player's `Target::Char`s from the board as they planned it:
+/// their own planned Moves applied, the opponent's not (rulebook 5.3/5.4).
+fn snapshot_char_targets(st: &State, plan: &Plan, planner: usize) -> HashMap<(u8, u8, u8), Uid> {
+    let mut ps = PlanState::default();
+    for play in plan {
+        if let Play::Move { unit, l, s } = play {
+            ps.planned_moves.push((*unit, *l, *s));
+        }
+    }
+    let view = crate::plan::planning_view(st, planner, &ps);
     let mut m = HashMap::new();
-    for plan in plans {
-        for play in plan {
-            let targets: &[Target] = match play {
-                Play::Unit { targets, .. } | Play::Spell { targets, .. } => targets,
-                Play::Move { .. } => continue,
-            };
-            for t in targets {
-                if let Target::Char { p, l, s } = *t {
-                    if let Some(u) = st.board[p as usize][l as usize][s as usize].as_ref() {
-                        m.insert((p, l, s), u.uid);
-                    }
+    for play in plan {
+        let targets: &[Target] = match play {
+            Play::Unit { targets, .. } | Play::Spell { targets, .. } => targets,
+            Play::Move { .. } => continue,
+        };
+        for t in targets {
+            if let Target::Char { p, l, s } = *t {
+                if let Some(u) = view.board[p as usize][l as usize][s as usize].as_ref() {
+                    m.insert((p, l, s), u.uid);
                 }
             }
         }
@@ -5105,6 +5117,7 @@ fn combat(db: &CardDb, st: &mut State, steps: &mut Option<&mut Vec<Step>>) {
             }
             // Double Attack: a second attack right after (A13). A redirected
             // Double Attack is a new pair, so the Defender strikes back again.
+            // 7.7: each extra attack fires attack triggers immediately before it.
             // Reveal/history only: flush the first strike as its own step before
             // each extra attack so the UI can play a second lunge. `pair_snap`
             // is None when `steps` is None (selfplay/bot), so this is free there.
@@ -5121,6 +5134,18 @@ fn combat(db: &CardDb, st: &mut State, steps: &mut Option<&mut Vec<Step>>) {
                     push_combat_pair(db, st, steps, l, s, Some(&(before, atts.clone())), extra);
                     pair_snap = Some((st.clone(), atts));
                     extra = true;
+                }
+                let uid = match st.board[p][l][s].as_ref() {
+                    Some(u) if !u.doomed => u.uid,
+                    _ => continue,
+                };
+                if unit_remaining(db, st, p, l, s) <= 0 {
+                    continue;
+                }
+                fire_own(db, st, uid, |t| matches!(t, Trigger::Attack), 0);
+                fire_location_event(db, st, l, |t| matches!(t, Trigger::Attack), Some(uid), None, p, 0);
+                if !with_view(db, st, |v| alive_from(v, st, p, l, s)) {
+                    continue;
                 }
                 if attack_from_space(db, st, p, l, s) {
                     push_combat_pair(db, st, steps, l, s, pair_snap.as_ref(), extra);

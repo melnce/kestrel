@@ -79,7 +79,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 7.4 An attack with no character across hits that lane's barrier for its Power. [W][C]
 7.5 **Trample**: damage beyond the blocker's remaining Health hits the barrier. [C][M]
 7.6 **Snipe N**: deals N to the barrier even when blocked; when unblocked it deals N plus its Power, as two hits. [C]
-7.7 **Double Attack**: attacks twice. ASSUMED: the second attack follows immediately after the first. [A13]
+7.7 **Double Attack**: attacks twice. ASSUMED: the second attack follows immediately after the first. [A13] Each attack, including the second, fires that character's attack triggers and location attack triggers immediately before it. If those triggers kill or doom the attacker, the remaining attack does not happen. [S: live client, Christmas Clash grand final game 2, 2026-12-20]
 7.8 **Defender**: takes attacks that would otherwise hit the barrier at its location (nothing across); the leftmost non-stunned Defender first. An attack with a character across hits that character. A Defender that tanks an attack deals damage back to the attacker like a normal blocker. [C] [A14]
 7.9 Location modifiers apply to combat at their location only (Amplifying Amphitheatre, Bell Witch "here", The Colosseum). [T]
 
@@ -161,7 +161,7 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A10 | Shield scope | whole of one damage event |
 | A11 | Buff persistence in 0.9 | buffs persist, Shield/Double Attack do not |
 | A12 | Simultaneous strikes; First Strike | simultaneous; First Strike first |
-| A13 | Double Attack timing | second attack right after first |
+| A13 | Double Attack timing | second attack right after first; each attack fires attack triggers |
 | A14 | Which Defender defends | Defender takes attacks that would otherwise hit the barrier at its location (nothing across); the leftmost non-stunned Defender first. An attack with a character across hits that character. A Defender that tanks an attack deals damage back to the attacker like a normal blocker. |
 | A15 | Move: where to, and cost | once per game per character (owner ruling 2026-12-18); Dorothy: once per round; 0 mana, any empty own space; instant, before any card in the plan (owner ruling 2026-12-14) |
 | A16 | Move effect onto an occupied space without "swap" | fails; move `as` bind is inserted only if the unit actually moved (owner 2026-12-14) |
