@@ -323,6 +323,7 @@ pub fn new_game(db: &CardDb, setup: &Setup) -> State {
         known_hand: [Vec::new(), Vec::new()],
         known_deck: [Vec::new(), Vec::new()],
         triggers: TriggerBook::default(),
+        revealing: None,
     };
     // The Legendary starts in the deck with the rest (it is a playable card).
     for p in 0..2 {
@@ -512,6 +513,8 @@ struct StaticsKey {
     emblems: [[CardId; 8]; 2],
     /// More than 8 emblems: never hit the cache (recompute). Exact, just slow.
     emblems_overflow: bool,
+    /// `State.revealing` (0 = none). Overlay for that unit omits foreign auras.
+    revealing: Uid,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -611,6 +614,9 @@ fn key_matches(st: &State, k: &StaticsKey) -> bool {
     if k.loc_flags != loc_flags(st) {
         return false;
     }
+    if k.revealing != st.revealing.unwrap_or(0) {
+        return false;
+    }
     for l in 0..LOCATIONS {
         if k.loc_id[l] != st.locations[l].id {
             return false;
@@ -694,6 +700,7 @@ fn statics_key(st: &State) -> StaticsKey {
         emblem_n,
         emblems,
         emblems_overflow: emblems_overflow(st),
+        revealing: st.revealing.unwrap_or(0),
     }
 }
 
@@ -828,7 +835,7 @@ fn board_view(db: &CardDb, st: &State) -> BoardView {
         for p in 0..2 {
             for l in 0..LOCATIONS {
                 for s in 0..SPACES {
-                    if st.board[p][l][s].is_some() {
+                    if st.board[p][l][s].is_some() && !unit_is_revealing(st, p, l, s) {
                         v.ov[p][l][s].strip_printed = v.sil.unit[p][l][s];
                     }
                 }
@@ -851,6 +858,9 @@ fn board_view(db: &CardDb, st: &State) -> BoardView {
                             if st.board[p][l][s].is_none() {
                                 continue;
                             }
+                            if skip_foreign_overlay(st, src, p, l, s) {
+                                continue;
+                            }
                             if static_hits(db, st, target, sp, sl, ss, p, l, s) {
                                 v.ov[p][l][s].dp += dp;
                                 v.ov[p][l][s].dh += dh;
@@ -867,6 +877,9 @@ fn board_view(db: &CardDb, st: &State) -> BoardView {
                             if st.board[p][l][s].is_none() {
                                 continue;
                             }
+                            if skip_foreign_overlay(st, src, p, l, s) {
+                                continue;
+                            }
                             if static_hits(db, st, target, sp, sl, ss, p, l, s) {
                                 v.ov[p][l][s].extra.merge(traits);
                             }
@@ -876,7 +889,9 @@ fn board_view(db: &CardDb, st: &State) -> BoardView {
             }
             Modifier::AcrossHasTraits { traits } => {
                 if let StaticFrom::Unit(sp, sl, ss) = src {
-                    v.ov[1 - sp][sl][ss].extra.merge(traits);
+                    if !skip_foreign_overlay(st, src, 1 - sp, sl, ss) {
+                        v.ov[1 - sp][sl][ss].extra.merge(traits);
+                    }
                 }
             }
             Modifier::Suppress { abilities, scope } => {
@@ -892,6 +907,9 @@ fn board_view(db: &CardDb, st: &State) -> BoardView {
                             "rebirth" => {
                                 for p in 0..2 {
                                     for s in 0..SPACES {
+                                        if skip_foreign_overlay(st, src, p, l, s) {
+                                            continue;
+                                        }
                                         v.ov[p][l][s].suppress_rebirth = true;
                                     }
                                 }
@@ -1048,6 +1066,10 @@ impl StaticFrom {
             StaticFrom::Unit(p, _, _) | StaticFrom::Emblem(p) => p,
         }
     }
+
+    fn is_unit_at(self, p: usize, l: usize, s: usize) -> bool {
+        matches!(self, StaticFrom::Unit(sp, sl, ss) if sp == p && sl == l && ss == s)
+    }
     fn loc(self) -> usize {
         match self {
             StaticFrom::Loc(l) | StaticFrom::Unit(_, l, _) => l,
@@ -1063,6 +1085,18 @@ impl StaticFrom {
     fn ally_only(self) -> bool {
         matches!(self, StaticFrom::Unit(..) | StaticFrom::Emblem(_))
     }
+}
+
+/// True while `p,l,s` is the character whose own On Reveal is resolving.
+fn unit_is_revealing(st: &State, p: usize, l: usize, s: usize) -> bool {
+    st.revealing.is_some_and(|uid| st.board[p][l][s].as_ref().is_some_and(|u| u.uid == uid))
+}
+
+/// Other units' auras, location statics, and emblems do not apply to a
+/// character while its own On Reveal resolves. Its printed traits and its
+/// own statics still do.
+fn skip_foreign_overlay(st: &State, src: StaticFrom, p: usize, l: usize, s: usize) -> bool {
+    unit_is_revealing(st, p, l, s) && !src.is_unit_at(p, l, s)
 }
 
 fn each_live_static(db: &CardDb, st: &State, f: impl FnMut(StaticFrom, &Modifier)) {
@@ -2278,9 +2312,28 @@ fn run_own_trigger(db: &CardDb, st: &mut State, uid: Uid, want: impl Fn(&Trigger
     if db.card(card).abilities.is_empty() {
         return;
     }
+    // While this unit's own On Reveal resolves, other sources' auras do not
+    // apply to it. Nested triggers restore the previous marker.
+    let prev = st.revealing;
+    if want(&Trigger::Reveal) {
+        st.revealing = Some(uid);
+    }
+    run_own_trigger_body(db, st, uid, card, want, ctx);
+    st.revealing = prev;
+}
+
+fn run_own_trigger_body(
+    db: &CardDb,
+    st: &mut State,
+    uid: Uid,
+    card: CardId,
+    want: impl Fn(&Trigger) -> bool,
+    ctx: &mut Ctx,
+) {
     let extras = if db.card(card).abilities.iter().any(|a| {
         matches!(a, Ability::Triggered { on: Trigger::Reveal, zone: None | Some(Zone::Field), .. } if want(&Trigger::Reveal))
     }) {
+        let Some((p, l, _)) = st.find_uid(uid) else { return };
         if trigger_suppressed(db, st, p, l, &Trigger::Reveal) {
             0
         } else {

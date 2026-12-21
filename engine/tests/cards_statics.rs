@@ -71,6 +71,67 @@ fn count_orlok_suppresses_death_and_rebirth() {
     assert_eq!(power(&db, &st, 0, 2, 0), 2, "banshee on death did not fire");
 }
 
+/// Tournament ruling (Chris, after replay): Robin Hood's On Reveal deals damage
+/// before Don Quixote's "Enemies here have Defender" applies to Robin.
+///
+/// Today's miss: `prevent_damage` reads `unit_traits` of the damage source, and
+/// `traits_from` merges `BoardView` overlay extras from Don's aura, so Robin
+/// already has Defender when the 2 damage lands and Li'l Billy is immune.
+#[test]
+fn robin_hood_reveal_damages_lil_billy_before_quixote_defender() {
+    let db = load_sets();
+    assert_supported(&db, "don-quixote");
+    assert_supported(&db, "lil-billy-goat-gruff");
+    assert_supported(&db, "robin-hood");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "don-quixote"); // 3/3 Defender; aura: enemies here have Defender
+    put_named(&db, &mut st, 0, 0, 1, "lil-billy-goat-gruff"); // 4/1, immune to Defender damage
+    st.players[1].mana = 10;
+    let robin = into_hand(&mut st, 1, db.id("robin-hood").unwrap());
+    st.priority = 0;
+    let (_, steps) = game::resolve_round_steps(&db, &mut st, [&vec![], &vec![play_unit(robin, 0, 0)]]);
+    let after = steps.iter().find(|s| s.label.contains("Robin Hood")).expect("robin step");
+    assert!(
+        after.state.board[0][0][1].is_none(),
+        "Li'l Billy takes Robin's On Reveal 2 and dies (Robin does not yet have Defender)"
+    );
+    assert_eq!(
+        unit(&after.state, 0, 0, 0).damage,
+        2,
+        "Don Quixote takes the same On Reveal 2"
+    );
+}
+
+/// After Robin's own On Reveal has finished, Don's aura applies: Robin has
+/// Defender in combat that same round. Extra health keeps Don alive through
+/// the 2 reveal damage plus Robin's 4-power strike.
+#[test]
+fn robin_hood_has_quixote_defender_after_his_reveal() {
+    let db = load_sets();
+    assert_supported(&db, "don-quixote");
+    assert_supported(&db, "robin-hood");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "don-quixote");
+    st.board[0][0][0].as_mut().unwrap().health = 20;
+    st.players[1].mana = 10;
+    let robin = into_hand(&mut st, 1, db.id("robin-hood").unwrap());
+    st.priority = 0;
+    let (_, steps) = game::resolve_round_steps(&db, &mut st, [&vec![], &vec![play_unit(robin, 0, 0)]]);
+    let after = steps.iter().find(|s| s.label.contains("Robin Hood")).expect("robin step");
+    assert!(after.state.board[0][0][0].is_some(), "Don still alive after reveal");
+    assert!(
+        game::unit_traits(&db, &after.state, 1, 0, 0).defender,
+        "after Robin's On Reveal finishes, Don's aura grants him Defender"
+    );
+    // Combat that same round also sees Defender (Don lives through the strike).
+    assert!(st.board[0][0][0].is_some(), "Don survived combat");
+    assert!(st.board[1][0][0].is_some(), "Robin survived combat");
+    assert!(
+        game::unit_traits(&db, &st, 1, 0, 0).defender,
+        "Robin still has Defender in/after combat this round"
+    );
+}
+
 #[test]
 fn don_quixote_enemies_here_have_defender() {
     let db = load_sets();

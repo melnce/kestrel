@@ -9,7 +9,8 @@ use kestrel_engine::snapshot;
 use kestrel_engine::state::State;
 
 /// FNV-1a of `snapshot::save` for each seed `0..300`.
-/// Regenerated: removeAbilities strips all keywords incl. granted; stripped Shield never absorbs.
+/// Regenerated: On Reveal before foreign auras (Tweedledum `copyOf` self at
+/// Windmill Ridge no longer bakes location Defender into the copy; seed 94).
 /// Dump: `tests/statics_exactness.expected`.
 const EXPECTED: [u64; 300] = [
     0xcb50c0c2ee10f946, 0x9464d5b637c52cce, 0xb0326cd0e33d68a7, 0x40dffc3dacca29af,
@@ -35,7 +36,7 @@ const EXPECTED: [u64; 300] = [
     0x76f762d7e8c9b4ef, 0xa9c5c6c80c0db55d, 0xd0547e20fc1824f2, 0xcd3a04859fab00fd,
     0x17f7c70a77508f1e, 0x2a7099fe8c5619cf, 0x9095505eefbb2f32, 0x2e2dbc2382e44755,
     0x8f30ce2bf9ecfa2f, 0x0b3df55947b8fe84, 0xede7cd120058d9b6, 0xb849a9d76d36ace6,
-    0x5a2ebcf9912266c0, 0xa9c1fa1a76e65968, 0x6f698adbcbab450c, 0x9a18f9dd6c06c935,
+    0x5a2ebcf9912266c0, 0xa9c1fa1a76e65968, 0x68a1c9ced07ff8d4, 0x9a18f9dd6c06c935,
     0x448c653b1a18f52f, 0x43d273d865f60afc, 0x7d07ecf022b995b3, 0xa7a3fe69ab5b02ef,
     0xd40a0da251b7ee25, 0xc729e436279dd98d, 0x062f2591a7053bd6, 0xaae9cbc7ab008ad2,
     0xc24f0ba8f19eddd5, 0x0afd73d1aafd1003, 0xdb1f7f4188b19f99, 0x7fcfa364f5b63c6f,

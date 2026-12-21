@@ -245,6 +245,11 @@ pub struct State {
     /// stable, and ignored by `PartialEq`.
     #[serde(default, skip_serializing)]
     pub triggers: TriggerBook,
+    /// Unit whose own On Reveal is resolving. Other sources' auras, location
+    /// statics, and emblems do not apply to it until this is cleared.
+    /// Bookkeeping only — omitted from snapshots (always `None` at rest).
+    #[serde(default, skip_serializing)]
+    pub revealing: Option<Uid>,
 }
 
 impl State {
