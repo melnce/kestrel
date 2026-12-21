@@ -17,6 +17,8 @@ declare module "../pkg/kestrel_wasm.js" {
     resolve(planAJson: string, planBJson: string): string;
     botPlan(policy: string, p: number, seed: number | bigint | string): string;
     botMulligan(policy: string, p: number, seed: number | bigint | string): number;
+    setDeckInfo(mode: "open" | "closed"): void;
+    deckInfo(): "open" | "closed";
   }
   export function catalog(): string;
   export function version(): string;

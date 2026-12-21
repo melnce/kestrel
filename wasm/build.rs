@@ -1,4 +1,4 @@
-//! Walk `../cards/sets/**/*.json` and `../decks/*.json` and emit one bundle
+//! Walk `../cards/sets/**/*.json` and `../decks/**` recursively and emit one bundle
 //! plus a git SHA (or `"dev"`) into `OUT_DIR`.
 
 use std::env;

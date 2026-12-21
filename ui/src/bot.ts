@@ -42,6 +42,7 @@ function callWorker(body: {
   policy: string;
   player: number;
   seed: number;
+  deckInfo: "open" | "closed";
 }): Promise<WorkerOk> {
   const id = nextId++;
   return new Promise((resolve, reject) => {
@@ -50,7 +51,13 @@ function callWorker(body: {
   });
 }
 
-export function wasmBot(game: Game, policy: string, player: 0 | 1, seedBase: number): Bot {
+export function wasmBot(
+  game: Game,
+  policy: string,
+  player: 0 | 1,
+  seedBase: number,
+  deckInfo: "open" | "closed",
+): Bot {
   let n = 0;
   const nextSeed = (): number => {
     n += 1;
@@ -58,9 +65,11 @@ export function wasmBot(game: Game, policy: string, player: 0 | 1, seedBase: num
   };
   return {
     async mulligan(_view: GameView): Promise<number> {
+      game.setDeckInfo(deckInfo);
       return game.botMulligan(policy, player, nextSeed());
     },
     async plan(_view: GameView): Promise<Plan> {
+      game.setDeckInfo(deckInfo);
       return JSON.parse(game.botPlan(policy, player, nextSeed())) as Plan;
     },
   };
@@ -72,6 +81,7 @@ export function workerBot(
   policy: string,
   player: 0 | 1,
   seedBase: number,
+  deckInfo: "open" | "closed",
 ): Bot {
   let n = 0;
   const nextSeed = (): number => {
@@ -86,6 +96,7 @@ export function workerBot(
         policy,
         player,
         seed: nextSeed(),
+        deckInfo,
       });
       if (msg.kind !== "mulligan") throw new Error("expected mulligan");
       return msg.mask;
@@ -97,6 +108,7 @@ export function workerBot(
         policy,
         player,
         seed: nextSeed(),
+        deckInfo,
       });
       if (msg.kind !== "plan") throw new Error("expected plan");
       return JSON.parse(msg.plan) as Plan;

@@ -556,6 +556,7 @@ fn sandbox_prior() -> &'static OppPrior {
         prior.known_decks = b
             .decks
             .iter()
+            .filter(|d| !d.clash)
             .filter_map(|d| b.db.deck(&d.deck).ok())
             .collect();
         prior
@@ -1011,6 +1012,43 @@ mod tests {
     }
 
     #[test]
+    fn clash_decks_in_bundle_and_sandbox_prior_excludes_them() {
+        let b = bundle();
+        let db = &b.db;
+        let clash: Vec<_> = b.decks.iter().filter(|d| d.clash).collect();
+        assert_eq!(clash.len(), 14, "expected 14 clash deck files");
+        for d in &clash {
+            assert!(
+                db.deck(&d.deck).is_ok(),
+                "{}: deck must parse in bundled db",
+                d.path
+            );
+            assert!(!d.meta, "{} must not be meta", d.path);
+        }
+        let neither: Vec<_> = b
+            .decks
+            .iter()
+            .filter(|d| !d.clash && !d.meta)
+            .collect();
+        assert_eq!(neither.len(), 2, "starter decks only");
+        let non_clash = b.decks.iter().filter(|d| !d.clash).count();
+        let prior = sandbox_prior();
+        assert_eq!(
+            prior.known_decks.len(),
+            non_clash,
+            "known_decks must be every bundled deck except clash"
+        );
+        for d in &clash {
+            let ids = db.deck(&d.deck).expect("clash deck ids");
+            assert!(
+                !prior.known_decks.iter().any(|k| k == &ids),
+                "{} must not appear in sandbox_prior known_decks",
+                d.path
+            );
+        }
+    }
+
+    #[test]
     fn catalog_has_starter_cards_and_decks() {
         let cat: Value = serde_json::from_str(&catalog()).unwrap();
         let ids: std::collections::HashSet<String> = cat["cards"]
@@ -1038,19 +1076,24 @@ mod tests {
         let files: Vec<&str> = decks.iter().map(|d| d["file"].as_str().unwrap()).collect();
         let king = files.iter().position(|f| *f == "king-arthur.json").unwrap();
         let pigs_idx = files.iter().position(|f| *f == "three-pigs.json").unwrap();
+        let first_clash = decks
+            .iter()
+            .position(|d| d["clash"].as_bool() == Some(true))
+            .expect("clash decks in catalog");
         let first_meta = decks
             .iter()
             .position(|d| d["meta"].as_bool() == Some(true))
             .expect("meta decks in catalog");
         assert!(
-            king < first_meta && pigs_idx < first_meta,
-            "starters must precede meta: king={king} pigs={pigs_idx} first_meta={first_meta} files={files:?}"
+            king < first_clash && pigs_idx < first_clash && first_clash < first_meta,
+            "order starters < clash < meta: king={king} pigs={pigs_idx} first_clash={first_clash} first_meta={first_meta} files={files:?}"
         );
         assert_eq!(king, 0, "{files:?}");
         assert_eq!(pigs_idx, 1, "{files:?}");
         assert_eq!(decks[king]["meta"], false);
         assert_eq!(decks[pigs_idx]["meta"], false);
         assert_eq!(decks[first_meta]["meta"], true);
+        assert_eq!(decks[first_clash]["clash"], true);
         assert!(!cat["version"].as_str().unwrap().is_empty());
         let piglet = cat["cards"]
             .as_array()
@@ -1633,6 +1676,70 @@ mod tests {
                     .any(|&(u, _, _)| unknown_uids.contains(&u)),
                 "seed {seed}: resampled uids must not keep a delta"
             );
+        }
+    }
+
+    fn open_mask_opponent_cards(st: &State, p: usize, seed: u64) -> (Vec<CardId>, Vec<CardId>) {
+        let masked = mask_hidden_with(st, p, seed, DeckInfo::Open);
+        let opp = 1 - p;
+        let hand: Vec<CardId> = masked.players[opp].hand.iter().map(|h| h.card).collect();
+        let deck = masked.players[opp].deck.clone();
+        (hand, deck)
+    }
+
+    fn multiset_sorted(cards: &[CardId]) -> Vec<CardId> {
+        let mut v: Vec<CardId> = cards.to_vec();
+        v.sort_unstable();
+        v
+    }
+
+    #[test]
+    fn mask_hidden_open_preserves_remaining_multiset_and_hand_deck_partition() {
+        let a = deck_json("three-pigs.json");
+        let b = deck_json("king-arthur.json");
+        let mut g = Inner::new(42, &a, &b).unwrap();
+        g.mulligan(0, 0).unwrap();
+        g.mulligan(1, 0).unwrap();
+        let pig = db().id("little-pig").unwrap();
+        let wolf = db().id("big-bad-wolf").unwrap();
+        let musk = db().id("musketeer").unwrap();
+        g.state.players[1].hand = vec![
+            HandCard {
+                uid: g.state.alloc_uid(),
+                card: pig,
+                cost_delta: 0,
+                temporary: false,
+                discard_before_combat: None,
+                muted: false,
+            },
+            HandCard {
+                uid: g.state.alloc_uid(),
+                card: wolf,
+                cost_delta: 0,
+                temporary: false,
+                discard_before_combat: None,
+                muted: false,
+            },
+        ];
+        g.state.known_hand[1].clear();
+        g.state.players[1].deck = vec![pig, wolf, musk, musk];
+        g.state.known_deck[1].clear();
+        g.state.deck_delta[1].clear();
+
+        let true_pool = multiset_sorted(&[pig, wolf, pig, wolf, musk, musk]);
+        for seed in 1u64..=40 {
+            let (hand, deck) = open_mask_opponent_cards(&g.state, 0, seed);
+            let masked_pool = multiset_sorted(&hand.iter().chain(deck.iter()).copied().collect::<Vec<_>>());
+            assert_eq!(masked_pool, true_pool, "seed {seed}: Open mask must keep the true remaining multiset");
+        }
+
+        let mut alt = g.state.clone();
+        alt.players[1].hand[0].card = musk;
+        alt.players[1].deck = vec![pig, wolf, musk, pig];
+        for seed in 1u64..=40 {
+            let a_m = open_mask_opponent_cards(&g.state, 0, seed);
+            let b_m = open_mask_opponent_cards(&alt, 0, seed);
+            assert_eq!(a_m, b_m, "seed {seed}: partition of the same multiset must not change Open mask");
         }
     }
 

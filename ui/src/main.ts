@@ -95,6 +95,29 @@ function other(p: 0 | 1): 0 | 1 {
   return p === 0 ? 1 : 0;
 }
 
+type DeckInfoMode = "open" | "closed";
+
+function readDeckInfo(): DeckInfoMode {
+  return ($("deckInfoSelect") as HTMLSelectElement).value as DeckInfoMode;
+}
+
+function syncDeckInfoLabels(): void {
+  const watch = ($("modeSelect") as HTMLSelectElement).value === "watch";
+  $("deckInfoClosedOpt").textContent = watch
+    ? "Closed (bots guess each other's list)"
+    : "Closed (bot guesses your list)";
+  $("deckInfoOpenOpt").textContent = watch
+    ? "Open (bots know each other's list, not the hand)"
+    : "Open (bot knows your list, not your hand)";
+}
+
+function headerModeLabel(): string {
+  if (game && (mode === "vs-bot" || mode === "watch")) {
+    return `${mode}, ${readDeckInfo()} lists`;
+  }
+  return mode;
+}
+
 function parseView(viewer: number): GameView {
   if (!game) throw new Error("no game");
   return JSON.parse(game.view(viewer)) as GameView;
@@ -201,19 +224,34 @@ function deckOption(d: CatalogDeck): HTMLOptionElement {
 }
 
 function findStarter(file: string, legendary: string): CatalogDeck | undefined {
+  const isStarter = (d: CatalogDeck) => !d.meta && !d.clash;
   return (
-    cat.decks.find((d) => !d.meta && d.file === file) ??
-    cat.decks.find((d) => !d.meta && d.legendary === legendary)
+    cat.decks.find((d) => isStarter(d) && d.file === file) ??
+    cat.decks.find((d) => isStarter(d) && d.legendary === legendary)
   );
 }
 
+function clashDeckOption(d: CatalogDeck): HTMLOptionElement {
+  const o = document.createElement("option");
+  o.value = d.file;
+  o.textContent = d.name;
+  return o;
+}
+
 function fillDecks(): void {
-  const starters = cat.decks.filter((d) => !d.meta);
+  const starters = cat.decks.filter((d) => !d.meta && !d.clash);
+  const clashes = cat.decks.filter((d) => d.clash);
   const metas = cat.decks.filter((d) => d.meta);
   for (const id of ["deckASelect", "deckBSelect"] as const) {
     const sel = $(id) as HTMLSelectElement;
     sel.innerHTML = "";
     for (const d of starters) sel.appendChild(deckOption(d));
+    if (clashes.length) {
+      const group = document.createElement("optgroup");
+      group.label = "Christmas Clash top 8";
+      for (const d of clashes) group.appendChild(clashDeckOption(d));
+      sel.appendChild(group);
+    }
     if (metas.length) {
       const group = document.createElement("optgroup");
       group.label = "Meta decks";
@@ -332,7 +370,7 @@ function paint(): void {
     return;
   }
   if (!game) {
-    headerView(null, mode, ver, null);
+    headerView(null, headerModeLabel(), ver, null);
     paintSideMana(null, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
     return;
   }
@@ -350,7 +388,7 @@ function paint(): void {
     humanPlanning,
     planManaLeft: remaining,
   };
-  headerView(view, mode, ver, mode === "hotseat" ? acting : human, remaining);
+  headerView(view, headerModeLabel(), ver, mode === "hotseat" ? acting : human, remaining);
   paintSideMana(godView, bottom, sideManaOpts);
   if (view.phase === "Over") {
     showOutcome(godView);
@@ -500,7 +538,7 @@ function showOutcome(view: GameView): void {
   const text =
     o == null ? "Round cap — no winner." : o === "draw" ? "Draw." : `Player ${o.win === 0 ? "A" : "B"} wins.`;
   $("outcomeText").textContent = text;
-  headerView(view, mode, version, null);
+  headerView(view, headerModeLabel(), version, null);
   paintSideMana(view, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
   if (game) saveRecent(JSON.parse(game.record()) as RecordJson, `${mode} round ${view.round}`);
 }
@@ -521,7 +559,7 @@ function startPass(player: 0 | 1, kind: "mulligan" | "plan"): void {
   $("table").hidden = true;
   $("mulliganBar").hidden = true;
   $("planPanel").hidden = true;
-  if (game) headerView(god(), mode, version, player);
+  if (game) headerView(god(), headerModeLabel(), version, player);
 }
 
 function afterPass(): void {
@@ -821,7 +859,7 @@ function showHistoryStep(): void {
   const view = step?.view;
   if (!view) return;
   const prev = previousHistoryStep(gameHistory, historyCursor)?.view;
-  headerView(view, mode, version, null);
+  headerView(view, headerModeLabel(), version, null);
   freezeRevealOrderHeader(steps, view);
   paintSideMana(view, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
   paintBoard($("board"), view, {
@@ -939,7 +977,7 @@ function showRevealStep(): void {
   ($("revealPrev") as HTMLButtonElement).disabled = reveal.i <= 0;
   const view = step?.view ?? god();
   const prev = reveal.i > 0 ? steps[reveal.i - 1]?.view : undefined;
-  headerView(view, mode, version, null);
+  headerView(view, headerModeLabel(), version, null);
   freezeRevealOrderHeader(steps, view);
   paintSideMana(view, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
   paintBoard($("board"), view, {
@@ -1182,6 +1220,8 @@ function startFromForm(): void {
 }
 
 function bootGame(g: Game, opts?: { keepHistory?: boolean }): void {
+  const deckInfo = readDeckInfo();
+  g.setDeckInfo(deckInfo);
   stopRevealAuto();
   reveal = null;
   $("revealBar").hidden = true;
@@ -1206,13 +1246,16 @@ function bootGame(g: Game, opts?: { keepHistory?: boolean }): void {
   planGen += 1;
   setBotThinking(false);
   if (mode === "watch") {
-    bots = [workerBot(snapshotNow, policies[0], 0, seed + 11), workerBot(snapshotNow, policies[1], 1, seed + 29)];
+    bots = [
+      workerBot(snapshotNow, policies[0], 0, seed + 11, deckInfo),
+      workerBot(snapshotNow, policies[1], 1, seed + 29, deckInfo),
+    ];
     human = null;
     bottom = 0;
   } else if (mode === "vs-bot") {
     const bp = (1 - (human ?? 0)) as 0 | 1;
     const pol = ($("vsBotPolicy") as HTMLSelectElement).value as Policy;
-    bots[bp] = workerBot(snapshotNow, pol, bp, seed + 17);
+    bots[bp] = workerBot(snapshotNow, pol, bp, seed + 17, deckInfo);
     bottom = (human ?? 0) as 0 | 1;
   } else {
     bottom = 0;
@@ -1362,11 +1405,7 @@ function playFromHere(): void {
 }
 
 function bind(): void {
-  $("modeSelect").addEventListener("change", () => {
-    const m = ($("modeSelect") as HTMLSelectElement).value;
-    $("watchFields").hidden = m !== "watch";
-    $("vsBotFields").hidden = m !== "vs-bot";
-  });
+  $("modeSelect").addEventListener("change", () => syncModeFields());
   $("startBtn").addEventListener("click", startFromForm);
   $("loadBtn").addEventListener("click", () => $("loadInput").click());
   $("loadInput").addEventListener("change", async (ev) => {
@@ -1638,6 +1677,10 @@ function syncModeFields(): void {
   const m = ($("modeSelect") as HTMLSelectElement).value;
   $("watchFields").hidden = m !== "watch";
   $("vsBotFields").hidden = m !== "vs-bot";
+  const showDeckInfo = m === "watch" || m === "vs-bot";
+  $("deckInfoLabel").hidden = !showDeckInfo;
+  ($("deckInfoSelect") as HTMLElement).hidden = !showDeckInfo;
+  syncDeckInfoLabels();
 }
 
 async function main(): Promise<void> {
