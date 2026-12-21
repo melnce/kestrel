@@ -277,11 +277,44 @@
   "name": "Billy Goat Gruff",
   "kind": "unit",
   "token": true,
-  "cost": 3,
+  "cost": 5,
   "power": 6,
   "health": 2,
   "alignment": "neutral",
-  "text": ""
+  "text": "I can't be damaged by enemies with Defender.\nOn Reveal: Add Big Billy Goat Gruff [8⚔️/3❤️] to your hand.",
+  "abilities": [
+   {
+    "static": {"mod": "preventDamage", "from": "enemy", "filter": {"hasTrait": "defender"}},
+    "printed": "I can't be damaged by enemies with Defender."
+   },
+   {
+    "on": {"event": "reveal"},
+    "printed": "On Reveal: Add Big Billy Goat Gruff [8⚔️/3❤️] to your hand.",
+    "do": [{"op": "addToHand", "card": "big-billy-goat-gruff"}]
+   }
+  ]
+ },
+ {
+  "id": "big-billy-goat-gruff",
+  "name": "Big Billy Goat Gruff",
+  "kind": "unit",
+  "token": true,
+  "cost": 7,
+  "power": 8,
+  "health": 3,
+  "alignment": "neutral",
+  "text": "I can't be damaged by enemies with Defender.\nOn Reveal: Destroy all enemies with Defender here.",
+  "abilities": [
+   {
+    "static": {"mod": "preventDamage", "from": "enemy", "filter": {"hasTrait": "defender"}},
+    "printed": "I can't be damaged by enemies with Defender."
+   },
+   {
+    "on": {"event": "reveal"},
+    "printed": "On Reveal: Destroy all enemies with Defender here.",
+    "do": [{"op": "destroy", "target": {"pick": "all", "side": "enemy", "of": "character", "scope": "here", "filter": {"hasTrait": "defender"}}}]
+   }
+  ]
  },
  {
   "id": "queen-guinevere",

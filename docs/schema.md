@@ -48,7 +48,7 @@ Selector { pick, side, of, zone|zones, scope|atRef, filter, count, by, ref, as? 
 | `pick allExceptHighest` | The Hill |
 | `zone hand` / `zone graveyard` abilities | Jekyll, Hyde, Dracula, Koschei, Underworld Flare |
 
-I read all 142 live collectibles, 22 tokens and 66 locations, and each one maps onto the schema. The 33 example objects exercise every construct marked above except `emblem`, `chance`, `filled`, `winningHere` and `allExceptHighest`, which get their own example cards in O1.
+I read all 142 live collectibles, 24 tokens and 66 locations, and each one maps onto the schema. The 33 example objects exercise every construct marked above except `emblem`, `chance`, `filled`, `winningHere` and `allExceptHighest`, which get their own example cards in O1.
 
 ## Known gaps (rules, not schema)
 
