@@ -343,7 +343,7 @@ fn candidates(
                             }
                             let present = match &state.board[q][l as usize][s as usize] {
                                 Some(u) => {
-                                    crate::game::matches_filter(db, u, sel.filter.as_ref(), None)
+                                    crate::game::matches_filter(db, state, u, sel.filter.as_ref(), None)
                                 }
                                 None => q == p && ps.reserved.contains(&(l, s)),
                             };
