@@ -130,7 +130,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.31 **Glass Slipper** targets an ally character and returns it and the enemy on the directly opposite space (same location, same space index) to their owners' hands. No enemy across: only the ally returns. ASSUMED. [A55]
 10.32 **El Charro Negro** On Reveal: your mana each round is +2 from now on, also +2 this round (spendable only in later rounds since planning is done); may exceed the normal cap of 10. On Death: −2 the same way, never below 0. Two copies stack. ASSUMED. [A56]
 10.33 **Li'l Billy Goat Gruff** prevents any damage to it from an enemy unit that currently has Defender (combat and abilities). On Reveal adds a Billy Goat Gruff token to hand. ASSUMED. [A57]
-10.34 **Billy Goat Gruff** is a 3-cost 6⚔️/2❤️ Neutral token with no text; not deckable; vanishes when it leaves play. Cost 3 ASSUMED (owner to confirm). [A58]
+10.34 **Billy Goat Gruff** is a 5-cost 6⚔️/2❤️ Neutral token; not deckable; vanishes when it leaves play. Same prevent-Defender-damage static as Li'l Billy. On Reveal adds Big Billy Goat Gruff to hand. [A58]
 10.35 **Queen Guinevere** gives each of your 3 barriers a Shield: the next damage instance to that barrier is fully absorbed and the shield is used up (same as unit Shield, A10). Does not stack beyond one per barrier. A destroyed-and-respawned barrier has no shield. ASSUMED. [A59]
 10.36 **Prince Charming** uses the existing `removeAbilities` effect (Holy Water) on another target character (either side); mute is permanent (Steam v0.9.1) and follows the card through hand, deck, and graveyard. [A33]
 10.37 **Tigger** after combat, if alive, returns to your hand; the hand card's ⚔️ becomes 2× its ⚔️ at the moment it left (buffs included) via `hand_deltas`; damage and ❤️ buffs are cleared. Replaying it uses the doubled ⚔️. Counts as returned from play to a hand. ASSUMED. [A60]
@@ -141,6 +141,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.42 **Pied Piper** picks a uniformly random character card from the opponent's deck, removes it, and summons it under your control on a random free space on your side at Pied Piper's location (summoned, not played: no On Reveal). Nothing if the deck has no character or there is no free space (the card stays in their deck; space is checked first so a failed summon does not reveal a pick). The summoned card is public. ASSUMED. [A65]
 10.43 A card added to hand by a public effect (named `addToHand`, Glass Slipper / Billy Goat Gruff creates, returned cards) is known to the opponent in `State.known_hand`. Pied Piper's pick is public because it enters the board. ASSUMED. [A66]
 10.44 **Phantom of the Opera** alignment Neutral. ASSUMED. [A67]
+10.45 **Big Billy Goat Gruff** is a 7-cost 8⚔️/3❤️ Neutral token; not deckable; vanishes when it leaves play. Same prevent-Defender-damage static as Li'l Billy. On Reveal destroys all enemies with Defender at its location, including Defender granted by a static (Don Quixote). Allies with Defender are not destroyed. [A68]
 
 ## Open questions
 
@@ -205,7 +206,7 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A55 | Glass Slipper | chosen ally and the enemy on the opposite space; no enemy = ally only |
 | A56 | El Charro Negro mana | +2 each round from now on, also +2 this round, may exceed cap 10; On Death −2, never below 0; stacks |
 | A57 | Li'l Billy Goat Gruff | prevent damage from an enemy unit that currently has Defender |
-| A58 | Billy Goat Gruff token | 3-cost 6/2 Neutral, no text, not deckable, vanishes leaving play |
+| A58 | Billy Goat Gruff token | 5-cost 6/2 Neutral, prevent Defender damage, On Reveal adds Big Billy, not deckable, vanishes leaving play |
 | A59 | Queen Guinevere barrier Shield | next damage instance fully absorbed, one per barrier, gone after respawn |
 | A60 | Tigger bounce | return after combat if alive; hand ⚔️ = 2× ⚔️ as it left; ❤️ buffs and damage cleared |
 | A61 | Little Miss Muffet | ally returned to hand (not death) → summon itsy-bitsy-spider on the vacated space if free |
@@ -215,3 +216,4 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A65 | Pied Piper | uniform random opponent-deck character, summoned (no On Reveal) on a random free space here on your side; check space first |
 | A66 | Public hand/deck knowledge | named add-to-hand and returns are `known_hand`; Pied Piper's pick is public on the board |
 | A67 | Phantom of the Opera alignment | Neutral |
+| A68 | Big Billy Goat Gruff token | 7-cost 8/3 Neutral, prevent Defender damage, On Reveal destroy enemies with Defender here (effective traits) |

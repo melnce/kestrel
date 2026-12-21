@@ -534,6 +534,12 @@ fn targeted_spells_and_prince_are_legal_plays() {
     )));
 }
 
+fn hand_card_cost(db: &CardDb, st: &State, p: usize, name: &str) -> i32 {
+    let id = cid(db, name);
+    let h = st.players[p].hand.iter().find(|h| h.card == id).expect(name);
+    game::card_cost(st, db, p, h)
+}
+
 #[test]
 fn billy_goat_gruff_is_a_token() {
     let db = load_sets();
@@ -544,4 +550,123 @@ fn billy_goat_gruff_is_a_token() {
     let h = into_hand(&mut st, 0, cid(&db, "lil-billy-goat-gruff"));
     resolve(&db, &mut st, &[play_unit(h, 0, 0)], &[]);
     assert!(hand_has(&st, 0, cid(&db, "billy-goat-gruff")));
+}
+
+#[test]
+fn lil_billy_reveal_adds_billy_goat_gruff_cost_5() {
+    let db = load_sets();
+    assert_supported(&db, "lil-billy-goat-gruff");
+    assert_supported(&db, "billy-goat-gruff");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let h = into_hand(&mut st, 0, cid(&db, "lil-billy-goat-gruff"));
+    resolve(&db, &mut st, &[play_unit(h, 0, 0)], &[]);
+    assert!(hand_has(&st, 0, cid(&db, "billy-goat-gruff")));
+    assert_eq!(db.card(cid(&db, "billy-goat-gruff")).cost, 5);
+    assert_eq!(hand_card_cost(&db, &st, 0, "billy-goat-gruff"), 5);
+}
+
+#[test]
+fn billy_goat_gruff_reveal_adds_big_billy_cost_7() {
+    let db = load_sets();
+    assert_supported(&db, "billy-goat-gruff");
+    assert_supported(&db, "big-billy-goat-gruff");
+    let big = db.card(cid(&db, "big-billy-goat-gruff"));
+    assert!(big.token);
+    assert_eq!(big.cost, 7);
+    assert_eq!(big.power, 8);
+    assert_eq!(big.health, 3);
+
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let h = into_hand(&mut st, 0, cid(&db, "billy-goat-gruff"));
+    resolve(&db, &mut st, &[play_unit(h, 0, 0)], &[]);
+    assert!(hand_has(&st, 0, cid(&db, "big-billy-goat-gruff")));
+    assert_eq!(hand_card_cost(&db, &st, 0, "big-billy-goat-gruff"), 7);
+}
+
+/// Combat hit: Defender damage is prevented; a non-Defender still connects.
+#[test]
+fn billy_and_big_billy_ignore_defender_damage() {
+    let db = load_sets();
+    assert_supported(&db, "billy-goat-gruff");
+    assert_supported(&db, "big-billy-goat-gruff");
+
+    for goat in ["billy-goat-gruff", "big-billy-goat-gruff"] {
+        let mut st = board(&db);
+        put_named(&db, &mut st, 0, 0, 0, goat);
+        put_named(&db, &mut st, 1, 0, 0, "cowardly-lion");
+        fight(&db, &mut st);
+        assert_eq!(
+            unit(&st, 0, 0, 0).damage,
+            0,
+            "{goat} takes no combat damage from Defender"
+        );
+
+        let mut st = board(&db);
+        put_named(&db, &mut st, 0, 0, 0, goat);
+        put_named(&db, &mut st, 1, 0, 0, "roo");
+        fight(&db, &mut st);
+        let got = st.board[0][0][0].as_ref().map(|u| u.damage).unwrap_or(i32::MAX);
+        assert!(got > 0, "{goat} takes combat damage from a non-Defender (damage={got})");
+    }
+}
+
+fn stun_at(st: &mut State, p: usize, l: usize, s: usize) {
+    st.board[p][l][s].as_mut().unwrap().traits.stun = true;
+}
+
+/// On Reveal destroys enemies with Defender in its own lane only: printed
+/// Defender, Defender granted by our Don Quixote, not allies, not other lanes.
+/// Combat is stunned so deaths are from destroy, not from 8-power hits.
+#[test]
+fn big_billy_destroys_defenders_here_including_granted() {
+    let db = load_sets();
+    assert_supported(&db, "big-billy-goat-gruff");
+    assert_supported(&db, "don-quixote");
+
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    // Lane 0: our Don Quixote grants Defender to every enemy here.
+    put_named(&db, &mut st, 0, 0, 1, "don-quixote");
+    put_named(&db, &mut st, 0, 0, 2, "cowardly-lion"); // ally Defender, must live
+    stun_at(&mut st, 0, 0, 1);
+    stun_at(&mut st, 0, 0, 2);
+    // Stunned bunyan across from Big Billy so the 8-power hit is not a barrier
+    // attack a leftover Defender could intercept.
+    put_named(&db, &mut st, 1, 0, 0, "paul-bunyan");
+    stun_at(&mut st, 1, 0, 0);
+    put_named(&db, &mut st, 1, 0, 1, "musketeer"); // Defender only from our Quixote
+    put_named(&db, &mut st, 1, 0, 2, "don-quixote"); // printed Defender
+    // Lane 1: printed Defender and a vanilla, both out of "here".
+    put_named(&db, &mut st, 1, 1, 0, "don-quixote");
+    put_named(&db, &mut st, 1, 1, 1, "roo");
+    assert!(traits(&db, &st, 1, 0, 0).defender, "Quixote aura grants Defender to bunyan");
+    assert!(traits(&db, &st, 1, 0, 1).defender, "Quixote aura grants Defender to musketeer");
+    assert!(!traits(&db, &st, 1, 1, 1).defender);
+
+    let h = into_hand(&mut st, 0, cid(&db, "big-billy-goat-gruff"));
+    resolve(&db, &mut st, &[play_unit(h, 0, 0)], &[]);
+
+    assert_eq!(name_at(&db, &st, 0, 0, 0), "big-billy-goat-gruff");
+    assert_eq!(name_at(&db, &st, 0, 0, 1), "don-quixote", "ally Defender lives");
+    assert_eq!(name_at(&db, &st, 0, 0, 2), "cowardly-lion", "ally Defender lives");
+    assert_eq!(name_at(&db, &st, 1, 0, 0), "-", "granted Defender (bunyan) here dies");
+    assert_eq!(name_at(&db, &st, 1, 0, 1), "-", "granted Defender (musketeer) here dies");
+    assert_eq!(name_at(&db, &st, 1, 0, 2), "-", "printed Defender here dies");
+    assert_eq!(name_at(&db, &st, 1, 1, 0), "don-quixote", "Defender in another lane lives");
+    assert_eq!(name_at(&db, &st, 1, 1, 1), "roo", "non-Defender in another lane lives");
+
+    // Same lane, no aura: a unit without Defender is not destroyed.
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 1, 0, 0, "paul-bunyan");
+    stun_at(&mut st, 1, 0, 0);
+    put_named(&db, &mut st, 1, 0, 1, "don-quixote");
+    put_named(&db, &mut st, 1, 0, 2, "roo");
+    let h = into_hand(&mut st, 0, cid(&db, "big-billy-goat-gruff"));
+    resolve(&db, &mut st, &[play_unit(h, 0, 0)], &[]);
+    assert_eq!(name_at(&db, &st, 1, 0, 0), "paul-bunyan", "same-lane non-Defender across lives");
+    assert_eq!(name_at(&db, &st, 1, 0, 1), "-", "printed Defender here dies");
+    assert_eq!(name_at(&db, &st, 1, 0, 2), "roo", "same-lane non-Defender lives");
 }
