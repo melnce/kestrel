@@ -230,3 +230,32 @@ fn wicked_witch_colosseum_still_kills_piglet() {
         "Piglet dies even when Colosseum double-attacks the Witch"
     );
 }
+
+/// Double Attack fires Attack triggers before the second attack too. If that
+/// trigger kills the attacker, the extra strike does not happen.
+#[test]
+fn double_attack_second_attack_trigger_can_cancel_the_extra_strike() {
+    let cards = r#"[
+ {"id":"vanilla","name":"Vanilla","kind":"unit","cost":1,"power":1,"health":1,"alignment":"neutral"},
+ {"id":"leg","name":"Leg","kind":"unit","legendary":true,"cost":9,"power":1,"health":1,"alignment":"neutral"},
+ {"id":"bomber","name":"Bomber","kind":"unit","cost":1,"power":3,"health":5,"alignment":"neutral",
+  "traits":{"doubleAttack":true},
+  "abilities":[{"on":{"event":"attack"},"printed":"When I attack, deal 3 damage to myself.",
+   "do":[{"op":"damage","target":{"pick":"self"},"amount":3}]}]},
+ {"id":"plain","name":"Plain","abilities":[]}
+]"#;
+    let mut db = CardDb::default();
+    db.add_json(cards).unwrap();
+    db.finish();
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "bomber");
+    fight(&db, &mut st);
+    assert!(
+        st.board[0][0][0].is_none(),
+        "second Attack trigger kills the bomber"
+    );
+    assert_eq!(
+        st.players[1].barriers[0].hp, 17,
+        "only the first 3-power hit lands; the extra strike is cancelled"
+    );
+}

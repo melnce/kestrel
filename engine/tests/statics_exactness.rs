@@ -9,17 +9,19 @@ use kestrel_engine::snapshot;
 use kestrel_engine::state::State;
 
 /// FNV-1a of `snapshot::save` for each seed `0..300`.
-/// Regenerated: removeAbilities strips all keywords incl. granted; stripped Shield never absorbs.
+/// Regenerated: Char targets bind from each player's planning view (own Moves
+/// applied, opponent's not). Drifted seeds 9, 28, 191, 216, 275 each had an
+/// opponent targeting a unit that planned a Move off that space.
 /// Dump: `tests/statics_exactness.expected`.
 const EXPECTED: [u64; 300] = [
     0xcb50c0c2ee10f946, 0x9464d5b637c52cce, 0xb0326cd0e33d68a7, 0x40dffc3dacca29af,
     0x46605067cec43299, 0x48240dec5eed963c, 0x2323ea78be27f3d8, 0x0b9f2a19cf35e068,
-    0xcece217dffd5df98, 0x83197925787f4fe4, 0xb7d8ee3885f3cf84, 0xffe957d368222476,
+    0xcece217dffd5df98, 0x235a697a8c13fcb3, 0xb7d8ee3885f3cf84, 0xffe957d368222476,
     0x4181162cff61e12d, 0xbe25f581d54996a6, 0xb07f74e4e086f8e4, 0x1dc73f8d85525f2c,
     0x86215cd24b452b31, 0xe33f87049258711a, 0xc2f34023ecf19829, 0xd80648bb47a363f9,
     0xa810ec74d9f2949d, 0x095a4868fc57baee, 0x877b1ef127644b1c, 0x674443ac018f691c,
     0x06e62b26f38893a8, 0x26a53a925bd6f1e0, 0x2a70a516d9ad82df, 0x6d03f582a2dc3ba9,
-    0xc9e862862f0ec525, 0x9eadbfe2f65aab53, 0xc593128527f184a8, 0xf8d454999a1583a2,
+    0x778ae4149a8e738f, 0x9eadbfe2f65aab53, 0xc593128527f184a8, 0xf8d454999a1583a2,
     0x011bcd2229c5c636, 0x6e9ddafbf18344bb, 0xf7c4d1a0dfad653f, 0x56cf58d7bbec4216,
     0x76df2e6fa7402e43, 0xdafdfe494135446e, 0xc960a4648cc544ab, 0x3d706f3212c8555e,
     0x02772a7409596ec3, 0x80a5f4dbd3d49ab3, 0xcb45043f3f52a984, 0x54765c7858c49752,
@@ -59,14 +61,14 @@ const EXPECTED: [u64; 300] = [
     0x1972bfd42b0fbbd9, 0x448836ed7f31627c, 0x64a9abcdd5c38af4, 0x4f3ee5d96e09f565,
     0x796a3dcc610fc167, 0x296871c4250a0f94, 0x12097124bef372fe, 0x1c0aebc9ba29e857,
     0x0efc7d503ed2a5d9, 0x80abef4842945a51, 0x1de2dfc527063459, 0x4d099ec08ca2026e,
-    0x8a9e8635da2f212f, 0x11f8006dc6b66737, 0x5ea5a51cc5fc7e09, 0xc8d17ddffa8a7bf6,
+    0x8a9e8635da2f212f, 0x11f8006dc6b66737, 0x5ea5a51cc5fc7e09, 0x3280ffa9ca74c3e8,
     0x0d489e9d4edfdcad, 0x6c0f9e4d3044eaa5, 0x9f40d4a24632692f, 0xdb83635d6c19ee1f,
     0x8721d1203885db95, 0x1146f76ef2586f8a, 0x3ea3723f8b368610, 0x08ec103e168cb488,
     0x070f92cc042b01f3, 0x644dc86c4f01b544, 0x41f062d345d86f6e, 0x6689524dea33c489,
     0x50cd095dc80b757a, 0x5f6db20a2bf722fe, 0x33aaa6e37d67d002, 0x5b1d8e4283818307,
     0x5f1b6672ab8062df, 0x4c22aaa5b25ab645, 0xbfef8b20dd894219, 0x62c8b4583e1dacb2,
     0x82fcd3e69c9fe2eb, 0xc75c8de24883ca72, 0xd1e9cf4262045127, 0xfd14ec091003f2aa,
-    0x2d4f9894972d0cda, 0xa0c5924de9d4c478, 0x69062d0084a020f2, 0x9987a2403b67c76b,
+    0xb2ea9f69c5435834, 0xa0c5924de9d4c478, 0x69062d0084a020f2, 0x9987a2403b67c76b,
     0x0e383e571d8c5b4e, 0x3652a57cf118efe4, 0x4a552ca4c4ecbe7c, 0xd6eb97acedfbf286,
     0x685677b65a723e40, 0x85d2afabf8dc301e, 0xeef804e07e84361f, 0xef01b0f8f944975f,
     0xdb13ae5b0a012356, 0xfeb7883fe838a3a9, 0x8b3f2b1b5c611e95, 0x5ae0fe04c84a748e,
@@ -80,7 +82,7 @@ const EXPECTED: [u64; 300] = [
     0xded164ee311131fe, 0xcd57969f88e9d9f4, 0x13fe9de803c93334, 0x1c423b49a5af286c,
     0x272165761eea7f42, 0x5371b9d27d787cce, 0xe836e3e2ae27adc3, 0xc0374002149b83a8,
     0x0a27f40c32873403, 0x254fb64bff11676b, 0x32e6ab5c33ee838f, 0x7ff176246eb7209a,
-    0xd8fa37a7206d7488, 0xeb762b3b3d9c13d4, 0xe270b0d81a29e15b, 0x136eb6afbc523148,
+    0xd8fa37a7206d7488, 0xeb762b3b3d9c13d4, 0xe270b0d81a29e15b, 0xae9460b307305e6d,
     0xa380748692e720fd, 0x5f5c4c9e7cc5094a, 0xb2c2449924eecc3c, 0x8bfe2a09a6d325b9,
     0xe74b0cb58f6f2ef4, 0x01e323fedfc8b97c, 0xa5c1601d57c4a1b2, 0x014f1291e5ce24cf,
     0x443c5c821f0fc9f7, 0x91f74fba5e03cc75, 0xf35f06f23d14fcc8, 0xf0055c3837ccc3cc,
@@ -88,6 +90,7 @@ const EXPECTED: [u64; 300] = [
     0xfba5a4a8cd959705, 0x282476529542af3c, 0x1c4fe4b7fd18f060, 0xb3dd7fc0b010c767,
     0xc0c57e010c5543d7, 0xec6e80175738ca2a, 0x24a753fe63b427e2, 0xacf76f235a66bdc6,
 ];
+
 fn load_sets() -> CardDb {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
     CardDb::load_dir(&dir).expect("cards/sets")
