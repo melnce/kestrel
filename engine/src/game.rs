@@ -150,6 +150,10 @@ fn kind_ok(db: &CardDb, card: CardId, kind: Option<&str>) -> bool {
 }
 
 fn card_filter(db: &CardDb, card: CardId, f: &Filter) -> bool {
+    card_filter_opts(db, card, f, true)
+}
+
+fn card_filter_opts(db: &CardDb, card: CardId, f: &Filter, check_printed_trait: bool) -> bool {
     let c = db.card(card);
     if let Some(a) = f.alignment {
         if c.alignment != a {
@@ -189,9 +193,11 @@ fn card_filter(db: &CardDb, card: CardId, f: &Filter) -> bool {
             return false;
         }
     }
-    if let Some(t) = f.has_trait.as_deref() {
-        if !trait_named(&c.traits, t) {
-            return false;
+    if check_printed_trait {
+        if let Some(t) = f.has_trait.as_deref() {
+            if !trait_named(&c.traits, t) {
+                return false;
+            }
         }
     }
     true
@@ -214,13 +220,24 @@ fn trait_named(t: &Traits, name: &str) -> bool {
     }
 }
 
-pub fn matches_filter(db: &CardDb, u: &Unit, f: Option<&Filter>, self_uid: Option<Uid>) -> bool {
-    matches_filter_inner(db, u, f, self_uid, true)
+pub fn matches_filter(db: &CardDb, st: &State, u: &Unit, f: Option<&Filter>, self_uid: Option<Uid>) -> bool {
+    let pos = st.find_uid(u.uid);
+    matches_filter_inner(db, u, f, self_uid, true, pos.map(|(p, l, s)| (st, p, l, s)))
 }
 
-fn matches_filter_inner(db: &CardDb, u: &Unit, f: Option<&Filter>, self_uid: Option<Uid>, hp: bool) -> bool {
+fn matches_filter_inner<'a>(
+    db: &CardDb,
+    u: &Unit,
+    f: Option<&Filter>,
+    self_uid: Option<Uid>,
+    hp: bool,
+    effective: Option<(&'a State, usize, usize, usize)>,
+) -> bool {
     let Some(f) = f else { return true };
-    if !card_filter(db, u.card, f) {
+    // Board `hasTrait` uses effective traits (Don Quixote's "Enemies here have
+    // Defender", grants). Overlay targeting keeps printed/stored traits so
+    // static evaluation cannot recurse through `unit_traits`.
+    if !card_filter_opts(db, u.card, f, effective.is_none()) {
         return false;
     }
     if f.other == Some(true) && self_uid == Some(u.uid) {
@@ -249,7 +266,11 @@ fn matches_filter_inner(db: &CardDb, u: &Unit, f: Option<&Filter>, self_uid: Opt
         return false;
     }
     if let Some(t) = f.has_trait.as_deref() {
-        if !trait_named(&u.traits, t) {
+        let has = match effective {
+            Some((st, p, l, s)) => trait_named(&unit_traits(db, st, p, l, s), t),
+            None => trait_named(&u.traits, t),
+        };
+        if !has {
             return false;
         }
     }
@@ -261,7 +282,7 @@ fn matches_filter_inner(db: &CardDb, u: &Unit, f: Option<&Filter>, self_uid: Opt
 /// health) and remaining HP are applied in `unit_power` / `unit_health` /
 /// `unit_remaining`.
 fn overlay_filter(db: &CardDb, u: &Unit, f: Option<&Filter>, self_uid: Option<Uid>) -> bool {
-    matches_filter_inner(db, u, f, self_uid, false)
+    matches_filter_inner(db, u, f, self_uid, false, None)
 }
 
 // ---------------------------------------------------------------- setup
@@ -2354,6 +2375,7 @@ fn fire_own(db: &CardDb, st: &mut State, uid: Uid, want: fn(&Trigger) -> bool, d
 
 fn trigger_matches_unit(
     db: &CardDb,
+    st: &State,
     on: &Trigger,
     want: impl Fn(&Trigger) -> bool,
     listener: usize,
@@ -2386,7 +2408,7 @@ fn trigger_matches_unit(
             }
         }
         if let Some(u) = subject {
-            if !matches_filter(db, u, filter, listener_uid) {
+            if !matches_filter(db, st, u, filter, listener_uid) {
                 return false;
             }
         } else if let Some(c) = subject_card {
@@ -2441,6 +2463,7 @@ fn fire_one_unit_at(
             }
             if trigger_matches_unit(
                 db,
+                st,
                 on,
                 want,
                 p,
@@ -2620,7 +2643,7 @@ fn fire_location_event(
                     continue;
                 }
                 if let Some(u) = subject.as_ref() {
-                    if !matches_filter(db, u, filter, None) {
+                    if !matches_filter(db, st, u, filter, None) {
                         continue;
                     }
                 }
@@ -2978,7 +3001,7 @@ fn select(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) -> Vec<Ref
                         Some(u)
                             if u.uid == uid
                                 && side_ok
-                                && matches_filter(db, u, sel.filter.as_ref(), ctx.self_uid) =>
+                                && matches_filter(db, st, u, sel.filter.as_ref(), ctx.self_uid) =>
                         {
                             vec![Ref::Unit(aq, al, as_)]
                         }
@@ -3050,7 +3073,7 @@ fn select(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) -> Vec<Ref
                     if matches!(of, Of::Character | Of::CharacterOrBarrier) {
                         for s in 0..SPACES {
                             if let Some(u) = &st.board[q][l][s] {
-                                if matches_filter(db, u, sel.filter.as_ref(), ctx.self_uid) {
+                                if matches_filter(db, st, u, sel.filter.as_ref(), ctx.self_uid) {
                                     v.push(Ref::Unit(q, l, s));
                                 }
                             }
