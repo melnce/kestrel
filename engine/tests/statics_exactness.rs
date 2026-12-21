@@ -9,19 +9,18 @@ use kestrel_engine::snapshot;
 use kestrel_engine::state::State;
 
 /// FNV-1a of `snapshot::save` for each seed `0..300`.
-/// Regenerated vs origin/main @ 26697c5 (#101 billy-chain + #103 vod-g2).
-/// Dump: `tests/statics_exactness.expected`.
-/// Drift vs main: seed 94 only (Tweedledum `copyOf` self at Windmill Ridge —
-/// A69 skips location Defender on the revealing unit, so Tweedledee does not
-/// stamp stored defender).
+/// Regenerated vs origin/main @ f1a1ee5 (fill-any-way, owner 2026-12-21).
+/// Dump: `tests/statics_exactness.expected` (copy the table this test writes on mismatch).
+/// Drift vs previous: seeds 11, 14, 24 (Knowledge Vault) and seed 75
+/// (Overloaded Circuit) under the new fill-any-way timing.
 const EXPECTED: [u64; 300] = [
     0x49746641aaa27aca, 0x918b90e35e46e970, 0x51b1082459ad3e2e, 0xf4bf03cd67822d30,
     0x09d977506171ff65, 0xb092a9fd210921c8, 0x4c4f7574f23b386e, 0x1ab096df9f377892,
-    0xce358da13052a76f, 0x2870b86071518c0a, 0xdf0a8a417df09252, 0x5509b896fda2dd72,
-    0x65a9cd0c5965a074, 0x72a73046e6d584c6, 0x79be5d9186268292, 0x58e95894af3628f1,
+    0xce358da13052a76f, 0x2870b86071518c0a, 0xdf0a8a417df09252, 0x23c7108060caf1ab,
+    0x65a9cd0c5965a074, 0x72a73046e6d584c6, 0x33334b3dec1968e2, 0x58e95894af3628f1,
     0x18b313d9764ae5a6, 0xcf3abc20074a05b8, 0xb31160a1fb318b20, 0xcdd09eb2ac6430a1,
     0x175f60ee869fec01, 0x2f22f5c3c9973165, 0x141eaca7b6bb990f, 0x8bd6d526bde6b027,
-    0xe2ad5c6b764742fc, 0x30ccb7128972b0c8, 0x37840062bf9d3e35, 0xc1ad20d1e376a7ea,
+    0x05b0b6258609e213, 0x30ccb7128972b0c8, 0x37840062bf9d3e35, 0xc1ad20d1e376a7ea,
     0x08e335669fa1a67b, 0x19921e2b912630e7, 0x85f1644b4c3ef8ec, 0x07130bd32d97e8d3,
     0xf177291ec325aef4, 0x069a6b2f8764e4cc, 0xdeb49beecd8ce415, 0x93f92cd9deaca5b9,
     0x1157ba4921a6e6e6, 0xcae4123439a85ce0, 0x5edca4d76a5b40de, 0x74286b6e2ee9a6f2,
@@ -33,7 +32,7 @@ const EXPECTED: [u64; 300] = [
     0xdda7ffbd3efbc15b, 0x1b6cd57a06e35de7, 0xab395001646d7868, 0xe353fcb2e0654250,
     0xa6f2ec9828eb33ff, 0x1acb38d9580e1582, 0x2014f7a459c913b4, 0x277f6696ea7d536d,
     0x730a1fe5d48ce5bf, 0xbd2b52a3a64dc7e1, 0x59642c341efb07e2, 0xd6b37ec43608d742,
-    0x212b1f20e15f9116, 0x9c002d96e3e2d0bf, 0xd5dfdc13151033f0, 0xc7c5f53043d231f2,
+    0x212b1f20e15f9116, 0x9c002d96e3e2d0bf, 0xd5dfdc13151033f0, 0x2abd072c1397a218,
     0x193e21d26b11a717, 0xe512c97afac97ced, 0x66870a89679dc8f6, 0xcb239d83d5685e4d,
     0xd263d5b049dbbba7, 0xdb20df151dd17f0f, 0x462780bacda2ea26, 0x3586f50f8fbbb72f,
     0xd94d7a65f4307957, 0x8acf581926d94efc, 0xccdac77d14920d2e, 0xdd6c86bbb141bfe9,
