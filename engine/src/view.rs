@@ -115,7 +115,8 @@ fn traits_json(t: &Traits) -> Value {
     serde_json::to_value(t).expect("traits json")
 }
 
-/// Same predicate `fire_location_event` uses when recording `loc_first_only`.
+/// Same predicate `check_fills` uses when recording `loc_first_only` bit 7:
+/// `filled` + `firstOnly` is once per game (both sides on a same-checkpoint tie).
 fn loc_ability_global(first_only: bool, on: &Trigger) -> bool {
     first_only && matches!(on, Trigger::Filled { .. })
 }
