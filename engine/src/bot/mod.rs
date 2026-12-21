@@ -403,6 +403,9 @@ mod policy_spec_tests {
         round_trip("matrix@solve=world,oracle=2");
         round_trip("matrix@solve=world,oracle=2,rm_plus=1");
         round_trip("matrix@solve=world,purify=0.6");
+        round_trip("matrix@deadprune=0");
+        round_trip("matrix@minw=0.02");
+        round_trip("matrix@deadprune=0,minw=0.02");
         round_trip("matrix@worlds=4,cands=8");
         round_trip("matrix-net:nets/a.json@solve=world");
         round_trip("matrix@oracle_worlds=2,oracle_support=3");
@@ -432,6 +435,8 @@ mod policy_spec_tests {
         let opts = spec.matrix_options().unwrap();
         assert!(opts.order);
         assert!(opts.mana);
+        assert!(opts.deadprune);
+        assert_eq!(opts.minw, 0.0);
         assert_eq!(opts.anchors, 0);
         assert_eq!(opts.vsreply, 0);
         assert_eq!(opts.holds, 0);

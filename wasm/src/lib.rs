@@ -969,6 +969,7 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kestrel_engine::plan::Play;
     use kestrel_engine::state::HandCard;
 
     fn starter_ids() -> &'static [&'static str] {
@@ -1228,6 +1229,46 @@ mod tests {
             steps[0]["view"]["faceDown"][other][ol][os],
             json!(true),
             "other player's planned unit is still face-down after the first play"
+        );
+    }
+
+    /// R10: strongest must not play Bagheera on a Spikestone Ridge corner.
+    /// Seeds `(12345 + i * 1_000_003) & 0xffffffff` for i in 0..200.
+    /// Today (no dead-on-entry prune / minw floor): 2 hits. After the change: 0.
+    #[test]
+    #[ignore = "200 strongest searches; run with --ignored --release"]
+    fn strongest_g558_r10_no_bagheera_on_spikestone_corner() {
+        let json = include_str!("../tests/fixtures/g558.json");
+        let g = Inner::from_record(json, 9).expect("replay g558 through round 9");
+        let bag = db().id("bagheera").expect("bagheera");
+        let mut hits = 0u32;
+        let mut examples = Vec::new();
+        for i in 0..200u64 {
+            let seed = (12345u64.wrapping_add(i.wrapping_mul(1_000_003))) & 0xffff_ffff;
+            let plan_json = g.bot_plan("strongest", 1, seed).expect("strongest plan");
+            let plan: Plan = serde_json::from_str(&plan_json).expect("plan json");
+            for play in &plan {
+                let Play::Unit { hand, l, s, .. } = play else {
+                    continue;
+                };
+                let Some(card) = g.state.players[1]
+                    .hand
+                    .iter()
+                    .find(|h| h.uid == *hand)
+                    .map(|h| h.card)
+                else {
+                    continue;
+                };
+                if card == bag && *l == 1 && *s != 1 {
+                    hits += 1;
+                    examples.push((seed, plan.clone()));
+                    break;
+                }
+            }
+        }
+        assert_eq!(
+            hits, 0,
+            "strongest played Bagheera on Spikestone L1 corner {hits} times: {examples:?}"
         );
     }
 

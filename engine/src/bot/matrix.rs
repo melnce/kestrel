@@ -52,6 +52,12 @@ pub struct MatrixOptions {
     pub oracle_support: usize,
     pub rm_plus: bool,
     pub purify: Option<f32>,
+    /// Drop dead-on-entry units in `prune_plan` unless they beat `DEAD_EPS`.
+    /// Default on; `deadprune=0` is the historical spells-only prune.
+    pub deadprune: bool,
+    /// Zero mix rows below this weight before sampling (`0` = today's
+    /// `sample_discrete` over the full mix). If every row is below, argmax.
+    pub minw: f32,
     pub hands: usize,
     pub chance: usize,
     /// Repeat-enabler-before-spell candidate injection and prune reorder.
@@ -97,6 +103,8 @@ impl Default for MatrixOptions {
             oracle_support: 4,
             rm_plus: false,
             purify: None,
+            deadprune: true,
+            minw: 0.0,
             hands: 4,
             chance: 2,
             order: true,
@@ -147,6 +155,8 @@ impl MatrixOptions {
                 "oracle_support" => opts.oracle_support = parse_usize(k, v)?.max(1),
                 "rm_plus" => opts.rm_plus = parse_bool(k, v)?,
                 "purify" => opts.purify = Some(parse_f32(k, v)?),
+                "deadprune" => opts.deadprune = parse_bool(k, v)?,
+                "minw" => opts.minw = parse_f32(k, v)?,
                 "worlds" => opts.worlds = Some(parse_usize(k, v)?.max(1)),
                 "cands" => opts.cands = Some(parse_usize(k, v)?.max(1)),
                 "hands" => opts.hands = parse_usize(k, v)?.max(1),
@@ -210,6 +220,12 @@ impl fmt::Display for MatrixOptions {
         }
         if let Some(x) = self.purify {
             parts.push(format!("purify={x}"));
+        }
+        if !self.deadprune {
+            parts.push("deadprune=0".into());
+        }
+        if self.minw != 0.0 {
+            parts.push(format!("minw={}", self.minw));
         }
         if let Some(w) = self.worlds {
             parts.push(format!("worlds={w}"));
@@ -396,6 +412,8 @@ pub struct MatrixPolicy {
     pub oracle_support: usize,
     pub rm_plus: bool,
     pub purify: Option<f32>,
+    pub deadprune: bool,
+    pub minw: f32,
     pub hands: usize,
     pub chance: usize,
     pub order: bool,
@@ -445,6 +463,8 @@ impl MatrixPolicy {
             oracle_support: 4,
             rm_plus: false,
             purify: None,
+            deadprune: true,
+            minw: 0.0,
             hands: 4,
             chance: 2,
             order: true,
@@ -495,6 +515,8 @@ impl MatrixPolicy {
         self.oracle_support = opts.oracle_support.max(1);
         self.rm_plus = opts.rm_plus;
         self.purify = opts.purify;
+        self.deadprune = opts.deadprune;
+        self.minw = opts.minw;
         self.hands = opts.hands.max(1);
         self.chance = opts.chance.max(1);
         self.order = opts.order;
@@ -651,6 +673,7 @@ impl Policy for MatrixPolicy {
                 &self.weights,
                 cand_net,
                 self.order,
+                self.deadprune,
             )
         } else {
             (
@@ -662,6 +685,7 @@ impl Policy for MatrixPolicy {
                     &self.weights,
                     cand_net,
                     self.order,
+                    self.deadprune,
                 ),
                 Vec::new(),
             )
@@ -827,10 +851,16 @@ impl MatrixPolicy {
         self.last_root_value = Some(value);
         self.last_root_mix = Some((mine.clone(), p_me.clone()));
         self.record_cstats(&sources, &p_me);
-        let idx = pick_row(&mut self.rng, &p_me, self.deterministic, self.purify);
+        let idx = pick_row(
+            &mut self.rng,
+            &p_me,
+            self.deterministic,
+            self.purify,
+            self.minw,
+        );
         let chosen = mine[idx.min(mine.len() - 1)].clone();
         log_decision(mine.len(), cols, 0, self.oracle_iters, value, value, t0);
-        prune_plan(st, db, me, chosen, self.order, |pl| {
+        prune_plan(st, db, me, chosen, self.order, self.deadprune, |pl| {
             mean_row(&payoff_row(
                 worlds,
                 db,
@@ -994,25 +1024,33 @@ impl MatrixPolicy {
             t0,
         );
 
-        let idx = pick_row(&mut self.rng, &solved.p, self.deterministic, self.purify);
+        let idx = pick_row(
+            &mut self.rng,
+            &solved.p,
+            self.deterministic,
+            self.purify,
+            self.minw,
+        );
         let chosen = mine[idx.min(mine.len() - 1)].clone();
         let q = solved.q;
         match self.solve {
-            Solve::PerWorld | Solve::PerHand => prune_plan(st, db, me, chosen, self.order, |pl| {
-                expected_vs_q_per_world(
-                    &worlds,
-                    db,
-                    me,
-                    pl,
-                    &theirs,
-                    &expand_q(&q, worlds.len(), chance_n),
-                    &self.weights,
-                    leaf_net,
-                )
-            }),
+            Solve::PerWorld | Solve::PerHand => {
+                prune_plan(st, db, me, chosen, self.order, self.deadprune, |pl| {
+                    expected_vs_q_per_world(
+                        &worlds,
+                        db,
+                        me,
+                        pl,
+                        &theirs,
+                        &expand_q(&q, worlds.len(), chance_n),
+                        &self.weights,
+                        leaf_net,
+                    )
+                })
+            }
             Solve::Pooled => {
                 let cols = theirs.iter().map(|c| c.len()).max().unwrap_or(1);
-                prune_plan(st, db, me, chosen, self.order, |pl| {
+                prune_plan(st, db, me, chosen, self.order, self.deadprune, |pl| {
                     mean_row(&payoff_row(
                         &worlds,
                         db,
@@ -1076,9 +1114,15 @@ impl MatrixPolicy {
                 )
             })
         };
-        let br_us = prune_plan(&worlds[0], db, me, br_us, self.order, |pl| {
-            score_vs_pass(&worlds[0], db, me, pl, weights, leaf_net)
-        });
+        let br_us = prune_plan(
+            &worlds[0],
+            db,
+            me,
+            br_us,
+            self.order,
+            self.deadprune,
+            |pl| score_vs_pass(&worlds[0], db, me, pl, weights, leaf_net),
+        );
         let q_for_score = match self.solve {
             Solve::Pooled => solved.q_aligned(theirs),
             _ => expand_q(&solved.q, worlds.len(), chance_n),
@@ -1802,7 +1846,13 @@ fn keep_shorter_tied_rows(mine: &[Plan], a: &[Vec<f32>], mana: &[i32]) -> Vec<us
         .collect()
 }
 
-fn pick_row(rng: &mut Rng, p: &[f32], deterministic: bool, purify: Option<f32>) -> usize {
+fn pick_row(
+    rng: &mut Rng,
+    p: &[f32],
+    deterministic: bool,
+    purify: Option<f32>,
+    minw: f32,
+) -> usize {
     if deterministic {
         return argmax(p);
     }
@@ -1811,6 +1861,17 @@ fn pick_row(rng: &mut Rng, p: &[f32], deterministic: bool, purify: Option<f32>) 
         if p.get(i).copied().unwrap_or(0.0) >= th {
             return i;
         }
+    }
+    if minw > 0.0 {
+        let mut filtered: Vec<f32> = p.iter().map(|&x| if x < minw { 0.0 } else { x }).collect();
+        let s: f32 = filtered.iter().sum();
+        if s <= 0.0 || !s.is_finite() {
+            return argmax(p);
+        }
+        for x in &mut filtered {
+            *x /= s;
+        }
+        return sample_discrete(rng, &filtered);
     }
     sample_discrete(rng, p)
 }
@@ -2163,12 +2224,42 @@ mod tests {
     fn purify_plays_top_when_heavy_enough() {
         let mut rng = Rng::new(1);
         let p = vec![0.7, 0.3];
-        assert_eq!(pick_row(&mut rng, &p, false, Some(0.6)), 0);
+        assert_eq!(pick_row(&mut rng, &p, false, Some(0.6), 0.0), 0);
         // Below the threshold, sample (seed 1 is deterministic for this p).
         let mut rng = Rng::new(1);
-        let idx = pick_row(&mut rng, &p, false, Some(0.9));
+        let idx = pick_row(&mut rng, &p, false, Some(0.9), 0.0);
         let mut rng2 = Rng::new(1);
         assert_eq!(idx, sample_discrete(&mut rng2, &p));
+    }
+
+    #[test]
+    fn pick_row_minw_never_samples_below_floor() {
+        let p = vec![0.001, 0.4, 0.599];
+        for seed in 1u64..400 {
+            let mut rng = Rng::new(seed);
+            let i = pick_row(&mut rng, &p, false, None, 0.02);
+            assert_ne!(i, 0, "seed {seed} sampled weight 0.001 under minw=0.02");
+        }
+        // Everything below the floor → argmax.
+        let tiny = vec![0.001, 0.002, 0.003];
+        for seed in 1u64..50 {
+            let mut rng = Rng::new(seed);
+            assert_eq!(pick_row(&mut rng, &tiny, false, None, 0.02), 2);
+        }
+    }
+
+    #[test]
+    fn pick_row_minw_zero_matches_sample_discrete() {
+        let p = vec![0.05, 0.15, 0.8];
+        for seed in 1u64..200 {
+            let mut a = Rng::new(seed);
+            let mut b = Rng::new(seed);
+            assert_eq!(
+                pick_row(&mut a, &p, false, None, 0.0),
+                sample_discrete(&mut b, &p),
+                "seed {seed}"
+            );
+        }
     }
 
     #[test]
@@ -2179,6 +2270,9 @@ mod tests {
             "solve=world,oracle=2",
             "solve=world,oracle=2,rm_plus=1",
             "solve=world,purify=0.6",
+            "deadprune=0",
+            "minw=0.02",
+            "deadprune=0,minw=0.02",
             "oracle_worlds=2,oracle_support=3",
             "worlds=4,cands=8",
             "order=0,mana=0",
@@ -2225,6 +2319,14 @@ mod tests {
         assert_eq!(d.deep_iters, 300);
         assert_eq!(d.deep_mix, 1.0);
         assert_eq!(d.to_string(), "deep=6");
+        let def = MatrixOptions::parse("").unwrap();
+        assert!(def.deadprune);
+        assert_eq!(def.minw, 0.0);
+        assert_eq!(def.to_string(), "");
+        let off = MatrixOptions::parse("deadprune=0,minw=0.02").unwrap();
+        assert!(!off.deadprune);
+        assert_eq!(off.minw, 0.02);
+        assert_eq!(off.to_string(), "deadprune=0,minw=0.02");
         let e = MatrixOptions::parse("solve=hand,deep=6").unwrap_err();
         assert!(e.contains("solve=pooled") && e.contains("deep=6"), "{e}");
         let e = MatrixOptions::parse("oracle=2,deep=6").unwrap_err();

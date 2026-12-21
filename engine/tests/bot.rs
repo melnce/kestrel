@@ -1630,7 +1630,7 @@ fn prune_plan_drops_lightning_on_own_barrier() {
         without + 1e-4 >= with,
         "fixture must not improve vs pass: with={with} without={without}"
     );
-    let pruned = prune_plan(&st, &db, 0, plan, true, |pl| {
+    let pruned = prune_plan(&st, &db, 0, plan, true, true, |pl| {
         score_plan_vs_pass(&st, &db, 0, pl)
     });
     assert!(
@@ -1647,7 +1647,7 @@ fn prune_plan_keeps_self_target_when_score_improves() {
     let mut st = opening(&db, decks, pool, 7);
     let plan = own_barrier_lightning(&mut st, &db);
     assert_eq!(plan::validate(&st, &db, 0, &plan), Ok(()));
-    let pruned = prune_plan(&st, &db, 0, plan.clone(), true, |pl| {
+    let pruned = prune_plan(&st, &db, 0, plan.clone(), true, true, |pl| {
         if pl.is_empty() {
             0.0
         } else {
@@ -1695,10 +1695,141 @@ fn prune_plan_keeps_helpful_own_side_spell() {
         with > without + 1e-4,
         "own-side shield must improve vs pass: with={with} without={without}"
     );
-    let pruned = prune_plan(&st, &db, 0, plan.clone(), true, |pl| {
+    let pruned = prune_plan(&st, &db, 0, plan.clone(), true, true, |pl| {
         score_plan_vs_pass(&st, &db, 0, pl)
     });
     assert_eq!(pruned, plan, "helpful own-side spell must stay: {pruned:?}");
+}
+
+fn spike_hand_fixture(card: &str) -> (kestrel_engine::db::CardDb, State, Uid) {
+    let db = {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
+        CardDb::load_dir(&dir).unwrap()
+    };
+    let leg = db.id("king-arthur").unwrap();
+    let v = db.id("musketeer").unwrap();
+    let deck: Vec<CardId> = std::iter::once(leg)
+        .chain(std::iter::repeat(v).take(24))
+        .collect();
+    let spike = db.loc_id("loc-spikestone-ridge").unwrap();
+    let mut st = game::new_game(
+        &db,
+        &Setup {
+            decks: [deck.clone(), deck],
+            location_pool: vec![spike; 3],
+            seed: 7,
+        },
+    );
+    game::mulligan(&db, &mut st, 0, 0);
+    game::mulligan(&db, &mut st, 1, 0);
+    for p in 0..2 {
+        st.players[p].hand.clear();
+        st.players[p].graveyard.clear();
+        st.gy_delta[p].clear();
+        st.players[p].mana = 10;
+        st.players[p].max_mana = 10;
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                st.board[p][l][s] = None;
+            }
+        }
+    }
+    st.priority = 0;
+    for loc in st.locations.iter_mut() {
+        loc.id = spike;
+        loc.revealed = true;
+    }
+    let id = db.id(card).unwrap();
+    let uid = st.alloc_uid();
+    st.players[0].hand.push(HandCard {
+        uid,
+        card: id,
+        cost_delta: 0,
+        temporary: false,
+        discard_before_combat: None,
+        muted: false,
+    });
+    (db, st, uid)
+}
+
+fn unit_at(hand: Uid, l: u8, s: u8) -> Play {
+    Play::Unit {
+        hand,
+        l,
+        s,
+        targets: vec![],
+        choices: vec![],
+    }
+}
+
+/// Bagheera (1/1) on a Spikestone Ridge corner dies on entry for nothing and
+/// must be pruned. The same card on the middle space survives as 3/3 and stays.
+/// A wasted own-barrier spell still follows today's ≥ score − 1e-4 rule.
+#[test]
+fn prune_plan_drops_dead_on_entry_bagheera_keeps_middle_and_spells() {
+    let (db, st, uid) = spike_hand_fixture("bagheera");
+    let corner = vec![unit_at(uid, 1, 0)];
+    assert_eq!(plan::validate(&st, &db, 0, &corner), Ok(()));
+    let pruned_corner = prune_plan(&st, &db, 0, corner.clone(), true, true, |pl| {
+        score_plan_vs_pass(&st, &db, 0, pl)
+    });
+    assert!(
+        pruned_corner.is_empty(),
+        "Bagheera on a Spikestone corner dies on entry and must prune: {pruned_corner:?}"
+    );
+    let unpruned = prune_plan(&st, &db, 0, corner.clone(), true, false, |pl| {
+        score_plan_vs_pass(&st, &db, 0, pl)
+    });
+    assert_eq!(
+        unpruned, corner,
+        "deadprune=0 must keep the historical skip of units: {unpruned:?}"
+    );
+
+    let (db, st, uid) = spike_hand_fixture("bagheera");
+    let mid = vec![unit_at(uid, 1, 1)];
+    assert_eq!(plan::validate(&st, &db, 0, &mid), Ok(()));
+    let pruned_mid = prune_plan(&st, &db, 0, mid.clone(), true, true, |pl| {
+        score_plan_vs_pass(&st, &db, 0, pl)
+    });
+    assert_eq!(
+        pruned_mid, mid,
+        "Bagheera on the middle space survives as 3/3 and must stay: {pruned_mid:?}"
+    );
+
+    // Spell rule is unchanged: own-barrier lightning that does not improve drops.
+    let (db, decks, pool) = load();
+    let mut st = opening(&db, decks, pool, 7);
+    let plan = own_barrier_lightning(&mut st, &db);
+    let pruned_spell = prune_plan(&st, &db, 0, plan, true, true, |pl| {
+        score_plan_vs_pass(&st, &db, 0, pl)
+    });
+    assert!(
+        pruned_spell.is_empty(),
+        "wasted spell still prunes under the 1e-4 rule: {pruned_spell:?}"
+    );
+}
+
+/// Golden Egg (0/1) dies on Spikestone but On Death summons a 5/5 Goose.
+/// That death has value, so prune must keep the play.
+#[test]
+fn prune_plan_keeps_dead_on_entry_when_death_has_value() {
+    let (db, st, uid) = spike_hand_fixture("golden-egg");
+    let plan = vec![unit_at(uid, 1, 0)];
+    assert_eq!(plan::validate(&st, &db, 0, &plan), Ok(()));
+    let with = score_plan_vs_pass(&st, &db, 0, &plan);
+    let empty: plan::Plan = Vec::new();
+    let without = score_plan_vs_pass(&st, &db, 0, &empty);
+    assert!(
+        with > without + 0.02,
+        "Golden Egg on Spikestone must clearly beat pass: with={with} without={without}"
+    );
+    let pruned = prune_plan(&st, &db, 0, plan.clone(), true, true, |pl| {
+        score_plan_vs_pass(&st, &db, 0, pl)
+    });
+    assert_eq!(
+        pruned, plan,
+        "a dead-on-entry unit whose death has value must stay: {pruned:?}"
+    );
 }
 
 /// Cowardly Lion (5 HP, no Move) dies only if Lightning Strike (3 damage)
@@ -1851,7 +1982,7 @@ fn prune_plan_reorders_repeat_enabler_before_spell() {
         },
     ];
     assert_eq!(plan::validate(&st, &db, 0, &wrong), Ok(()));
-    let pruned = prune_plan(&st, &db, 0, wrong, true, |pl| {
+    let pruned = prune_plan(&st, &db, 0, wrong, true, true, |pl| {
         score_plan_vs_pass(&st, &db, 0, pl)
     });
     assert!(

@@ -8,6 +8,7 @@ use crate::bot::pnet::PolicyNet;
 use crate::bot::{argmax, sample_discrete, try_resolve_eval};
 use crate::card::Effect;
 use crate::db::{CardDb, CardId};
+use crate::game;
 use crate::plan::{legal_plays, validate, Plan, PlanState, Play};
 use crate::rng::Rng;
 use crate::sim::random_plan;
@@ -268,6 +269,7 @@ pub(crate) fn rank_anchors(
 /// opponent plan, then collapse duplicates. Applied to *our* matrix candidates,
 /// not the opponent's. Target side is never a filter: own-side bounce, buffs,
 /// shields, and even damaging self-targets stay when they improve the score.
+/// `deadprune` also drops units that die on entry unless they beat `DEAD_EPS`.
 pub fn prune_candidates(
     st: &State,
     db: &CardDb,
@@ -276,8 +278,9 @@ pub fn prune_candidates(
     eval: &EvalWeights,
     net: Option<&ValueNet>,
     order: bool,
+    deadprune: bool,
 ) -> Vec<Plan> {
-    prune_candidates_tagged(st, db, p, plans, None, eval, net, order).0
+    prune_candidates_tagged(st, db, p, plans, None, eval, net, order, deadprune).0
 }
 
 /// [`prune_candidates`] keeping the first source of each surviving unique plan.
@@ -290,11 +293,12 @@ pub fn prune_candidates_tagged(
     eval: &EvalWeights,
     net: Option<&ValueNet>,
     order: bool,
+    deadprune: bool,
 ) -> (Vec<Plan>, Vec<CandSource>) {
     let mut pruned: Vec<Plan> = Vec::new();
     let mut srcs: Vec<CandSource> = Vec::new();
     for (i, plan) in plans.into_iter().enumerate() {
-        let plan = prune_plan(st, db, p, plan, order, |pl| {
+        let plan = prune_plan(st, db, p, plan, order, deadprune, |pl| {
             score_vs_pass(st, db, p, pl, eval, net)
         });
         if push_unique(&mut pruned, plan) {
@@ -306,9 +310,17 @@ pub fn prune_candidates_tagged(
     (pruned, srcs)
 }
 
-/// Try dropping each play from last to first. Drop it if the rest of the plan
-/// stays legal and scores at least as well (`≥ score_with − 1e-4`). Does not
-/// inspect target side.
+/// Margin (win-probability units) a dead-on-entry unit must beat to stay.
+/// Tiny net/eval preferences for a corpse are noise; a real death trigger
+/// (Rebirth, On Death, location “dies here”) scores well above this.
+const DEAD_EPS: f32 = 0.02;
+
+/// Try dropping each play from last to first. Spells drop if the rest of the
+/// plan stays legal and scores at least as well (`≥ score_with − 1e-4`).
+/// When `deadprune` is set, a [`Play::Unit`] that dies during its own entry
+/// (gone by combat, removed on its own play step — not by a later card)
+/// drops if the rest scores `≥ score_with − DEAD_EPS`. Live units and moves
+/// are never dropped (simultaneous-play hedges). Does not inspect target side.
 ///
 /// When `order` is set, first try moving a repeat-enabler in front of a spell
 /// if that scores better, so prune cannot strip the enabler from a good pair
@@ -319,6 +331,7 @@ pub fn prune_plan<S>(
     p: usize,
     mut plan: Plan,
     order: bool,
+    deadprune: bool,
     mut score: S,
 ) -> Plan
 where
@@ -334,10 +347,18 @@ where
     let mut i = plan.len();
     while i > 0 {
         i -= 1;
-        // Units and moves are simultaneous-play hedges; scoring them against
-        // an empty opponent plan would drop them even when they matter vs a
-        // real mix. Skip those kinds only — never by who the play targets.
-        if !matches!(plan[i], Play::Spell { .. }) {
+        // Live units and moves are simultaneous-play hedges; scoring them
+        // against an empty opponent plan would drop them even when they
+        // matter vs a real mix. Skip those kinds only — never by who the
+        // play targets. A unit that dies on entry is not a hedge.
+        let (droppable, eps) = match &plan[i] {
+            Play::Spell { .. } => (true, 1e-4),
+            Play::Unit { .. } if deadprune && unit_dead_on_entry(st, db, p, &plan, i) => {
+                (true, DEAD_EPS)
+            }
+            _ => (false, 0.0),
+        };
+        if !droppable {
             continue;
         }
         let mut without = plan.clone();
@@ -346,12 +367,76 @@ where
             continue;
         }
         let without_s = score(&without);
-        if without_s >= best - 1e-4 {
+        if without_s >= best - eps {
             plan = without;
             best = without_s;
         }
     }
     plan
+}
+
+fn is_our_card_play_label(label: &str, p: usize) -> bool {
+    let (plays, casts) = if p == 0 {
+        ("A plays ", "A casts ")
+    } else {
+        ("B plays ", "B casts ")
+    };
+    label.starts_with(plays) || label.starts_with(casts)
+}
+
+/// True when `plan[i]` is a unit that is gone by combat and was already gone
+/// after its own play step (entry + the triggers that play caused), vs an
+/// empty opponent plan. A later card in `plan` killing it does not count.
+fn unit_dead_on_entry(st: &State, db: &CardDb, p: usize, plan: &Plan, i: usize) -> bool {
+    if !matches!(plan.get(i), Some(Play::Unit { .. })) {
+        return false;
+    }
+    let empty: Plan = Vec::new();
+    let mut fork = st.clone();
+    let (_, steps) = if p == 0 {
+        game::resolve_round_steps(db, &mut fork, [plan, &empty])
+    } else {
+        game::resolve_round_steps(db, &mut fork, [&empty, plan])
+    };
+    let card_i = plan[..i]
+        .iter()
+        .filter(|pl| !matches!(pl, Play::Move { .. }))
+        .count();
+    let mut ours = 0usize;
+    let mut entry_idx: Option<usize> = None;
+    let mut combat_idx: Option<usize> = None;
+    for (k, step) in steps.iter().enumerate() {
+        if step.label.starts_with("combat") {
+            combat_idx = Some(k);
+            break;
+        }
+        if is_our_card_play_label(&step.label, p) {
+            if ours == card_i {
+                entry_idx = Some(k);
+            }
+            ours += 1;
+        }
+    }
+    let Some(ei) = entry_idx else {
+        // Play never resolved (fizzle / illegal tail): nothing entered.
+        return true;
+    };
+    let before = if ei == 0 { st } else { &steps[ei - 1].state };
+    let after = &steps[ei].state;
+    // `place_unit` is the first `alloc_uid` in `resolve_play` for a unit.
+    if after.next_uid <= before.next_uid {
+        return true;
+    }
+    let uid = before.next_uid + 1;
+    if after.find_uid(uid).is_some() {
+        return false;
+    }
+    let combat_st = match combat_idx {
+        Some(0) => st,
+        Some(k) => &steps[k - 1].state,
+        None => steps.last().map(|s| &s.state).unwrap_or(st),
+    };
+    combat_st.find_uid(uid).is_none()
 }
 
 /// Hill-climb: keep the best legal extension while it improves `evaluate`.
