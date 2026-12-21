@@ -45,3 +45,7 @@ Chris's answers, verbatim where short. Newest last. A ruling supersedes printed 
 ## 2026-12-18 (Move once per unit)
 
 - **Keyword Move is once per game per character (Chris, 2026-12-18):** "remove the top right boot icon when the unit moved. (is like that in game since you can only move once)" and "i think i saw roo move twice just now so only one move should be possible". A unit with Move may use the keyword Move once while it stays in play; the in-game card loses its top-right boot icon after that Move. Effect moves (Twister Toss, Magic Carpet, Conveyor Belt, En Passant, swaps, …) do not spend the keyword. Dorothy is the exception: "I can Move each round."
+
+## 2026-12-21 (On Reveal before foreign auras)
+
+- **A character's own On Reveal resolves before other sources' auras apply to it (Chris, after tournament replay):** "Robin Hood's On Reveal effect triggers before Don Quixote gives him Defender." While a character's own On Reveal abilities resolve, static modifiers from other sources (other units' auras such as Don Quixote's "Enemies here have Defender", location statics, emblems) do not yet apply to that character. They apply as soon as its On Reveal has finished. Its own printed traits and its own statics apply as usual. Location trigger suppression ("On Reveal abilities don't trigger here") is not a static on the unit and still applies.

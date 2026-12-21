@@ -9,10 +9,11 @@ use kestrel_engine::snapshot;
 use kestrel_engine::state::State;
 
 /// FNV-1a of `snapshot::save` for each seed `0..300`.
-/// Regenerated after merging billy-chain: Char targets bind from each player's
-/// planning view (own Moves applied, opponent's not). Drifted vs billy-chain
-/// main: seeds 9, 28, 191, 216, 275 (opponent Char target on a planned Move).
+/// Regenerated vs origin/main @ 26697c5 (#101 billy-chain + #103 vod-g2).
 /// Dump: `tests/statics_exactness.expected`.
+/// Drift vs main: seed 94 only (Tweedledum `copyOf` self at Windmill Ridge —
+/// A69 skips location Defender on the revealing unit, so Tweedledee does not
+/// stamp stored defender).
 const EXPECTED: [u64; 300] = [
     0x49746641aaa27aca, 0x918b90e35e46e970, 0x51b1082459ad3e2e, 0xf4bf03cd67822d30,
     0x09d977506171ff65, 0xb092a9fd210921c8, 0x4c4f7574f23b386e, 0x1ab096df9f377892,
@@ -37,7 +38,7 @@ const EXPECTED: [u64; 300] = [
     0xd263d5b049dbbba7, 0xdb20df151dd17f0f, 0x462780bacda2ea26, 0x3586f50f8fbbb72f,
     0xd94d7a65f4307957, 0x8acf581926d94efc, 0xccdac77d14920d2e, 0xdd6c86bbb141bfe9,
     0x7f02287f68f4ed0d, 0xe3f40b4354178f31, 0xadd0b4e2d354afe0, 0x8a1a389fc97e5e14,
-    0xed61f1369baa7263, 0x6f57252cda8e06e8, 0x7bf167d5b46cbe81, 0x00ab437ffaae7553,
+    0xed61f1369baa7263, 0x6f57252cda8e06e8, 0x650d2757108e4542, 0x00ab437ffaae7553,
     0xc74a580083d06264, 0xc6a706f0a39c64db, 0x263ba7b4ea9ed8c9, 0x8e298e324ea7f5d3,
     0xa0666e0bf87143fb, 0x97eead0f352019a6, 0xe11b205d9b912da3, 0x98312145b0e0d162,
     0x3c1d809d9c03a0f0, 0xe5c89a1ac9593321, 0xc54a5d09d0ad2191, 0xc2b2c5ef9ae8f735,

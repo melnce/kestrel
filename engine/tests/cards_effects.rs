@@ -411,6 +411,43 @@ fn tweedledum_summons_tweedledee_copy() {
     assert!(found);
 }
 
+/// Tweedledum's On Reveal copies his effective traits. Windmill Ridge's
+/// Defender is a foreign location static, so it is not stamped onto Tweedledee
+/// (seed 94 of `statics_exactness`). After the reveal, Tweedledum himself has it.
+#[test]
+fn tweedledum_reveal_at_windmill_does_not_copy_location_defender() {
+    let db = load_sets();
+    assert_supported(&db, "tweedledum");
+    assert_supported(&db, "loc-windmill-ridge");
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-windmill-ridge");
+    st.players[0].mana = 10;
+    let h = into_hand(&mut st, 0, db.id("tweedledum").unwrap());
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_unit(h, 0, 0)], &[]);
+    assert!(
+        game::unit_traits(&db, &st, 0, 0, 0).defender,
+        "after On Reveal, Windmill Defender applies to Tweedledum"
+    );
+    let dee = db.id("tweedledee").unwrap();
+    let mut found = false;
+    for l in 0..LOCATIONS {
+        for s in 0..SPACES {
+            if let Some(u) = &st.board[0][l][s] {
+                if u.card == dee {
+                    found = true;
+                    assert!(
+                        !u.traits.defender,
+                        "copy stamps traits_from during On Reveal, without Windmill Defender"
+                    );
+                    assert_ne!(l, 0, "another location");
+                }
+            }
+        }
+    }
+    assert!(found);
+}
+
 #[test]
 fn ugly_duckling_transforms_on_discard() {
     let db = load_sets();
