@@ -125,6 +125,18 @@ test("save game, reload, scrub to round 2, play from here", async ({ page }) => 
   await expect(page.locator("#readyBtn")).toBeVisible();
 });
 
+test("start screen deck selects stay within the panel at 1366x768", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await boot(page);
+  const panel = await page.locator("#startScreen").boundingBox();
+  expect(panel).toBeTruthy();
+  for (const sel of ["#deckASelect", "#deckBSelect", "#deckInfoSelect"]) {
+    const box = await page.locator(sel).boundingBox();
+    expect(box, sel).toBeTruthy();
+    expect(box!.x + box!.width, sel).toBeLessThanOrEqual(panel!.x + panel!.width + 1);
+  }
+});
+
 test("start screen defaults to play vs bot with policy fields visible", async ({ page }) => {
   await boot(page);
   await expect(page.locator("#modeSelect")).toHaveValue("vs-bot");
@@ -198,6 +210,8 @@ test("decklist mode select defaults to closed and travels in bot worker requests
   await expect.poll(async () => (await deckInfos()).some((d) => d === "open"), { timeout: 30_000 }).toBeTruthy();
   const beforePlan = (await workerPosts()).length;
   await page.locator("#readyBtn").click();
+  await expect(page.locator("#revealBar")).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator("#modeLabel")).toHaveText("vs-bot, open lists");
   await skipReveal(page);
   await expect.poll(async () => (await workerPosts()).length).toBeGreaterThan(beforePlan);
   expect((await deckInfos()).every((d) => d === "open")).toBeTruthy();

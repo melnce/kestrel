@@ -538,7 +538,7 @@ function showOutcome(view: GameView): void {
   const text =
     o == null ? "Round cap — no winner." : o === "draw" ? "Draw." : `Player ${o.win === 0 ? "A" : "B"} wins.`;
   $("outcomeText").textContent = text;
-  headerView(view, mode, version, null);
+  headerView(view, headerModeLabel(), version, null);
   paintSideMana(view, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
   if (game) saveRecent(JSON.parse(game.record()) as RecordJson, `${mode} round ${view.round}`);
 }
@@ -559,7 +559,7 @@ function startPass(player: 0 | 1, kind: "mulligan" | "plan"): void {
   $("table").hidden = true;
   $("mulliganBar").hidden = true;
   $("planPanel").hidden = true;
-  if (game) headerView(god(), mode, version, player);
+  if (game) headerView(god(), headerModeLabel(), version, player);
 }
 
 function afterPass(): void {
@@ -859,7 +859,7 @@ function showHistoryStep(): void {
   const view = step?.view;
   if (!view) return;
   const prev = previousHistoryStep(gameHistory, historyCursor)?.view;
-  headerView(view, mode, version, null);
+  headerView(view, headerModeLabel(), version, null);
   freezeRevealOrderHeader(steps, view);
   paintSideMana(view, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
   paintBoard($("board"), view, {
@@ -977,7 +977,7 @@ function showRevealStep(): void {
   ($("revealPrev") as HTMLButtonElement).disabled = reveal.i <= 0;
   const view = step?.view ?? god();
   const prev = reveal.i > 0 ? steps[reveal.i - 1]?.view : undefined;
-  headerView(view, mode, version, null);
+  headerView(view, headerModeLabel(), version, null);
   freezeRevealOrderHeader(steps, view);
   paintSideMana(view, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
   paintBoard($("board"), view, {
