@@ -23,6 +23,8 @@ pub struct DeckFile {
     pub path: String,
     /// True for files under `decks/meta/`.
     pub meta: bool,
+    /// True for files under `decks/clash/` (sandbox picker only; not bot known decks).
+    pub clash: bool,
     pub deck: Deck,
     pub raw: Value,
 }
@@ -53,6 +55,7 @@ fn load() -> Bundle {
                 file,
                 path: path.clone(),
                 meta: is_meta_deck_path(&path),
+                clash: is_clash_deck_path(&path),
                 deck,
                 raw: value,
             });
@@ -62,9 +65,13 @@ fn load() -> Bundle {
         db.add_json(&text).unwrap_or_else(|e| panic!("{path}: {e}"));
         ingest_raw(&value, &mut cards_raw, &mut locs_raw);
     }
-    // Starter decks (files directly in `decks/`) first, then `decks/meta/*`.
+    // Starters (`decks/*.json`), then `decks/clash/*`, then `decks/meta/*`.
     // Each group stays sorted by path; the bundle map is already path-sorted.
-    decks.sort_by(|a, b| a.meta.cmp(&b.meta).then_with(|| a.path.cmp(&b.path)));
+    decks.sort_by(|a, b| {
+        deck_sort_tier(a)
+            .cmp(&deck_sort_tier(b))
+            .then_with(|| a.path.cmp(&b.path))
+    });
     db.finish();
     Bundle {
         db,
@@ -74,12 +81,29 @@ fn load() -> Bundle {
     }
 }
 
-fn is_meta_deck_path(path: &str) -> bool {
-    let rel = match path.find("decks/") {
+fn deck_rel(path: &str) -> &str {
+    match path.find("decks/") {
         Some(i) => &path[i + "decks/".len()..],
         None => path,
-    };
-    rel.starts_with("meta/")
+    }
+}
+
+fn is_meta_deck_path(path: &str) -> bool {
+    deck_rel(path).starts_with("meta/")
+}
+
+fn is_clash_deck_path(path: &str) -> bool {
+    deck_rel(path).starts_with("clash/")
+}
+
+fn deck_sort_tier(d: &DeckFile) -> u8 {
+    if d.meta {
+        2
+    } else if d.clash {
+        1
+    } else {
+        0
+    }
 }
 
 fn ingest_raw(
@@ -149,6 +173,7 @@ pub fn catalog_json() -> String {
                 "legendary": d.deck.legendary,
                 "cards": d.deck.cards,
                 "meta": d.meta,
+                "clash": d.clash,
             })
         })
         .collect();

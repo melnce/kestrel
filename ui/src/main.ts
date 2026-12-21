@@ -201,19 +201,34 @@ function deckOption(d: CatalogDeck): HTMLOptionElement {
 }
 
 function findStarter(file: string, legendary: string): CatalogDeck | undefined {
+  const isStarter = (d: CatalogDeck) => !d.meta && !d.clash;
   return (
-    cat.decks.find((d) => !d.meta && d.file === file) ??
-    cat.decks.find((d) => !d.meta && d.legendary === legendary)
+    cat.decks.find((d) => isStarter(d) && d.file === file) ??
+    cat.decks.find((d) => isStarter(d) && d.legendary === legendary)
   );
 }
 
+function clashDeckOption(d: CatalogDeck): HTMLOptionElement {
+  const o = document.createElement("option");
+  o.value = d.file;
+  o.textContent = d.name;
+  return o;
+}
+
 function fillDecks(): void {
-  const starters = cat.decks.filter((d) => !d.meta);
+  const starters = cat.decks.filter((d) => !d.meta && !d.clash);
+  const clashes = cat.decks.filter((d) => d.clash);
   const metas = cat.decks.filter((d) => d.meta);
   for (const id of ["deckASelect", "deckBSelect"] as const) {
     const sel = $(id) as HTMLSelectElement;
     sel.innerHTML = "";
     for (const d of starters) sel.appendChild(deckOption(d));
+    if (clashes.length) {
+      const group = document.createElement("optgroup");
+      group.label = "Christmas Clash top 8";
+      for (const d of clashes) group.appendChild(clashDeckOption(d));
+      sel.appendChild(group);
+    }
     if (metas.length) {
       const group = document.createElement("optgroup");
       group.label = "Meta decks";

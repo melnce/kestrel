@@ -588,6 +588,28 @@ async function hoverCardTip(page: import("@playwright/test").Page, cardId: strin
   await expect(tip.locator(".tip-header")).toBeVisible();
 }
 
+test("start screen lists Christmas Clash top 8 decks and can start a hot-seat game with them", async ({ page }) => {
+  await boot(page);
+  for (const id of ["#deckASelect", "#deckBSelect"] as const) {
+    const group = page.locator(`${id} optgroup[label='Christmas Clash top 8']`);
+    await expect(group).toBeAttached();
+    const options = group.locator("option");
+    await expect(options).toHaveCount(14);
+    await expect(options.nth(0)).toHaveText("stefsot Legion (Christmas Clash 1st)");
+    await expect(options.nth(1)).toHaveText("stefsot / Emi Pigs (Christmas Clash 1st, 4th)");
+  }
+  await page.locator("#deckASelect").selectOption("clash-1-stefsot-legion.json");
+  await page.locator("#deckBSelect").selectOption("clash-1-stefsot-pigs.json");
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("1");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#table")).toBeVisible();
+  await expect(page.locator("#readyBtn")).toBeVisible();
+});
+
 test("start screen defaults to King Arthur vs Three Pigs and can start with a meta deck", async ({ page }) => {
   await boot(page);
   await expect(page.locator("#deckASelect")).toHaveValue("king-arthur.json");

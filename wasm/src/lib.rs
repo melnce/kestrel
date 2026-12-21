@@ -556,6 +556,7 @@ fn sandbox_prior() -> &'static OppPrior {
         prior.known_decks = b
             .decks
             .iter()
+            .filter(|d| !d.clash)
             .filter_map(|d| b.db.deck(&d.deck).ok())
             .collect();
         prior
@@ -1011,6 +1012,43 @@ mod tests {
     }
 
     #[test]
+    fn clash_decks_in_bundle_and_sandbox_prior_excludes_them() {
+        let b = bundle();
+        let db = &b.db;
+        let clash: Vec<_> = b.decks.iter().filter(|d| d.clash).collect();
+        assert_eq!(clash.len(), 14, "expected 14 clash deck files");
+        for d in &clash {
+            assert!(
+                db.deck(&d.deck).is_ok(),
+                "{}: deck must parse in bundled db",
+                d.path
+            );
+            assert!(!d.meta, "{} must not be meta", d.path);
+        }
+        let neither: Vec<_> = b
+            .decks
+            .iter()
+            .filter(|d| !d.clash && !d.meta)
+            .collect();
+        assert_eq!(neither.len(), 2, "starter decks only");
+        let non_clash = b.decks.iter().filter(|d| !d.clash).count();
+        let prior = sandbox_prior();
+        assert_eq!(
+            prior.known_decks.len(),
+            non_clash,
+            "known_decks must be every bundled deck except clash"
+        );
+        for d in &clash {
+            let ids = db.deck(&d.deck).expect("clash deck ids");
+            assert!(
+                !prior.known_decks.iter().any(|k| k == &ids),
+                "{} must not appear in sandbox_prior known_decks",
+                d.path
+            );
+        }
+    }
+
+    #[test]
     fn catalog_has_starter_cards_and_decks() {
         let cat: Value = serde_json::from_str(&catalog()).unwrap();
         let ids: std::collections::HashSet<String> = cat["cards"]
@@ -1038,19 +1076,24 @@ mod tests {
         let files: Vec<&str> = decks.iter().map(|d| d["file"].as_str().unwrap()).collect();
         let king = files.iter().position(|f| *f == "king-arthur.json").unwrap();
         let pigs_idx = files.iter().position(|f| *f == "three-pigs.json").unwrap();
+        let first_clash = decks
+            .iter()
+            .position(|d| d["clash"].as_bool() == Some(true))
+            .expect("clash decks in catalog");
         let first_meta = decks
             .iter()
             .position(|d| d["meta"].as_bool() == Some(true))
             .expect("meta decks in catalog");
         assert!(
-            king < first_meta && pigs_idx < first_meta,
-            "starters must precede meta: king={king} pigs={pigs_idx} first_meta={first_meta} files={files:?}"
+            king < first_clash && pigs_idx < first_clash && first_clash < first_meta,
+            "order starters < clash < meta: king={king} pigs={pigs_idx} first_clash={first_clash} first_meta={first_meta} files={files:?}"
         );
         assert_eq!(king, 0, "{files:?}");
         assert_eq!(pigs_idx, 1, "{files:?}");
         assert_eq!(decks[king]["meta"], false);
         assert_eq!(decks[pigs_idx]["meta"], false);
         assert_eq!(decks[first_meta]["meta"], true);
+        assert_eq!(decks[first_clash]["clash"], true);
         assert!(!cat["version"].as_str().unwrap().is_empty());
         let piglet = cat["cards"]
             .as_array()
