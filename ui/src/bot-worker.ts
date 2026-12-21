@@ -7,6 +7,7 @@ type BotRequest = {
   policy: string;
   player: number;
   seed: number;
+  deckInfo: "open" | "closed";
 };
 
 type BotResponse =
@@ -34,6 +35,7 @@ workerScope.onmessage = (ev: MessageEvent<BotRequest>) => {
     try {
       await ensureWasm();
       const game = Game.fromSnapshot(req.snapshot);
+      game.setDeckInfo(req.deckInfo);
       try {
         if (req.kind === "mulligan") {
           const mask = game.botMulligan(req.policy, req.player, req.seed);

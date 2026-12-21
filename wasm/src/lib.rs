@@ -1679,6 +1679,70 @@ mod tests {
         }
     }
 
+    fn open_mask_opponent_cards(st: &State, p: usize, seed: u64) -> (Vec<CardId>, Vec<CardId>) {
+        let masked = mask_hidden_with(st, p, seed, DeckInfo::Open);
+        let opp = 1 - p;
+        let hand: Vec<CardId> = masked.players[opp].hand.iter().map(|h| h.card).collect();
+        let deck = masked.players[opp].deck.clone();
+        (hand, deck)
+    }
+
+    fn multiset_sorted(cards: &[CardId]) -> Vec<CardId> {
+        let mut v: Vec<CardId> = cards.to_vec();
+        v.sort_unstable();
+        v
+    }
+
+    #[test]
+    fn mask_hidden_open_preserves_remaining_multiset_and_hand_deck_partition() {
+        let a = deck_json("three-pigs.json");
+        let b = deck_json("king-arthur.json");
+        let mut g = Inner::new(42, &a, &b).unwrap();
+        g.mulligan(0, 0).unwrap();
+        g.mulligan(1, 0).unwrap();
+        let pig = db().id("little-pig").unwrap();
+        let wolf = db().id("big-bad-wolf").unwrap();
+        let musk = db().id("musketeer").unwrap();
+        g.state.players[1].hand = vec![
+            HandCard {
+                uid: g.state.alloc_uid(),
+                card: pig,
+                cost_delta: 0,
+                temporary: false,
+                discard_before_combat: None,
+                muted: false,
+            },
+            HandCard {
+                uid: g.state.alloc_uid(),
+                card: wolf,
+                cost_delta: 0,
+                temporary: false,
+                discard_before_combat: None,
+                muted: false,
+            },
+        ];
+        g.state.known_hand[1].clear();
+        g.state.players[1].deck = vec![pig, wolf, musk, musk];
+        g.state.known_deck[1].clear();
+        g.state.deck_delta[1].clear();
+
+        let true_pool = multiset_sorted(&[pig, wolf, pig, wolf, musk, musk]);
+        for seed in 1u64..=40 {
+            let (hand, deck) = open_mask_opponent_cards(&g.state, 0, seed);
+            let masked_pool = multiset_sorted(&hand.iter().chain(deck.iter()).copied().collect::<Vec<_>>());
+            assert_eq!(masked_pool, true_pool, "seed {seed}: Open mask must keep the true remaining multiset");
+        }
+
+        let mut alt = g.state.clone();
+        alt.players[1].hand[0].card = musk;
+        alt.players[1].deck = vec![pig, wolf, musk, pig];
+        for seed in 1u64..=40 {
+            let a_m = open_mask_opponent_cards(&g.state, 0, seed);
+            let b_m = open_mask_opponent_cards(&alt, 0, seed);
+            assert_eq!(a_m, b_m, "seed {seed}: partition of the same multiset must not change Open mask");
+        }
+    }
+
     #[test]
     fn mask_hidden_open_pins_known_deck_and_not_unknown_hand() {
         let a = deck_json("three-pigs.json");

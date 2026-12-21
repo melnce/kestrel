@@ -138,7 +138,76 @@ test("start screen defaults to play vs bot with policy fields visible", async ({
   await keepAll(page);
   await passIfNeeded(page);
   await expect(page.locator("#readyBtn")).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator("#modeLabel")).toHaveText("vs-bot");
+  await expect(page.locator("#modeLabel")).toHaveText("vs-bot, closed lists");
+});
+
+test("decklist mode select defaults to closed and travels in bot worker requests", async ({ page }) => {
+  await page.addInitScript(() => {
+    type BotPost = { kind?: string; deckInfo?: string };
+    const recorded: BotPost[] = [];
+    (window as unknown as { __botWorkerPosts: BotPost[] }).__botWorkerPosts = recorded;
+    const orig = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message: BotPost, transfer?: Transferable[]) {
+      if (message && (message.kind === "mulligan" || message.kind === "plan")) {
+        recorded.push(message);
+      }
+      return orig.call(this, message as never, transfer as never);
+    };
+  });
+  const workerPosts = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as { __botWorkerPosts: { kind: string; deckInfo: string }[] }).__botWorkerPosts ??
+        [],
+    );
+  const deckInfos = () => workerPosts().then((msgs) => msgs.map((m) => m.deckInfo));
+
+  await boot(page);
+  await expect(page.locator("#deckInfoSelect")).toHaveValue("closed");
+  await expect(page.locator("#deckInfoLabel")).toBeVisible();
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await expect(page.locator("#deckInfoLabel")).toBeHidden();
+  await expect(page.locator("#deckInfoSelect")).toBeHidden();
+  await page.locator("#modeSelect").selectOption("watch");
+  await expect(page.locator("#deckInfoLabel")).toBeVisible();
+  await expect(page.locator("#deckInfoSelect option[value='closed']")).toHaveText(
+    /Closed \(bots guess each other's list\)/,
+  );
+
+  const startVsBot = async (): Promise<void> => {
+    await page.locator("#modeSelect").selectOption("vs-bot");
+    await page.locator("#humanSideSelect").selectOption("a");
+    await page.locator("#vsBotPolicy").selectOption("eager");
+    await page.locator("#seedInput").fill("3");
+    await page.locator("#startBtn").click();
+    await keepAll(page);
+    await passIfNeeded(page);
+    await expect(page.locator("#readyBtn")).toBeVisible({ timeout: 30_000 });
+  };
+
+  await startVsBot();
+  await expect.poll(async () => (await deckInfos()).length).toBeGreaterThan(0);
+  expect((await deckInfos()).every((d) => d === "closed")).toBeTruthy();
+
+  await page.reload();
+  await expect(page.locator("#startScreen")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("#deckInfoSelect")).toHaveValue("closed");
+  await page.locator("#deckInfoSelect").selectOption("open");
+  await expect(page.locator("#deckInfoSelect")).toHaveValue("open");
+  await startVsBot();
+  await expect.poll(async () => (await deckInfos()).some((d) => d === "open"), { timeout: 30_000 }).toBeTruthy();
+  const beforePlan = (await workerPosts()).length;
+  await page.locator("#readyBtn").click();
+  await skipReveal(page);
+  await expect.poll(async () => (await workerPosts()).length).toBeGreaterThan(beforePlan);
+  expect((await deckInfos()).every((d) => d === "open")).toBeTruthy();
+  await expect(page.locator("#undoRoundBtn")).toBeVisible();
+  const beforeUndo = (await workerPosts()).length;
+  await page.locator("#undoRoundBtn").click();
+  await expect(page.locator("#readyBtn")).toBeVisible({ timeout: 15_000 });
+  await page.locator("#readyBtn").click();
+  await expect.poll(async () => (await workerPosts()).length).toBeGreaterThan(beforeUndo);
+  expect((await deckInfos()).every((d) => d === "open")).toBeTruthy();
 });
 
 test("play vs bot defaults to strongest and completes two rounds", async ({ page }) => {
