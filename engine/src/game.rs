@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::card::{Ability, Amount, Condition, Effect, Filter, HealAmount, Kind, Modifier, Of, Pick, Scope, Selector, Side, Traits, Trigger, Where, Zone};
 use crate::db::{CardDb, CardId, LocId};
-use crate::plan::{Plan, PlanState, Play, Target};
+use crate::plan::{Plan, Play, Target};
 use crate::rng::Rng;
 use crate::state::*;
 
@@ -1818,14 +1818,52 @@ fn restore_unresolved_planned(st: &mut State) {
 
 /// Bind this player's `Target::Char`s from the board as they planned it:
 /// their own planned Moves applied, the opponent's not (rulebook 5.3/5.4).
+///
+/// Same answer as looking up `planning_view` uids, without cloning `State`.
 fn snapshot_char_targets(st: &State, plan: &Plan, planner: usize) -> HashMap<(u8, u8, u8), Uid> {
-    let mut ps = PlanState::default();
+    let mut has_char = false;
     for play in plan {
-        if let Play::Move { unit, l, s } = play {
-            ps.planned_moves.push((*unit, *l, *s));
+        let targets: &[Target] = match play {
+            Play::Unit { targets, .. } | Play::Spell { targets, .. } => targets,
+            Play::Move { .. } => continue,
+        };
+        if targets.iter().any(|t| matches!(t, Target::Char { .. })) {
+            has_char = true;
+            break;
         }
     }
-    let view = crate::plan::planning_view(st, planner, &ps);
+    if !has_char {
+        return HashMap::new();
+    }
+
+    let mut overlay = [[[None; SPACES]; LOCATIONS]; 2];
+    for p in 0..2 {
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                if let Some(u) = st.board[p][l][s].as_ref() {
+                    overlay[p][l][s] = Some(u.uid);
+                }
+            }
+        }
+    }
+    for play in plan {
+        if let Play::Move { unit, l, s } = play {
+            // Same skip rules as `plan::relocate_planned_moves`.
+            let Some((q, l0, s0)) = find_uid_overlay(&overlay, *unit) else {
+                continue;
+            };
+            if q != planner {
+                continue;
+            }
+            let (l, s) = (*l as usize, *s as usize);
+            if (l0, s0) == (l, s) || overlay[planner][l][s].is_some() {
+                continue;
+            }
+            let u = overlay[planner][l0][s0].take();
+            overlay[planner][l][s] = u;
+        }
+    }
+
     let mut m = HashMap::new();
     for play in plan {
         let targets: &[Target] = match play {
@@ -1834,13 +1872,29 @@ fn snapshot_char_targets(st: &State, plan: &Plan, planner: usize) -> HashMap<(u8
         };
         for t in targets {
             if let Target::Char { p, l, s } = *t {
-                if let Some(u) = view.board[p as usize][l as usize][s as usize].as_ref() {
-                    m.insert((p, l, s), u.uid);
+                if let Some(uid) = overlay[p as usize][l as usize][s as usize] {
+                    m.insert((p, l, s), uid);
                 }
             }
         }
     }
     m
+}
+
+fn find_uid_overlay(
+    board: &[[[Option<Uid>; SPACES]; LOCATIONS]; 2],
+    uid: Uid,
+) -> Option<(usize, usize, usize)> {
+    for p in 0..2 {
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                if board[p][l][s] == Some(uid) {
+                    return Some((p, l, s));
+                }
+            }
+        }
+    }
+    None
 }
 
 fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars: &mut HashMap<(u8, u8, u8), Uid>) {
