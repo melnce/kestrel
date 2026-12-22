@@ -269,7 +269,8 @@ pub(crate) fn rank_anchors(
 /// opponent plan, then collapse duplicates. Applied to *our* matrix candidates,
 /// not the opponent's. Target side is never a filter: own-side bounce, buffs,
 /// shields, and even damaging self-targets stay when they improve the score.
-/// `deadprune` also drops units that die on entry unless they beat `DEAD_EPS`.
+/// Spells only — same as historical `prune_plan` (`deadprune=0`). Dead-on-entry
+/// unit prune is applied later to the *chosen* plan after `pick_row`.
 pub fn prune_candidates(
     st: &State,
     db: &CardDb,
@@ -278,9 +279,8 @@ pub fn prune_candidates(
     eval: &EvalWeights,
     net: Option<&ValueNet>,
     order: bool,
-    deadprune: bool,
 ) -> Vec<Plan> {
-    prune_candidates_tagged(st, db, p, plans, None, eval, net, order, deadprune).0
+    prune_candidates_tagged(st, db, p, plans, None, eval, net, order).0
 }
 
 /// [`prune_candidates`] keeping the first source of each surviving unique plan.
@@ -293,12 +293,11 @@ pub fn prune_candidates_tagged(
     eval: &EvalWeights,
     net: Option<&ValueNet>,
     order: bool,
-    deadprune: bool,
 ) -> (Vec<Plan>, Vec<CandSource>) {
     let mut pruned: Vec<Plan> = Vec::new();
     let mut srcs: Vec<CandSource> = Vec::new();
     for (i, plan) in plans.into_iter().enumerate() {
-        let plan = prune_plan(st, db, p, plan, order, deadprune, |pl| {
+        let plan = prune_plan(st, db, p, plan, order, false, |pl| {
             score_vs_pass(st, db, p, pl, eval, net)
         });
         if push_unique(&mut pruned, plan) {
@@ -321,6 +320,8 @@ const DEAD_EPS: f32 = 0.02;
 /// (gone by combat, removed on its own play step — not by a later card)
 /// drops if the rest scores `≥ score_with − DEAD_EPS`. Live units and moves
 /// are never dropped (simultaneous-play hedges). Does not inspect target side.
+/// The matrix bot passes `deadprune` only on the chosen plan after `pick_row`;
+/// candidate prune and oracle best-response prune always pass `false`.
 ///
 /// When `order` is set, first try moving a repeat-enabler in front of a spell
 /// if that scores better, so prune cannot strip the enabler from a good pair
@@ -387,7 +388,7 @@ fn is_our_card_play_label(label: &str, p: usize) -> bool {
 /// True when `plan[i]` is a unit that is gone by combat and was already gone
 /// after its own play step (entry + the triggers that play caused), vs an
 /// empty opponent plan. A later card in `plan` killing it does not count.
-fn unit_dead_on_entry(st: &State, db: &CardDb, p: usize, plan: &Plan, i: usize) -> bool {
+pub fn unit_dead_on_entry(st: &State, db: &CardDb, p: usize, plan: &Plan, i: usize) -> bool {
     if !matches!(plan.get(i), Some(Play::Unit { .. })) {
         return false;
     }

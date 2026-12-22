@@ -52,8 +52,9 @@ pub struct MatrixOptions {
     pub oracle_support: usize,
     pub rm_plus: bool,
     pub purify: Option<f32>,
-    /// Drop dead-on-entry units in `prune_plan` unless they beat `DEAD_EPS`.
-    /// Default on; `deadprune=0` is the historical spells-only prune.
+    /// Drop dead-on-entry units from the *chosen* plan after `pick_row`
+    /// unless they beat `DEAD_EPS`. Default on; `deadprune=0` is historical.
+    /// Candidate generation and oracle best-response prune ignore this.
     pub deadprune: bool,
     /// Zero mix rows below this weight before sampling (`0` = today's
     /// `sample_discrete` over the full mix). If every row is below, argmax.
@@ -393,6 +394,7 @@ impl Cstats {
 /// Per-round matrix bot. Defaults: 8 worlds, 12 candidates, 2000 CFR iterations.
 /// `deck_info` defaults to `Closed` (ladder); `prior` is filled from the card
 /// db on the first `plan`/`mulligan` if unset. `OppPrior` is only used in Closed.
+#[derive(Clone)]
 pub struct MatrixPolicy {
     pub worlds: usize,
     pub cands: usize,
@@ -673,7 +675,6 @@ impl Policy for MatrixPolicy {
                 &self.weights,
                 cand_net,
                 self.order,
-                self.deadprune,
             )
         } else {
             (
@@ -685,7 +686,6 @@ impl Policy for MatrixPolicy {
                     &self.weights,
                     cand_net,
                     self.order,
-                    self.deadprune,
                 ),
                 Vec::new(),
             )
@@ -1114,15 +1114,9 @@ impl MatrixPolicy {
                 )
             })
         };
-        let br_us = prune_plan(
-            &worlds[0],
-            db,
-            me,
-            br_us,
-            self.order,
-            self.deadprune,
-            |pl| score_vs_pass(&worlds[0], db, me, pl, weights, leaf_net),
-        );
+        let br_us = prune_plan(&worlds[0], db, me, br_us, self.order, false, |pl| {
+            score_vs_pass(&worlds[0], db, me, pl, weights, leaf_net)
+        });
         let q_for_score = match self.solve {
             Solve::Pooled => solved.q_aligned(theirs),
             _ => expand_q(&solved.q, worlds.len(), chance_n),

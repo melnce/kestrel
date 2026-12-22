@@ -6,9 +6,9 @@ use std::sync::atomic::Ordering;
 use kestrel_engine::bot::{
     candidates, determinize, evaluate, evaluate_weighted, greedy_plan, known_deck,
     known_deck_present, known_hand, pad_from_decklist, play_game, prune_plan, regret_matching,
-    resample_chance, sample_hidden_hand, sample_opponent_cards, seen_cards, unknown_hand_card,
-    DeckInfo, EvalWeights, GreedyPolicy, MatrixPolicy, OppPrior, Policy, RandomPolicy, Solve,
-    SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
+    resample_chance, sample_hidden_hand, sample_opponent_cards, seen_cards, unit_dead_on_entry,
+    unknown_hand_card, DeckInfo, EvalWeights, GreedyPolicy, MatrixPolicy, OppPrior, Policy,
+    RandomPolicy, Solve, SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
 };
 use kestrel_engine::card::{Effect, Of, Pick, Side};
 use kestrel_engine::db::{CardDb, CardId, LocId};
@@ -298,6 +298,172 @@ fn default_matrix_plans_match_main() {
             "seed={seed} me={me} last_value {v}"
         );
         assert!(m.cstats().is_none(), "cstats off must do no work");
+    }
+}
+
+/// `deadprune=0` is the historical chosen-plan prune: same openings as main.
+#[test]
+fn deadprune_off_opening_plans_match_main() {
+    let (db, decks, pool) = load();
+    let unit = |hand, l, s| Play::Unit {
+        hand,
+        l,
+        s,
+        targets: vec![],
+        choices: vec![],
+    };
+    let expected: &[(u64, usize, plan::Plan)] = &[
+        (1, 0, vec![unit(3, 2, 0)]),
+        (1, 1, vec![unit(7, 0, 1)]),
+        (2, 0, vec![]),
+        (2, 1, vec![unit(6, 0, 0)]),
+        (3, 0, vec![unit(4, 2, 1)]),
+        (3, 1, vec![unit(5, 0, 1)]),
+        (7, 0, vec![unit(3, 0, 1)]),
+        (7, 1, vec![unit(13, 1, 1)]),
+        (11, 0, vec![unit(1, 2, 1)]),
+        (11, 1, vec![]),
+        (42, 0, vec![]),
+        (42, 1, vec![]),
+    ];
+    for &(seed, me, ref want) in expected {
+        let st = opening(&db, decks.clone(), pool.clone(), seed);
+        let mut m = MatrixPolicy::new(1000 + seed + me as u64);
+        m.deterministic = true;
+        m.deadprune = false;
+        let got = m.plan(&st, &db, me, &pool);
+        assert_eq!(got, *want, "deadprune=0 seed={seed} me={me}");
+    }
+}
+
+fn f32_bits_eq(a: f32, b: f32) -> bool {
+    a.to_bits() == b.to_bits()
+}
+
+/// `on` is `off` with some plays removed, in order. `None` if not a subsequence.
+fn dropped_subsequence<'a>(off: &'a plan::Plan, on: &'a plan::Plan) -> Option<Vec<(usize, Play)>> {
+    let mut j = 0;
+    let mut dropped = Vec::new();
+    for (i, play) in off.iter().enumerate() {
+        if j < on.len() && on[j] == *play {
+            j += 1;
+        } else {
+            dropped.push((i, play.clone()));
+        }
+    }
+    if j == on.len() {
+        Some(dropped)
+    } else {
+        None
+    }
+}
+
+/// ≥200 seeded mid-game decisions: `deadprune=0` and `1` share mix, value, and
+/// picked row; the on-plan is the off-plan minus zero or more dead-on-entry
+/// units, or a spell-prune cascade after those drops (reported, not fatal).
+#[test]
+fn deadprune_on_off_share_mix_and_drop_only_dead_units() {
+    let (db, decks, pool) = load();
+    let mut n = 0usize;
+    let mut n_plan_diff = 0usize;
+    let mut n_dead_only = 0usize;
+    let mut n_cascade = 0usize;
+    let mut other = Vec::new();
+    let mut g = 0u64;
+    while n < 200 {
+        let game_seed = 20_000 + g;
+        let mut live0 = test_matrix(3_000 + g * 2);
+        let mut live1 = test_matrix(3_001 + g * 2);
+        live0.deadprune = false;
+        live1.deadprune = false;
+        live0.deterministic = false;
+        live1.deterministic = false;
+        let mut st = game::new_game(
+            &db,
+            &Setup {
+                decks: decks.clone(),
+                location_pool: pool.clone(),
+                seed: game_seed,
+            },
+        );
+        let m0 = live0.mulligan(&st, &db, 0);
+        let m1 = live1.mulligan(&st, &db, 1);
+        game::mulligan(&db, &mut st, 0, m0);
+        game::mulligan(&db, &mut st, 1, m1);
+        while st.phase == Phase::Plan && st.round <= 200 {
+            for me in 0..2 {
+                let live = if me == 0 { &live0 } else { &live1 };
+                let mut off = live.clone();
+                off.deadprune = false;
+                let mut on = live.clone();
+                on.deadprune = true;
+                let p_off = off.plan(&st, &db, me, &pool);
+                let p_on = on.plan(&st, &db, me, &pool);
+                let mix_off = off.last_mix().expect("mix");
+                let mix_on = on.last_mix().expect("mix");
+                assert_eq!(
+                    mix_off.0, mix_on.0,
+                    "g={g} r={} me={me}: mix plans differ",
+                    st.round
+                );
+                assert_eq!(mix_off.1.len(), mix_on.1.len());
+                for (a, b) in mix_off.1.iter().zip(mix_on.1.iter()) {
+                    assert!(
+                        f32_bits_eq(*a, *b),
+                        "g={g} r={} me={me}: mix weight bits {a} vs {b}",
+                        st.round
+                    );
+                }
+                let v_off = off.last_value().expect("value");
+                let v_on = on.last_value().expect("value");
+                assert!(
+                    f32_bits_eq(v_off, v_on),
+                    "g={g} r={} me={me}: value bits {v_off} vs {v_on}",
+                    st.round
+                );
+                n += 1;
+                if p_off != p_on {
+                    n_plan_diff += 1;
+                    match dropped_subsequence(&p_off, &p_on) {
+                        Some(dropped) => {
+                            let mut only_dead = true;
+                            for (i, play) in &dropped {
+                                if !unit_dead_on_entry(&st, &db, me, &p_off, *i) {
+                                    only_dead = false;
+                                    n_cascade += 1;
+                                    other.push(format!(
+                                        "g={g} r={} me={me} cascade drop i={i} {play:?} off={p_off:?} on={p_on:?}",
+                                        st.round
+                                    ));
+                                    break;
+                                }
+                            }
+                            if only_dead {
+                                n_dead_only += 1;
+                            }
+                        }
+                        None => {
+                            n_cascade += 1;
+                            other.push(format!(
+                                "g={g} r={} me={me} not subsequence off={p_off:?} on={p_on:?}",
+                                st.round
+                            ));
+                        }
+                    }
+                }
+            }
+            let a = live0.plan(&st, &db, 0, &pool);
+            let b = live1.plan(&st, &db, 1, &pool);
+            game::resolve_round(&db, &mut st, [&a, &b]);
+        }
+        g += 1;
+        assert!(g < 80, "needed 200 decisions, only got {n} in {g} games");
+    }
+    eprintln!(
+        "deadprune identity: decisions={n} games={g} plan_diffs={n_plan_diff} dead_only={n_dead_only} cascade_or_other={n_cascade}"
+    );
+    for line in &other {
+        eprintln!("  {line}");
     }
 }
 

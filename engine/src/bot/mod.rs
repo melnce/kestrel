@@ -25,7 +25,8 @@ use crate::sim::{random_plan, GameResult};
 use crate::state::{Outcome, Phase, State, BARRIERS_TO_LOSE};
 
 pub use candidates::{
-    candidates, candidates_tagged, greedy_plan, prune_candidates, prune_plan, CandExtra, CandSource,
+    candidates, candidates_tagged, greedy_plan, prune_candidates, prune_plan, unit_dead_on_entry,
+    CandExtra, CandSource,
 };
 pub use decks::{themed_deck, DeckMix, NamedDeck, ThemedPick};
 pub use determinize::{determinize, resample_chance, sample_hidden_hand};
