@@ -2479,16 +2479,20 @@ pub fn regret_matching(a: &[Vec<f32>], iters: usize) -> (Vec<f32>, Vec<f32>) {
     let mut r_col = vec![0.0f32; m];
     let mut s_row = vec![0.0f32; n];
     let mut s_col = vec![0.0f32; m];
+    let mut p = Vec::with_capacity(n);
+    let mut q = Vec::with_capacity(m);
+    let mut u = vec![0.0f32; n];
+    let mut v = vec![0.0f32; m];
     for _ in 0..iters {
-        let p = regret_strategy(&r_row);
-        let q = regret_strategy(&r_col);
-        let mut u = vec![0.0f32; n];
+        regret_strategy_into(&r_row, &mut p);
+        regret_strategy_into(&r_col, &mut q);
+        u.fill(0.0);
         for i in 0..n {
             for j in 0..m {
                 u[i] += a[i][j] * q[j];
             }
         }
-        let mut v = vec![0.0f32; m];
+        v.fill(0.0);
         for j in 0..m {
             for i in 0..n {
                 v[j] += (1.0 - a[i][j]) * p[i];
@@ -2530,16 +2534,20 @@ fn regret_matching_n(a: &[Vec<f32>], iters: usize, rm_plus: bool) -> (Vec<f32>, 
     let mut r_col = vec![0.0f32; m];
     let mut s_row = vec![0.0f32; n];
     let mut s_col = vec![0.0f32; m];
+    let mut p = Vec::with_capacity(n);
+    let mut q = Vec::with_capacity(m);
+    let mut u = vec![0.0f32; n];
+    let mut v = vec![0.0f32; m];
     for t in 0..iters {
-        let p = regret_strategy(&r_row);
-        let q = regret_strategy(&r_col);
-        let mut u = vec![0.0f32; n];
+        regret_strategy_into(&r_row, &mut p);
+        regret_strategy_into(&r_col, &mut q);
+        u.fill(0.0);
         for i in 0..n {
             for j in 0..m {
                 u[i] += a[i][j] * q[j];
             }
         }
-        let mut v = vec![0.0f32; m];
+        v.fill(0.0);
         for j in 0..m {
             for i in 0..n {
                 v[j] += (1.0 - a[i][j]) * p[i];
@@ -2600,11 +2608,17 @@ fn regret_matching_per_world_n(
     let mut r_col: Vec<Vec<f32>> = ms.iter().map(|&m| vec![0.0f32; m]).collect();
     let mut s_row = vec![0.0f32; n];
     let mut s_col: Vec<Vec<f32>> = ms.iter().map(|&m| vec![0.0f32; m]).collect();
+    let mut p = Vec::with_capacity(n);
+    let mut q: Vec<Vec<f32>> = ms.iter().map(|&m| Vec::with_capacity(m)).collect();
+    let mut u = vec![0.0f32; n];
+    let mut v: Vec<Vec<f32>> = ms.iter().map(|&m| vec![0.0f32; m]).collect();
     let inv_w = 1.0 / nw as f32;
     for t in 0..iters {
-        let p = regret_strategy(&r_row);
-        let q: Vec<Vec<f32>> = r_col.iter().map(|r| regret_strategy(r)).collect();
-        let mut u = vec![0.0f32; n];
+        regret_strategy_into(&r_row, &mut p);
+        for w in 0..nw {
+            regret_strategy_into(&r_col[w], &mut q[w]);
+        }
+        u.fill(0.0);
         for w in 0..nw {
             let m = ms[w];
             for i in 0..n {
@@ -2613,7 +2627,9 @@ fn regret_matching_per_world_n(
                 }
             }
         }
-        let mut v: Vec<Vec<f32>> = ms.iter().map(|&m| vec![0.0f32; m]).collect();
+        for w in 0..nw {
+            v[w].fill(0.0);
+        }
         for w in 0..nw {
             for j in 0..ms[w] {
                 for i in 0..n {
@@ -2671,14 +2687,22 @@ fn mix_value_per_world(a: &[Vec<Vec<f32>>], p: &[f32], q: &[Vec<f32>]) -> f32 {
     v / a.len() as f32
 }
 
-fn regret_strategy(r: &[f32]) -> Vec<f32> {
-    let pos: Vec<f32> = r.iter().map(|x| x.max(0.0)).collect();
-    let s: f32 = pos.iter().sum();
+/// Positive-regret mix. Same float ops as the previous allocating version:
+/// `max(0)`, sequential sum, then `x / s` (or uniform `1/n` when the mass is 0).
+fn regret_strategy_into(r: &[f32], out: &mut Vec<f32>) {
+    out.clear();
+    out.extend(r.iter().map(|x| x.max(0.0)));
+    let s: f32 = out.iter().sum();
     if s <= 0.0 || !s.is_finite() {
         let n = r.len().max(1) as f32;
-        return vec![1.0 / n; r.len()];
+        let u = 1.0 / n;
+        out.clear();
+        out.resize(r.len(), u);
+        return;
     }
-    pos.into_iter().map(|x| x / s).collect()
+    for x in out.iter_mut() {
+        *x = *x / s;
+    }
 }
 
 fn normalize(mut v: Vec<f32>) -> Vec<f32> {
