@@ -24,13 +24,13 @@ use kestrel_engine::rng::Rng;
 use kestrel_engine::state::{HandCard, Phase, State, Unit};
 
 /// FNV-1a of (a) post-round state + accepted counts + both plans, 2000 games.
-/// Generated on origin/main @ 19fbae9 (PR #113), 2026-12-22, before any
-/// rulefast engine change: `cargo test --release -p kestrel-engine --test rulefast_identity`.
-const GAMES_HASH: u64 = 0xc6196b146c31654b;
+/// Regenerated after copy-reveal (Cloning Lab / Reflecting Pool / Echo Cavern
+/// copies trigger their own On Reveal): `cargo test --release -p kestrel-engine --test rulefast_identity`.
+const GAMES_HASH: u64 = 0x441630ae193cc060;
 /// Number of rounds mixed into `GAMES_HASH` (extra check).
-const GAMES_ROUNDS: u64 = 17398;
+const GAMES_ROUNDS: u64 = 17363;
 /// FNV-1a of (b) plan + mix index/weight bits + value bits, 200 decisions.
-const DECISIONS_HASH: u64 = 0x72bfa3f6517273b5;
+const DECISIONS_HASH: u64 = 0x6e370c56a5ab5032;
 const DECISIONS_N: usize = 200;
 
 const N_GAMES: u64 = 2000;
