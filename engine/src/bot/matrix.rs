@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::bot::candidates::{
-    candidates, candidates_tagged, climb_scored, prune_candidates, prune_candidates_tagged,
+    candidates, candidates_tagged, climb_scored_batch, prune_candidates, prune_candidates_tagged,
     prune_plan, CandExtra, CandSource, PassScore,
 };
 use crate::bot::determinize::{determinize, resample_chance, sample_hidden_hand};
@@ -1464,8 +1464,8 @@ impl MatrixPolicy {
             let theirs_r = &*theirs;
             let mix_r = &us_topk;
             let ids_r = &world_ids;
-            climb_scored(&worlds[0], db, me, &mut self.rng, None, |pl| {
-                score_us_vs_mix(scorer, ctx, ids_r, pl, theirs_r, mix_r)
+            climb_scored_batch(&worlds[0], db, me, &mut self.rng, None, |pls| {
+                score_us_vs_mix_many(scorer, ctx, ids_r, pls, theirs_r, mix_r)
             })
         };
         let mut sat_scorer = PassScore::new(&worlds[0], db, weights, leaf_net, self.sat);
@@ -1499,8 +1499,8 @@ impl MatrixPolicy {
                         let mine_r = &*mine;
                         let mix_r = &our_topk;
                         let ids_r = &ids;
-                        climb_scored(&worlds[base], db, 1 - me, &mut self.rng, None, |pl| {
-                            score_opp_vs_mix_avg(scorer, ctx, ids_r, pl, mine_r, mix_r)
+                        climb_scored_batch(&worlds[base], db, 1 - me, &mut self.rng, None, |pls| {
+                            score_opp_vs_mix_avg_many(scorer, ctx, ids_r, pls, mine_r, mix_r)
                         })
                     };
                     let br_v = score_opp_vs_mix_avg(scorer, ctx, &ids, &br, mine, &our_topk);
@@ -1535,8 +1535,8 @@ impl MatrixPolicy {
                         let world = &worlds[w];
                         let mine_r = &*mine;
                         let mix_r = &our_topk;
-                        climb_scored(world, db, 1 - me, &mut self.rng, None, |pl| {
-                            score_opp_vs_mix(scorer, ctx, w, pl, mine_r, mix_r)
+                        climb_scored_batch(world, db, 1 - me, &mut self.rng, None, |pls| {
+                            score_opp_vs_mix_many(scorer, ctx, w, pls, mine_r, mix_r)
                         })
                     };
                     let br_v = score_opp_vs_mix(scorer, ctx, w, &br, mine, &our_topk);
@@ -1554,8 +1554,8 @@ impl MatrixPolicy {
                     let world = &worlds[0];
                     let mine_r = &*mine;
                     let mix_r = &our_topk;
-                    climb_scored(world, db, 1 - me, &mut self.rng, None, |pl| {
-                        score_opp_vs_mix(scorer, ctx, 0, pl, mine_r, mix_r)
+                    climb_scored_batch(world, db, 1 - me, &mut self.rng, None, |pls| {
+                        score_opp_vs_mix_many(scorer, ctx, 0, pls, mine_r, mix_r)
                     })
                 };
                 let br_v = score_opp_vs_mix(scorer, ctx, 0, &br, mine, &our_topk);
@@ -1636,22 +1636,14 @@ impl MatrixPolicy {
                 .map(|(w, _)| pad_mix(&mix, theirs[w].len()))
                 .collect()
         };
-        let mut screened: Vec<(Plan, f32)> = neigh
-            .into_iter()
-            .map(|pl| {
-                let s = score_us_vs_mix(scorer, ctx, &screen_ids, &pl, theirs, &us_screen);
-                (pl, s)
-            })
-            .collect();
+        let screen_scores =
+            score_us_vs_mix_many(scorer, ctx, &screen_ids, &neigh, theirs, &us_screen);
+        let mut screened: Vec<(Plan, f32)> = neigh.into_iter().zip(screen_scores).collect();
         screened.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         let take = (2 * k).min(screened.len());
-        let mut rescored: Vec<(Plan, f32)> = screened
-            .drain(..take)
-            .map(|(pl, _)| {
-                let s = expected_vs_q_per_world(scorer, ctx, &pl, theirs, &q_al);
-                (pl, s)
-            })
-            .collect();
+        let top: Vec<Plan> = screened.drain(..take).map(|(pl, _)| pl).collect();
+        let full_scores = expected_vs_q_per_world_many(scorer, ctx, &top, theirs, &q_al);
+        let mut rescored: Vec<(Plan, f32)> = top.into_iter().zip(full_scores).collect();
         rescored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         let mut added_rows = 0usize;
         for (pl, s) in rescored {
@@ -1705,23 +1697,16 @@ impl MatrixPolicy {
             }
         }
         let opp_pool = crate::bot::mutate::sample_cap(opp_pool, cap, &mut self.rng);
-        let mut opp_screened: Vec<(Plan, f32)> = opp_pool
-            .into_iter()
-            .map(|pl| {
-                let s = score_opp_legal_avg(scorer, ctx, &screen_ids, &pl, mine, &our_topk);
-                (pl, s)
-            })
-            .collect();
+        let opp_screen_scores =
+            score_opp_legal_avg_many(scorer, ctx, &screen_ids, &opp_pool, mine, &our_topk);
+        let mut opp_screened: Vec<(Plan, f32)> =
+            opp_pool.into_iter().zip(opp_screen_scores).collect();
         opp_screened.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         let take = (2 * k_opp).min(opp_screened.len());
-        let mut opp_full: Vec<(Plan, f32)> = opp_screened
-            .drain(..take)
-            .map(|(pl, _)| {
-                let all: Vec<usize> = (0..worlds.len()).collect();
-                let s = score_opp_legal_avg(scorer, ctx, &all, &pl, mine, &full_p);
-                (pl, s)
-            })
-            .collect();
+        let opp_top: Vec<Plan> = opp_screened.drain(..take).map(|(pl, _)| pl).collect();
+        let all: Vec<usize> = (0..worlds.len()).collect();
+        let opp_full_scores = score_opp_legal_avg_many(scorer, ctx, &all, &opp_top, mine, &full_p);
+        let mut opp_full: Vec<(Plan, f32)> = opp_top.into_iter().zip(opp_full_scores).collect();
         opp_full.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         let mut added_cols = 0usize;
         for (br, s) in opp_full {
@@ -1767,14 +1752,7 @@ fn mutate_mix_mass(sources: &[CandSource], mix: &[f32]) -> f32 {
         .sum()
 }
 
-fn score_opp_legal_avg(
-    scorer: &dyn PairScorer,
-    ctx: &ScoreCtx<'_>,
-    world_ids: &[usize],
-    opp_plan: &Plan,
-    mine: &[Plan],
-    mix: &[(usize, f32)],
-) -> f32 {
+fn opp_legal_worlds(ctx: &ScoreCtx<'_>, world_ids: &[usize], opp_plan: &Plan) -> Vec<usize> {
     let mut ids: Vec<usize> = Vec::new();
     for &w in world_ids {
         if w >= ctx.worlds.len() {
@@ -1794,14 +1772,64 @@ fn score_opp_legal_avg(
             }
         }
     }
-    if ids.is_empty() {
-        return f32::NEG_INFINITY;
+    ids
+}
+
+fn score_opp_legal_avg_many(
+    scorer: &dyn PairScorer,
+    ctx: &ScoreCtx<'_>,
+    world_ids: &[usize],
+    plans: &[Plan],
+    mine: &[Plan],
+    mix: &[(usize, f32)],
+) -> Vec<f32> {
+    if plans.is_empty() {
+        return Vec::new();
     }
-    let mut sum = 0.0f32;
-    for &w in &ids {
-        sum += score_opp_vs_mix(scorer, ctx, w, opp_plan, mine, mix);
+    let mut jobs = Vec::new();
+    let mut ps = Vec::new();
+    let mut per_plan: Vec<Vec<usize>> = Vec::with_capacity(plans.len());
+    for pl in plans {
+        let ids = opp_legal_worlds(ctx, world_ids, pl);
+        let mut world_ns = Vec::with_capacity(ids.len());
+        for &w in &ids {
+            let start = jobs.len();
+            for &(i, p) in mix {
+                if i >= mine.len() {
+                    continue;
+                }
+                jobs.push(ScoreJob {
+                    world: w,
+                    mine: &mine[i],
+                    theirs: pl,
+                });
+                ps.push(p);
+            }
+            world_ns.push(jobs.len() - start);
+        }
+        per_plan.push(world_ns);
     }
-    sum / ids.len() as f32
+    let scores = scorer.score_pairs(ctx, &jobs);
+    let mut idx = 0;
+    let mut out = Vec::with_capacity(plans.len());
+    for world_ns in per_plan {
+        if world_ns.is_empty() {
+            out.push(f32::NEG_INFINITY);
+            continue;
+        }
+        let n_w = world_ns.len() as f32;
+        let mut sum = 0.0f32;
+        for n in world_ns {
+            let mut u = 0.0f32;
+            for _ in 0..n {
+                u += ps[idx] * (1.0 - scores[idx]);
+                idx += 1;
+            }
+            sum += u;
+        }
+        out.push(sum / n_w);
+    }
+    out
 }
 
 struct Solved {
@@ -1928,14 +1956,34 @@ fn score_opp_vs_mix_avg(
     mine: &[Plan],
     mix: &[(usize, f32)],
 ) -> f32 {
+    score_opp_vs_mix_avg_many(
+        scorer,
+        ctx,
+        world_ids,
+        std::slice::from_ref(opp_plan),
+        mine,
+        mix,
+    )
+    .into_iter()
+    .next()
+    .unwrap_or(0.0)
+}
+
+fn score_opp_vs_mix_avg_many(
+    scorer: &dyn PairScorer,
+    ctx: &ScoreCtx<'_>,
+    world_ids: &[usize],
+    plans: &[Plan],
+    mine: &[Plan],
+    mix: &[(usize, f32)],
+) -> Vec<f32> {
+    if plans.is_empty() {
+        return Vec::new();
+    }
     if world_ids.is_empty() {
-        return 0.0;
+        return vec![0.0; plans.len()];
     }
-    let mut sum = 0.0f32;
-    for &w in world_ids {
-        sum += score_opp_vs_mix(scorer, ctx, w, opp_plan, mine, mix);
-    }
-    sum / world_ids.len() as f32
+    score_opp_vs_mix_worlds_many(scorer, ctx, world_ids, plans, mine, mix)
 }
 
 fn fill_payoffs(
@@ -2066,6 +2114,7 @@ fn concat_world_rows(payoffs: &[Vec<Vec<f32>>]) -> Vec<Vec<f32>> {
     out
 }
 
+#[allow(dead_code)]
 fn score_us_vs_mix(
     scorer: &dyn PairScorer,
     ctx: &ScoreCtx<'_>,
@@ -2074,39 +2123,74 @@ fn score_us_vs_mix(
     theirs: &[Vec<Plan>],
     mix: &[Vec<(usize, f32)>],
 ) -> f32 {
+    score_us_vs_mix_many(
+        scorer,
+        ctx,
+        world_ids,
+        std::slice::from_ref(plan),
+        theirs,
+        mix,
+    )
+    .into_iter()
+    .next()
+    .unwrap_or(0.0)
+}
+
+fn score_us_vs_mix_many(
+    scorer: &dyn PairScorer,
+    ctx: &ScoreCtx<'_>,
+    world_ids: &[usize],
+    plans: &[Plan],
+    theirs: &[Vec<Plan>],
+    mix: &[Vec<(usize, f32)>],
+) -> Vec<f32> {
+    if plans.is_empty() {
+        return Vec::new();
+    }
     if world_ids.is_empty() {
-        return 0.0;
+        return vec![0.0; plans.len()];
     }
     let mut jobs = Vec::new();
     let mut qs = Vec::new();
-    let mut counts = Vec::with_capacity(world_ids.len());
-    for &w in world_ids {
-        let start = jobs.len();
-        for &(j, q) in &mix[w] {
-            if j >= theirs[w].len() {
-                continue;
+    let mut per_plan: Vec<Vec<usize>> = Vec::with_capacity(plans.len());
+    for plan in plans {
+        let mut world_ns = Vec::with_capacity(world_ids.len());
+        for &w in world_ids {
+            let start = jobs.len();
+            if w < mix.len() && w < theirs.len() {
+                for &(j, q) in &mix[w] {
+                    if j >= theirs[w].len() {
+                        continue;
+                    }
+                    jobs.push(ScoreJob {
+                        world: w,
+                        mine: plan,
+                        theirs: &theirs[w][j],
+                    });
+                    qs.push(q);
+                }
             }
-            jobs.push(ScoreJob {
-                world: w,
-                mine: plan,
-                theirs: &theirs[w][j],
-            });
-            qs.push(q);
+            world_ns.push(jobs.len() - start);
         }
-        counts.push(jobs.len() - start);
+        per_plan.push(world_ns);
     }
     let scores = scorer.score_pairs(ctx, &jobs);
     let mut idx = 0;
-    let mut sum = 0.0f32;
-    for n in counts {
-        let mut u = 0.0f32;
-        for _ in 0..n {
-            u += qs[idx] * scores[idx];
-            idx += 1;
+    let nw = world_ids.len() as f32;
+    let mut out = Vec::with_capacity(plans.len());
+    for world_ns in per_plan {
+        let mut sum = 0.0f32;
+        for n in world_ns {
+            let mut u = 0.0f32;
+            for _ in 0..n {
+                u += qs[idx] * scores[idx];
+                idx += 1;
+            }
+            sum += u;
         }
-        sum += u;
+        out.push(sum / nw);
     }
-    sum / world_ids.len() as f32
+    out
 }
 
 fn score_opp_vs_mix(
@@ -2117,25 +2201,76 @@ fn score_opp_vs_mix(
     mine: &[Plan],
     mix: &[(usize, f32)],
 ) -> f32 {
+    score_opp_vs_mix_many(scorer, ctx, w, std::slice::from_ref(opp_plan), mine, mix)
+        .into_iter()
+        .next()
+        .unwrap_or(0.0)
+}
+
+fn score_opp_vs_mix_many(
+    scorer: &dyn PairScorer,
+    ctx: &ScoreCtx<'_>,
+    w: usize,
+    plans: &[Plan],
+    mine: &[Plan],
+    mix: &[(usize, f32)],
+) -> Vec<f32> {
+    score_opp_vs_mix_worlds_many(scorer, ctx, &[w], plans, mine, mix)
+}
+
+fn score_opp_vs_mix_worlds_many(
+    scorer: &dyn PairScorer,
+    ctx: &ScoreCtx<'_>,
+    world_ids: &[usize],
+    plans: &[Plan],
+    mine: &[Plan],
+    mix: &[(usize, f32)],
+) -> Vec<f32> {
+    if plans.is_empty() {
+        return Vec::new();
+    }
+    if world_ids.is_empty() {
+        return vec![0.0; plans.len()];
+    }
     let mut jobs = Vec::new();
     let mut ps = Vec::new();
-    for &(i, p) in mix {
-        if i >= mine.len() {
-            continue;
+    let mut per_plan: Vec<Vec<usize>> = Vec::with_capacity(plans.len());
+    for pl in plans {
+        let mut world_ns = Vec::with_capacity(world_ids.len());
+        for &w in world_ids {
+            let start = jobs.len();
+            for &(i, p) in mix {
+                if i >= mine.len() {
+                    continue;
+                }
+                jobs.push(ScoreJob {
+                    world: w,
+                    mine: &mine[i],
+                    theirs: pl,
+                });
+                ps.push(p);
+            }
+            world_ns.push(jobs.len() - start);
         }
-        jobs.push(ScoreJob {
-            world: w,
-            mine: &mine[i],
-            theirs: opp_plan,
-        });
-        ps.push(p);
+        per_plan.push(world_ns);
     }
     let scores = scorer.score_pairs(ctx, &jobs);
-    let mut u = 0.0f32;
-    for (p, v) in ps.iter().zip(scores.iter()) {
-        u += *p * (1.0 - *v);
+    let mut idx = 0;
+    let nw = world_ids.len() as f32;
+    let mut out = Vec::with_capacity(plans.len());
+    for world_ns in per_plan {
+        let mut sum = 0.0f32;
+        for n in world_ns {
+            let mut u = 0.0f32;
+            for _ in 0..n {
+                u += ps[idx] * (1.0 - scores[idx]);
+                idx += 1;
+            }
+            sum += u;
+        }
+        out.push(sum / nw);
     }
-    u
+    out
 }
 
 fn expected_vs_q_per_world(
@@ -2145,38 +2280,65 @@ fn expected_vs_q_per_world(
     theirs: &[Vec<Plan>],
     q: &[Vec<f32>],
 ) -> f32 {
+    expected_vs_q_per_world_many(scorer, ctx, std::slice::from_ref(plan), theirs, q)
+        .into_iter()
+        .next()
+        .unwrap_or(0.0)
+}
+
+fn expected_vs_q_per_world_many(
+    scorer: &dyn PairScorer,
+    ctx: &ScoreCtx<'_>,
+    plans: &[Plan],
+    theirs: &[Vec<Plan>],
+    q: &[Vec<f32>],
+) -> Vec<f32> {
+    if plans.is_empty() {
+        return Vec::new();
+    }
     if ctx.worlds.is_empty() {
-        return 0.0;
+        return vec![0.0; plans.len()];
     }
     let mut jobs = Vec::new();
     let mut wjs = Vec::new();
-    let mut counts = Vec::with_capacity(ctx.worlds.len());
-    for (w, _) in ctx.worlds.iter().enumerate() {
-        let qw = if w < q.len() { &q[w] } else { &q[0] };
-        let start = jobs.len();
-        for (j, their) in theirs[w].iter().enumerate() {
-            let wj = qw.get(j).copied().unwrap_or(0.0);
-            jobs.push(ScoreJob {
-                world: w,
-                mine: plan,
-                theirs: their,
-            });
-            wjs.push(wj);
+    let mut per_plan: Vec<Vec<usize>> = Vec::with_capacity(plans.len());
+    for plan in plans {
+        let mut world_ns = Vec::with_capacity(ctx.worlds.len());
+        for (w, _) in ctx.worlds.iter().enumerate() {
+            let qw = if w < q.len() { &q[w] } else { &q[0] };
+            let start = jobs.len();
+            if w < theirs.len() {
+                for (j, their) in theirs[w].iter().enumerate() {
+                    let wj = qw.get(j).copied().unwrap_or(0.0);
+                    jobs.push(ScoreJob {
+                        world: w,
+                        mine: plan,
+                        theirs: their,
+                    });
+                    wjs.push(wj);
+                }
+            }
+            world_ns.push(jobs.len() - start);
         }
-        counts.push(jobs.len() - start);
+        per_plan.push(world_ns);
     }
     let scores = scorer.score_pairs(ctx, &jobs);
     let mut idx = 0;
-    let mut sum = 0.0f32;
-    for n in counts {
-        let mut u = 0.0f32;
-        for _ in 0..n {
-            u += wjs[idx] * scores[idx];
-            idx += 1;
+    let nw = ctx.worlds.len() as f32;
+    let mut out = Vec::with_capacity(plans.len());
+    for world_ns in per_plan {
+        let mut sum = 0.0f32;
+        for n in world_ns {
+            let mut u = 0.0f32;
+            for _ in 0..n {
+                u += wjs[idx] * scores[idx];
+                idx += 1;
+            }
+            sum += u;
         }
-        sum += u;
+        out.push(sum / nw);
     }
-    sum / ctx.worlds.len() as f32
+    out
 }
 
 fn top_support(weights: &[f32], k: usize) -> Vec<(usize, f32)> {

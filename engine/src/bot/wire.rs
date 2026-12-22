@@ -11,18 +11,8 @@ use crate::db::CardId;
 use crate::plan::Plan;
 use crate::state::{HandCard, State, TriggerBook, Uid};
 
-const WORLD_MAGIC: &[u8; 4] = b"KWD1";
-const JOBS_MAGIC: &[u8; 4] = b"KJP1";
-
-fn intern_plan<'a>(list: &mut Vec<&'a Plan>, p: &'a Plan) -> u16 {
-    if let Some(i) = list.iter().position(|q| std::ptr::eq(*q, p)) {
-        i as u16
-    } else {
-        let i = list.len();
-        list.push(p);
-        i as u16
-    }
-}
+const WORLD_MAGIC: &[u8; 4] = b"KWD2";
+const JOBS_MAGIC: &[u8; 4] = b"KJP2";
 
 /// Overlay of fields `State`'s serde skips, plus the snapshotted body.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -167,10 +157,17 @@ fn get_slice<'a>(bytes: &'a [u8], i: &mut usize, n: usize) -> Result<&'a [u8], S
     Ok(&bytes[start..end])
 }
 
-/// Worlds blob: magic, `me`, `use_net`, 12 weights, then length-prefixed worlds.
-pub fn encode_worlds(worlds: &[State], me: usize, weights: &EvalWeights, use_net: bool) -> Vec<u8> {
+/// Worlds blob: magic, decision id, `me`, `use_net`, 12 weights, then length-prefixed worlds.
+pub fn encode_worlds(
+    worlds: &[State],
+    me: usize,
+    weights: &EvalWeights,
+    use_net: bool,
+    decision_id: u32,
+) -> Vec<u8> {
     let mut buf = Vec::new();
     buf.extend_from_slice(WORLD_MAGIC);
+    put_u32(&mut buf, decision_id);
     buf.push(me as u8);
     buf.push(u8::from(use_net));
     for x in encode_weights(weights) {
@@ -186,6 +183,7 @@ pub fn encode_worlds(worlds: &[State], me: usize, weights: &EvalWeights, use_net
 }
 
 pub struct WorldsBlob {
+    pub decision_id: u32,
     pub worlds: Vec<State>,
     pub me: usize,
     pub weights: EvalWeights,
@@ -193,10 +191,11 @@ pub struct WorldsBlob {
 }
 
 pub fn decode_worlds(bytes: &[u8]) -> Result<WorldsBlob, String> {
-    if bytes.len() < 4 + 2 + 12 * 4 + 4 || &bytes[0..4] != WORLD_MAGIC {
+    if bytes.len() < 4 + 4 + 2 + 12 * 4 + 4 || &bytes[0..4] != WORLD_MAGIC {
         return Err("worlds: bad magic".into());
     }
     let mut i = 4;
+    let decision_id = get_u32(bytes, &mut i)?;
     let me = bytes[i] as usize;
     i += 1;
     let use_net = bytes[i] != 0;
@@ -214,6 +213,7 @@ pub fn decode_worlds(bytes: &[u8]) -> Result<WorldsBlob, String> {
         worlds.push(decode_complete(blob)?);
     }
     Ok(WorldsBlob {
+        decision_id,
         worlds,
         me,
         weights: decode_weights(&wts),
@@ -221,20 +221,66 @@ pub fn decode_worlds(bytes: &[u8]) -> Result<WorldsBlob, String> {
     })
 }
 
+/// Pointer-identity intern table for one decision. New plans are cloned once
+/// and JSON-encoded only when first seen.
+#[derive(Default)]
+pub struct PlanIntern {
+    ptrs: Vec<usize>,
+    owned: Vec<Plan>,
+}
+
+impl PlanIntern {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn intern(&mut self, p: &Plan) -> u16 {
+        intern_plan_ptr(&mut self.ptrs, &mut self.owned, p)
+    }
+
+    pub fn len(&self) -> usize {
+        self.owned.len()
+    }
+}
+
+fn intern_plan_ptr(ptrs: &mut Vec<usize>, owned: &mut Vec<Plan>, p: &Plan) -> u16 {
+    let ptr = p as *const Plan as usize;
+    if let Some(i) = ptrs.iter().position(|&q| q == ptr) {
+        i as u16
+    } else {
+        let i = owned.len();
+        ptrs.push(ptr);
+        owned.push(p.clone());
+        i as u16
+    }
+}
+
 /// Intern plans by pointer identity, then emit (world, mine_idx, theirs_idx) jobs.
 pub fn encode_jobs(jobs: &[ScoreJob<'_>]) -> Vec<u8> {
-    let mut plans: Vec<&Plan> = Vec::new();
+    encode_jobs_delta(&mut PlanIntern::default(), 0, jobs)
+}
+
+/// Encode `jobs` against a cumulative intern table. Only plans interned in this
+/// call are JSON-encoded; indices refer to the full table.
+pub fn encode_jobs_delta(
+    intern: &mut PlanIntern,
+    decision_id: u32,
+    jobs: &[ScoreJob<'_>],
+) -> Vec<u8> {
     let mut triples = Vec::with_capacity(jobs.len());
     for j in jobs {
-        let mi = intern_plan(&mut plans, j.mine);
-        let ti = intern_plan(&mut plans, j.theirs);
+        let mi = intern.intern(j.mine);
+        let ti = intern.intern(j.theirs);
         triples.push((j.world as u16, mi, ti));
     }
     let mut buf = Vec::new();
     buf.extend_from_slice(JOBS_MAGIC);
-    put_u32(&mut buf, plans.len() as u32);
-    for p in &plans {
-        let json = serde_json::to_vec(*p).expect("plan json");
+    put_u32(&mut buf, decision_id);
+    // Full intern table each batch (indices are cumulative). Helpers replace
+    // their table so a missed delta cannot score the wrong plans.
+    put_u32(&mut buf, intern.owned.len() as u32);
+    for p in intern.owned.iter() {
+        let json = serde_json::to_vec(p).expect("plan json");
         put_u32(&mut buf, json.len() as u32);
         buf.extend_from_slice(&json);
     }
@@ -247,24 +293,27 @@ pub fn encode_jobs(jobs: &[ScoreJob<'_>]) -> Vec<u8> {
     buf
 }
 
-/// Owned jobs after decode. Keep `plans` alive while building [`ScoreJob`]s.
+/// Owned jobs after decode. `new_plans` appends onto the helper table;
+/// `jobs` indices are into that table after the append.
 pub struct JobsBlob {
-    pub plans: Vec<Plan>,
+    pub decision_id: u32,
+    pub new_plans: Vec<Plan>,
     pub jobs: Vec<(usize, usize, usize)>,
 }
 
 pub fn decode_jobs(bytes: &[u8]) -> Result<JobsBlob, String> {
-    if bytes.len() < 8 || &bytes[0..4] != JOBS_MAGIC {
+    if bytes.len() < 12 || &bytes[0..4] != JOBS_MAGIC {
         return Err("jobs: bad magic".into());
     }
     let mut i = 4;
+    let decision_id = get_u32(bytes, &mut i)?;
     let n_plans = get_u32(bytes, &mut i)? as usize;
-    let mut plans = Vec::with_capacity(n_plans);
+    let mut new_plans = Vec::with_capacity(n_plans);
     for _ in 0..n_plans {
         let len = get_u32(bytes, &mut i)? as usize;
         let blob = get_slice(bytes, &mut i, len)?;
         let p: Plan = serde_json::from_slice(blob).map_err(|e| format!("plan: {e}"))?;
-        plans.push(p);
+        new_plans.push(p);
     }
     let n_jobs = get_u32(bytes, &mut i)? as usize;
     let mut jobs = Vec::with_capacity(n_jobs);
@@ -272,10 +321,11 @@ pub fn decode_jobs(bytes: &[u8]) -> Result<JobsBlob, String> {
         let w = get_u16(bytes, &mut i)? as usize;
         let a = get_u16(bytes, &mut i)? as usize;
         let b = get_u16(bytes, &mut i)? as usize;
-        if a >= plans.len() || b >= plans.len() {
-            return Err("jobs: plan index".into());
-        }
         jobs.push((w, a, b));
     }
-    Ok(JobsBlob { plans, jobs })
+    Ok(JobsBlob {
+        decision_id,
+        new_plans,
+        jobs,
+    })
 }

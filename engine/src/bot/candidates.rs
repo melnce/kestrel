@@ -515,19 +515,64 @@ fn climb_from_filtered<S, F>(
     p: usize,
     rng: &mut Rng,
     temp: Option<f32>,
-    mut plan: Plan,
+    plan: Plan,
     mut score: S,
-    mut allow: F,
+    allow: F,
 ) -> Plan
 where
     S: FnMut(&Plan) -> f32,
+    F: FnMut(&Play) -> bool,
+{
+    climb_from_filtered_all(
+        st,
+        db,
+        p,
+        rng,
+        temp,
+        plan,
+        |pls| pls.iter().map(|pl| score(pl)).collect(),
+        allow,
+    )
+}
+
+/// Like [`climb_scored`], scoring every extension of a step in one callback.
+/// `score_all` must return `exts.len()` scores in that order and must not draw RNG.
+pub(crate) fn climb_scored_batch<S>(
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    rng: &mut Rng,
+    temp: Option<f32>,
+    score_all: S,
+) -> Plan
+where
+    S: FnMut(&[Plan]) -> Vec<f32>,
+{
+    climb_from_filtered_all(st, db, p, rng, temp, Vec::new(), score_all, |_| true)
+}
+
+fn climb_from_filtered_all<S, F>(
+    st: &State,
+    db: &CardDb,
+    p: usize,
+    rng: &mut Rng,
+    temp: Option<f32>,
+    mut plan: Plan,
+    mut score_all: S,
+    mut allow: F,
+) -> Plan
+where
+    S: FnMut(&[Plan]) -> Vec<f32>,
     F: FnMut(&Play) -> bool,
 {
     let mut ps = PlanState::new(st, p);
     for play in &plan {
         ps.apply(st, db, p, play);
     }
-    let mut best = score(&plan);
+    let mut best = score_all(std::slice::from_ref(&plan))
+        .into_iter()
+        .next()
+        .unwrap_or(0.0);
     loop {
         let mut legal = legal_plays(st, db, p, &ps);
         legal.retain(|pl| allow(pl));
@@ -535,12 +580,14 @@ where
             break;
         }
         let legal = cap_plays(legal, EXT_CAP, rng);
-        let mut scores = Vec::with_capacity(legal.len());
+        let mut exts = Vec::with_capacity(legal.len());
         for play in &legal {
             let mut ext = plan.clone();
             ext.push(play.clone());
-            scores.push(score(&ext));
+            exts.push(ext);
         }
+        let scores = score_all(&exts);
+        debug_assert_eq!(scores.len(), exts.len());
         let i = match temp {
             None => argmax(&scores),
             Some(t) => softmax_sample(rng, &scores, t),
