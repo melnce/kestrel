@@ -25,12 +25,13 @@ use crate::sim::{random_plan, GameResult};
 use crate::state::{Outcome, Phase, State, BARRIERS_TO_LOSE};
 
 pub use candidates::{
-    candidates, candidates_tagged, greedy_plan, prune_candidates, prune_plan, CandExtra, CandSource,
+    candidates, candidates_tagged, greedy_plan, is_saturated, pack_saturated, prune_candidates,
+    prune_plan, CandExtra, CandSource, PassScore, SAT_EPS,
 };
 pub use decks::{themed_deck, DeckMix, NamedDeck, ThemedPick};
 pub use determinize::{determinize, resample_chance, sample_hidden_hand};
 pub use encode::{encode, Obs, Vocab, DENSE_LEN, IDS_LEN, LAYOUT_VERSION};
-pub use eval::{evaluate, evaluate_weighted, EvalVersion, EvalWeights};
+pub use eval::{evaluate, evaluate_ongoing, evaluate_weighted, EvalVersion, EvalWeights};
 pub use hidden::{
     known_deck, known_deck_present, known_hand, pad_from_decklist, sample_opponent_cards,
     seen_cards, unknown_hand_card, DeckInfo, OppPrior, SAMPLE_OPPONENT_CALLS,
@@ -424,6 +425,8 @@ mod policy_spec_tests {
         round_trip("matrix@deep=6,deep_cands=8");
         round_trip("matrix@deep=6,deep_cands=8,deep_iters=100,deep_mix=0.5");
         round_trip("matrix@worlds=4,cands=24,deep=6,anchors=12");
+        round_trip("matrix@sat=0");
+        round_trip("matrix@oracle=2,sat=0");
     }
 
     #[test]
@@ -442,6 +445,7 @@ mod policy_spec_tests {
         assert_eq!(opts.deep_cands, 4);
         assert_eq!(opts.deep_iters, 300);
         assert_eq!(opts.deep_mix, 1.0);
+        assert!(opts.sat);
         assert_eq!(spec.to_string(), "matrix");
     }
 

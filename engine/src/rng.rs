@@ -9,7 +9,14 @@ pub struct Rng {
 
 impl Rng {
     pub fn new(seed: u64) -> Self {
-        Rng { state: seed ^ 0x9E37_79B9_7F4A_7C15 }
+        Rng {
+            state: seed ^ 0x9E37_79B9_7F4A_7C15,
+        }
+    }
+
+    /// Current SplitMix64 state. For bit-identity tests, not a seed.
+    pub fn state(&self) -> u64 {
+        self.state
     }
 
     /// SplitMix64.
