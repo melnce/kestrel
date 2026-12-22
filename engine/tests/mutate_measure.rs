@@ -51,7 +51,7 @@ fn measure_midgame_phases() {
         "det", "ours", "opp", "fill", "oracle", "mutate", "solve", "prune",
     ];
 
-    for mutate in [0usize, 8] {
+    for (mutate, mutate_opp) in [(8usize, None), (8usize, Some(0usize))] {
         let mut phase_ms: [Vec<f64>; 8] = Default::default();
         let mut phase_res: [Vec<f64>; 8] = Default::default();
         let mut totals = Vec::new();
@@ -117,6 +117,7 @@ fn measure_midgame_phases() {
             m.anchors = 24;
             m.oracle_iters = 2;
             m.mutate = mutate;
+            m.mutate_opp = mutate_opp;
             m.cstats = true;
             m.value = Some(net.clone());
             m.deck_info = DeckInfo::Closed;
@@ -153,7 +154,7 @@ fn measure_midgame_phases() {
         };
         push(
             &mut report,
-            format!("=== mutate={mutate} n={n} games={game} ==="),
+            format!("=== mutate={mutate} mutate_opp={mutate_opp:?} n={n} games={game} ==="),
         );
         push(
             &mut report,
@@ -209,7 +210,11 @@ fn measure_midgame_phases() {
                 deltas.len()
             ),
         );
-        let out = format!("/opt/cursor/artifacts/mutate-measure-{mutate}.txt");
+        let tag = match mutate_opp {
+            None => format!("{mutate}"),
+            Some(k) => format!("{mutate}-opp{k}"),
+        };
+        let out = format!("/opt/cursor/artifacts/mutate-measure-{tag}.txt");
         let _ = std::fs::create_dir_all("/opt/cursor/artifacts");
         std::fs::write(&out, &report).unwrap();
         assert!(n >= 40, "only {n} mid-game decisions");

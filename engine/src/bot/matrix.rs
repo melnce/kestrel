@@ -185,6 +185,9 @@ pub struct MatrixOptions {
     pub mutate_support: usize,
     /// Neighbour cap (uniform sample without replacement). Default 128.
     pub mutate_cap: usize,
+    /// Max opponent columns the mutate round may add. `None` means the same
+    /// as `mutate`. `Some(0)` skips the opponent side entirely.
+    pub mutate_opp: Option<usize>,
     /// Final `prune_plan` under `solve=pooled` weights opponent columns by
     /// the solved `q` (aligned per world) instead of equally. Default off.
     pub pruneq: bool,
@@ -221,6 +224,7 @@ impl Default for MatrixOptions {
             mutate: 0,
             mutate_support: 4,
             mutate_cap: 128,
+            mutate_opp: None,
             pruneq: false,
             sat: true,
         }
@@ -283,6 +287,7 @@ impl MatrixOptions {
                 "mutate" => opts.mutate = parse_usize(k, v)?,
                 "mutate_support" => opts.mutate_support = parse_usize(k, v)?.max(1),
                 "mutate_cap" => opts.mutate_cap = parse_usize(k, v)?,
+                "mutate_opp" => opts.mutate_opp = Some(parse_usize(k, v)?),
                 "pruneq" => opts.pruneq = parse_bool(k, v)?,
                 "sat" => opts.sat = parse_bool(k, v)?,
                 other => return Err(format!("unknown matrix option {other}")),
@@ -367,6 +372,9 @@ impl fmt::Display for MatrixOptions {
         }
         if self.mutate_cap != 128 {
             parts.push(format!("mutate_cap={}", self.mutate_cap));
+        }
+        if let Some(k) = self.mutate_opp {
+            parts.push(format!("mutate_opp={k}"));
         }
         if self.pruneq {
             parts.push("pruneq=1".into());
@@ -565,6 +573,8 @@ pub struct MatrixPolicy {
     pub mutate: usize,
     pub mutate_support: usize,
     pub mutate_cap: usize,
+    /// Opponent-column cap for the mutate round. `None` = same as `mutate`.
+    pub mutate_opp: Option<usize>,
     /// Weight final pooled prune by solved `q`. Default off.
     pub pruneq: bool,
     last_mutate_rows: usize,
@@ -628,6 +638,7 @@ impl MatrixPolicy {
             mutate: 0,
             mutate_support: 4,
             mutate_cap: 128,
+            mutate_opp: None,
             pruneq: false,
             last_mutate_rows: 0,
             last_mutate_cols: 0,
@@ -703,6 +714,7 @@ impl MatrixPolicy {
         self.mutate = opts.mutate;
         self.mutate_support = opts.mutate_support.max(1);
         self.mutate_cap = opts.mutate_cap;
+        self.mutate_opp = opts.mutate_opp;
         self.pruneq = opts.pruneq;
         self.sat = opts.sat;
         if !opts.mana {
@@ -740,6 +752,7 @@ impl MatrixPolicy {
 
     /// Unique opponent plans added by the last `mutate` pass (pooled: cloned
     /// onto every world where the plan is legal, same as `oracle_round`).
+    /// `0` when `mutate_opp=0`.
     pub fn last_mutate_cols(&self) -> usize {
         self.last_mutate_cols
     }
@@ -1661,6 +1674,11 @@ impl MatrixPolicy {
         }
         self.last_mutate_rows = added_rows;
 
+        let k_opp = self.mutate_opp.unwrap_or(k);
+        if k_opp == 0 {
+            return;
+        }
+
         let our_topk = top_support(&solved.p, support);
         let full_p: Vec<(usize, f32)> = solved
             .p
@@ -1711,7 +1729,7 @@ impl MatrixPolicy {
             })
             .collect();
         opp_screened.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        let take = (2 * k).min(opp_screened.len());
+        let take = (2 * k_opp).min(opp_screened.len());
         let mut opp_full: Vec<(Plan, f32)> = opp_screened
             .drain(..take)
             .map(|(pl, _)| {
@@ -1725,7 +1743,7 @@ impl MatrixPolicy {
         opp_full.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         let mut added_cols = 0usize;
         for (br, s) in opp_full {
-            if added_cols >= k {
+            if added_cols >= k_opp {
                 break;
             }
             if s - opp_v <= 1e-3 {
@@ -2796,6 +2814,8 @@ mod tests {
             "worlds=4,cands=24,deep=6",
             "mutate=8",
             "mutate=8,mutate_support=2,mutate_cap=10",
+            "mutate=8,mutate_opp=0",
+            "mutate=8,mutate_opp=3",
             "pruneq=1",
             "oracle=2,mutate=8,pruneq=1",
             "sat=0",
@@ -2845,8 +2865,13 @@ mod tests {
         assert_eq!(m.mutate, 8);
         assert_eq!(m.mutate_support, 4);
         assert_eq!(m.mutate_cap, 128);
+        assert_eq!(m.mutate_opp, None);
         assert!(!m.pruneq);
         assert_eq!(m.to_string(), "mutate=8");
+        let mo = MatrixOptions::parse("mutate=8,mutate_opp=0").unwrap();
+        assert_eq!(mo.mutate, 8);
+        assert_eq!(mo.mutate_opp, Some(0));
+        assert_eq!(mo.to_string(), "mutate=8,mutate_opp=0");
         let p = MatrixOptions::parse("pruneq=1").unwrap();
         assert!(p.pruneq);
         assert_eq!(p.to_string(), "pruneq=1");

@@ -2204,8 +2204,9 @@ fn deep_keeps_exact_terminal_leaf() {
 }
 
 /// Replay the same mid-game recorder that produced
-/// `engine/tests/data/matrix_defaults_main.txt` on `origin/main` (1451b68).
-/// Defaults (`mutate=0`, `pruneq=0`) must stay bit-identical: plan, mix, and
+/// `engine/tests/fixtures/matrix_defaults_main.txt` on `origin/main` (the
+/// commit that contains `fn pack_saturated`). Defaults (`mutate=0`,
+/// `mutate_opp` unset, `pruneq=0`) must stay bit-identical: plan, mix, and
 /// `last_value` bits. Captured with `oracle=0` and `oracle=2`, ≥30 decisions
 /// each, `round >= 3`, seat 0 vs `RandomPolicy`.
 #[test]
@@ -2450,6 +2451,7 @@ fn mutate_finds_missing_best_reply_and_puts_mix_on_it() {
         true,
         0,
         None,
+        true,
     );
     assert!(
         !cands.iter().any(|p| p == &best_move),
@@ -2503,6 +2505,50 @@ fn matrix_options_mutate_parse_round_trip_from_spec() {
     assert_eq!(spec.to_string(), "matrix@oracle=2,mutate=8,pruneq=1");
     let opts = spec.matrix_options().unwrap();
     assert_eq!(opts.mutate, 8);
+    assert_eq!(opts.mutate_opp, None);
     assert!(opts.pruneq);
+    let spec0 =
+        kestrel_engine::bot::PolicySpec::parse("matrix@mutate=8,mutate_opp=0").unwrap();
+    assert_eq!(spec0.to_string(), "matrix@mutate=8,mutate_opp=0");
+    assert_eq!(spec0.matrix_options().unwrap().mutate_opp, Some(0));
     assert_eq!(MatrixOptions::parse("").unwrap(), MatrixOptions::default());
+}
+
+/// `mutate_opp=0` must not add opponent columns (and must skip the opponent
+/// neighbour pool). Our-row mutate still runs.
+#[test]
+fn mutate_opp_zero_adds_no_columns() {
+    let (db, st, pool, _pig_uid) = pig_vs_wolf_fixture();
+    let mut with_opp = MatrixPolicy::new(1);
+    with_opp.worlds = 1;
+    with_opp.cands = 2;
+    with_opp.iters = 800;
+    with_opp.deterministic = true;
+    with_opp.deck_info = DeckInfo::Open;
+    with_opp.mutate = 8;
+    with_opp.cstats = true;
+    let _ = with_opp.plan(&st, &db, 0, &pool);
+    let cols_default = with_opp.last_mutate_cols();
+
+    let mut no_opp = MatrixPolicy::new(1);
+    no_opp.worlds = 1;
+    no_opp.cands = 2;
+    no_opp.iters = 800;
+    no_opp.deterministic = true;
+    no_opp.deck_info = DeckInfo::Open;
+    no_opp.mutate = 8;
+    no_opp.mutate_opp = Some(0);
+    no_opp.cstats = true;
+    let _ = no_opp.plan(&st, &db, 0, &pool);
+    assert_eq!(
+        no_opp.last_mutate_cols(),
+        0,
+        "mutate_opp=0 must add no columns; default cols={cols_default} rows={}",
+        no_opp.last_mutate_rows()
+    );
+    assert_eq!(
+        no_opp.last_mutate_rows(),
+        with_opp.last_mutate_rows(),
+        "skipping opponent mutate must not change our-row adds"
+    );
 }
