@@ -1,6 +1,6 @@
 {
   "framework": null,
-  "installCommand": "cd ui && npm ci --no-audit --no-fund",
+  "installCommand": "npm ci --no-audit --no-fund && npm ci --prefix ui --no-audit --no-fund",
   "buildCommand": "bash scripts/vercel-build.sh",
   "outputDirectory": "ui/dist"
 }

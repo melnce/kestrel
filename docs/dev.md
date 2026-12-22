@@ -45,6 +45,23 @@ cd ui && npm ci && npm run dev
 
 Other scripts: `npm run build`, `npm run typecheck`, `npm run test` (Playwright, Chromium).
 
+### vs-bot game uploads
+
+Finished **vs-bot** games are POSTed to `/api/games` as JSON envelopes (`games/<VERCEL_ENV>/<id>.json` in the project's private Blob store). Hot-seat and watch games are never uploaded. Capture of bot policy, sides, and decklist setting happens when the game starts, not from the start-screen selects at save time.
+
+- **Finished:** one upload when the outcome screen first appears, or when leaving (Start screen / another game / `pagehide`) after the engine is already `Over` but the outcome screen has not been shown yet (last-round reveal still playing). That leave also writes one `saveRecent` entry. If the outcome screen was already reached, nothing more is sent. Returning from History does not save or upload again.
+- **Abandoned:** an unfinished vs-bot game (engine not `Over`) with at least one resolved round is uploaded as `abandoned` when leaving (Start screen, starting/loading another game, or `pagehide` with `fetch(..., { keepalive: true })`). Finishing the same id later overwrites the blob.
+- **Undo after outcome:** the original finished game stays as stored. Continued play is a new id (same policy, sides, and deckInfo; `undoCount` includes this undo) and is saved and uploaded like any other game. Undo before the game is over keeps the same id.
+- Failed uploads retry from a `localStorage` queue (once per page load and after the next success). A `400` or `413` is dropped from the queue and skipped by backfill so later entries still go. Network / `401` / `403` / `5xx` keep the entry, stop the backfill, and retry on the next load. Local `npm run dev` / `npm run preview` do not upload unless `localStorage["kestrel.uploadUrl"]` is set.
+- Existing `kestrel.recentGames` vs-bot entries are backfilled once per browser.
+
+Reads (no login; the deployment itself is behind Vercel Authentication):
+
+- `GET /api/games?limit=N` — newest first, envelopes **without** `record` (default 20, max 100).
+- `GET /api/games?id=<id>` — full envelope, or 404.
+
+Data is private to the Blob store; the sandbox has no list UI and no delete endpoint.
+
 ## Cloud agents
 
 Cursor cloud agents read `.cursor/environment.json` on the default branch. `baseInstall` runs `.cursor/base-install.sh` on full environment builds (Rust stable + clippy/rustfmt + `wasm32-unknown-unknown`, wasm-pack, Node 22 if missing, Playwright Chromium system deps, a CPU-only PyTorch venv). `install` runs `.cursor/install.sh` on every build (`cargo fetch` / `cargo build --release --workspace --all-targets`, wasm-pack into `ui/pkg/`, `ui` npm ci + Playwright Chromium, and `py/requirements.txt` when that file exists).

@@ -43,6 +43,14 @@ import {
 import { downloadJson, loadRecent, saveRecent } from "./storage.ts";
 import type { BotPolicyInfo, Catalog, CatalogDeck, GameView, Mode, Plan, Play, Policy, RecordJson, ResolveResult } from "./types.ts";
 import { handCards, isRecordJson, isSnapshotJson, playHandUid } from "./types.ts";
+import {
+  backfillRecentGames,
+  newGameId,
+  retryQueuedUploads,
+  uploadEnvelope,
+  type ReplayResult,
+  type SandboxMeta,
+} from "./upload.ts";
 
 type KestrelWindow = Window & {
   __kestrel?: {
@@ -90,6 +98,24 @@ let watchGen = 0;
 let loadedRecord: RecordJson | null = null;
 let scrub = 0;
 let bottom: 0 | 1 = 0;
+let outcomeSaved = false;
+
+type VsBotSession = {
+  id: string;
+  startedAt: string;
+  humanSide: "a" | "b";
+  botSide: "a" | "b";
+  botPolicy: Policy;
+  deckInfo: DeckInfoMode;
+  undoCount: number;
+  startedFrom: "new" | "position" | "replay";
+  showBotHandUsed: boolean;
+  seed: number;
+  uploadedFinished: boolean;
+  abandonedSent: boolean;
+};
+
+let vsBot: VsBotSession | null = null;
 
 function other(p: 0 | 1): 0 | 1 {
   return p === 0 ? 1 : 0;
@@ -529,7 +555,95 @@ function revealBannerText(steps: { label: string; view?: GameView }[], i: number
   return "";
 }
 
-function showOutcome(view: GameView): void {
+function currentRecord(): RecordJson {
+  if (!game) throw new Error("no game");
+  return JSON.parse(game.record()) as RecordJson;
+}
+
+function sandboxMetaFor(status: "finished" | "abandoned"): SandboxMeta {
+  const rec = currentRecord();
+  const view = god();
+  return {
+    v: 1,
+    id: vsBot!.id,
+    startedAt: vsBot!.startedAt,
+    savedAt: new Date().toISOString(),
+    mode: "vs-bot",
+    status,
+    outcome: view.outcome,
+    rounds: rec.rounds.length,
+    seed: vsBot!.seed,
+    humanSide: vsBot!.humanSide,
+    botSide: vsBot!.botSide,
+    botPolicy: vsBot!.botPolicy,
+    deckInfo: vsBot!.deckInfo,
+    undoCount: vsBot!.undoCount,
+    startedFrom: vsBot!.startedFrom,
+    showBotHandUsed: vsBot!.showBotHandUsed,
+    engineVersion: version,
+  };
+}
+
+function persistFinished(opts?: { keepalive?: boolean }): void {
+  if (!game) return;
+  const view = god();
+  if (!outcomeSaved) {
+    outcomeSaved = true;
+    saveRecent(JSON.parse(game.record()) as RecordJson, `${mode} round ${view.round}`);
+    $("uploadStatus").textContent = "";
+  }
+  if (mode === "vs-bot" && vsBot && !vsBot.uploadedFinished) {
+    vsBot.uploadedFinished = true;
+    vsBot.abandonedSent = true;
+    $("uploadStatus").textContent = "Uploading…";
+    uploadEnvelope(
+      { ...sandboxMetaFor("finished"), record: currentRecord() },
+      {
+        keepalive: opts?.keepalive,
+        onStatus: (s) => {
+          $("uploadStatus").textContent = s === "ok" ? "Game uploaded" : "Upload failed, will retry";
+        },
+      },
+    );
+  }
+}
+
+function maybeAbandon(opts?: { keepalive?: boolean }): void {
+  if (!vsBot || !game) return;
+  if (vsBot.uploadedFinished || vsBot.abandonedSent) return;
+  let phase: GameView["phase"];
+  try {
+    phase = god().phase;
+  } catch {
+    return;
+  }
+  if (phase === "Over") {
+    persistFinished({ keepalive: opts?.keepalive });
+    return;
+  }
+  if (currentRecord().rounds.length < 1) return;
+  vsBot.abandonedSent = true;
+  uploadEnvelope(
+    { ...sandboxMetaFor("abandoned"), record: currentRecord() },
+    { keepalive: opts?.keepalive },
+  );
+}
+
+function markBotHandShown(): void {
+  if (vsBot && showBotHand) vsBot.showBotHandUsed = true;
+}
+
+function replayRecord(record: RecordJson): ReplayResult {
+  const g = Game.fromRecord(JSON.stringify(record), record.rounds.length);
+  try {
+    const v = JSON.parse(g.view(-1)) as GameView;
+    return { over: v.phase === "Over", outcome: v.outcome };
+  } finally {
+    g.free();
+  }
+}
+
+function showOutcome(view: GameView, opts?: { persist?: boolean }): void {
   // Winner/draw text only — no hands. God-view review of the finished game.
   hideAll();
   $("outcomeScreen").hidden = false;
@@ -540,7 +654,8 @@ function showOutcome(view: GameView): void {
   $("outcomeText").textContent = text;
   headerView(view, headerModeLabel(), version, null);
   paintSideMana(view, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
-  if (game) saveRecent(JSON.parse(game.record()) as RecordJson, `${mode} round ${view.round}`);
+  if (opts?.persist === false) return;
+  persistFinished();
 }
 
 function refreshLegal(): void {
@@ -901,7 +1016,7 @@ function closeHistory(): void {
   historyCursor = null;
   if (from == null) return;
   if (from === "outcome") {
-    showOutcome(god());
+    showOutcome(god(), { persist: false });
     return;
   }
   if (from === "reveal") {
@@ -1216,11 +1331,18 @@ function startFromForm(): void {
   let side = ($("humanSideSelect") as HTMLSelectElement).value;
   if (side === "coin") side = seed % 2 === 0 ? "a" : "b";
   human = mode === "vs-bot" ? (side === "b" ? 1 : 0) : null;
-  bootGame(new Game(seed, deckJson[0], deckJson[1]));
+  bootGame(new Game(seed, deckJson[0], deckJson[1]), { startedFrom: "new" });
 }
 
-function bootGame(g: Game, opts?: { keepHistory?: boolean }): void {
-  const deckInfo = readDeckInfo();
+function bootGame(
+  g: Game,
+  opts?: { keepHistory?: boolean; startedFrom?: "new" | "position" | "replay"; continueSession?: boolean },
+): void {
+  if (!opts?.continueSession) {
+    maybeAbandon();
+    outcomeSaved = false;
+  }
+  const deckInfo = opts?.continueSession && vsBot ? vsBot.deckInfo : readDeckInfo();
   g.setDeckInfo(deckInfo);
   stopRevealAuto();
   reveal = null;
@@ -1252,13 +1374,34 @@ function bootGame(g: Game, opts?: { keepHistory?: boolean }): void {
     ];
     human = null;
     bottom = 0;
+    if (!opts?.continueSession) vsBot = null;
   } else if (mode === "vs-bot") {
     const bp = (1 - (human ?? 0)) as 0 | 1;
-    const pol = ($("vsBotPolicy") as HTMLSelectElement).value as Policy;
+    const pol = (
+      opts?.continueSession && vsBot ? vsBot.botPolicy : ($("vsBotPolicy") as HTMLSelectElement).value
+    ) as Policy;
     bots[bp] = workerBot(snapshotNow, pol, bp, seed + 17, deckInfo);
     bottom = (human ?? 0) as 0 | 1;
+    if (!opts?.continueSession) {
+      const humanSide: "a" | "b" = human === 1 ? "b" : "a";
+      vsBot = {
+        id: newGameId(),
+        startedAt: new Date().toISOString(),
+        humanSide,
+        botSide: humanSide === "a" ? "b" : "a",
+        botPolicy: pol,
+        deckInfo,
+        undoCount: 0,
+        startedFrom: opts?.startedFrom ?? "new",
+        showBotHandUsed: showBotHand,
+        seed,
+        uploadedFinished: false,
+        abandonedSent: false,
+      };
+    }
   } else {
     bottom = 0;
+    if (!opts?.continueSession) vsBot = null;
   }
   hideAll();
   $("watchBar").hidden = mode !== "watch";
@@ -1401,7 +1544,7 @@ function playFromHere(): void {
   loadedRecord = truncated;
   gameHistory = rebuildHistoryFromRecord(truncated);
   if (mode === "vs-bot") human = 0;
-  bootGame(g, { keepHistory: true });
+  bootGame(g, { keepHistory: true, startedFrom: "replay" });
 }
 
 function bind(): void {
@@ -1424,7 +1567,7 @@ function bind(): void {
       } else {
         human = null;
       }
-      bootGame(Game.fromSnapshot(text));
+      bootGame(Game.fromSnapshot(text), { startedFrom: "position" });
     } else err("Not a kestrel record or snapshot.");
     (ev.target as HTMLInputElement).value = "";
   });
@@ -1513,6 +1656,7 @@ function bind(): void {
   });
   $("showBotHandBtn").addEventListener("click", () => {
     showBotHand = !showBotHand;
+    markBotHandShown();
     $("showBotHandBtn").textContent = showBotHand ? "Hide bot hand" : "Show bot hand";
     if (viewingHistory()) showHistoryStep();
     else if (reveal) showRevealStep();
@@ -1533,19 +1677,42 @@ function bind(): void {
   });
   $("saveGameBtn").addEventListener("click", () => {
     if (!game) return;
-    const rec = game.record();
-    saveRecent(JSON.parse(rec) as RecordJson, `${mode} seed ${seed}`);
-    downloadJson(`kestrel-game-${seed}.json`, rec);
+    const rec = currentRecord();
+    if (mode === "vs-bot" && vsBot) {
+      const status = god().phase === "Over" ? "finished" : "abandoned";
+      rec.meta = { ...rec.meta, sandbox: sandboxMetaFor(status) };
+    }
+    saveRecent(rec, `${mode} seed ${seed}`);
+    downloadJson(`kestrel-game-${seed}.json`, JSON.stringify(rec));
   });
   $("saveGameOutcomeBtn").addEventListener("click", () => $("saveGameBtn").click());
   $("undoRoundBtn").addEventListener("click", () => {
     if (!undoSnap || !game) return;
+    let over = false;
+    try {
+      over = god().phase === "Over";
+    } catch {
+      over = false;
+    }
+    if (vsBot) {
+      vsBot.undoCount += 1;
+      if (over) {
+        vsBot = {
+          ...vsBot,
+          id: newGameId(),
+          uploadedFinished: false,
+          abandonedSent: false,
+        };
+        outcomeSaved = false;
+      }
+    }
     gameHistory = popLastRound(gameHistory);
     const rec = game.record();
     const n = (JSON.parse(rec) as RecordJson).rounds.length;
-    bootGame(Game.fromRecord(rec, Math.max(0, n - 1)), { keepHistory: true });
+    bootGame(Game.fromRecord(rec, Math.max(0, n - 1)), { keepHistory: true, continueSession: true });
   });
   $("menuBtn").addEventListener("click", () => {
+    maybeAbandon();
     watchPlaying = false;
     historyFrom = null;
     historyCursor = null;
@@ -1565,6 +1732,7 @@ function bind(): void {
   $("planPanel").addEventListener("click", onTableClick);
   $("showBotHandToggle").addEventListener("change", () => {
     showBotHand = ($("showBotHandToggle") as HTMLInputElement).checked;
+    markBotHandShown();
     if (viewingHistory()) showHistoryStep();
     else if (game) paint();
   });
@@ -1586,6 +1754,9 @@ function bind(): void {
   $("animToggle").addEventListener("change", onAnimToggle);
   $("animToggleLive").addEventListener("change", onAnimToggle);
   syncAnimToggles();
+  window.addEventListener("pagehide", () => {
+    maybeAbandon({ keepalive: true });
+  });
   document.body.appendChild($("cardTip"));
   document.addEventListener(
     "error",
@@ -1697,6 +1868,14 @@ async function main(): Promise<void> {
   syncHistoryBtn();
   headerView(null, "start", version, null);
   expose();
+  void retryQueuedUploads();
+  void backfillRecentGames((record) => {
+    try {
+      return replayRecord(record);
+    } catch {
+      return { over: false, outcome: null };
+    }
+  }, version);
 }
 
 void main();
