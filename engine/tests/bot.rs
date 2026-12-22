@@ -7,8 +7,8 @@ use kestrel_engine::bot::{
     candidates, determinize, evaluate, evaluate_weighted, greedy_plan, known_deck,
     known_deck_present, known_hand, pad_from_decklist, play_game, prune_plan, regret_matching,
     resample_chance, sample_hidden_hand, sample_opponent_cards, seen_cards, unknown_hand_card,
-    DeckInfo, EvalWeights, GreedyPolicy, MatrixPolicy, OppPrior, Policy, RandomPolicy, Solve,
-    SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
+    CandSource, DeckInfo, EvalWeights, GreedyPolicy, MatrixOptions, MatrixPolicy, OppPrior, Policy,
+    RandomPolicy, Solve, SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
 };
 use kestrel_engine::card::{Effect, Of, Pick, Side};
 use kestrel_engine::db::{CardDb, CardId, LocId};
@@ -2200,4 +2200,308 @@ fn deep_keeps_exact_terminal_leaf() {
         "terminal v2 must equal the round-1 exact value, delta={:?}",
         m.last_deep_max_delta()
     );
+}
+
+/// Replay the same mid-game recorder that produced
+/// `engine/tests/data/matrix_defaults_main.txt` on `origin/main` (1451b68).
+/// Defaults (`mutate=0`, `pruneq=0`) must stay bit-identical: plan, mix, and
+/// `last_value` bits. Captured with `oracle=0` and `oracle=2`, ≥30 decisions
+/// each, `round >= 3`, seat 0 vs `RandomPolicy`.
+#[test]
+fn defaults_match_origin_main_midgame() {
+    let (db, decks, pool) = load();
+    fn collect(
+        db: &CardDb,
+        decks: [Vec<CardId>; 2],
+        pool: &[LocId],
+        oracle: usize,
+        want: usize,
+    ) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut game = 1u64;
+        while out.len() < want {
+            struct Rec<'a> {
+                inner: &'a mut MatrixPolicy,
+                game: u64,
+                oracle: usize,
+                out: &'a mut Vec<String>,
+                want: usize,
+            }
+            impl Policy for Rec<'_> {
+                fn name(&self) -> String {
+                    self.inner.name()
+                }
+                fn mulligan(&mut self, st: &State, db: &CardDb, me: usize) -> u8 {
+                    self.inner.mulligan(st, db, me)
+                }
+                fn plan(
+                    &mut self,
+                    st: &State,
+                    db: &CardDb,
+                    me: usize,
+                    loc_pool: &[LocId],
+                ) -> plan::Plan {
+                    let p = self.inner.plan(st, db, me, loc_pool);
+                    if st.round >= 3 && self.out.len() < self.want {
+                        let (mix, weights) = self.inner.last_mix().expect("mix");
+                        let v = self.inner.last_value().expect("value");
+                        let p_bits: Vec<u32> = weights.iter().map(|x| x.to_bits()).collect();
+                        self.out.push(format!(
+                            "oracle={} game={} round={} me={} plan={:?} mix={:?} p_bits={:?} v={}",
+                            self.oracle,
+                            self.game,
+                            st.round,
+                            me,
+                            p,
+                            mix,
+                            p_bits,
+                            v.to_bits()
+                        ));
+                    }
+                    p
+                }
+            }
+            let mut m = MatrixPolicy::new(10_000 + game);
+            m.deterministic = true;
+            m.oracle_iters = oracle;
+            let mut rec = Rec {
+                inner: &mut m,
+                game,
+                oracle,
+                out: &mut out,
+                want,
+            };
+            let mut rand = RandomPolicy::new(20_000 + game);
+            let _ = play_game(
+                db,
+                decks.clone(),
+                pool,
+                300 + game,
+                12,
+                [&mut rec, &mut rand],
+            );
+            game += 1;
+            if game > 80 {
+                break;
+            }
+        }
+        out
+    }
+    let a = collect(&db, decks.clone(), &pool, 0, 32);
+    let b = collect(&db, decks, &pool, 2, 32);
+    let golden = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/matrix_defaults_main.txt"),
+    )
+    .expect("golden from origin/main");
+    let mut want0 = Vec::new();
+    let mut want2 = Vec::new();
+    let mut cur = &mut want0;
+    for line in golden.lines() {
+        if line.starts_with("# oracle=0") {
+            cur = &mut want0;
+            continue;
+        }
+        if line.starts_with("# oracle=2") {
+            cur = &mut want2;
+            continue;
+        }
+        if !line.is_empty() {
+            cur.push(line.to_string());
+        }
+    }
+    assert!(
+        a.len() >= 30 && b.len() >= 30,
+        "oracle0={} oracle2={}",
+        a.len(),
+        b.len()
+    );
+    assert_eq!(a, want0, "oracle=0 drifted from origin/main");
+    assert_eq!(b, want2, "oracle=2 drifted from origin/main");
+}
+
+fn pig_vs_wolf_fixture() -> (CardDb, State, Vec<LocId>, Uid) {
+    let db = {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
+        CardDb::load_dir(&dir).unwrap()
+    };
+    let v = db.id("musketeer").unwrap();
+    let leg = db.id("king-arthur").unwrap();
+    let deck: Vec<CardId> = std::iter::once(leg)
+        .chain(std::iter::repeat(v).take(24))
+        .collect();
+    let well = db.loc_id("loc-the-well").unwrap();
+    let mut st = game::new_game(
+        &db,
+        &Setup {
+            decks: [deck.clone(), deck],
+            location_pool: vec![well; 3],
+            seed: 3,
+        },
+    );
+    game::mulligan(&db, &mut st, 0, 0);
+    game::mulligan(&db, &mut st, 1, 0);
+    for p in 0..2 {
+        st.players[p].hand.clear();
+        st.players[p].graveyard.clear();
+        st.gy_delta[p].clear();
+        st.players[p].mana = 10;
+        st.players[p].max_mana = 10;
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                st.board[p][l][s] = None;
+            }
+        }
+    }
+    st.priority = 0;
+    for loc in st.locations.iter_mut() {
+        loc.id = well;
+        loc.revealed = true;
+    }
+    let pig = db.id("little-pig").unwrap();
+    let pig_uid = st.alloc_uid();
+    st.players[0].hand.push(HandCard {
+        uid: pig_uid,
+        card: pig,
+        cost_delta: 0,
+        temporary: false,
+        discard_before_combat: None,
+        muted: false,
+    });
+    let wolf = db.id("big-bad-wolf").unwrap();
+    let wolf_uid = st.alloc_uid();
+    st.players[1].hand.push(HandCard {
+        uid: wolf_uid,
+        card: wolf,
+        cost_delta: 0,
+        temporary: false,
+        discard_before_combat: None,
+        muted: false,
+    });
+    (db, st, vec![well; 3], pig_uid)
+}
+
+fn score_pair(st: &State, db: &CardDb, me: usize, mine: &plan::Plan, theirs: &plan::Plan) -> f32 {
+    let mut fork = st.clone();
+    if me == 0 {
+        game::resolve_round(db, &mut fork, [mine, theirs]);
+    } else {
+        game::resolve_round(db, &mut fork, [theirs, mine]);
+    }
+    evaluate(&fork, db, me)
+}
+
+/// Greedy vs pass puts our pig on the same slot the opponent's wolf occupies.
+/// Moving the pig to another location is a single mutation, missing from
+/// `cands=2`, and is clearly better against that mix. `mutate` must add it
+/// with mix weight.
+#[test]
+fn mutate_finds_missing_best_reply_and_puts_mix_on_it() {
+    use kestrel_engine::bot::{mutate_neighbours, NeighbourKind};
+    let (db, st, pool, pig_uid) = pig_vs_wolf_fixture();
+    let greedy = greedy_plan(&st, &db, 0, &mut Rng::new(1), &Default::default());
+    let Play::Unit {
+        hand, l: gl, s: gs, ..
+    } = greedy.first().cloned().expect("greedy plays the pig")
+    else {
+        panic!("greedy should be a unit, got {greedy:?}");
+    };
+    assert_eq!(hand, pig_uid);
+    let opp = greedy_plan(&st, &db, 1, &mut Rng::new(1), &Default::default());
+    assert!(
+        matches!(&opp.first(), Some(Play::Unit { l, s, .. }) if *l == gl && *s == gs),
+        "fixture needs both greeds on the same slot; ours={greedy:?} opp={opp:?}"
+    );
+    let greedy_v = score_pair(&st, &db, 0, &greedy, &opp);
+    let neigh = mutate_neighbours(&st, &db, 0, &greedy);
+    let moved: Vec<plan::Plan> = neigh
+        .into_iter()
+        .filter(|(pl, k)| {
+            *k == NeighbourKind::MoveUnit
+                && matches!(
+                    pl.first(),
+                    Some(Play::Unit { hand, l, s, .. })
+                        if *hand == pig_uid && (*l, *s) != (gl, gs)
+                )
+        })
+        .map(|(pl, _)| pl)
+        .collect();
+    assert!(!moved.is_empty(), "need a MoveUnit neighbour of {greedy:?}");
+    let (best_move, best_v) = moved
+        .iter()
+        .map(|pl| (pl.clone(), score_pair(&st, &db, 0, pl, &opp)))
+        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
+        .unwrap();
+    assert!(
+        best_v > greedy_v + 1e-3,
+        "moved plan must beat colliding greedy vs the wolf: moved={best_v} greedy={greedy_v} {best_move:?}"
+    );
+
+    let mut rng = Rng::new(1);
+    let cands = candidates(
+        &st,
+        &db,
+        0,
+        2,
+        &mut rng,
+        &Default::default(),
+        None,
+        true,
+        0,
+        None,
+    );
+    assert!(
+        !cands.iter().any(|p| p == &best_move),
+        "fixture broken: moved plan already a candidate {cands:?}"
+    );
+
+    let mut bot = MatrixPolicy::new(1);
+    bot.worlds = 1;
+    bot.cands = 2;
+    bot.iters = 800;
+    bot.deterministic = true;
+    bot.deck_info = DeckInfo::Open;
+    bot.mutate = 8;
+    bot.cstats = true;
+    let chosen = bot.plan(&st, &db, 0, &pool);
+    let (mix, p) = bot.last_mix().expect("mix");
+    let mutate_mass: f32 = mix
+        .iter()
+        .zip(p.iter())
+        .filter(|(pl, _)| {
+            matches!(
+                pl.first(),
+                Some(Play::Unit { hand, l, s, .. })
+                    if *hand == pig_uid && (*l, *s) != (gl, gs)
+            )
+        })
+        .map(|(_, w)| *w)
+        .sum();
+    assert!(
+        bot.last_mutate_rows() >= 1,
+        "expected a mutated row, rows={} cols={} delta={:?} mix={mix:?} chosen={chosen:?}",
+        bot.last_mutate_rows(),
+        bot.last_mutate_cols(),
+        bot.last_mutate_delta()
+    );
+    assert!(
+        mutate_mass > 0.05,
+        "moved-pig neighbour must get mix weight; mass={mutate_mass} p={p:?} mix={mix:?} chosen={chosen:?} best={best_move:?}"
+    );
+    let stats = bot.cstats().expect("cstats");
+    assert!(
+        stats.rows[CandSource::Mutate.index()] >= 1,
+        "Mutate source not recorded\n{}",
+        stats.format_table()
+    );
+}
+
+#[test]
+fn matrix_options_mutate_parse_round_trip_from_spec() {
+    let spec = kestrel_engine::bot::PolicySpec::parse("matrix@oracle=2,mutate=8,pruneq=1").unwrap();
+    assert_eq!(spec.to_string(), "matrix@oracle=2,mutate=8,pruneq=1");
+    let opts = spec.matrix_options().unwrap();
+    assert_eq!(opts.mutate, 8);
+    assert!(opts.pruneq);
+    assert_eq!(MatrixOptions::parse("").unwrap(), MatrixOptions::default());
 }
