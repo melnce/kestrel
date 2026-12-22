@@ -1,0 +1,95 @@
+import init, { parLoadJobs, parScoreRange, parSetWorlds } from "../pkg/kestrel_wasm.js";
+import { HEADER_INTS, OFF, stealLoop } from "./par.ts";
+
+type InitMsg = { type: "init"; module: WebAssembly.Module };
+type WorldsMsg = { type: "worlds"; bytes: ArrayBuffer; handshake?: SharedArrayBuffer };
+type JobsMsg = { type: "jobs"; sab: SharedArrayBuffer; jobs: ArrayBuffer };
+type DieMsg = { type: "die" };
+type Msg = InitMsg | WorldsMsg | JobsMsg | DieMsg;
+
+const workerScope = self as unknown as {
+  onmessage: ((ev: MessageEvent<Msg>) => void) | null;
+  postMessage: (msg: unknown) => void;
+};
+
+let ready = false;
+let chain: Promise<void> = Promise.resolve();
+
+function ackWorlds(handshake?: SharedArrayBuffer): void {
+  if (!handshake) return;
+  const ia = new Int32Array(handshake);
+  if (Atomics.sub(ia, 0, 1) === 1) {
+    Atomics.store(ia, 1, 1);
+    Atomics.notify(ia, 1);
+  }
+}
+
+function failJobs(sab: SharedArrayBuffer): void {
+  const ia = new Int32Array(sab, 0, HEADER_INTS);
+  Atomics.store(ia, OFF.error, 1);
+  Atomics.store(ia, OFF.die, 1);
+  Atomics.store(ia, OFF.done, 1);
+  Atomics.notify(ia, OFF.done);
+}
+
+workerScope.onmessage = (ev: MessageEvent<Msg>) => {
+  const msg = ev.data;
+  chain = chain.then(async () => {
+    try {
+      if (msg.type === "init") {
+        await init({ module_or_path: msg.module });
+        ready = true;
+        workerScope.postMessage({
+          type: "ready",
+          isolated: !!(self as unknown as { crossOriginIsolated?: boolean }).crossOriginIsolated,
+          hasSab: typeof SharedArrayBuffer !== "undefined",
+        });
+        return;
+      }
+      if (!ready) throw new Error("helper not init");
+      if (msg.type === "worlds") {
+        parSetWorlds(new Uint8Array(msg.bytes));
+        ackWorlds(msg.handshake);
+        workerScope.postMessage({ type: "worlds-ok" });
+        return;
+      }
+      if (msg.type === "die") {
+        return;
+      }
+      if (msg.type === "jobs") {
+        const ia = new Int32Array(msg.sab, 0, HEADER_INTS);
+        const n = ia[OFF.nJobs] ?? 0;
+        const results = new Float32Array(msg.sab, HEADER_INTS * 4, n);
+        const filled = new Uint8Array(msg.sab, HEADER_INTS * 4 + n * 4, n);
+        parLoadJobs(new Uint8Array(msg.jobs));
+        stealLoop(
+          ia,
+          (start, end) => parScoreRange(start, end),
+          (i, v) => {
+            results[i] = v;
+            filled[i] = 1;
+          },
+        );
+      }
+    } catch (e) {
+      if (msg.type === "jobs") {
+        try {
+          failJobs(msg.sab);
+        } catch {
+          /* sab gone */
+        }
+      }
+      if (msg.type === "worlds") {
+        try {
+          ackWorlds(msg.handshake);
+        } catch {
+          /* handshake gone */
+        }
+      }
+      workerScope.postMessage({
+        type: "error",
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  });
+};

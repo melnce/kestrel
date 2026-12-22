@@ -2,7 +2,7 @@ import init, { Game, catalog as catalogFn, version as versionFn, botPolicies as 
 import { initAlignments, alignmentTitle, kindTitle, normalizeAlignment } from "./alignment.ts";
 import { formatCardText } from "./cardText.ts";
 import { artEnabled, artImgHtml, markArtFailed, setArtEnabled } from "./art.ts";
-import { workerBot, type Bot } from "./bot.ts";
+import { shutdownBotWorkers, workerBot, workerKillHelper, workerParStatus, workerPlan, type Bot } from "./bot.ts";
 import {
   atHistoryEnd,
   atHistoryStart,
@@ -60,7 +60,12 @@ type KestrelWindow = Window & {
     Game: typeof Game;
     plans: () => [Plan, Plan];
     setPlan: (p: 0 | 1, plan: Plan) => void;
+    workerPlan: typeof workerPlan;
+    workerParStatus: typeof workerParStatus;
+    workerKillHelper: typeof workerKillHelper;
   };
+  __kestrelBlockHelpers?: boolean;
+  __kestrelHelpers?: number;
 };
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -210,6 +215,9 @@ function expose(): void {
     setPlan: (p, plan) => {
       if (p === 0 || p === 1) plans[p] = plan;
     },
+    workerPlan,
+    workerParStatus,
+    workerKillHelper,
   };
 }
 
@@ -1756,6 +1764,7 @@ function bind(): void {
   syncAnimToggles();
   window.addEventListener("pagehide", () => {
     maybeAbandon({ keepalive: true });
+    shutdownBotWorkers();
   });
   document.body.appendChild($("cardTip"));
   document.addEventListener(

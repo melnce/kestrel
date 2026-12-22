@@ -1,0 +1,94 @@
+/** SharedArrayBuffer protocol for helper pair-scoring. Coordinator only. */
+
+export const CHUNK = 8;
+const TIMEOUT_MS = 8_000;
+
+export const OFF = {
+  wake: 0,
+  next: 1,
+  remaining: 2,
+  done: 3,
+  error: 4,
+  jobStart: 5,
+  jobEnd: 6,
+  chunk: 7,
+  nJobs: 8,
+  die: 9,
+} as const;
+
+export const HEADER_INTS = 16;
+
+export function helperCount(hw = navigator.hardwareConcurrency || 1, override?: number): number {
+  if (override != null && Number.isFinite(override)) {
+    return Math.max(0, Math.min(8, Math.floor(override)));
+  }
+  return Math.max(0, Math.min(8, (hw | 0) - 2));
+}
+
+export function parseParFlags(search: string): {
+  helpers?: number;
+  large: boolean;
+  forceOff: boolean;
+  blockHelpers: boolean;
+} {
+  const q = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  const helpersRaw = q.get("helpers");
+  const helpers = helpersRaw != null ? Number(helpersRaw) : undefined;
+  return {
+    helpers: helpers != null && Number.isFinite(helpers) ? helpers : undefined,
+    large: q.get("bigsearch") === "1" || q.get("bigsearch") === "true",
+    forceOff: q.get("par") === "0" || q.get("par") === "off",
+    blockHelpers: q.get("par") === "block",
+  };
+}
+
+export function allocSab(nJobs: number): { sab: SharedArrayBuffer; ia: Int32Array; results: Float32Array; filled: Uint8Array } {
+  const raw = HEADER_INTS * 4 + nJobs * 4 + nJobs;
+  const sab = new SharedArrayBuffer(raw + ((4 - (raw % 4)) % 4));
+  const ia = new Int32Array(sab, 0, HEADER_INTS);
+  const results = new Float32Array(sab, HEADER_INTS * 4, nJobs);
+  const filled = new Uint8Array(sab, HEADER_INTS * 4 + nJobs * 4, nJobs);
+  ia[OFF.nJobs] = nJobs;
+  ia[OFF.chunk] = CHUNK;
+  return { sab, ia, results, filled };
+}
+
+export function waitDone(ia: Int32Array, timeoutMs = TIMEOUT_MS): boolean {
+  const t0 = Date.now();
+  while (Atomics.load(ia, OFF.done) === 0) {
+    const left = timeoutMs - (Date.now() - t0);
+    if (left <= 0) {
+      Atomics.store(ia, OFF.die, 1);
+      Atomics.store(ia, OFF.error, 1);
+      return false;
+    }
+    try {
+      Atomics.wait(ia, OFF.done, 0, Math.min(left, 50));
+    } catch {
+      /* wasm import / non-isolated: spin until the next poll */
+    }
+  }
+  return Atomics.load(ia, OFF.error) === 0;
+}
+
+export function stealLoop(
+  ia: Int32Array,
+  score: (start: number, end: number) => Float32Array | number[],
+  write: (i: number, v: number) => void,
+): void {
+  const chunk = Math.max(1, Atomics.load(ia, OFF.chunk) || CHUNK);
+  const end = Atomics.load(ia, OFF.jobEnd);
+  while (Atomics.load(ia, OFF.die) === 0) {
+    const i = Atomics.add(ia, OFF.next, chunk);
+    if (i >= end) break;
+    const s = Math.min(i + chunk, end);
+    const vals = score(i, s);
+    for (let k = 0; k < s - i; k++) {
+      write(i + k, Number(vals[k]));
+    }
+  }
+  if (Atomics.sub(ia, OFF.remaining, 1) === 1) {
+    Atomics.store(ia, OFF.done, 1);
+    Atomics.notify(ia, OFF.done);
+  }
+}

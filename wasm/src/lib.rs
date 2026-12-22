@@ -25,6 +25,12 @@ const APPLY_INFO_MASK: bool = true;
 /// Matrix options for the sandbox "strongest" bot. `strongest_spec()` prefixes
 /// `matrix@` or `matrix-net:<bundled>@` depending on whether a net is loaded.
 const STRONGEST_OPTS: &str = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8";
+/// Larger search (~4× pairs). Off in this PR unless `?bigsearch=1` and helpers run.
+const STRONGEST_OPTS_PAR: &str = "oracle=2,worlds=16,cands=64,anchors=32,mutate=8";
+/// Flip to true (one line) after the large setting's strength test finishes.
+const PAR_USES_LARGE_OPTS: bool = false;
+
+mod par;
 
 #[cfg(kestrel_bundled_net)]
 const BUNDLED_NET_BYTES: Option<&[u8]> =
@@ -439,6 +445,9 @@ impl Inner {
                         if self.deck_info == DeckInfo::Closed {
                             pol = pol.with_prior(sandbox_prior().clone());
                         }
+                        if par::par_active() {
+                            pol.set_scorer(par::wasm_scorer());
+                        }
                         pol.plan(&st, db(), p, &self.loc_pool)
                     }
                     "greedy" => {
@@ -464,6 +473,9 @@ impl Inner {
     ) -> Result<Plan, String> {
         let st = policy_state(&self.state, p, seed, self.deck_info);
         let mut pol = strongest_matrix(seed, self.deck_info, net, pnet)?;
+        if par::par_active() {
+            pol.set_scorer(par::wasm_scorer());
+        }
         Ok(pol.plan(&st, db(), p, &self.loc_pool))
     }
 
@@ -532,12 +544,29 @@ fn strongest_matrix(
     Ok(pol)
 }
 
-fn strongest_spec_for(has_net: bool) -> String {
-    if has_net {
-        format!("matrix-net:<bundled>@{STRONGEST_OPTS}")
+fn strongest_opts() -> &'static str {
+    // `?bigsearch=1` is an explicit test switch (including 0 helpers).
+    // Production stays on STRONGEST_OPTS until PAR_USES_LARGE_OPTS is flipped.
+    if PAR_USES_LARGE_OPTS || par::large_requested() {
+        STRONGEST_OPTS_PAR
     } else {
-        format!("matrix@{STRONGEST_OPTS}")
+        STRONGEST_OPTS
     }
+}
+
+fn strongest_spec_for(has_net: bool) -> String {
+    let opts = strongest_opts();
+    if has_net {
+        format!("matrix-net:<bundled>@{opts}")
+    } else {
+        format!("matrix@{opts}")
+    }
+}
+
+/// Options string the sandbox strongest bot will use (for the worker log line).
+#[wasm_bindgen(js_name = strongestOpts)]
+pub fn strongest_opts_js() -> String {
+    strongest_opts().to_string()
 }
 
 fn policy_state(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> State {
@@ -1026,11 +1055,7 @@ mod tests {
             );
             assert!(!d.meta, "{} must not be meta", d.path);
         }
-        let neither: Vec<_> = b
-            .decks
-            .iter()
-            .filter(|d| !d.clash && !d.meta)
-            .collect();
+        let neither: Vec<_> = b.decks.iter().filter(|d| !d.clash && !d.meta).collect();
         assert_eq!(neither.len(), 2, "starter decks only");
         let non_clash = b.decks.iter().filter(|d| !d.clash).count();
         let prior = sandbox_prior();
@@ -1476,6 +1501,13 @@ mod tests {
             strongest_spec_for(true),
             format!("matrix-net:<bundled>@{STRONGEST_OPTS}")
         );
+        let par = PolicySpec::parse(&format!("matrix@{STRONGEST_OPTS_PAR}")).unwrap();
+        let po = par.matrix_options().unwrap();
+        assert_eq!(po.worlds, Some(16));
+        assert_eq!(po.cands, Some(64));
+        assert_eq!(po.anchors, 32);
+        assert_eq!(po.mutate, 8);
+        assert!(!PAR_USES_LARGE_OPTS, "large opts stay off in this PR");
     }
 
     /// Sandbox ships `wasm/nets/strongest.json` at build time; a parse failure
@@ -1520,23 +1552,18 @@ mod tests {
         const BOT: usize = 1;
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
         let db = CardDb::load_dir(&dir).unwrap();
-        let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/g437027280.json");
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/g437027280.json");
         let rec: Record = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
         let st = record::replay(&db, &rec, FIXTURE_ROUNDS).unwrap();
         let pool = db.supported_locations();
-        let net = strongest_net()
-            .expect("bundled net required for sandbox strongest obliterate gate");
+        let net =
+            strongest_net().expect("bundled net required for sandbox strongest obliterate gate");
         let obl = db.id("obliterate").unwrap();
         let mut hits = 0usize;
         for seed in 0..16u64 {
-            let mut bot = strongest_matrix(
-                seed,
-                DeckInfo::Closed,
-                Some(net.clone()),
-                strongest_pnet(),
-            )
-            .expect("strongest matrix");
+            let mut bot =
+                strongest_matrix(seed, DeckInfo::Closed, Some(net.clone()), strongest_pnet())
+                    .expect("strongest matrix");
             bot.deterministic = true;
             let plan = bot.plan(&st, &db, BOT, &pool);
             let has = plan.iter().any(|play| match play {
@@ -1778,8 +1805,12 @@ mod tests {
         let true_pool = multiset_sorted(&[pig, wolf, pig, wolf, musk, musk]);
         for seed in 1u64..=40 {
             let (hand, deck) = open_mask_opponent_cards(&g.state, 0, seed);
-            let masked_pool = multiset_sorted(&hand.iter().chain(deck.iter()).copied().collect::<Vec<_>>());
-            assert_eq!(masked_pool, true_pool, "seed {seed}: Open mask must keep the true remaining multiset");
+            let masked_pool =
+                multiset_sorted(&hand.iter().chain(deck.iter()).copied().collect::<Vec<_>>());
+            assert_eq!(
+                masked_pool, true_pool,
+                "seed {seed}: Open mask must keep the true remaining multiset"
+            );
         }
 
         let mut alt = g.state.clone();
@@ -1788,7 +1819,10 @@ mod tests {
         for seed in 1u64..=40 {
             let a_m = open_mask_opponent_cards(&g.state, 0, seed);
             let b_m = open_mask_opponent_cards(&alt, 0, seed);
-            assert_eq!(a_m, b_m, "seed {seed}: partition of the same multiset must not change Open mask");
+            assert_eq!(
+                a_m, b_m,
+                "seed {seed}: partition of the same multiset must not change Open mask"
+            );
         }
     }
 

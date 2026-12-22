@@ -14,6 +14,8 @@ pub mod net;
 pub mod par;
 pub mod pnet;
 pub mod review;
+pub mod score;
+pub mod wire;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -62,6 +64,14 @@ pub use mutate::{mutate_neighbour_pool, mutate_neighbours, NeighbourKind};
 pub use net::{ArchKind, SharedNet, ValueNet};
 pub use par::parallel_map;
 pub use pnet::{encode_policy_play, PolicyNet, POLICY_DENSE_LEN, POLICY_IDS_LEN};
+pub use score::{
+    inline_scorer, payoff_me, score_jobs_inline, InlineScorer, PairScorer, ScoreCtx, ScoreJob,
+    SwapScorer, ThreadScorer,
+};
+pub use wire::{
+    decode_complete, decode_jobs, decode_worlds, encode_complete, encode_jobs, encode_worlds,
+    JobsBlob, WorldsBlob,
+};
 
 /// A player: mulligan mask, then a plan each round, from `me`'s information.
 pub trait Policy {
@@ -88,6 +98,10 @@ pub trait Policy {
     /// `None` when the policy has no leaf scorer (greedy / random).
     fn candidate_eval(&self) -> Option<(&EvalWeights, Option<&ValueNet>)> {
         None
+    }
+    /// Native search parallelism for matrix policies. Default no-op.
+    fn set_search_threads(&mut self, n: usize) {
+        let _ = n;
     }
 }
 

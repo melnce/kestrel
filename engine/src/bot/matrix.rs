@@ -15,9 +15,9 @@ use crate::bot::hidden::{DeckInfo, OppPrior};
 use crate::bot::mutate::mutate_neighbour_pool;
 use crate::bot::net::ValueNet;
 use crate::bot::pnet::PolicyNet;
-use crate::bot::{
-    argmax, leaf_value, mulligan_cost_over, resolve_leaf, sample_discrete, score_leaf, Policy,
-};
+use crate::bot::score::payoff_me;
+use crate::bot::score::{inline_scorer, PairScorer, ScoreCtx, ScoreJob, ThreadScorer};
+use crate::bot::{argmax, leaf_value, mulligan_cost_over, resolve_leaf, sample_discrete, Policy};
 use crate::db::{CardDb, LocId};
 use crate::plan::{hand_cost, validate, Plan, Play};
 use crate::rng::Rng;
@@ -113,7 +113,7 @@ fn take_resolves() -> u64 {
     })
 }
 
-fn bump_resolve() {
+pub(crate) fn bump_resolve() {
     if cfg!(target_arch = "wasm32") {
         return;
     }
@@ -601,6 +601,10 @@ pub struct MatrixPolicy {
     pub last_raw_cands: (usize, usize),
     /// Candidate counts after prune: (n, n with a spell).
     pub last_pruned_cands: (usize, usize),
+    /// Native search threads. `1` (default) uses the inline scorer.
+    pub search_threads: usize,
+    /// Optional override (wasm helper coordinator). `None` uses [`Self::search_threads`].
+    scorer: Option<Arc<dyn PairScorer>>,
 }
 
 impl MatrixPolicy {
@@ -656,7 +660,29 @@ impl MatrixPolicy {
             sat: true,
             last_raw_cands: (0, 0),
             last_pruned_cands: (0, 0),
+            search_threads: 1,
+            scorer: None,
         }
+    }
+
+    /// Use this pair scorer for every batched plan-pair (wasm helpers, tests).
+    pub fn with_scorer(mut self, scorer: Arc<dyn PairScorer>) -> Self {
+        self.scorer = Some(scorer);
+        self
+    }
+
+    pub fn set_scorer(&mut self, scorer: Arc<dyn PairScorer>) {
+        self.scorer = Some(scorer);
+    }
+
+    fn pair_scorer(&self) -> Arc<dyn PairScorer> {
+        if let Some(s) = &self.scorer {
+            return s.clone();
+        }
+        if self.search_threads > 1 {
+            return Arc::new(ThreadScorer::new(self.search_threads));
+        }
+        inline_scorer()
     }
 
     pub fn with_prior(mut self, prior: OppPrior) -> Self {
@@ -989,14 +1015,48 @@ impl Policy for MatrixPolicy {
             }
         }
         clock.add(PHASE_OPP, t_opp);
-        if self.use_legacy_matrix() {
-            return self.plan_pooled(
-                st, db, me, &worlds, mine, sources, theirs, leaf_net, &mut clock,
-            );
-        }
-        self.plan_advanced(
-            st, db, me, worlds, mine, sources, theirs, leaf_net, chance_n, &mut clock,
-        )
+        let weights = self.weights.clone();
+        let scorer = self.pair_scorer();
+        let ctx = ScoreCtx {
+            worlds: &worlds,
+            db,
+            me,
+            weights: &weights,
+            net: leaf_net,
+        };
+        scorer.begin(&ctx);
+        let out = if self.use_legacy_matrix() {
+            self.plan_pooled(
+                st,
+                db,
+                me,
+                &worlds,
+                mine,
+                sources,
+                theirs,
+                leaf_net,
+                &mut clock,
+                scorer.as_ref(),
+                &ctx,
+            )
+        } else {
+            self.plan_advanced(
+                st,
+                db,
+                me,
+                &worlds,
+                mine,
+                sources,
+                theirs,
+                leaf_net,
+                chance_n,
+                &mut clock,
+                scorer.as_ref(),
+                &ctx,
+            )
+        };
+        scorer.end();
+        out
     }
 
     fn last_value(&self) -> Option<f32> {
@@ -1023,6 +1083,10 @@ impl Policy for MatrixPolicy {
         };
         Some((&self.weights, net))
     }
+
+    fn set_search_threads(&mut self, n: usize) {
+        self.search_threads = n.max(1);
+    }
 }
 
 impl MatrixPolicy {
@@ -1037,6 +1101,8 @@ impl MatrixPolicy {
         theirs: Vec<Vec<Plan>>,
         leaf_net: Option<&ValueNet>,
         clock: &mut PhaseClock,
+        scorer: &dyn PairScorer,
+        ctx: &ScoreCtx<'_>,
     ) -> Plan {
         let rows = mine.len();
         let cols = theirs.iter().map(|c| c.len()).max().unwrap_or(1);
@@ -1051,16 +1117,7 @@ impl MatrixPolicy {
         let (mine, sources, mut a, mut per_world, leaves) = if self.deep == 0 {
             let mut a = vec![vec![0.0f32; cols]; rows];
             for i in 0..rows {
-                a[i] = payoff_row(
-                    worlds,
-                    db,
-                    me,
-                    &mine[i],
-                    &theirs,
-                    cols,
-                    &self.weights,
-                    leaf_net,
-                );
+                a[i] = payoff_row(scorer, ctx, &mine[i], &theirs, cols);
             }
             let kept = keep_shorter_tied_rows(&mine, &a, &mana);
             let mine: Vec<Plan> = kept.iter().map(|&i| mine[i].clone()).collect();
@@ -1124,20 +1181,11 @@ impl MatrixPolicy {
         let pruned = if self.pruneq {
             let q_al = pooled_q_aligned(&q_col, &theirs);
             prune_plan(st, db, me, chosen, self.order, |pl| {
-                expected_vs_q_per_world(worlds, db, me, pl, &theirs, &q_al, &self.weights, leaf_net)
+                expected_vs_q_per_world(scorer, ctx, pl, &theirs, &q_al)
             })
         } else {
             prune_plan(st, db, me, chosen, self.order, |pl| {
-                mean_row(&payoff_row(
-                    worlds,
-                    db,
-                    me,
-                    pl,
-                    &theirs,
-                    cols,
-                    &self.weights,
-                    leaf_net,
-                ))
+                mean_row(&payoff_row(scorer, ctx, pl, &theirs, cols))
             })
         };
         clock.add(PHASE_PRUNE, t_prune);
@@ -1216,16 +1264,18 @@ impl MatrixPolicy {
         st: &State,
         db: &CardDb,
         me: usize,
-        worlds: Vec<State>,
+        worlds: &[State],
         mut mine: Vec<Plan>,
         mut sources: Vec<CandSource>,
         mut theirs: Vec<Vec<Plan>>,
         leaf_net: Option<&ValueNet>,
         chance_n: usize,
         clock: &mut PhaseClock,
+        scorer: &dyn PairScorer,
+        ctx: &ScoreCtx<'_>,
     ) -> Plan {
         let t_fill = clock.tick();
-        let mut payoffs = fill_payoffs(&worlds, db, me, &mine, &theirs, &self.weights, leaf_net);
+        let mut payoffs = fill_payoffs(scorer, ctx, &mine, &theirs);
         let cmp_rows = match self.solve {
             Solve::Pooled => pool_payoffs(&payoffs),
             Solve::PerWorld => concat_world_rows(&payoffs),
@@ -1266,13 +1316,15 @@ impl MatrixPolicy {
             let added = self.oracle_round(
                 db,
                 me,
-                &worlds,
+                worlds,
                 &mut mine,
                 &mut theirs,
                 &mut payoffs,
                 leaf_net,
                 &solved,
                 chance_n,
+                scorer,
+                ctx,
             );
             clock.add(PHASE_ORACLE, t_or);
             if !added {
@@ -1297,13 +1349,15 @@ impl MatrixPolicy {
             self.mutate_round(
                 db,
                 me,
-                &worlds,
+                worlds,
                 &mut mine,
                 &mut sources,
                 &mut theirs,
                 &mut payoffs,
                 leaf_net,
                 &solved,
+                scorer,
+                ctx,
             );
             clock.add(PHASE_MUTATE, t_mu);
             let t_solve = clock.tick();
@@ -1332,44 +1386,23 @@ impl MatrixPolicy {
         let pruned = match self.solve {
             Solve::PerWorld | Solve::PerHand => prune_plan(st, db, me, chosen, self.order, |pl| {
                 expected_vs_q_per_world(
-                    &worlds,
-                    db,
-                    me,
+                    scorer,
+                    ctx,
                     pl,
                     &theirs,
                     &expand_q(&q, worlds.len(), chance_n),
-                    &self.weights,
-                    leaf_net,
                 )
             }),
             Solve::Pooled => {
                 if self.pruneq {
                     let q_al = pooled_q_aligned(&q[0], &theirs);
                     prune_plan(st, db, me, chosen, self.order, |pl| {
-                        expected_vs_q_per_world(
-                            &worlds,
-                            db,
-                            me,
-                            pl,
-                            &theirs,
-                            &q_al,
-                            &self.weights,
-                            leaf_net,
-                        )
+                        expected_vs_q_per_world(scorer, ctx, pl, &theirs, &q_al)
                     })
                 } else {
                     let cols = theirs.iter().map(|c| c.len()).max().unwrap_or(1);
                     prune_plan(st, db, me, chosen, self.order, |pl| {
-                        mean_row(&payoff_row(
-                            &worlds,
-                            db,
-                            me,
-                            pl,
-                            &theirs,
-                            cols,
-                            &self.weights,
-                            leaf_net,
-                        ))
+                        mean_row(&payoff_row(scorer, ctx, pl, &theirs, cols))
                     })
                 }
             }
@@ -1399,6 +1432,8 @@ impl MatrixPolicy {
         leaf_net: Option<&ValueNet>,
         solved: &Solved,
         chance_n: usize,
+        scorer: &dyn PairScorer,
+        ctx: &ScoreCtx<'_>,
     ) -> bool {
         let mut added = false;
         let n_oracle_w = self.oracle_worlds.min(worlds.len()).max(1);
@@ -1426,14 +1461,11 @@ impl MatrixPolicy {
         };
         let weights = &self.weights;
         let br_us = {
-            let worlds_r = worlds;
             let theirs_r = &*theirs;
             let mix_r = &us_topk;
             let ids_r = &world_ids;
             climb_scored(&worlds[0], db, me, &mut self.rng, None, |pl| {
-                score_us_vs_mix(
-                    worlds_r, ids_r, db, me, pl, theirs_r, mix_r, weights, leaf_net,
-                )
+                score_us_vs_mix(scorer, ctx, ids_r, pl, theirs_r, mix_r)
             })
         };
         let mut sat_scorer = PassScore::new(&worlds[0], db, weights, leaf_net, self.sat);
@@ -1444,20 +1476,9 @@ impl MatrixPolicy {
             Solve::Pooled => solved.q_aligned(theirs),
             _ => expand_q(&solved.q, worlds.len(), chance_n),
         };
-        let br_us_v = expected_vs_q_per_world(
-            worlds,
-            db,
-            me,
-            &br_us,
-            theirs,
-            &q_for_score,
-            weights,
-            leaf_net,
-        );
+        let br_us_v = expected_vs_q_per_world(scorer, ctx, &br_us, theirs, &q_for_score);
         if br_us_v - solved.value > 1e-3 && !mine.iter().any(|p| p == &br_us) {
-            add_row(
-                worlds, db, me, mine, theirs, payoffs, br_us, weights, leaf_net,
-            );
+            add_row(scorer, ctx, mine, theirs, payoffs, br_us);
             added = true;
         }
 
@@ -1467,7 +1488,7 @@ impl MatrixPolicy {
                 let n_hands = worlds.len() / chance_n;
                 for h in 0..n_hands {
                     let base = h * chance_n;
-                    let slice = &worlds[base..base + chance_n];
+                    let ids: Vec<usize> = (base..base + chance_n).collect();
                     let mut world_val = 0.0f32;
                     for c in 0..chance_n {
                         world_val += world_value(&payoffs[base + c], &solved.p, &solved.q[h]);
@@ -1477,15 +1498,12 @@ impl MatrixPolicy {
                     let br = {
                         let mine_r = &*mine;
                         let mix_r = &our_topk;
+                        let ids_r = &ids;
                         climb_scored(&worlds[base], db, 1 - me, &mut self.rng, None, |pl| {
-                            score_opp_vs_mix_avg(
-                                slice, db, me, pl, mine_r, mix_r, weights, leaf_net,
-                            )
+                            score_opp_vs_mix_avg(scorer, ctx, ids_r, pl, mine_r, mix_r)
                         })
                     };
-                    let br_v = score_opp_vs_mix_avg(
-                        slice, db, me, &br, mine, &our_topk, weights, leaf_net,
-                    );
+                    let br_v = score_opp_vs_mix_avg(scorer, ctx, &ids, &br, mine, &our_topk);
                     if br_v - opp_v > 1e-3
                         && !theirs[base].iter().any(|p| p == &br)
                         && validate(&worlds[base], db, 1 - me, &br).is_ok()
@@ -1495,15 +1513,13 @@ impl MatrixPolicy {
                                 && !theirs[base + c].iter().any(|p| p == &br)
                             {
                                 add_col(
-                                    &worlds[base + c],
-                                    db,
-                                    me,
+                                    scorer,
+                                    ctx,
+                                    base + c,
                                     mine,
                                     &mut theirs[base + c],
                                     &mut payoffs[base + c],
                                     br.clone(),
-                                    weights,
-                                    leaf_net,
                                 );
                             }
                         }
@@ -1520,27 +1536,15 @@ impl MatrixPolicy {
                         let mine_r = &*mine;
                         let mix_r = &our_topk;
                         climb_scored(world, db, 1 - me, &mut self.rng, None, |pl| {
-                            score_opp_vs_mix(world, db, me, pl, mine_r, mix_r, weights, leaf_net)
+                            score_opp_vs_mix(scorer, ctx, w, pl, mine_r, mix_r)
                         })
                     };
-                    let br_v = score_opp_vs_mix(
-                        &worlds[w], db, me, &br, mine, &our_topk, weights, leaf_net,
-                    );
+                    let br_v = score_opp_vs_mix(scorer, ctx, w, &br, mine, &our_topk);
                     if br_v - opp_v > 1e-3
                         && !theirs[w].iter().any(|p| p == &br)
                         && validate(&worlds[w], db, 1 - me, &br).is_ok()
                     {
-                        add_col(
-                            &worlds[w],
-                            db,
-                            me,
-                            mine,
-                            &mut theirs[w],
-                            &mut payoffs[w],
-                            br,
-                            weights,
-                            leaf_net,
-                        );
+                        add_col(scorer, ctx, w, mine, &mut theirs[w], &mut payoffs[w], br);
                         added = true;
                     }
                 }
@@ -1551,11 +1555,10 @@ impl MatrixPolicy {
                     let mine_r = &*mine;
                     let mix_r = &our_topk;
                     climb_scored(world, db, 1 - me, &mut self.rng, None, |pl| {
-                        score_opp_vs_mix(world, db, me, pl, mine_r, mix_r, weights, leaf_net)
+                        score_opp_vs_mix(scorer, ctx, 0, pl, mine_r, mix_r)
                     })
                 };
-                let br_v =
-                    score_opp_vs_mix(&worlds[0], db, me, &br, mine, &our_topk, weights, leaf_net);
+                let br_v = score_opp_vs_mix(scorer, ctx, 0, &br, mine, &our_topk);
                 let opp_v = 1.0 - solved.value;
                 if br_v - opp_v > 1e-3 {
                     for w in 0..worlds.len() {
@@ -1563,15 +1566,13 @@ impl MatrixPolicy {
                             && validate(&worlds[w], db, 1 - me, &br).is_ok()
                         {
                             add_col(
-                                &worlds[w],
-                                db,
-                                me,
+                                scorer,
+                                ctx,
+                                w,
                                 mine,
                                 &mut theirs[w],
                                 &mut payoffs[w],
                                 br.clone(),
-                                weights,
-                                leaf_net,
                             );
                             added = true;
                         }
@@ -1603,6 +1604,8 @@ impl MatrixPolicy {
         payoffs: &mut [Vec<Vec<f32>>],
         leaf_net: Option<&ValueNet>,
         solved: &Solved,
+        scorer: &dyn PairScorer,
+        ctx: &ScoreCtx<'_>,
     ) {
         let k = self.mutate;
         if k == 0 || worlds.is_empty() {
@@ -1612,7 +1615,7 @@ impl MatrixPolicy {
         let cap = self.mutate_cap;
         let n_screen_w = self.oracle_worlds.min(worlds.len()).max(1);
         let screen_ids: Vec<usize> = (0..n_screen_w).collect();
-        let weights = &self.weights;
+        let _ = leaf_net;
         let q_al = solved.q_aligned(theirs);
 
         let bases: Vec<Plan> = top_k_indices(&solved.p, support)
@@ -1636,17 +1639,7 @@ impl MatrixPolicy {
         let mut screened: Vec<(Plan, f32)> = neigh
             .into_iter()
             .map(|pl| {
-                let s = score_us_vs_mix(
-                    worlds,
-                    &screen_ids,
-                    db,
-                    me,
-                    &pl,
-                    theirs,
-                    &us_screen,
-                    weights,
-                    leaf_net,
-                );
+                let s = score_us_vs_mix(scorer, ctx, &screen_ids, &pl, theirs, &us_screen);
                 (pl, s)
             })
             .collect();
@@ -1655,8 +1648,7 @@ impl MatrixPolicy {
         let mut rescored: Vec<(Plan, f32)> = screened
             .drain(..take)
             .map(|(pl, _)| {
-                let s =
-                    expected_vs_q_per_world(worlds, db, me, &pl, theirs, &q_al, weights, leaf_net);
+                let s = expected_vs_q_per_world(scorer, ctx, &pl, theirs, &q_al);
                 (pl, s)
             })
             .collect();
@@ -1667,7 +1659,7 @@ impl MatrixPolicy {
                 break;
             }
             if s - solved.value > 1e-3 && !mine.iter().any(|p| p == &pl) {
-                add_row(worlds, db, me, mine, theirs, payoffs, pl, weights, leaf_net);
+                add_row(scorer, ctx, mine, theirs, payoffs, pl);
                 if !sources.is_empty() {
                     sources.push(CandSource::Mutate);
                 }
@@ -1716,17 +1708,7 @@ impl MatrixPolicy {
         let mut opp_screened: Vec<(Plan, f32)> = opp_pool
             .into_iter()
             .map(|pl| {
-                let s = score_opp_legal_avg(
-                    worlds,
-                    &screen_ids,
-                    db,
-                    me,
-                    &pl,
-                    mine,
-                    &our_topk,
-                    weights,
-                    leaf_net,
-                );
+                let s = score_opp_legal_avg(scorer, ctx, &screen_ids, &pl, mine, &our_topk);
                 (pl, s)
             })
             .collect();
@@ -1736,9 +1718,7 @@ impl MatrixPolicy {
             .drain(..take)
             .map(|(pl, _)| {
                 let all: Vec<usize> = (0..worlds.len()).collect();
-                let s = score_opp_legal_avg(
-                    worlds, &all, db, me, &pl, mine, &full_p, weights, leaf_net,
-                );
+                let s = score_opp_legal_avg(scorer, ctx, &all, &pl, mine, &full_p);
                 (pl, s)
             })
             .collect();
@@ -1757,15 +1737,13 @@ impl MatrixPolicy {
                     && validate(&worlds[w], db, 1 - me, &br).is_ok()
                 {
                     add_col(
-                        &worlds[w],
-                        db,
-                        me,
+                        scorer,
+                        ctx,
+                        w,
                         mine,
                         &mut theirs[w],
                         &mut payoffs[w],
                         br.clone(),
-                        weights,
-                        leaf_net,
                     );
                     did = true;
                 }
@@ -1790,42 +1768,40 @@ fn mutate_mix_mass(sources: &[CandSource], mix: &[f32]) -> f32 {
 }
 
 fn score_opp_legal_avg(
-    worlds: &[State],
+    scorer: &dyn PairScorer,
+    ctx: &ScoreCtx<'_>,
     world_ids: &[usize],
-    db: &CardDb,
-    me: usize,
     opp_plan: &Plan,
     mine: &[Plan],
     mix: &[(usize, f32)],
-    weights: &EvalWeights,
-    leaf_net: Option<&ValueNet>,
 ) -> f32 {
-    let mut sum = 0.0f32;
-    let mut n = 0u32;
+    let mut ids: Vec<usize> = Vec::new();
     for &w in world_ids {
-        if w >= worlds.len() {
+        if w >= ctx.worlds.len() {
             continue;
         }
-        if validate(&worlds[w], db, 1 - me, opp_plan).is_err() {
+        if validate(&ctx.worlds[w], ctx.db, 1 - ctx.me, opp_plan).is_err() {
             continue;
         }
-        sum += score_opp_vs_mix(&worlds[w], db, me, opp_plan, mine, mix, weights, leaf_net);
-        n += 1;
+        ids.push(w);
     }
-    if n == 0 {
+    if ids.is_empty() {
         // Plan is illegal on the cheap screen worlds (e.g. only legal later).
         // Fall back to any world so per-world neighbours are not dropped.
-        for world in worlds {
-            if validate(world, db, 1 - me, opp_plan).is_ok() {
-                sum += score_opp_vs_mix(world, db, me, opp_plan, mine, mix, weights, leaf_net);
-                n += 1;
+        for (w, world) in ctx.worlds.iter().enumerate() {
+            if validate(world, ctx.db, 1 - ctx.me, opp_plan).is_ok() {
+                ids.push(w);
             }
         }
     }
-    if n == 0 {
+    if ids.is_empty() {
         return f32::NEG_INFINITY;
     }
-    sum / n as f32
+    let mut sum = 0.0f32;
+    for &w in &ids {
+        sum += score_opp_vs_mix(scorer, ctx, w, opp_plan, mine, mix);
+    }
+    sum / ids.len() as f32
 }
 
 struct Solved {
@@ -1945,43 +1921,52 @@ fn expand_q(q: &[Vec<f32>], n_worlds: usize, chance: usize) -> Vec<Vec<f32>> {
 }
 
 fn score_opp_vs_mix_avg(
-    worlds: &[State],
-    db: &CardDb,
-    me: usize,
+    scorer: &dyn PairScorer,
+    ctx: &ScoreCtx<'_>,
+    world_ids: &[usize],
     opp_plan: &Plan,
     mine: &[Plan],
     mix: &[(usize, f32)],
-    weights: &EvalWeights,
-    leaf_net: Option<&ValueNet>,
 ) -> f32 {
-    if worlds.is_empty() {
+    if world_ids.is_empty() {
         return 0.0;
     }
     let mut sum = 0.0f32;
-    for world in worlds {
-        sum += score_opp_vs_mix(world, db, me, opp_plan, mine, mix, weights, leaf_net);
+    for &w in world_ids {
+        sum += score_opp_vs_mix(scorer, ctx, w, opp_plan, mine, mix);
     }
-    sum / worlds.len() as f32
+    sum / world_ids.len() as f32
 }
 
 fn fill_payoffs(
-    worlds: &[State],
-    db: &CardDb,
-    me: usize,
+    scorer: &dyn PairScorer,
+    ctx: &ScoreCtx<'_>,
     mine: &[Plan],
     theirs: &[Vec<Plan>],
-    weights: &EvalWeights,
-    leaf_net: Option<&ValueNet>,
 ) -> Vec<Vec<Vec<f32>>> {
-    worlds
+    let mut jobs = Vec::new();
+    for (w, _) in ctx.worlds.iter().enumerate() {
+        for mi in mine {
+            for th in &theirs[w] {
+                jobs.push(ScoreJob {
+                    world: w,
+                    mine: mi,
+                    theirs: th,
+                });
+            }
+        }
+    }
+    let scores = scorer.score_pairs(ctx, &jobs);
+    let mut it = scores.into_iter();
+    ctx.worlds
         .iter()
         .enumerate()
-        .map(|(w, world)| {
+        .map(|(w, _)| {
             mine.iter()
-                .map(|mi| {
+                .map(|_| {
                     theirs[w]
                         .iter()
-                        .map(|th| payoff_me(world, db, me, mi, th, weights, leaf_net))
+                        .map(|_| it.next().expect("fill_payoffs score"))
                         .collect()
                 })
                 .collect()
@@ -1990,20 +1975,30 @@ fn fill_payoffs(
 }
 
 fn add_row(
-    worlds: &[State],
-    db: &CardDb,
-    me: usize,
+    scorer: &dyn PairScorer,
+    ctx: &ScoreCtx<'_>,
     mine: &mut Vec<Plan>,
     theirs: &[Vec<Plan>],
     payoffs: &mut [Vec<Vec<f32>>],
     plan: Plan,
-    weights: &EvalWeights,
-    leaf_net: Option<&ValueNet>,
 ) {
-    for (w, world) in worlds.iter().enumerate() {
+    let mut jobs = Vec::new();
+    for (w, _) in ctx.worlds.iter().enumerate() {
+        for th in &theirs[w] {
+            jobs.push(ScoreJob {
+                world: w,
+                mine: &plan,
+                theirs: th,
+            });
+        }
+    }
+    let scores = scorer.score_pairs(ctx, &jobs);
+    drop(jobs);
+    let mut it = scores.into_iter();
+    for (w, _) in ctx.worlds.iter().enumerate() {
         let row: Vec<f32> = theirs[w]
             .iter()
-            .map(|th| payoff_me(world, db, me, &plan, th, weights, leaf_net))
+            .map(|_| it.next().expect("add_row score"))
             .collect();
         payoffs[w].push(row);
     }
@@ -2011,18 +2006,26 @@ fn add_row(
 }
 
 fn add_col(
-    world: &State,
-    db: &CardDb,
-    me: usize,
+    scorer: &dyn PairScorer,
+    ctx: &ScoreCtx<'_>,
+    w: usize,
     mine: &[Plan],
     theirs_w: &mut Vec<Plan>,
     payoffs_w: &mut [Vec<f32>],
     plan: Plan,
-    weights: &EvalWeights,
-    leaf_net: Option<&ValueNet>,
 ) {
-    for (i, mi) in mine.iter().enumerate() {
-        payoffs_w[i].push(payoff_me(world, db, me, mi, &plan, weights, leaf_net));
+    let jobs: Vec<ScoreJob<'_>> = mine
+        .iter()
+        .map(|mi| ScoreJob {
+            world: w,
+            mine: mi,
+            theirs: &plan,
+        })
+        .collect();
+    let scores = scorer.score_pairs(ctx, &jobs);
+    drop(jobs);
+    for (i, v) in scores.into_iter().enumerate() {
+        payoffs_w[i].push(v);
     }
     theirs_w.push(plan);
 }
@@ -2064,27 +2067,42 @@ fn concat_world_rows(payoffs: &[Vec<Vec<f32>>]) -> Vec<Vec<f32>> {
 }
 
 fn score_us_vs_mix(
-    worlds: &[State],
+    scorer: &dyn PairScorer,
+    ctx: &ScoreCtx<'_>,
     world_ids: &[usize],
-    db: &CardDb,
-    me: usize,
     plan: &Plan,
     theirs: &[Vec<Plan>],
     mix: &[Vec<(usize, f32)>],
-    weights: &EvalWeights,
-    leaf_net: Option<&ValueNet>,
 ) -> f32 {
     if world_ids.is_empty() {
         return 0.0;
     }
-    let mut sum = 0.0f32;
+    let mut jobs = Vec::new();
+    let mut qs = Vec::new();
+    let mut counts = Vec::with_capacity(world_ids.len());
     for &w in world_ids {
-        let mut u = 0.0f32;
+        let start = jobs.len();
         for &(j, q) in &mix[w] {
             if j >= theirs[w].len() {
                 continue;
             }
-            u += q * payoff_me(&worlds[w], db, me, plan, &theirs[w][j], weights, leaf_net);
+            jobs.push(ScoreJob {
+                world: w,
+                mine: plan,
+                theirs: &theirs[w][j],
+            });
+            qs.push(q);
+        }
+        counts.push(jobs.len() - start);
+    }
+    let scores = scorer.score_pairs(ctx, &jobs);
+    let mut idx = 0;
+    let mut sum = 0.0f32;
+    for n in counts {
+        let mut u = 0.0f32;
+        for _ in 0..n {
+            u += qs[idx] * scores[idx];
+            idx += 1;
         }
         sum += u;
     }
@@ -2092,49 +2110,73 @@ fn score_us_vs_mix(
 }
 
 fn score_opp_vs_mix(
-    world: &State,
-    db: &CardDb,
-    me: usize,
+    scorer: &dyn PairScorer,
+    ctx: &ScoreCtx<'_>,
+    w: usize,
     opp_plan: &Plan,
     mine: &[Plan],
     mix: &[(usize, f32)],
-    weights: &EvalWeights,
-    leaf_net: Option<&ValueNet>,
 ) -> f32 {
-    let mut u = 0.0f32;
+    let mut jobs = Vec::new();
+    let mut ps = Vec::new();
     for &(i, p) in mix {
         if i >= mine.len() {
             continue;
         }
-        u += p * (1.0 - payoff_me(world, db, me, &mine[i], opp_plan, weights, leaf_net));
+        jobs.push(ScoreJob {
+            world: w,
+            mine: &mine[i],
+            theirs: opp_plan,
+        });
+        ps.push(p);
+    }
+    let scores = scorer.score_pairs(ctx, &jobs);
+    let mut u = 0.0f32;
+    for (p, v) in ps.iter().zip(scores.iter()) {
+        u += *p * (1.0 - *v);
     }
     u
 }
 
 fn expected_vs_q_per_world(
-    worlds: &[State],
-    db: &CardDb,
-    me: usize,
+    scorer: &dyn PairScorer,
+    ctx: &ScoreCtx<'_>,
     plan: &Plan,
     theirs: &[Vec<Plan>],
     q: &[Vec<f32>],
-    weights: &EvalWeights,
-    leaf_net: Option<&ValueNet>,
 ) -> f32 {
-    if worlds.is_empty() {
+    if ctx.worlds.is_empty() {
         return 0.0;
     }
-    let mut sum = 0.0f32;
-    for (w, world) in worlds.iter().enumerate() {
+    let mut jobs = Vec::new();
+    let mut wjs = Vec::new();
+    let mut counts = Vec::with_capacity(ctx.worlds.len());
+    for (w, _) in ctx.worlds.iter().enumerate() {
         let qw = if w < q.len() { &q[w] } else { &q[0] };
-        let mut u = 0.0f32;
+        let start = jobs.len();
         for (j, their) in theirs[w].iter().enumerate() {
             let wj = qw.get(j).copied().unwrap_or(0.0);
-            u += wj * payoff_me(world, db, me, plan, their, weights, leaf_net);
+            jobs.push(ScoreJob {
+                world: w,
+                mine: plan,
+                theirs: their,
+            });
+            wjs.push(wj);
+        }
+        counts.push(jobs.len() - start);
+    }
+    let scores = scorer.score_pairs(ctx, &jobs);
+    let mut idx = 0;
+    let mut sum = 0.0f32;
+    for n in counts {
+        let mut u = 0.0f32;
+        for _ in 0..n {
+            u += wjs[idx] * scores[idx];
+            idx += 1;
         }
         sum += u;
     }
-    sum / worlds.len() as f32
+    sum / ctx.worlds.len() as f32
 }
 
 fn top_support(weights: &[f32], k: usize) -> Vec<(usize, f32)> {
@@ -2183,23 +2225,6 @@ fn pad_mix(mix: &[(usize, f32)], n_cols: usize) -> Vec<(usize, f32)> {
 
 fn world_value(a: &[Vec<f32>], p: &[f32], q: &[f32]) -> f32 {
     mix_value(a, p, q)
-}
-
-fn payoff_me(
-    world: &State,
-    db: &CardDb,
-    me: usize,
-    mine: &Plan,
-    their: &Plan,
-    weights: &EvalWeights,
-    leaf_net: Option<&ValueNet>,
-) -> f32 {
-    bump_resolve();
-    if me == 0 {
-        score_leaf(world, db, me, [mine, their], weights, leaf_net)
-    } else {
-        score_leaf(world, db, me, [their, mine], weights, leaf_net)
-    }
 }
 
 fn payoff_me_leaf(
@@ -2328,23 +2353,33 @@ fn deep_subgame_value(
 }
 
 fn payoff_row(
-    worlds: &[State],
-    db: &CardDb,
-    me: usize,
+    scorer: &dyn PairScorer,
+    ctx: &ScoreCtx<'_>,
     mine: &Plan,
     theirs: &[Vec<Plan>],
     cols: usize,
-    weights: &EvalWeights,
-    leaf_net: Option<&ValueNet>,
 ) -> Vec<f32> {
-    let nw = worlds.len().max(1) as f32;
-    let mut row = vec![0.0f32; cols];
+    let nw = ctx.worlds.len().max(1) as f32;
+    let mut jobs = Vec::with_capacity(cols * ctx.worlds.len());
     for j in 0..cols {
-        let mut sum = 0.0f32;
-        for (w, world) in worlds.iter().enumerate() {
+        for (w, _) in ctx.worlds.iter().enumerate() {
             let their = &theirs[w];
             let tj = their.len().saturating_sub(1).min(j);
-            sum += payoff_me(world, db, me, mine, &their[tj], weights, leaf_net);
+            jobs.push(ScoreJob {
+                world: w,
+                mine,
+                theirs: &their[tj],
+            });
+        }
+    }
+    let scores = scorer.score_pairs(ctx, &jobs);
+    let mut row = vec![0.0f32; cols];
+    let mut idx = 0;
+    for j in 0..cols {
+        let mut sum = 0.0f32;
+        for _ in 0..ctx.worlds.len() {
+            sum += scores[idx];
+            idx += 1;
         }
         row[j] = sum / nw;
     }
@@ -3114,11 +3149,19 @@ mod tests {
         q0[n - 1] = 1.0;
         let q_al = pooled_q_aligned(&q0, &theirs);
 
+        let ctx = ScoreCtx {
+            worlds: &worlds,
+            db: &db,
+            me: 0,
+            weights: &weights,
+            net: None,
+        };
+        let scorer = crate::bot::score::InlineScorer;
         let uniform = prune_plan(&st, &db, 0, shield.clone(), true, |pl| {
-            mean_row(&payoff_row(&worlds, &db, 0, pl, &theirs, n, &weights, None))
+            mean_row(&payoff_row(&scorer, &ctx, pl, &theirs, n))
         });
         let weighted = prune_plan(&st, &db, 0, shield.clone(), true, |pl| {
-            expected_vs_q_per_world(&worlds, &db, 0, pl, &theirs, &q_al, &weights, None)
+            expected_vs_q_per_world(&scorer, &ctx, pl, &theirs, &q_al)
         });
         assert!(
             uniform.is_empty(),

@@ -1,4 +1,5 @@
 import BotWorker from "./bot-worker.ts?worker";
+import { parseParFlags } from "./par.ts";
 import type { Game } from "../pkg/kestrel_wasm.js";
 import type { GameView, Plan } from "./types.ts";
 
@@ -8,7 +9,19 @@ export interface Bot {
   plan(view: GameView): Promise<Plan>;
 }
 
-type WorkerOk = { id: number; ok: true; kind: "plan"; plan: string } | { id: number; ok: true; kind: "mulligan"; mask: number };
+type WorkerOk =
+  | { id: number; ok: true; kind: "plan"; plan: string }
+  | { id: number; ok: true; kind: "mulligan"; mask: number }
+  | {
+      id: number;
+      ok: true;
+      kind: "status";
+      isolated: boolean;
+      helpers: number;
+      mode: string;
+      opts: string;
+    }
+  | { id: number; ok: true; kind: "killed" };
 type WorkerErr = { id: number; ok: false; error: string };
 type WorkerMsg = WorkerOk | WorkerErr;
 
@@ -36,18 +49,27 @@ function botWorker(): Worker {
   return shared;
 }
 
-function callWorker(body: {
-  kind: "plan" | "mulligan";
-  snapshot: string;
-  policy: string;
-  player: number;
-  seed: number;
-  deckInfo: "open" | "closed";
-}): Promise<WorkerOk> {
+function parFields(): {
+  helpers?: number;
+  large: boolean;
+  forceOff: boolean;
+  blockHelpers: boolean;
+} {
+  const flags = parseParFlags(typeof location !== "undefined" ? location.search : "");
+  const w = globalThis as { __kestrelBlockHelpers?: boolean; __kestrelHelpers?: number };
+  return {
+    helpers: w.__kestrelHelpers ?? flags.helpers,
+    large: flags.large,
+    forceOff: flags.forceOff,
+    blockHelpers: flags.blockHelpers || !!w.__kestrelBlockHelpers,
+  };
+}
+
+function callWorker(body: Record<string, unknown>): Promise<WorkerOk> {
   const id = nextId++;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
-    botWorker().postMessage({ id, ...body });
+    botWorker().postMessage({ id, ...parFields(), ...body });
   });
 }
 
@@ -114,4 +136,44 @@ export function workerBot(
       return JSON.parse(msg.plan) as Plan;
     },
   };
+}
+
+/** Direct worker `botPlan` for tests (same path as vs-bot). */
+export async function workerPlan(
+  snapshot: string,
+  policy: string,
+  player: number,
+  seed: number,
+  deckInfo: "open" | "closed" = "closed",
+): Promise<string> {
+  const msg = await callWorker({ kind: "plan", snapshot, policy, player, seed, deckInfo });
+  if (msg.kind !== "plan") throw new Error("expected plan");
+  return msg.plan;
+}
+
+export async function workerParStatus(): Promise<{
+  isolated: boolean;
+  helpers: number;
+  mode: string;
+  opts: string;
+}> {
+  const msg = await callWorker({ kind: "status" });
+  if (msg.kind !== "status") throw new Error("expected status");
+  return msg;
+}
+
+export async function workerKillHelper(): Promise<void> {
+  await callWorker({ kind: "kill-helper" });
+}
+
+export function shutdownBotWorkers(): void {
+  if (!shared) return;
+  try {
+    shared.postMessage({ id: nextId++, kind: "shutdown" });
+  } catch {
+    /* ignore */
+  }
+  shared.terminate();
+  shared = null;
+  pending.clear();
 }

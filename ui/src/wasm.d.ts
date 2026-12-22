@@ -23,4 +23,10 @@ declare module "../pkg/kestrel_wasm.js" {
   export function catalog(): string;
   export function version(): string;
   export function botPolicies(): string;
+  export function strongestOpts(): string;
+  export function setSearchPar(helpers: number, large: boolean, enabled: boolean): void;
+  export function setParHooks(begin: Function, start: Function, wait: Function): void;
+  export function parSetWorlds(bytes: Uint8Array): void;
+  export function parLoadJobs(bytes: Uint8Array): number;
+  export function parScoreRange(start: number, end: number): Float32Array;
 }
