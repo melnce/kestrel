@@ -1402,6 +1402,7 @@ body.kestrel-anim-on .kw-stun {
 }
 .dropped { color: #e07a6a; font-weight: 650; }
 #outcomeScreen .winner { font-size: 1.3rem; margin: 1rem 0; }
+#uploadStatus { font-size: 0.9rem; color: var(--muted); }
 .err { color: #e07a6a; }
 .opt-toggle {
   font-size: 0.85rem;

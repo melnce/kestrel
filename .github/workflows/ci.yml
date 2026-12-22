@@ -46,7 +46,12 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: ui/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            ui/package-lock.json
+
+      - name: api tests
+        run: npm ci && npm test && npm run typecheck
 
       - name: ui typecheck and build
         working-directory: ui

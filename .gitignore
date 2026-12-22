@@ -3,7 +3,7 @@ __pycache__/
 *.pyc
 .venv/
 ui/pkg/
-ui/node_modules/
+node_modules/
 ui/dist/
 ui/test-results/
 ui/playwright-report/
