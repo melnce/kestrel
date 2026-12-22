@@ -62,7 +62,7 @@ LADDER_HEADER = [
     "val_fixed_auc",
 ]
 
-DATAGEN_SPECS_HEADER = ["gen", "timestamp", "a_spec", "b_spec"]
+DATAGEN_SPECS_HEADER = ["gen", "timestamp", "a_spec", "b_spec", "explore"]
 
 
 def apply_policy_opts(spec: str, opts: str) -> str:
@@ -190,6 +190,7 @@ def build_datagen_cmd(
     layout: int,
     coverage: str | None = None,
     policy_data: bool = False,
+    explore: float = 0.0,
 ) -> list[str]:
     cmd = [
         "cargo",
@@ -229,6 +230,8 @@ def build_datagen_cmd(
         cmd += ["--coverage", coverage]
     if policy_data:
         cmd.append("--policy-data")
+    if explore > 0.0:
+        cmd += ["--explore", str(explore)]
     return cmd
 
 
@@ -864,6 +867,13 @@ def main() -> None:
         help="pass --policy-data to datagen (per-play mix targets; default off)",
     )
     ap.add_argument(
+        "--datagen-explore",
+        type=float,
+        default=0.0,
+        metavar="P",
+        help="pass --explore P to datagen (per-seat random mix draw; default 0, off)",
+    )
+    ap.add_argument(
         "--train-policy",
         action="store_true",
         help="after value-net training, train a policy net if this gen has policy shards (default off)",
@@ -913,6 +923,8 @@ def main() -> None:
     )
     args = ap.parse_args()
     validate_policy_val_data_dirs(args.policy_val_data)
+    if not 0.0 <= args.datagen_explore <= 1.0:
+        raise SystemExit("--datagen-explore must be in [0, 1]")
 
     gen = args.gen
     data_dir = ROOT / "data" / f"gen{gen}"
@@ -955,6 +967,7 @@ def main() -> None:
         layout=args.layout,
         coverage=coverage,
         policy_data=args.policy_data,
+        explore=args.datagen_explore,
     )
     if args.print_datagen_cmd:
         print(f"datagen seat A: {a}", flush=True)
@@ -972,6 +985,7 @@ def main() -> None:
             datetime.now(timezone.utc).isoformat(),
             a,
             b,
+            args.datagen_explore,
         ],
     )
     dg = run_out(dg_cmd)

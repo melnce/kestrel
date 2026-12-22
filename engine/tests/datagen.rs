@@ -13,6 +13,7 @@ use kestrel_engine::bot::{
 };
 use kestrel_engine::db::CardDb;
 use kestrel_engine::npy;
+use kestrel_engine::plan;
 use kestrel_engine::record;
 use kestrel_engine::state::{Outcome, Phase};
 
@@ -103,6 +104,7 @@ fn datagen_npy_byte_identical_across_thread_counts() {
         layout: 2,
         hand_eval: EvalVersion::V1,
         policy_data: false,
+        explore: 0.0,
     };
     datagen::run(&mk(d1.clone(), 1)).unwrap();
     datagen::run(&mk(d4.clone(), 2)).unwrap();
@@ -119,6 +121,7 @@ fn datagen_npy_byte_identical_across_thread_counts() {
         "deck_origin.npy",
         "opp_origin.npy",
         "package_assembled.npy",
+        "explored.npy",
         "card_features.npy",
         "loc_features.npy",
     ] {
@@ -160,6 +163,7 @@ fn datagen_npy_byte_identical_across_batch_sizes() {
         layout: 2,
         hand_eval: EvalVersion::V1,
         policy_data: false,
+        explore: 0.0,
     };
     datagen::run(&mk(d_big.clone(), GAME_BATCH)).unwrap();
     datagen::run(&mk(d_one.clone(), 1)).unwrap();
@@ -176,6 +180,7 @@ fn datagen_npy_byte_identical_across_batch_sizes() {
         "deck_origin.npy",
         "opp_origin.npy",
         "package_assembled.npy",
+        "explored.npy",
         "card_features.npy",
         "loc_features.npy",
     ] {
@@ -186,7 +191,7 @@ fn datagen_npy_byte_identical_across_batch_sizes() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-const NPY: [&str; 14] = [
+const NPY: [&str; 15] = [
     "dense.npy",
     "ids.npy",
     "game_id.npy",
@@ -199,6 +204,7 @@ const NPY: [&str; 14] = [
     "deck_origin.npy",
     "opp_origin.npy",
     "package_assembled.npy",
+    "explored.npy",
     "card_features.npy",
     "loc_features.npy",
 ];
@@ -229,6 +235,7 @@ fn cfg(out: PathBuf, threads: usize, games: u64, records: u64) -> DatagenConfig 
         layout: 2,
         hand_eval: EvalVersion::V1,
         policy_data: false,
+        explore: 0.0,
     }
 }
 
@@ -561,5 +568,222 @@ fn datagen_policy_data_writes_consistent_rows() {
     assert!(policy["dense_fields"].as_array().unwrap().len() == POLICY_DENSE_LEN);
     assert!(policy["ids_fields"].as_array().unwrap().len() == POLICY_IDS_LEN);
     assert_eq!(policy["svp"], "policy_svp.npy");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+fn sha256_file(path: &std::path::Path) -> String {
+    let out = std::process::Command::new("sha256sum")
+        .arg(path)
+        .output()
+        .expect("sha256sum");
+    assert!(
+        out.status.success(),
+        "sha256sum {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let s = String::from_utf8(out.stdout).unwrap();
+    s.split_whitespace().next().unwrap_or("").to_string()
+}
+
+/// `--explore 0` npy columns (and report.json) match a main run at 1e0513d
+/// with the same args. Hashes captured from `./target/release/datagen` on
+/// main before this branch's play-loop change. shard.json is not compared:
+/// it gains `args.explore`.
+#[test]
+fn datagen_explore_zero_npy_matches_main_hashes() {
+    let tmp = std::env::temp_dir().join(format!("kestrel-datagen-ex0-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    datagen::run(&cfg(tmp.clone(), 1, 3, 0)).unwrap();
+    let shard = tmp.join("000000");
+    let expected = [
+        (
+            "dense.npy",
+            "d3f1072b49e431390422a0e2dd0776d853c392b1a7f50554f48a073e3ae6c679",
+        ),
+        (
+            "ids.npy",
+            "a8be1719f6eabf2f859e6e86bed61519352f72c8ebc8c7320efb00270afb9e11",
+        ),
+        (
+            "game_id.npy",
+            "b1fdcbb45993dd58f89e3766cefcd86dd5a7048fe4051574c496f617e1cc81f3",
+        ),
+        (
+            "round.npy",
+            "c6e819fbd76de31405c83f6b3354e8fada2c7cc35fe7eb1716cb6c3a7bdd3b25",
+        ),
+        (
+            "seat.npy",
+            "4db993ebc7961cbdfa67f8d88a1f4bb341e7a9402fffde9b715aa34219e3134d",
+        ),
+        (
+            "label.npy",
+            "079d841b963cf0f9cae5cc22a42141bf1b9a927cb9d6e2110de46decff98b1fa",
+        ),
+        (
+            "hand_eval.npy",
+            "8ab2acd39369c84521c76a8223b2933bbd5242dfbf2b2a5c92a9e56cd9cd54b0",
+        ),
+        (
+            "search_value.npy",
+            "086c3a5eb6c3a3b3b89ecd896ce0950debc2261dae57f9bb9b61225a384c3164",
+        ),
+        (
+            "truncated.npy",
+            "9fe9d3eee35eb0c6162df794a636643f44d8fac323cc5d464f643114d1903b11",
+        ),
+        (
+            "deck_origin.npy",
+            "9fe9d3eee35eb0c6162df794a636643f44d8fac323cc5d464f643114d1903b11",
+        ),
+        (
+            "opp_origin.npy",
+            "9fe9d3eee35eb0c6162df794a636643f44d8fac323cc5d464f643114d1903b11",
+        ),
+        (
+            "package_assembled.npy",
+            "9fe9d3eee35eb0c6162df794a636643f44d8fac323cc5d464f643114d1903b11",
+        ),
+        (
+            "card_features.npy",
+            "15be6ac00ec72950eade1708398d7d5032a0e7e5806a2f2fd00b9e59c44ef3d3",
+        ),
+        (
+            "loc_features.npy",
+            "d9d3f26aa9e1169388329dc69ea5e3219b3b19eb855e974c81a29c0f589e9876",
+        ),
+    ];
+    for (name, want) in expected {
+        let got = sha256_file(&shard.join(name));
+        assert_eq!(got, want, "{name}");
+    }
+    assert_eq!(
+        sha256_file(&tmp.join("report.json")),
+        "6d124510c6cbed219d332693fe112c20cf32872725128554232305cab6dc7e02"
+    );
+    let explored = npy::read_u8_1d(shard.join("explored.npy")).unwrap();
+    assert!(!explored.is_empty());
+    assert!(
+        explored.iter().all(|&x| x == 0),
+        "explore=0 must write all-zero explored.npy"
+    );
+    let meta: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(shard.join("shard.json")).unwrap()).unwrap();
+    assert_eq!(meta["args"]["explore"].as_f64().unwrap(), 0.0);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn datagen_explore_one_flags_validate_and_replay() {
+    let tmp = std::env::temp_dir().join(format!("kestrel-datagen-ex1-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let games = 6u64;
+    let mut c = cfg(tmp.clone(), 2, games, games);
+    c.a = PolicySpec::parse("matrix").unwrap();
+    c.b = PolicySpec::parse("matrix").unwrap();
+    c.worlds = 2;
+    c.cands = 4;
+    c.explore = 1.0;
+    datagen::run(&c).unwrap();
+    let shard = tmp.join("000000");
+    let explored = npy::read_u8_1d(shard.join("explored.npy")).unwrap();
+    let seat = npy::read_u8_1d(shard.join("seat.npy")).unwrap();
+    let round = npy::read_u16_1d(shard.join("round.npy")).unwrap();
+    let gid = npy::read_u64_1d(shard.join("game_id.npy")).unwrap();
+    assert_eq!(explored.len(), seat.len());
+    assert_eq!(explored.len(), round.len());
+    assert_eq!(explored.len(), gid.len());
+    assert!(
+        explored.iter().any(|&x| x != 0),
+        "explore=1 should mark some rows (mix has >1 plan)"
+    );
+
+    let mut by_round: std::collections::BTreeMap<(u64, u16), [Option<u8>; 2]> =
+        std::collections::BTreeMap::new();
+    for i in 0..explored.len() {
+        let slot = &mut by_round.entry((gid[i], round[i])).or_insert([None, None]);
+        let s = seat[i] as usize;
+        assert!(s < 2, "seat {}", seat[i]);
+        assert!(slot[s].is_none(), "duplicate seat {} round {}", s, round[i]);
+        slot[s] = Some(explored[i]);
+    }
+    for ((g, r), seats) in &by_round {
+        let a = seats[0].expect("missing seat 0");
+        let b = seats[1].expect("missing seat 1");
+        assert_eq!(
+            a & 1,
+            (b >> 1) & 1,
+            "game {g} round {r}: seat0 bit0 != seat1 bit1 ({a} vs {b})"
+        );
+        assert_eq!(
+            b & 1,
+            (a >> 1) & 1,
+            "game {g} round {r}: seat1 bit0 != seat0 bit1 ({b} vs {a})"
+        );
+    }
+
+    let meta: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(shard.join("shard.json")).unwrap()).unwrap();
+    assert_eq!(meta["args"]["explore"].as_f64().unwrap(), 1.0);
+
+    let db = CardDb::load_dir(&cards_dir()).unwrap();
+    for idx in 0..games {
+        let path = tmp.join("records").join(format!("game_{idx}.json"));
+        let rec: record::Record =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for r in 0..rec.rounds.len() {
+            let st = record::replay(&db, &rec, r).unwrap();
+            assert_eq!(st.phase, Phase::Plan, "game {idx} round {r}");
+            for seat in 0..2 {
+                assert_eq!(
+                    plan::validate(&st, &db, seat, &rec.rounds[r][seat]),
+                    Ok(()),
+                    "game {idx} round {r} seat {seat} plan is illegal"
+                );
+            }
+        }
+        let st = record::replay(&db, &rec, rec.rounds.len()).unwrap();
+        let outcome = rec.meta["outcome"].as_str().unwrap();
+        match outcome {
+            "truncated" => assert!(st.outcome.is_none(), "game {idx} expected truncated"),
+            "win0" => assert_eq!(st.outcome, Some(Outcome::Win(0)), "game {idx}"),
+            "win1" => assert_eq!(st.outcome, Some(Outcome::Win(1)), "game {idx}"),
+            "draw" => assert_eq!(st.outcome, Some(Outcome::Draw), "game {idx}"),
+            other => panic!("game {idx} unknown outcome {other}"),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn datagen_explore_npy_identical_across_thread_counts() {
+    let tmp = std::env::temp_dir().join(format!("kestrel-datagen-ex-thr-{}", std::process::id()));
+    let d1 = tmp.join("t1");
+    let d2 = tmp.join("t2");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let mk = |out: std::path::PathBuf, threads: usize| {
+        let mut c = cfg(out, threads, 4, 0);
+        c.a = PolicySpec::parse("matrix").unwrap();
+        c.b = PolicySpec::parse("matrix").unwrap();
+        c.worlds = 2;
+        c.cands = 4;
+        c.explore = 1.0;
+        c
+    };
+    datagen::run(&mk(d1.clone(), 1)).unwrap();
+    datagen::run(&mk(d2.clone(), 2)).unwrap();
+    for name in [
+        "explored.npy",
+        "dense.npy",
+        "label.npy",
+        "search_value.npy",
+        "round.npy",
+        "seat.npy",
+    ] {
+        let a = std::fs::read(d1.join("000000").join(name)).unwrap();
+        let b = std::fs::read(d2.join("000000").join(name)).unwrap();
+        assert_eq!(a, b, "{name} differs across thread counts with --explore 1");
+    }
     let _ = std::fs::remove_dir_all(&tmp);
 }
