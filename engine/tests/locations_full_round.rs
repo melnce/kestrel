@@ -244,7 +244,9 @@ fn first_only(loc: &str, f: fn(&kestrel_engine::card::Traits)->bool) {
     let a: Vec<_> = (0..3).map(|_| h(&db,&mut st,0,"mouse")).collect(); let b: Vec<_> = (0..3).map(|_| h(&db,&mut st,1,"mouse")).collect();
     st.priority = 0;
     go(&db,&mut st, (0..3).map(|i| pu(a[i],0,i as u8)).collect(), (0..3).map(|i| pu(b[i],0,i as u8)).collect());
-    assert_eq!(st.players[0].hand.len(), 2); assert_eq!(st.players[1].hand.len(), 1);
+    // Same-checkpoint fill (face-down at reveal start): both draw, then each
+    // gets the round-2 draw. Owner 2026-12-21.
+    assert_eq!(st.players[0].hand.len(), 2); assert_eq!(st.players[1].hand.len(), 2);
 }
 #[test] fn l37_london() {
     let db = load_sets(); let mut st = setup(&db, 0, "loc-london-bridge"); fight(&db,&mut st);
@@ -266,7 +268,8 @@ fn first_only(loc: &str, f: fn(&kestrel_engine::card::Traits)->bool) {
     let db = load_sets(); let mut st = setup(&db, 0, "loc-overloaded-circuit");
     let a: Vec<_> = (0..3).map(|_| h(&db,&mut st,0,"mouse")).collect(); let b: Vec<_> = (0..3).map(|_| h(&db,&mut st,1,"mouse")).collect();
     go(&db,&mut st, (0..3).map(|i| pu(a[i],0,i as u8)).collect(), (0..3).map(|i| pu(b[i],0,i as u8)).collect());
-    assert_eq!(hp(&st,1,0), 15); assert_eq!(hp(&st,0,0), 20);
+    // Same-checkpoint fill: both barriers take 5. Owner 2026-12-21.
+    assert_eq!(hp(&st,1,0), 15); assert_eq!(hp(&st,0,0), 15);
 }
 #[test] fn l43_poison_grounds() {
     let db = load_sets(); let mut st = setup(&db, 0, "loc-poison-grounds");

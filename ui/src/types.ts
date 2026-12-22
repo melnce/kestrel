@@ -141,6 +141,8 @@ export type CatalogDeck = {
   cards: string[];
   /** True for community lists under `decks/meta/`. */
   meta: boolean;
+  /** True for Christmas Clash lists under `decks/clash/` (sandbox picker only). */
+  clash: boolean;
 };
 
 export type Catalog = {
