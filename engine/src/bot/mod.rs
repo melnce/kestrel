@@ -15,6 +15,7 @@ pub mod par;
 pub mod pnet;
 pub mod review;
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -24,6 +25,24 @@ use crate::plan::Plan;
 use crate::rng::Rng;
 use crate::sim::{random_plan, GameResult};
 use crate::state::{Outcome, Phase, State, BARRIERS_TO_LOSE};
+
+thread_local! {
+    static LEAF_SCRATCH: RefCell<Vec<State>> = const { RefCell::new(Vec::new()) };
+}
+
+fn take_leaf_scratch(st: &State) -> State {
+    LEAF_SCRATCH.with(|pool| match pool.borrow_mut().pop() {
+        Some(mut s) => {
+            s.clone_from_reuse(st);
+            s
+        }
+        None => st.clone(),
+    })
+}
+
+fn put_leaf_scratch(st: State) {
+    LEAF_SCRATCH.with(|pool| pool.borrow_mut().push(st));
+}
 
 pub use candidates::{
     candidates, candidates_tagged, greedy_plan, is_saturated, pack_saturated, prune_candidates,
@@ -191,7 +210,23 @@ pub(crate) fn try_resolve_eval(
     weights: &EvalWeights,
     net: Option<&ValueNet>,
 ) -> f32 {
-    resolve_leaf(st, db, me, plans, weights, net).1
+    score_leaf(st, db, me, plans, weights, net)
+}
+
+/// Resolve `plans` on a reused scratch clone of `st` and return only the score.
+pub(crate) fn score_leaf(
+    st: &State,
+    db: &CardDb,
+    me: usize,
+    plans: [&Plan; 2],
+    weights: &EvalWeights,
+    net: Option<&ValueNet>,
+) -> f32 {
+    let mut fork = take_leaf_scratch(st);
+    game::resolve_round(db, &mut fork, plans);
+    let v = leaf_value(&fork, db, me, weights, net);
+    put_leaf_scratch(fork);
+    v
 }
 
 /// Resolve `plans` on a clone of `st` and return the leaf together with its score.

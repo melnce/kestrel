@@ -1,14 +1,13 @@
 //! Rules: game setup, the round loop, effects, combat, barriers.
 //! Section numbers refer to `rules/rulebook.md`.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
 
 use serde::Serialize;
 
 use crate::card::{Ability, Amount, Condition, Effect, Filter, HealAmount, Kind, Modifier, Of, Pick, Scope, Selector, Side, Traits, Trigger, Where, Zone};
 use crate::db::{CardDb, CardId, LocId};
-use crate::plan::{Plan, PlanState, Play, Target};
+use crate::plan::{Plan, Play, Target};
 use crate::rng::Rng;
 use crate::state::*;
 
@@ -61,7 +60,7 @@ struct Ctx {
     subject_card: Option<CardId>,
     targets: Vec<Target>,
     choices: Vec<u8>,
-    bindings: HashMap<String, Bound>,
+    bindings: Vec<(String, Bound)>,
     depth: u32,
     target_survived: bool,
     /// Zone the listening card currently sits in.
@@ -74,7 +73,16 @@ struct Ctx {
     /// `Target::Char` positions → uid. Per-player snapshot of that player's
     /// planning view (own Moves applied, opponent's not); own units that
     /// enter from this plan are inserted at their planned space (A39).
-    chosen_chars: HashMap<(u8, u8, u8), Uid>,
+    chosen_chars: ChosenChars,
+}
+
+/// 18 board slots: `p * 9 + l * 3 + s`.
+type ChosenChars = [Option<Uid>; 18];
+
+#[inline]
+fn chosen_idx(p: u8, l: u8, s: u8) -> usize {
+    debug_assert!((p as usize) < 2 && (l as usize) < LOCATIONS && (s as usize) < SPACES);
+    (p as usize) * (LOCATIONS * SPACES) + (l as usize) * SPACES + (s as usize)
 }
 
 impl Ctx {
@@ -89,7 +97,7 @@ impl Ctx {
             subject_card: None,
             targets: Vec::new(),
             choices: Vec::new(),
-            bindings: HashMap::new(),
+            bindings: Vec::new(),
             depth: 0,
             target_survived: false,
             listen_zone: Zone::Field,
@@ -97,8 +105,23 @@ impl Ctx {
             prev_loc: None,
             prev_space: None,
             spell_to_hand: false,
-            chosen_chars: HashMap::new(),
+            chosen_chars: [None; 18],
         }
+    }
+
+    fn bind(&mut self, name: String, val: Bound) {
+        if let Some((_, b)) = self.bindings.iter_mut().find(|(n, _)| *n == name) {
+            *b = val;
+        } else {
+            self.bindings.push((name, val));
+        }
+    }
+
+    fn bound(&self, name: &str) -> Option<Bound> {
+        self.bindings
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, b)| *b)
     }
 }
 
@@ -139,6 +162,14 @@ pub fn card_cost_snap(state: &State, db: &CardDb, p: usize, h: &HandCard, snap: 
 
 pub fn unit_traits_snap(db: &CardDb, st: &State, p: usize, l: usize, s: usize, snap: &StaticsSnap) -> Traits {
     traits_from(snap_view(snap), db, st, p, l, s)
+}
+
+pub fn unit_power_snap(st: &State, p: usize, l: usize, s: usize, snap: &StaticsSnap) -> i32 {
+    power_from(snap_view(snap), st, p, l, s)
+}
+
+pub fn unit_remaining_snap(st: &State, p: usize, l: usize, s: usize, snap: &StaticsSnap) -> i32 {
+    remaining_from(snap_view(snap), st, p, l, s)
 }
 
 fn kind_ok(db: &CardDb, card: CardId, kind: Option<&str>) -> bool {
@@ -525,6 +556,8 @@ const EMPTY_VIEW: BoardView = BoardView {
 /// on occupied slots. Same contents as the previous `UnitSnap`/`LocSnap` key.
 #[derive(Clone, Copy)]
 struct StaticsKey {
+    /// `CardDb` instance, not a pointer (addresses reuse).
+    db_id: u32,
     moves_this_game: [u32; 2],
     times_discarded_this_game: [u32; 2],
     returned_to_hand_this_game: u32,
@@ -620,7 +653,10 @@ fn emblems_overflow(st: &State) -> bool {
 /// Exact `==` of every input `board_view` reads. No hash, no pointer.
 /// Occupancy first: a summon/death misses without packing units.
 #[inline]
-fn key_matches(st: &State, k: &StaticsKey) -> bool {
+fn key_matches(db: &CardDb, st: &State, k: &StaticsKey) -> bool {
+    if k.db_id != db.instance_id() {
+        return false;
+    }
     if k.emblems_overflow {
         return false;
     }
@@ -685,7 +721,7 @@ fn key_matches(st: &State, k: &StaticsKey) -> bool {
     true
 }
 
-fn statics_key(st: &State) -> StaticsKey {
+fn statics_key(db: &CardDb, st: &State) -> StaticsKey {
     let occ = occupancy(st);
     let mut units = [PackedUnit::default(); 18];
     let mut bit = 1u32;
@@ -713,6 +749,7 @@ fn statics_key(st: &State) -> StaticsKey {
         }
     }
     StaticsKey {
+        db_id: db.instance_id(),
         moves_this_game: st.moves_this_game,
         times_discarded_this_game: st.times_discarded_this_game,
         returned_to_hand_this_game: st.returned_to_hand_this_game,
@@ -727,16 +764,165 @@ fn statics_key(st: &State) -> StaticsKey {
     }
 }
 
+/// Packed inputs `view_is_empty_scan` reads. Occupancy + card ids, not mute
+/// or traits: the scan ignores silence (matching the historical function).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ViewEmptyKey {
+    /// `CardDb` instance, not a pointer (addresses reuse).
+    db_id: u32,
+    loc_id: [LocId; LOCATIONS],
+    loc_flags: u8,
+    occ: u32,
+    cards: [CardId; 18],
+    emblem_n: [u8; 2],
+    emblems: [[CardId; 8]; 2],
+    revealing: Uid,
+    overflow: bool,
+}
+
+thread_local! {
+    static VIEW_EMPTY_MEMO: Cell<Option<(ViewEmptyKey, bool)>> = const { Cell::new(None) };
+}
+
+fn view_empty_key(db: &CardDb, st: &State) -> ViewEmptyKey {
+    let mut cards = [0; 18];
+    let mut occ = 0u32;
+    let mut bit = 1u32;
+    let mut i = 0;
+    for p in 0..2 {
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                if let Some(u) = st.board[p][l][s].as_ref() {
+                    occ |= bit;
+                    cards[i] = u.card;
+                }
+                bit <<= 1;
+                i += 1;
+            }
+        }
+    }
+    let mut loc_id = [0; LOCATIONS];
+    for l in 0..LOCATIONS {
+        loc_id[l] = st.locations[l].id;
+    }
+    let mut emblem_n = [0u8; 2];
+    let mut emblems = [[0; 8]; 2];
+    let mut overflow = false;
+    for p in 0..2 {
+        let n = st.players[p].emblems.len();
+        if n > 8 {
+            overflow = true;
+        }
+        emblem_n[p] = n.min(8) as u8;
+        for (i, e) in st.players[p].emblems.iter().take(8).enumerate() {
+            emblems[p][i] = e.card;
+        }
+    }
+    ViewEmptyKey {
+        db_id: db.instance_id(),
+        loc_id,
+        loc_flags: loc_flags(st),
+        occ,
+        cards,
+        emblem_n,
+        emblems,
+        revealing: st.revealing.unwrap_or(0),
+        overflow,
+    }
+}
+
+/// Compare `st` to a cached key without packing a new one. Occupancy first.
+fn view_empty_key_matches(db: &CardDb, st: &State, k: &ViewEmptyKey) -> bool {
+    if k.db_id != db.instance_id() {
+        return false;
+    }
+    if k.overflow {
+        return false;
+    }
+    let occ = occupancy(st);
+    if occ != k.occ {
+        return false;
+    }
+    if loc_flags(st) != k.loc_flags {
+        return false;
+    }
+    if k.revealing != st.revealing.unwrap_or(0) {
+        return false;
+    }
+    for l in 0..LOCATIONS {
+        if k.loc_id[l] != st.locations[l].id {
+            return false;
+        }
+    }
+    for p in 0..2 {
+        let emblems = &st.players[p].emblems;
+        if emblems.len() > 8 || k.emblem_n[p] as usize != emblems.len() {
+            return false;
+        }
+        for (i, e) in emblems.iter().enumerate() {
+            if k.emblems[p][i] != e.card {
+                return false;
+            }
+        }
+    }
+    let mut bit = 1u32;
+    let mut i = 0;
+    for p in 0..2 {
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                if occ & bit != 0 {
+                    let u = st.board[p][l][s].as_ref().unwrap();
+                    if k.cards[i] != u.card {
+                        return false;
+                    }
+                }
+                bit <<= 1;
+                i += 1;
+            }
+        }
+    }
+    true
+}
+
 /// True when `board_view` would be empty: no overlay/silence static on a live
 /// location or unsilenced unit, and no emblem whose ability is itself static.
 /// KeepMana / damageMultiplier / barrierRespawn / redirect are walked at use
 /// and do not populate the view, so they do not disable this path.
 #[inline]
 fn view_is_empty(db: &CardDb, st: &State) -> bool {
-    for l in 0..LOCATIONS {
-        if loc_live(st, l) && db.location(st.locations[l].id).has_view_statics {
-            return false;
-        }
+    let hit = VIEW_EMPTY_MEMO.with(|c| {
+        c.get()
+            .and_then(|(pk, pv)| view_empty_key_matches(db, st, &pk).then_some(pv))
+    });
+    if let Some(pv) = hit {
+        debug_assert_eq!(
+            pv,
+            view_is_empty_scan(db, st),
+            "view_is_empty memo drifted from a fresh scan"
+        );
+        return pv;
+    }
+    let v = view_is_empty_scan(db, st);
+    let k = view_empty_key(db, st);
+    if !k.overflow {
+        VIEW_EMPTY_MEMO.with(|c| c.set(Some((k, v))));
+    }
+    v
+}
+
+#[inline]
+fn view_is_empty_scan(db: &CardDb, st: &State) -> bool {
+    let locs = &db.locations;
+    let sl = &st.locations;
+    // Three locations, unrolled: the common empty-view path still hits these.
+    if sl[0].revealed && !sl[0].ruined && locs[sl[0].id as usize].has_view_statics {
+        return false;
+    }
+    if sl[1].revealed && !sl[1].ruined && locs[sl[1].id as usize].has_view_statics {
+        return false;
+    }
+    if sl[2].revealed && !sl[2].ruined && locs[sl[2].id as usize].has_view_statics {
+        return false;
     }
     for p in 0..2 {
         if st.players[p].emblems.is_empty() {
@@ -751,11 +937,12 @@ fn view_is_empty(db: &CardDb, st: &State) -> bool {
     if !db.any_unit_view_statics {
         return true;
     }
+    let cards = &db.cards;
     for p in 0..2 {
         for l in 0..LOCATIONS {
             for s in 0..SPACES {
                 if let Some(u) = st.board[p][l][s].as_ref() {
-                    if db.card(u.card).has_view_statics {
+                    if cards[u.card as usize].has_view_statics {
                         return false;
                     }
                 }
@@ -1000,7 +1187,7 @@ fn with_view_cached<R>(db: &CardDb, st: &State, f: impl FnOnce(&BoardView) -> R)
     let mut f = Some(f);
     let hit = STATICS_CACHE.with(|c| {
         c.borrow().as_ref().and_then(|(k, v)| {
-            if key_matches(st, k) {
+            if key_matches(db, st, k) {
                 Some((f.take().unwrap())(v))
             } else {
                 None
@@ -1014,7 +1201,7 @@ fn with_view_cached<R>(db: &CardDb, st: &State, f: impl FnOnce(&BoardView) -> R)
     let v = board_view(db, st);
     let r = f(&v);
     STATICS_CACHE.with(|c| {
-        *c.borrow_mut() = Some((statics_key(st), v));
+        *c.borrow_mut() = Some((statics_key(db, st), v));
     });
     r
 }
@@ -1680,7 +1867,7 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
     place_face_down_plans(st, &checked);
     set_aside_planned(st, &checked);
     check_fills(db, st, 0);
-    let mut move_chars = HashMap::new();
+    let mut move_chars: ChosenChars = [None; 18];
     for p in order {
         for play in &checked[p] {
             if st.is_over() {
@@ -1818,15 +2005,53 @@ fn restore_unresolved_planned(st: &mut State) {
 
 /// Bind this player's `Target::Char`s from the board as they planned it:
 /// their own planned Moves applied, the opponent's not (rulebook 5.3/5.4).
-fn snapshot_char_targets(st: &State, plan: &Plan, planner: usize) -> HashMap<(u8, u8, u8), Uid> {
-    let mut ps = PlanState::default();
+///
+/// Same answer as looking up `planning_view` uids, without cloning `State`.
+fn snapshot_char_targets(st: &State, plan: &Plan, planner: usize) -> ChosenChars {
+    let mut has_char = false;
     for play in plan {
-        if let Play::Move { unit, l, s } = play {
-            ps.planned_moves.push((*unit, *l, *s));
+        let targets: &[Target] = match play {
+            Play::Unit { targets, .. } | Play::Spell { targets, .. } => targets,
+            Play::Move { .. } => continue,
+        };
+        if targets.iter().any(|t| matches!(t, Target::Char { .. })) {
+            has_char = true;
+            break;
         }
     }
-    let view = crate::plan::planning_view(st, planner, &ps);
-    let mut m = HashMap::new();
+    if !has_char {
+        return [None; 18];
+    }
+
+    let mut overlay = [[[None; SPACES]; LOCATIONS]; 2];
+    for p in 0..2 {
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                if let Some(u) = st.board[p][l][s].as_ref() {
+                    overlay[p][l][s] = Some(u.uid);
+                }
+            }
+        }
+    }
+    for play in plan {
+        if let Play::Move { unit, l, s } = play {
+            // Same skip rules as `plan::relocate_planned_moves`.
+            let Some((q, l0, s0)) = find_uid_overlay(&overlay, *unit) else {
+                continue;
+            };
+            if q != planner {
+                continue;
+            }
+            let (l, s) = (*l as usize, *s as usize);
+            if (l0, s0) == (l, s) || overlay[planner][l][s].is_some() {
+                continue;
+            }
+            let u = overlay[planner][l0][s0].take();
+            overlay[planner][l][s] = u;
+        }
+    }
+
+    let mut m: ChosenChars = [None; 18];
     for play in plan {
         let targets: &[Target] = match play {
             Play::Unit { targets, .. } | Play::Spell { targets, .. } => targets,
@@ -1834,8 +2059,8 @@ fn snapshot_char_targets(st: &State, plan: &Plan, planner: usize) -> HashMap<(u8
         };
         for t in targets {
             if let Target::Char { p, l, s } = *t {
-                if let Some(u) = view.board[p as usize][l as usize][s as usize].as_ref() {
-                    m.insert((p, l, s), u.uid);
+                if let Some(uid) = overlay[p as usize][l as usize][s as usize] {
+                    m[chosen_idx(p, l, s)] = Some(uid);
                 }
             }
         }
@@ -1843,7 +2068,23 @@ fn snapshot_char_targets(st: &State, plan: &Plan, planner: usize) -> HashMap<(u8
     m
 }
 
-fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars: &mut HashMap<(u8, u8, u8), Uid>) {
+fn find_uid_overlay(
+    board: &[[[Option<Uid>; SPACES]; LOCATIONS]; 2],
+    uid: Uid,
+) -> Option<(usize, usize, usize)> {
+    for p in 0..2 {
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                if board[p][l][s] == Some(uid) {
+                    return Some((p, l, s));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars: &mut ChosenChars) {
     match play {
         Play::Unit { hand, l, s, targets, choices } => {
             let planned_s = *s;
@@ -1876,7 +2117,10 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
             stamp_muted_if_stripped(db, st, p, l, s);
             // A39: later Chosen targets on this own planned space bind to this uid.
             // Keep an existing snapshot entry (a character already stood there).
-            chosen_chars.entry((p as u8, l as u8, planned_s)).or_insert(uid);
+            let slot = chosen_idx(p as u8, l as u8, planned_s);
+            if chosen_chars[slot].is_none() {
+                chosen_chars[slot] = Some(uid);
+            }
             apply_hand_deltas(st, uid, h.uid);
             st.played_this_round[p][l] = true;
             if let Some(u) = st.board[p][l][s].as_mut() {
@@ -3050,19 +3294,74 @@ fn discard_card(db: &CardDb, st: &mut State, p: usize, h: HandCard, fire: bool, 
 
 // ---------------------------------------------------------------- effects
 
-fn players_for(p: usize, side: Option<Side>) -> Vec<usize> {
-    match side.unwrap_or(Side::Any) {
-        Side::Ally => vec![p],
-        Side::Enemy => vec![1 - p],
-        Side::Any => vec![p, 1 - p],
+#[derive(Clone, Copy)]
+struct PlayersFor {
+    a: usize,
+    b: usize,
+    n: u8,
+}
+
+impl PlayersFor {
+    fn contains(self, q: &usize) -> bool {
+        (self.n >= 1 && self.a == *q) || (self.n == 2 && self.b == *q)
     }
 }
 
-fn locs_for(scope: Option<Scope>, here: Option<usize>) -> Vec<usize> {
+impl IntoIterator for PlayersFor {
+    type Item = usize;
+    type IntoIter = core::iter::Take<core::array::IntoIter<usize, 2>>;
+    fn into_iter(self) -> Self::IntoIter {
+        [self.a, self.b].into_iter().take(self.n as usize)
+    }
+}
+
+fn players_for(p: usize, side: Option<Side>) -> PlayersFor {
+    match side.unwrap_or(Side::Any) {
+        Side::Ally => PlayersFor { a: p, b: p, n: 1 },
+        Side::Enemy => PlayersFor {
+            a: 1 - p,
+            b: 1 - p,
+            n: 1,
+        },
+        Side::Any => PlayersFor { a: p, b: 1 - p, n: 2 },
+    }
+}
+
+#[derive(Clone, Copy)]
+struct LocsFor {
+    data: [usize; 3],
+    n: u8,
+}
+
+impl IntoIterator for LocsFor {
+    type Item = usize;
+    type IntoIter = core::iter::Take<core::array::IntoIter<usize, 3>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.data.into_iter().take(self.n as usize)
+    }
+}
+
+fn locs_for(scope: Option<Scope>, here: Option<usize>) -> LocsFor {
     match (scope.unwrap_or(Scope::Everywhere), here) {
-        (Scope::Here, Some(l)) => vec![l],
-        (Scope::OtherLocations, Some(l)) => (0..LOCATIONS).filter(|&x| x != l).collect(),
-        _ => (0..LOCATIONS).collect(),
+        (Scope::Here, Some(l)) => LocsFor {
+            data: [l, 0, 0],
+            n: 1,
+        },
+        (Scope::OtherLocations, Some(l)) => {
+            let mut data = [0; 3];
+            let mut n = 0u8;
+            for x in 0..LOCATIONS {
+                if x != l {
+                    data[n as usize] = x;
+                    n += 1;
+                }
+            }
+            LocsFor { data, n }
+        }
+        _ => LocsFor {
+            data: [0, 1, 2],
+            n: LOCATIONS as u8,
+        },
     }
 }
 
@@ -3078,8 +3377,8 @@ fn sort_played_this_round(st: &State, v: &mut [Ref]) {
 }
 
 fn bound_loc(st: &State, ctx: &Ctx, name: &str) -> Option<(usize, usize)> {
-    match ctx.bindings.get(name)? {
-        Bound::Unit(uid) => st.find_uid(*uid).map(|(_, l, s)| (l, s)),
+    match ctx.bound(name)? {
+        Bound::Unit(uid) => st.find_uid(uid).map(|(_, l, s)| (l, s)),
         Bound::Hand(..) | Bound::Card(_) => None,
     }
 }
@@ -3178,7 +3477,7 @@ fn select(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) -> Vec<Ref
                     let planned = (q, l, s);
                     let q = q as usize;
                     let side_ok = players_for(p, sel.side).contains(&q);
-                    let Some(uid) = ctx.chosen_chars.get(&planned).copied() else {
+                    let Some(uid) = ctx.chosen_chars[chosen_idx(planned.0, planned.1, planned.2)] else {
                         return Vec::new();
                     };
                     let Some((aq, al, as_)) = st.find_uid(uid) else {
@@ -3205,7 +3504,7 @@ fn select(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) -> Vec<Ref
                 Target::Space { .. } => Vec::new(),
             }
         }
-        Pick::Bound => match sel.reference.as_ref().and_then(|r| ctx.bindings.get(r)).copied() {
+        Pick::Bound => match sel.reference.as_ref().and_then(|r| ctx.bound(r)) {
             Some(Bound::Unit(uid)) => st.find_uid(uid).map(|(a, b, c)| vec![Ref::Unit(a, b, c)]).unwrap_or_default(),
             Some(Bound::Hand(q, uid)) => {
                 if st.players[q].hand.iter().any(|h| h.uid == uid) {
@@ -3595,9 +3894,7 @@ fn cond_ok(db: &CardDb, st: &mut State, cond: &Condition, ctx: &mut Ctx) -> bool
             !st.played_this_round[who][l]
         }
         Condition::BoundMatches { reference, filter } => ctx
-            .bindings
-            .get(reference)
-            .copied()
+            .bound(reference)
             .and_then(|b| bound_card(st, db, b))
             .is_some_and(|c| card_filter(db, c, filter)),
         Condition::NotInHand { card } => {
@@ -3630,11 +3927,11 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         match src_refs.first() {
                             Some(Ref::Unit(q, l, s)) => {
                                 if let Some(u) = st.board[*q][*l][*s].as_ref() {
-                                    ctx.bindings.insert(name.clone(), Bound::Unit(u.uid));
+                                    ctx.bind(name.clone(), Bound::Unit(u.uid));
                                 }
                             }
                             Some(Ref::Hand(q, uid)) => {
-                                ctx.bindings.insert(name.clone(), Bound::Hand(*q, *uid));
+                                ctx.bind(name.clone(), Bound::Hand(*q, *uid));
                             }
                             _ => {}
                         }
@@ -3659,7 +3956,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         ctx.loc = Some(l);
                         ctx.space = Some(s);
                         if let (Some(b), Some(uid)) = (bind, uid) {
-                            ctx.bindings.insert(b.clone(), Bound::Unit(uid));
+                            ctx.bind(b.clone(), Bound::Unit(uid));
                         }
                     }
                     Ref::Barrier(q, l) => damage_barrier(db, st, q, l, n, src, ctx.depth),
@@ -3674,7 +3971,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     if let Some(u) = st.board[q][l][s].as_mut() {
                         u.doomed = true;
                         if let Some(b) = bind {
-                            ctx.bindings.insert(b.clone(), Bound::Unit(u.uid));
+                            ctx.bind(b.clone(), Bound::Unit(u.uid));
                         }
                         // Spells have no "here"; later `eachOther` is relative to this unit
                         // (Off With Your Head).
@@ -3900,7 +4197,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         st.note_known_hand(p, uid, cid);
                     }
                     if let Some(b) = bind {
-                        ctx.bindings.insert(b.clone(), Bound::Hand(p, uid));
+                        ctx.bind(b.clone(), Bound::Hand(p, uid));
                     }
                 }
             }
@@ -3919,7 +4216,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 for _ in 0..count.unwrap_or(1) {
                     if let Some(uid) = draw_from(db, st, w, deck_owner, filter.as_ref(), pick.as_deref(), *set_cost, ctx.depth) {
                         if let Some(b) = bind {
-                            ctx.bindings.insert(b.clone(), Bound::Hand(w, uid));
+                            ctx.bind(b.clone(), Bound::Hand(w, uid));
                         }
                     }
                 }
@@ -3949,7 +4246,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                             let cid = h.card;
                             discard_card(db, st, q, h, true, ctx.depth);
                             if let Some(b) = bind {
-                                ctx.bindings.insert(b.clone(), Bound::Card(cid));
+                                ctx.bind(b.clone(), Bound::Card(cid));
                             }
                         }
                     }
@@ -4038,7 +4335,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 // (En Passant damage from `a`) no-ops when the move failed. [C 2026-12-14]
                 if moved {
                     if let Some(b) = bind {
-                        ctx.bindings.insert(b.clone(), Bound::Unit(uid));
+                        ctx.bind(b.clone(), Bound::Unit(uid));
                     }
                 }
             }
@@ -4062,7 +4359,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     st.note_known_hand(p, uid, ctx.card);
                     ctx.spell_to_hand = true;
                     if let Some(b) = bind {
-                        ctx.bindings.insert(b.clone(), Bound::Hand(p, uid));
+                        ctx.bind(b.clone(), Bound::Hand(p, uid));
                     }
                 }
             }
@@ -4097,7 +4394,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                                 st.note_known_hand(q, uid, card);
                                 ctx.self_uid = Some(uid);
                                 if let Some(b) = bind {
-                                    ctx.bindings.insert(b.clone(), Bound::Hand(q, uid));
+                                    ctx.bind(b.clone(), Bound::Hand(q, uid));
                                 }
                             }
                         }
@@ -4112,7 +4409,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                                     ctx.self_uid = Some(uid);
                                     ctx.listen_zone = Zone::Hand;
                                     if let Some(b) = bind {
-                                        ctx.bindings.insert(b.clone(), Bound::Hand(q, uid));
+                                        ctx.bind(b.clone(), Bound::Hand(q, uid));
                                     }
                                 }
                             }
@@ -4162,7 +4459,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
             };
             for e in effects {
                 if let Effect::Discard { target, .. } = e {
-                    if let Some(Bound::Hand(q, uid)) = target.reference.as_ref().and_then(|r| ctx.bindings.get(r)).copied() {
+                    if let Some(Bound::Hand(q, uid)) = target.reference.as_ref().and_then(|r| ctx.bound(r)) {
                         if let Some(h) = st.players[q].hand.iter_mut().find(|h| h.uid == uid) {
                             h.discard_before_combat = Some(round);
                         }

@@ -175,6 +175,7 @@ pub fn evaluate_weighted(st: &State, db: &CardDb, me: usize, w: &EvalWeights) ->
 /// the game is already over. Used as a saturated-score gradient only.
 pub fn evaluate_ongoing(st: &State, db: &CardDb, me: usize, w: &EvalWeights) -> f32 {
     let opp = 1 - me;
+    let snap = game::statics_snap(db, st);
     let mut x = 0.0f32;
     x += w.destroyed * (st.players[opp].destroyed as f32 - st.players[me].destroyed as f32);
 
@@ -197,25 +198,25 @@ pub fn evaluate_ongoing(st: &State, db: &CardDb, me: usize, w: &EvalWeights) -> 
             let mine = st.board[me][l][s]
                 .as_ref()
                 .filter(|u| !u.doomed)
-                .filter(|_| game::unit_remaining(db, st, me, l, s) > 0);
+                .filter(|_| game::unit_remaining_snap(st, me, l, s, &snap) > 0);
             let theirs = st.board[opp][l][s]
                 .as_ref()
                 .filter(|u| !u.doomed)
-                .filter(|_| game::unit_remaining(db, st, opp, l, s) > 0);
+                .filter(|_| game::unit_remaining_snap(st, opp, l, s, &snap) > 0);
             if mine.is_some() {
-                let pow = game::unit_power(db, st, me, l, s) as f32;
+                let pow = game::unit_power_snap(st, me, l, s, &snap) as f32;
                 my_pow += pow;
-                my_hp += game::unit_remaining(db, st, me, l, s) as f32;
+                my_hp += game::unit_remaining_snap(st, me, l, s, &snap) as f32;
                 // Rulebook 2.3 / 7.4: space *s* faces space *s*; empty across hits the barrier.
-                if theirs.is_none() && !game::unit_traits(db, st, me, l, s).stun {
+                if theirs.is_none() && !game::unit_traits_snap(db, st, me, l, s, &snap).stun {
                     my_unb += pow;
                 }
             }
             if theirs.is_some() {
-                let pow = game::unit_power(db, st, opp, l, s) as f32;
+                let pow = game::unit_power_snap(st, opp, l, s, &snap) as f32;
                 their_pow += pow;
-                their_hp += game::unit_remaining(db, st, opp, l, s) as f32;
-                if mine.is_none() && !game::unit_traits(db, st, opp, l, s).stun {
+                their_hp += game::unit_remaining_snap(st, opp, l, s, &snap) as f32;
+                if mine.is_none() && !game::unit_traits_snap(db, st, opp, l, s, &snap).stun {
                     their_unb += pow;
                 }
             }
