@@ -427,6 +427,10 @@ impl Eq for Obs {}
 pub struct Vocab {
     pub strings: Vec<String>,
     by_str: HashMap<String, u16>,
+    /// Token per `CardId`, filled by `from_db`. Empty when built from strings.
+    card_tok: Vec<u16>,
+    /// Token per `LocId`, filled by `from_db`.
+    loc_tok: Vec<u16>,
 }
 
 impl Vocab {
@@ -441,7 +445,10 @@ impl Vocab {
             VOCAB_UNREVEALED_STR.to_string(),
         ];
         strings.extend(ids);
-        Self::from_strings(strings)
+        let mut v = Self::from_strings(strings);
+        v.card_tok = db.cards.iter().map(|c| v.get(&c.id)).collect();
+        v.loc_tok = db.locations.iter().map(|l| v.get(&l.id)).collect();
+        v
     }
 
     pub fn from_strings(strings: Vec<String>) -> Self {
@@ -449,7 +456,12 @@ impl Vocab {
         for (i, s) in strings.iter().enumerate() {
             by_str.insert(s.clone(), i as u16);
         }
-        Vocab { strings, by_str }
+        Vocab {
+            strings,
+            by_str,
+            card_tok: Vec::new(),
+            loc_tok: Vec::new(),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -461,6 +473,9 @@ impl Vocab {
     }
 
     pub fn card(&self, db: &CardDb, id: CardId) -> u16 {
+        if let Some(&t) = self.card_tok.get(id as usize) {
+            return t;
+        }
         if (id as usize) >= db.cards.len() {
             return VOCAB_UNKNOWN;
         }
@@ -468,6 +483,9 @@ impl Vocab {
     }
 
     pub fn loc(&self, db: &CardDb, id: LocId) -> u16 {
+        if let Some(&t) = self.loc_tok.get(id as usize) {
+            return t;
+        }
         if (id as usize) >= db.locations.len() {
             return VOCAB_UNKNOWN;
         }
