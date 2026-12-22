@@ -99,6 +99,7 @@ ORIGIN_FILES = ("deck_origin.npy", "opp_origin.npy", "package_assembled.npy")
 
 def load_shards(paths: list[Path]):
     dense, ids, gid, rnd, seat, label, hand, search, trunc = [], [], [], [], [], [], [], [], []
+    explored: list = []
     own_o, opp_o, pkg = [], [], []
     has_origin = True
     vocab = None
@@ -150,6 +151,11 @@ def load_shards(paths: list[Path]):
         else:
             search.append(np.full((dense[-1].shape[0],), np.nan, dtype=np.float32))
         trunc.append(np.load(p / "truncated.npy", mmap_mode="r"))
+        ex_path = p / "explored.npy"
+        if ex_path.is_file():
+            explored.append(np.load(ex_path, mmap_mode="r"))
+        else:
+            explored.append(np.zeros((dense[-1].shape[0],), dtype=np.uint8))
         if uses_features(layout):
             cf = p / "card_features.npy"
             lf = p / "loc_features.npy"
@@ -182,6 +188,7 @@ def load_shards(paths: list[Path]):
         "hand_eval": hand,
         "search_value": search,
         "truncated": trunc,
+        "explored": explored,
         "vocab": vocab,
         "layout_version": layout,
         "card_features": card_feat,
@@ -324,14 +331,26 @@ def lambda_targets(
     label: np.ndarray,
     search: np.ndarray,
     lam: float,
+    explored: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Per seat and game, G_T = label, G_t = (1-L)·v_{t+1} + L·G_{t+1}."""
+    """Per seat and game, G_T = label, G_t = (1-L)·v_{t+1} + L·G_{t+1}.
+
+    A row with ``explored != 0`` uses its own ``search_value`` as the target
+    and as G for earlier rows, so nothing after a random move leaks backwards.
+    If that ``search_value`` is not finite, this row and all earlier rows of
+    the same game and seat are NaN (dropped from training). With all-zero
+    ``explored`` the arithmetic is the same as the no-exploration formula.
+    """
     gid = np.asarray(gid)
     rnd = np.asarray(rnd)
     seat = np.asarray(seat)
     label = np.asarray(label, dtype=np.float64)
     search = np.asarray(search, dtype=np.float64)
     n = int(label.shape[0])
+    if explored is None:
+        explored = np.zeros(n, dtype=np.uint8)
+    else:
+        explored = np.asarray(explored)
     target = label.copy()
     groups: dict[tuple[int, int], list[int]] = {}
     for i in range(n):
@@ -343,8 +362,24 @@ def lambda_targets(
             continue
         g = float(label[idxs[-1]])
         target[idxs[-1]] = g
+        last_i = idxs[-1]
+        if int(explored[last_i]) != 0:
+            if not np.isfinite(search[last_i]):
+                for j in idxs:
+                    target[j] = np.nan
+                continue
+            g = float(search[last_i])
+            target[last_i] = g
         for k in range(len(idxs) - 2, -1, -1):
             i = idxs[k]
+            if int(explored[i]) != 0:
+                if not np.isfinite(search[i]):
+                    for j in idxs[: k + 1]:
+                        target[j] = np.nan
+                    break
+                g = float(search[i])
+                target[i] = g
+                continue
             v_next = search[idxs[k + 1]]
             if not np.isfinite(v_next):
                 g = float(label[i])
@@ -353,6 +388,21 @@ def lambda_targets(
                 g = (1.0 - lam) * float(v_next) + lam * g
                 target[i] = g
     return target.astype(np.float32)
+
+
+def any_explored(data: dict) -> bool:
+    for arr in data.get("explored") or []:
+        if np.any(np.asarray(arr) != 0):
+            return True
+    return False
+
+
+def refuse_explored_target(data: dict, mode: str) -> None:
+    if any_explored(data):
+        raise SystemExit(
+            f"--target {mode} cannot be used when any row has explored != 0 "
+            "(those games are off-policy; use --target lambda)"
+        )
 
 
 def make_targets(data: dict, mode: str, mix_w: float, lam: float) -> list[np.ndarray]:
@@ -366,6 +416,7 @@ def make_targets(data: dict, mode: str, mix_w: float, lam: float) -> list[np.nda
         if mode == "mix":
             out.append(mix_targets(label, search, mix_w))
         elif mode == "lambda":
+            ex = data["explored"][s] if "explored" in data else None
             out.append(
                 lambda_targets(
                     data["game_id"][s],
@@ -374,11 +425,56 @@ def make_targets(data: dict, mode: str, mix_w: float, lam: float) -> list[np.nda
                     label,
                     search,
                     lam,
+                    explored=ex,
                 )
             )
         else:
             raise SystemExit(f"unknown --target {mode}")
     return out
+
+
+def finite_target_pairs(data: dict, pairs: np.ndarray) -> np.ndarray:
+    """Drop rows whose training target is NaN (explored + non-finite search_value)."""
+    if pairs.size == 0:
+        return pairs
+    keep = []
+    for s, r in pairs:
+        t = data["target"][int(s)][int(r)]
+        if np.isfinite(t):
+            keep.append((int(s), int(r)))
+    if not keep:
+        return np.zeros((0, 2), dtype=np.int64)
+    return np.asarray(keep, dtype=np.int64)
+
+
+def outcome_clean_mask(data: dict, pairs: np.ndarray) -> np.ndarray:
+    """True where no explored round exists at or after this row in the same game.
+
+    Outcome labels after an off-policy mix draw are not comparable to the
+    search's on-policy value; skip those rows (and every earlier row of that
+    game) when scoring against the recorded result.
+    """
+    last_ex: dict[int, int] = {}
+    for s, arr in enumerate(data["game_id"]):
+        gid = np.asarray(arr)
+        rnd = np.asarray(data["round"][s])
+        ex = np.asarray(data["explored"][s]) if "explored" in data else np.zeros(len(gid))
+        for i in range(int(gid.shape[0])):
+            if int(ex[i]) != 0:
+                g = int(gid[i]) & MASK64
+                r = int(rnd[i])
+                prev = last_ex.get(g)
+                if prev is None or r > prev:
+                    last_ex[g] = r
+    n = 0 if pairs.size == 0 else int(pairs.shape[0])
+    mask = np.ones(n, dtype=bool)
+    for k, (s, r) in enumerate(pairs):
+        g = int(np.asarray(data["game_id"][int(s)])[int(r)]) & MASK64
+        rnd = int(np.asarray(data["round"][int(s)])[int(r)])
+        cut = last_ex.get(g)
+        if cut is not None and rnd <= cut:
+            mask[k] = False
+    return mask
 
 
 def metrics(y: np.ndarray, p: np.ndarray) -> dict:
@@ -1241,16 +1337,27 @@ def main() -> None:
     data_dirs = [Path(d) for d in args.data]
     shards = find_shards(data_dirs)
     data = load_shards(shards)
+    if args.target in ("outcome", "mix"):
+        refuse_explored_target(data, args.target)
     data["target"] = make_targets(data, args.target, args.mix, args.td_lambda)
     vocab = data["vocab"]
     layout = int(data["layout_version"])
     train_pairs, val_pairs = split_by_game(data, seed=args.seed)
+    n_train_all = len(train_pairs)
+    train_pairs = finite_target_pairs(data, train_pairs)
+    n_drop = n_train_all - len(train_pairs)
+    if n_drop:
+        print(f"dropped {n_drop} train rows with non-finite lambda targets after exploration")
+    if len(train_pairs) == 0:
+        raise SystemExit("no training rows left after dropping non-finite lambda targets")
     val_fixed = None
     val_fixed_dirs: list[Path] = []
     if args.val_data:
         val_fixed_dirs = [Path(d) for d in args.val_data]
         val_fixed = load_shards(find_shards(val_fixed_dirs))
         refuse_val_data_mismatch(data, val_fixed)
+        if args.target in ("outcome", "mix"):
+            refuse_explored_target(val_fixed, args.target)
         held = game_id_set(val_fixed)
         train_pairs, n_excl = exclude_game_ids(data, train_pairs, held)
         print(f"excluded {n_excl} train rows overlapping --val-data by game_id")
@@ -1373,7 +1480,11 @@ def main() -> None:
             n += y.numel()
         val_p = predict_all(model, val_loader, device)
         y_val = collect(data, val_pairs, "label")
-        vl = log_loss(y_val, val_p)
+        clean = outcome_clean_mask(data, val_pairs)
+        if clean.any():
+            vl = log_loss(y_val[clean], val_p[clean])
+        else:
+            vl = float("inf")
         print(f"epoch {epoch:02d}  train_bce {total / max(n, 1):.4f}  val_logloss {vl:.4f}")
         if vl < best_loss - 1e-6:
             best_loss = vl
@@ -1394,14 +1505,30 @@ def main() -> None:
     y_val = collect(data, val_pairs, "label")
     hand = collect(data, val_pairs, "hand_eval")
     rounds = collect(data, val_pairs, "round")
-    net_m = metrics(y_val, val_p)
-    hand_m = metrics(y_val, hand)
+    clean = outcome_clean_mask(data, val_pairs)
+    if not clean.any():
+        print("val outcome metrics: no rows without exploration at or after them")
+        y_m = y_val
+        p_m = val_p
+        hand_m_arr = hand
+        rounds_m = rounds
+        pairs_m = val_pairs
+        net_m = metrics(y_val, val_p)
+        hand_m = metrics(y_val, hand)
+    else:
+        y_m = y_val[clean]
+        p_m = val_p[clean]
+        hand_m_arr = hand[clean]
+        rounds_m = rounds[clean]
+        pairs_m = val_pairs[clean]
+        net_m = metrics(y_m, p_m)
+        hand_m = metrics(y_m, hand_m_arr)
     print("val net       " + fmt_row("", net_m).strip())
     print("val hand_eval " + fmt_row("", hand_m).strip())
     print(fmt_row("net", net_m))
     print(fmt_row("hand_eval", hand_m))
-    cal = calibration(y_val, val_p)
-    rnd = by_round(y_val, val_p, rounds, hand)
+    cal = calibration(y_m, p_m)
+    rnd = by_round(y_m, p_m, rounds_m, hand_m_arr)
     for name, row in rnd.items():
         if row.get("n"):
             print(
@@ -1409,7 +1536,7 @@ def main() -> None:
                 f"hand {row['hand_eval']['logloss']:.4f}/{row['hand_eval']['auc'] if row['hand_eval']['auc'] == row['hand_eval']['auc'] else float('nan'):.4f}"
             )
 
-    origin = origin_reports(data, val_pairs, y_val, val_p)
+    origin = origin_reports(data, pairs_m, y_m, p_m)
 
     vf_net = vf_hand = None
     if val_fixed is not None:
@@ -1423,8 +1550,13 @@ def main() -> None:
         vf_p = predict_all(model, vf_loader, device)
         vf_y = collect(val_fixed, vf_pairs, "label")
         vf_h = collect(val_fixed, vf_pairs, "hand_eval")
-        vf_net = metrics(vf_y, vf_p)
-        vf_hand = metrics(vf_y, vf_h)
+        vf_clean = outcome_clean_mask(val_fixed, vf_pairs)
+        if vf_clean.any():
+            vf_net = metrics(vf_y[vf_clean], vf_p[vf_clean])
+            vf_hand = metrics(vf_y[vf_clean], vf_h[vf_clean])
+        else:
+            vf_net = metrics(vf_y, vf_p)
+            vf_hand = metrics(vf_y, vf_h)
         print("val_fixed net       " + fmt_row("", vf_net).strip())
         print("val_fixed hand_eval " + fmt_row("", vf_hand).strip())
 

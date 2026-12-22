@@ -245,6 +245,25 @@ pub fn read_u16_2d(path: impl AsRef<Path>) -> Result<(usize, usize, Vec<u16>), N
     Ok((rows, cols, out))
 }
 
+pub fn read_u8_1d(path: impl AsRef<Path>) -> Result<Vec<u8>, NpyError> {
+    let a = read_npy(path)?;
+    if a.dtype != Dtype::U8 {
+        return Err(NpyError("expected u8".into()));
+    }
+    Ok(a.data)
+}
+
+pub fn read_u16_1d(path: impl AsRef<Path>) -> Result<Vec<u16>, NpyError> {
+    let a = read_npy(path)?;
+    if a.dtype != Dtype::U16 {
+        return Err(NpyError("expected u16".into()));
+    }
+    Ok(a.data
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes(c.try_into().unwrap()))
+        .collect())
+}
+
 pub fn read_f32_1d(path: impl AsRef<Path>) -> Result<Vec<f32>, NpyError> {
     let a = read_npy(path)?;
     if a.dtype != Dtype::F32 {
@@ -346,6 +365,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("b.npy");
         write_u8_1d(&p, &[1, 2, 3]).unwrap();
+        assert_eq!(read_u8_1d(&p).unwrap(), vec![1, 2, 3]);
         let bytes = std::fs::read(&p).unwrap();
         assert_eq!(&bytes[..6], MAGIC);
         let hl = u16::from_le_bytes([bytes[8], bytes[9]]) as usize;

@@ -267,6 +267,46 @@ def test_policy_data_omitted_by_default():
     assert "--policy-data" not in cmd
 
 
+def test_datagen_explore_omitted_by_default():
+    cmd = build_datagen_cmd(
+        games=10,
+        threads=2,
+        seed=1,
+        out="data/gen0",
+        a="matrix",
+        b="matrix",
+        worlds=8,
+        cands=12,
+        deck_mix="meta=0.5,themed=0.33,random=0.17",
+        deck_pool="decks/meta",
+        same_category=0.8,
+        min_card_count=500,
+        layout=2,
+    )
+    assert "--explore" not in cmd
+
+
+def test_datagen_explore_passthrough():
+    cmd = build_datagen_cmd(
+        games=10,
+        threads=2,
+        seed=1,
+        out="data/gen0",
+        a="matrix",
+        b="matrix",
+        worlds=8,
+        cands=12,
+        deck_mix="meta=0.5,themed=0.33,random=0.17",
+        deck_pool="decks/meta",
+        same_category=0.8,
+        min_card_count=500,
+        layout=2,
+        explore=0.1,
+    )
+    i = cmd.index("--explore")
+    assert cmd[i : i + 2] == ["--explore", "0.1"]
+
+
 def test_policy_data_passthrough():
     cmd = build_datagen_cmd(
         games=10,
@@ -337,11 +377,12 @@ def test_selfplay_net_recorded_in_datagen_specs_csv(tmp_path: Path):
     best.write_text("{}", encoding="utf-8")
     a, b = build_datagen_policy_specs(1, tmp_path, selfplay_net=best, require_prev_net=False)
     csv_path = tmp_path / "datagen_specs.csv"
-    append_datagen_specs(csv_path, [1, "2020-01-01T00:00:00+00:00", a, b])
+    append_datagen_specs(csv_path, [1, "2020-01-01T00:00:00+00:00", a, b, 0.1])
     with csv_path.open(encoding="utf-8", newline="") as f:
         rows = list(csv.reader(f))
     assert rows[0] == DATAGEN_SPECS_HEADER
-    assert rows[1][2:] == [str(a), str(b)]
+    assert rows[1][2:4] == [str(a), str(b)]
+    assert rows[1][4] == "0.1"
     assert str(best) in rows[1][2]
 
 

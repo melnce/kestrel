@@ -6,7 +6,7 @@
 //!    [--deck-pool DIR] [--same-category P] [--coverage FILE] [--min-card-count N]
 //!    [--deck-info closed|open] [--max-rounds R] [--layout 1|2|3]
 //!    [--hand-eval v1|v2] [--only-game I] [--records K] [--print-tags]
-//!    [--policy-data]
+//!    [--policy-data] [--explore P]
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -42,6 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut hand_eval = EvalVersion::V1;
     let mut print_tags = false;
     let mut policy_data = false;
+    let mut explore = 0.0f64;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < args.len() {
@@ -93,6 +94,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     "--hand-eval" => hand_eval = EvalVersion::parse_cli(&v)?,
+                    "--explore" => {
+                        explore = v.parse()?;
+                        if !(0.0..=1.0).contains(&explore) {
+                            return Err(format!(
+                                "--explore {explore}: want a probability in [0, 1]"
+                            )
+                            .into());
+                        }
+                    }
                     other => return Err(format!("unknown argument {other}").into()),
                 }
                 i += 2;
@@ -129,6 +139,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         layout,
         hand_eval,
         policy_data,
+        explore,
     };
     let decks_s = match cfg.deck_mix {
         Some(m) => m.as_arg(),
@@ -136,12 +147,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     match only_game {
         Some(i) => eprintln!(
-            "datagen only-game={i} (of --games {games}) threads=1 seed={seed} a={a} b={b} worlds={worlds} cands={cands} decks={decks_s} layout={layout} hand_eval={hand_eval} same_category={same_category} pool={} records={records} -> {}",
+            "datagen only-game={i} (of --games {games}) threads=1 seed={seed} a={a} b={b} worlds={worlds} cands={cands} decks={decks_s} layout={layout} hand_eval={hand_eval} same_category={same_category} pool={} records={records} explore={explore} -> {}",
             resolve_pool_dir(&deck_pool).display(),
             out.display()
         ),
         None => eprintln!(
-            "datagen games={games} threads={threads} seed={seed} a={a} b={b} worlds={worlds} cands={cands} decks={decks_s} layout={layout} hand_eval={hand_eval} same_category={same_category} pool={} records={records} -> {}",
+            "datagen games={games} threads={threads} seed={seed} a={a} b={b} worlds={worlds} cands={cands} decks={decks_s} layout={layout} hand_eval={hand_eval} same_category={same_category} pool={} records={records} explore={explore} -> {}",
             resolve_pool_dir(&deck_pool).display(),
             out.display()
         ),
@@ -151,7 +162,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let secs = t.elapsed().as_secs_f64();
     if cfg.policy_data {
         println!(
-            "{} games, {} samples, {} truncated, {} budget_hits, max_triggers {} in {} shards, {secs:.2}s ({:.2} games/s, {:.1} samples/s), {} policy rows",
+            "{} games, {} samples, {} truncated, {} budget_hits, max_triggers {} in {} shards, {secs:.2}s ({:.2} games/s, {:.1} samples/s), {} policy rows, {} explored",
             stats.games,
             stats.samples,
             stats.truncated,
@@ -160,11 +171,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             stats.shards,
             stats.games_per_s,
             stats.samples_per_s,
-            stats.policy_rows
+            stats.policy_rows,
+            stats.explored
         );
     } else {
         println!(
-            "{} games, {} samples, {} truncated, {} budget_hits, max_triggers {} in {} shards, {secs:.2}s ({:.2} games/s, {:.1} samples/s)",
+            "{} games, {} samples, {} truncated, {} budget_hits, max_triggers {} in {} shards, {secs:.2}s ({:.2} games/s, {:.1} samples/s), {} explored",
             stats.games,
             stats.samples,
             stats.truncated,
@@ -172,7 +184,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             stats.max_triggers_per_round,
             stats.shards,
             stats.games_per_s,
-            stats.samples_per_s
+            stats.samples_per_s,
+            stats.explored
         );
     }
     Ok(())

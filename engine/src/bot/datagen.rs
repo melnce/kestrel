@@ -81,6 +81,9 @@ pub struct DatagenConfig {
     /// When set, record per-play mixed-strategy targets for a later policy net.
     /// Off by default; shards then have no `policy_*` files and no `policy` key.
     pub policy_data: bool,
+    /// Per-seat probability of replacing the search plan with a uniform draw
+    /// from `last_mix()`. `0` is off (byte-identical to no exploration).
+    pub explore: f64,
 }
 
 pub use crate::bot::pnet::{
@@ -129,6 +132,8 @@ pub struct DatagenStats {
     pub samples_per_s: f64,
     pub shards: usize,
     pub policy_rows: usize,
+    /// Seat-rounds where this seat actually played a mix plan other than the search choice.
+    pub explored: u64,
 }
 
 struct Sample {
@@ -144,6 +149,8 @@ struct Sample {
     origin: u8,
     opp_origin: u8,
     package: u8,
+    /// bit 0 = this seat explored this round; bit 1 = the other seat did.
+    explored: u8,
 }
 
 struct PolicySample {
@@ -198,6 +205,9 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
         && cfg.layout != LAYOUT_VERSION
     {
         return Err(format!("--layout {}: want 1|2|3", cfg.layout).into());
+    }
+    if !(0.0..=1.0).contains(&cfg.explore) {
+        return Err(format!("--explore {}: want a probability in [0, 1]", cfg.explore).into());
     }
     let db = CardDb::load_dir(&cfg.cards)?;
     let vocab = Vocab::from_db(&db);
@@ -270,6 +280,7 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
     let mut shard_idx = 0usize;
     let mut total_samples = 0usize;
     let mut total_policy_rows = 0usize;
+    let mut total_explored = 0u64;
     let mut truncated = 0u64;
     let mut budget_hits = 0u64;
     let mut max_triggers_per_round = 0u32;
@@ -345,6 +356,7 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
                 buf.next_decision = 0;
             }
             total_samples += g.samples.len();
+            total_explored += g.samples.iter().filter(|s| s.explored & 1 != 0).count() as u64;
             let sample_base = buf.samples.len() as i64;
             let decision_base = buf.next_decision;
             let mut max_dec = decision_base - 1;
@@ -426,6 +438,7 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
         samples_per_s: total_samples as f64 / gen_secs,
         shards: written,
         policy_rows: total_policy_rows,
+        explored: total_explored,
     };
     Ok(stats)
 }
@@ -534,13 +547,19 @@ fn play_one(
         mulligans[p] = mask;
         crate::game::mulligan(db, &mut st, p, mask);
     }
-    let mut samples_raw: Vec<(Obs, u16, u8, f32, u8, f32)> = Vec::new();
+    let mut samples_raw: Vec<(Obs, u16, u8, f32, u8, f32, u8)> = Vec::new();
     let mut rec_rounds: Vec<[crate::plan::Plan; 2]> = Vec::new();
     let mut plays = Vec::new();
     let mut unspent_mana = Vec::new();
     let mut positions: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
     let mut policy: Vec<PolicySample> = Vec::new();
     let mut next_decision: i64 = 0;
+    // Separate stream so `--explore 0` never draws and stays byte-identical to main.
+    let mut explore_rng = if cfg.explore > 0.0 {
+        Some(Rng::new(gid ^ EXPLORE_STREAM))
+    } else {
+        None
+    };
     while st.phase == Phase::Plan && st.round <= cfg.max_rounds {
         count_positions(db, &st, &mut positions);
         let mut pending: Vec<(Obs, u16, u8, f32, u8)> = Vec::with_capacity(2);
@@ -565,9 +584,21 @@ fn play_one(
         let sv = [va.unwrap_or(f32::NAN), vb.unwrap_or(f32::NAN)];
         let mixes = [mix_a, mix_b];
         let evals = [pa.candidate_eval(), pb.candidate_eval()];
+        let mut played = [a, b];
+        let mut own_explored = [false, false];
+        if let Some(rng) = explore_rng.as_mut() {
+            for seat in 0..2 {
+                let chosen = std::mem::take(&mut played[seat]);
+                let (plan, explored) =
+                    maybe_explore(chosen, mixes[seat].as_ref(), cfg.explore, rng);
+                played[seat] = plan;
+                own_explored[seat] = explored;
+            }
+        }
         for (i, (obs, round, seat, hand_eval, pkg)) in pending.into_iter().enumerate() {
             let sample_idx = samples_raw.len() as i64;
-            samples_raw.push((obs, round, seat, hand_eval, pkg, sv[i]));
+            let explored = u8::from(own_explored[i]) | (u8::from(own_explored[1 - i]) << 1);
+            samples_raw.push((obs, round, seat, hand_eval, pkg, sv[i], explored));
             if cfg.policy_data {
                 if let Some((plans, probs)) = &mixes[i] {
                     let rows = collect_policy_rows(&st, db, vocab, i, plans, probs, evals[i]);
@@ -586,17 +617,20 @@ fn play_one(
                 }
             }
         }
-        rec_rounds.push([a.clone(), b.clone()]);
+        rec_rounds.push([played[0].clone(), played[1].clone()]);
         let pre_mana = [st.players[0].mana, st.players[1].mana];
         let mut round_plays = [
-            a.iter()
+            played[0]
+                .iter()
                 .map(|play| review::inspect_play(db, &st, 0, play))
                 .collect::<Vec<_>>(),
-            b.iter()
+            played[1]
+                .iter()
                 .map(|play| review::inspect_play(db, &st, 1, play))
                 .collect::<Vec<_>>(),
         ];
-        let (accepted, steps) = crate::game::resolve_round_steps(db, &mut st, [&a, &b]);
+        let (accepted, steps) =
+            crate::game::resolve_round_steps(db, &mut st, [&played[0], &played[1]]);
         for seat in 0..2 {
             for (i, row) in round_plays[seat].iter_mut().enumerate() {
                 row.accepted = i < accepted[seat];
@@ -609,25 +643,28 @@ fn play_one(
     let rounds_played = rec_rounds.len() as u32;
     let samples = samples_raw
         .into_iter()
-        .map(|(obs, round, seat, hand_eval, package, search_value)| {
-            let label = label_for(st.outcome, seat, truncated);
-            let origin = codes[seat as usize];
-            let opp_origin = codes[1 - seat as usize];
-            Sample {
-                dense: obs.dense,
-                ids: obs.ids,
-                game_id: gid,
-                round,
-                seat,
-                hand_eval,
-                search_value,
-                label,
-                truncated: u8::from(truncated),
-                origin,
-                opp_origin,
-                package,
-            }
-        })
+        .map(
+            |(obs, round, seat, hand_eval, package, search_value, explored)| {
+                let label = label_for(st.outcome, seat, truncated);
+                let origin = codes[seat as usize];
+                let opp_origin = codes[1 - seat as usize];
+                Sample {
+                    dense: obs.dense,
+                    ids: obs.ids,
+                    game_id: gid,
+                    round,
+                    seat,
+                    hand_eval,
+                    search_value,
+                    label,
+                    truncated: u8::from(truncated),
+                    origin,
+                    opp_origin,
+                    package,
+                    explored,
+                }
+            },
+        )
         .collect();
     let record = start_json.map(|start| Record {
         version: record::VERSION,
@@ -729,6 +766,47 @@ fn collect_policy_rows(
             (play, ids, dense, target, svp)
         })
         .collect()
+}
+
+/// Independent of deck-pick `Rng::new(gid)` and of the two policy seeds.
+const EXPLORE_STREAM: u64 = 0xE827_5B2D_C90E_6F1A;
+
+fn bernoulli(rng: &mut Rng, p: f64) -> bool {
+    if p <= 0.0 {
+        return false;
+    }
+    if p >= 1.0 {
+        return true;
+    }
+    let x = rng.next_u64() as f64;
+    let thresh = p * 18446744073709551616.0; // 2^64
+    x < thresh
+}
+
+/// With probability `p`, replace `plan` by a uniform draw from `mix` plans.
+/// Skip when there is no mix or only one plan. Drawing the search's own plan
+/// is not counted as explored.
+fn maybe_explore(
+    plan: Plan,
+    mix: Option<&(Vec<Plan>, Vec<f32>)>,
+    p: f64,
+    rng: &mut Rng,
+) -> (Plan, bool) {
+    let Some((plans, _)) = mix else {
+        return (plan, false);
+    };
+    if plans.len() <= 1 {
+        return (plan, false);
+    }
+    if !bernoulli(rng, p) {
+        return (plan, false);
+    }
+    let pick = plans[rng.below(plans.len())].clone();
+    if pick == plan {
+        (plan, false)
+    } else {
+        (pick, true)
+    }
 }
 
 fn label_for(outcome: Option<Outcome>, seat: u8, truncated: bool) -> f32 {
@@ -909,6 +987,7 @@ fn write_shard(
     let mut origin = Vec::with_capacity(n);
     let mut opp_origin = Vec::with_capacity(n);
     let mut package = Vec::with_capacity(n);
+    let mut explored = Vec::with_capacity(n);
     for s in samples {
         dense.extend_from_slice(&s.dense[..dense_len]);
         ids.extend_from_slice(&s.ids[..ids_len]);
@@ -922,6 +1001,7 @@ fn write_shard(
         origin.push(s.origin);
         opp_origin.push(s.opp_origin);
         package.push(s.package);
+        explored.push(s.explored);
     }
     npy::write_f32_2d(shard.join("dense.npy"), n, dense_len, &dense)?;
     npy::write_u16_2d(shard.join("ids.npy"), n, ids_len, &ids)?;
@@ -958,6 +1038,7 @@ fn write_shard(
     npy::write_u8_1d(shard.join("deck_origin.npy"), &origin)?;
     npy::write_u8_1d(shard.join("opp_origin.npy"), &opp_origin)?;
     npy::write_u8_1d(shard.join("package_assembled.npy"), &package)?;
+    npy::write_u8_1d(shard.join("explored.npy"), &explored)?;
 
     let decks: Vec<serde_json::Value> = games
         .iter()
@@ -997,6 +1078,7 @@ fn write_shard(
             },
             "max_rounds": cfg.max_rounds,
             "hand_eval": cfg.hand_eval.as_str(),
+            "explore": cfg.explore,
         },
         "rows": n,
         "games_in_shard": games.len(),
