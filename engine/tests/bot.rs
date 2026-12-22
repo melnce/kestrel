@@ -2204,11 +2204,12 @@ fn deep_keeps_exact_terminal_leaf() {
 }
 
 /// Replay the same mid-game recorder that produced
-/// `engine/tests/fixtures/matrix_defaults_main.txt` on `origin/main` (the
-/// commit that contains `fn pack_saturated`). Defaults (`mutate=0`,
-/// `mutate_opp` unset, `pruneq=0`) must stay bit-identical: plan, mix, and
-/// `last_value` bits. Captured with `oracle=0` and `oracle=2`, ≥30 decisions
-/// each, `round >= 3`, seat 0 vs `RandomPolicy`.
+/// `engine/tests/fixtures/matrix_defaults_main.txt`. Regenerated for A71
+/// (tokens returned to hand, 2026-12-22): pigs/bounce tokens that used to
+/// vanish now stay in hand, so later matrix plans and mix weights shift.
+/// Defaults (`mutate=0`, `mutate_opp` unset, `pruneq=0`) must stay
+/// bit-identical: plan, mix, and `last_value` bits. Captured with `oracle=0`
+/// and `oracle=2`, ≥30 decisions each, `round >= 3`, seat 0 vs `RandomPolicy`.
 #[test]
 fn defaults_match_origin_main_midgame() {
     let (db, decks, pool) = load();

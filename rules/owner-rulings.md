@@ -53,3 +53,7 @@ Chris's answers, verbatim where short. Newest last. A ruling supersedes printed 
 ## 2026-12-21 (Fill any way; Christmas Clash SF G1)
 
 - **"First player to fill this location" (Chris, from the live client):** a side fills a location when all its own spaces there are occupied, however that happened: a play, a summon/token (including Legion-style "fill your board", Cloning Lab copies, rebirth), a planned Move during reveal, or any effect that moves a character there (Flying Monkey, Jabberwock, Wicked Witch, edge moves into the next location, etc.). It only matters whether the side is filled, not how. Face-down planned characters count toward filled (A38). If both players fill at the same time, both get the effect (Overloaded Circuit deals 5 to both barriers there; Knowledge Vault: both draw). Otherwise only the first player to fill gets it, once per game. Applies to every location with this mechanic (`event: filled`, `firstOnly: true`), not per id. Observed live: Overloaded Circuit fired when a planned Move completed the fill, with that player's other unit still face-down there.
+
+## 2026-12-22 (Ballroom / token return to hand)
+
+- **Tokens returned to hand (Chris, 2026-12-22):** on Ballroom ("After combat, return a random character here to it's owner's hand for both players."): "didnt put it into our hands. it destroyed them". A token character returned from play to a hand goes to its owner's hand like any other character. Dying or discarded tokens still leave no graveyard card. No official text found. [A71]

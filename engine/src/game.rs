@@ -4377,7 +4377,6 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         stamp_muted_if_stripped(db, st, q, l, s);
                         let Some(u) = st.board[q][l][s].take() else { continue };
                         st.returned_to_hand_this_game = st.returned_to_hand_this_game.saturating_add(1);
-                        let token = db.card(u.card).token;
                         let pd = u.power - db.card(u.card).power;
                         let hd = if keep_h { u.health - db.card(u.card).health } else { 0 };
                         let subject = u.uid;
@@ -4395,14 +4394,14 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                             true,
                             Some((l, s)),
                         );
-                        if !token {
-                            if let Some(uid) = add_to_hand(db, st, q, card, 0, false, muted, ctx.depth) {
-                                add_hand_delta(st, uid, pd, hd);
-                                st.note_known_hand(q, uid, card);
-                                ctx.self_uid = Some(uid);
-                                if let Some(b) = bind {
-                                    ctx.bind(b.clone(), Bound::Hand(q, uid));
-                                }
+                        // Tokens go to hand like any other character (A71). Dying or
+                        // discarded tokens still skip the graveyard.
+                        if let Some(uid) = add_to_hand(db, st, q, card, 0, false, muted, ctx.depth) {
+                            add_hand_delta(st, uid, pd, hd);
+                            st.note_known_hand(q, uid, card);
+                            ctx.self_uid = Some(uid);
+                            if let Some(b) = bind {
+                                ctx.bind(b.clone(), Bound::Hand(q, uid));
                             }
                         }
                     }
