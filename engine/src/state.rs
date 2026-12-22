@@ -327,65 +327,117 @@ impl State {
 
     /// `Clone` that reuses this state's `Vec` allocations when they have
     /// enough capacity. Same bytes as `clone` / `clone_from`.
+    ///
+    /// Exhaustive destructure: a new `State` field is a compile error here.
     pub fn clone_from_reuse(&mut self, src: &Self) {
-        self.round = src.round;
-        self.priority = src.priority;
-        self.phase = src.phase;
-        self.players[0].clone_from_reuse(&src.players[0]);
-        self.players[1].clone_from_reuse(&src.players[1]);
-        self.board.clone_from(&src.board);
-        self.locations.clone_from(&src.locations);
-        self.rng = src.rng.clone();
-        self.next_uid = src.next_uid;
-        self.outcome = src.outcome;
-        self.moves_this_game = src.moves_this_game;
-        self.played_this_round = src.played_this_round;
+        let State {
+            round,
+            priority,
+            phase,
+            players,
+            board,
+            locations,
+            rng,
+            next_uid,
+            outcome,
+            moves_this_game,
+            played_this_round,
+            played_chars_this_round,
+            any_moved_this_round,
+            returned_to_hand_this_game,
+            discarded_this_round,
+            times_discarded_this_game,
+            loc_first_only,
+            first_only_fired,
+            once_per_round,
+            hand_deltas,
+            gy_delta,
+            gy_muted,
+            deck_delta,
+            deck_muted,
+            repeat_next_spell,
+            spells_this_round,
+            face_down,
+            known_hand,
+            known_deck,
+            triggers,
+            revealing,
+            planned_aside,
+        } = src;
+        self.round = *round;
+        self.priority = *priority;
+        self.phase = *phase;
+        self.players[0].clone_from_reuse(&players[0]);
+        self.players[1].clone_from_reuse(&players[1]);
+        self.board.clone_from(board);
+        self.locations.clone_from(locations);
+        self.rng = rng.clone();
+        self.next_uid = *next_uid;
+        self.outcome = *outcome;
+        self.moves_this_game = *moves_this_game;
+        self.played_this_round = *played_this_round;
         self.played_chars_this_round
-            .clone_from(&src.played_chars_this_round);
-        self.any_moved_this_round = src.any_moved_this_round;
-        self.returned_to_hand_this_game = src.returned_to_hand_this_game;
-        self.discarded_this_round = src.discarded_this_round;
-        self.times_discarded_this_game = src.times_discarded_this_game;
-        self.loc_first_only = src.loc_first_only;
-        self.first_only_fired.clone_from(&src.first_only_fired);
-        self.once_per_round.clone_from(&src.once_per_round);
-        self.hand_deltas.clone_from(&src.hand_deltas);
-        self.gy_delta[0].clone_from(&src.gy_delta[0]);
-        self.gy_delta[1].clone_from(&src.gy_delta[1]);
-        self.gy_muted[0].clone_from(&src.gy_muted[0]);
-        self.gy_muted[1].clone_from(&src.gy_muted[1]);
-        self.deck_delta[0].clone_from(&src.deck_delta[0]);
-        self.deck_delta[1].clone_from(&src.deck_delta[1]);
-        self.deck_muted[0].clone_from(&src.deck_muted[0]);
-        self.deck_muted[1].clone_from(&src.deck_muted[1]);
-        self.repeat_next_spell = src.repeat_next_spell;
-        self.spells_this_round = src.spells_this_round;
-        self.face_down = src.face_down;
-        self.known_hand[0].clone_from(&src.known_hand[0]);
-        self.known_hand[1].clone_from(&src.known_hand[1]);
-        self.known_deck[0].clone_from(&src.known_deck[0]);
-        self.known_deck[1].clone_from(&src.known_deck[1]);
-        self.triggers = src.triggers.clone();
-        self.revealing = src.revealing;
-        self.planned_aside[0].clone_from(&src.planned_aside[0]);
-        self.planned_aside[1].clone_from(&src.planned_aside[1]);
+            .clone_from(played_chars_this_round);
+        self.any_moved_this_round = *any_moved_this_round;
+        self.returned_to_hand_this_game = *returned_to_hand_this_game;
+        self.discarded_this_round = *discarded_this_round;
+        self.times_discarded_this_game = *times_discarded_this_game;
+        self.loc_first_only = *loc_first_only;
+        self.first_only_fired.clone_from(first_only_fired);
+        self.once_per_round.clone_from(once_per_round);
+        self.hand_deltas.clone_from(hand_deltas);
+        self.gy_delta[0].clone_from(&gy_delta[0]);
+        self.gy_delta[1].clone_from(&gy_delta[1]);
+        self.gy_muted[0].clone_from(&gy_muted[0]);
+        self.gy_muted[1].clone_from(&gy_muted[1]);
+        self.deck_delta[0].clone_from(&deck_delta[0]);
+        self.deck_delta[1].clone_from(&deck_delta[1]);
+        self.deck_muted[0].clone_from(&deck_muted[0]);
+        self.deck_muted[1].clone_from(&deck_muted[1]);
+        self.repeat_next_spell = *repeat_next_spell;
+        self.spells_this_round = *spells_this_round;
+        self.face_down = *face_down;
+        self.known_hand[0].clone_from(&known_hand[0]);
+        self.known_hand[1].clone_from(&known_hand[1]);
+        self.known_deck[0].clone_from(&known_deck[0]);
+        self.known_deck[1].clone_from(&known_deck[1]);
+        self.triggers = triggers.clone();
+        self.revealing = *revealing;
+        self.planned_aside[0].clone_from(&planned_aside[0]);
+        self.planned_aside[1].clone_from(&planned_aside[1]);
     }
 }
 
 impl Player {
+    /// Exhaustive destructure: a new `Player` field is a compile error here.
     fn clone_from_reuse(&mut self, src: &Self) {
-        self.hand.clone_from(&src.hand);
-        self.deck.clone_from(&src.deck);
-        self.graveyard.clone_from(&src.graveyard);
-        self.mana = src.mana;
-        self.max_mana = src.max_mana;
-        self.bonus_next_round = src.bonus_next_round;
-        self.mana_perm = src.mana_perm;
-        self.barriers = src.barriers;
-        self.destroyed = src.destroyed;
-        self.fatigue = src.fatigue;
-        self.legendary = src.legendary;
-        self.emblems.clone_from(&src.emblems);
-        self.mulliganed = src.mulliganed;
+        let Player {
+            hand,
+            deck,
+            graveyard,
+            mana,
+            max_mana,
+            bonus_next_round,
+            mana_perm,
+            barriers,
+            destroyed,
+            fatigue,
+            legendary,
+            emblems,
+            mulliganed,
+        } = src;
+        self.hand.clone_from(hand);
+        self.deck.clone_from(deck);
+        self.graveyard.clone_from(graveyard);
+        self.mana = *mana;
+        self.max_mana = *max_mana;
+        self.bonus_next_round = *bonus_next_round;
+        self.mana_perm = *mana_perm;
+        self.barriers = *barriers;
+        self.destroyed = *destroyed;
+        self.fatigue = *fatigue;
+        self.legendary = *legendary;
+        self.emblems.clone_from(emblems);
+        self.mulliganed = *mulliganed;
     }
 }

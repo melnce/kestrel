@@ -556,6 +556,8 @@ const EMPTY_VIEW: BoardView = BoardView {
 /// on occupied slots. Same contents as the previous `UnitSnap`/`LocSnap` key.
 #[derive(Clone, Copy)]
 struct StaticsKey {
+    /// `CardDb` instance, not a pointer (addresses reuse).
+    db_id: u32,
     moves_this_game: [u32; 2],
     times_discarded_this_game: [u32; 2],
     returned_to_hand_this_game: u32,
@@ -651,7 +653,10 @@ fn emblems_overflow(st: &State) -> bool {
 /// Exact `==` of every input `board_view` reads. No hash, no pointer.
 /// Occupancy first: a summon/death misses without packing units.
 #[inline]
-fn key_matches(st: &State, k: &StaticsKey) -> bool {
+fn key_matches(db: &CardDb, st: &State, k: &StaticsKey) -> bool {
+    if k.db_id != db.instance_id() {
+        return false;
+    }
     if k.emblems_overflow {
         return false;
     }
@@ -716,7 +721,7 @@ fn key_matches(st: &State, k: &StaticsKey) -> bool {
     true
 }
 
-fn statics_key(st: &State) -> StaticsKey {
+fn statics_key(db: &CardDb, st: &State) -> StaticsKey {
     let occ = occupancy(st);
     let mut units = [PackedUnit::default(); 18];
     let mut bit = 1u32;
@@ -744,6 +749,7 @@ fn statics_key(st: &State) -> StaticsKey {
         }
     }
     StaticsKey {
+        db_id: db.instance_id(),
         moves_this_game: st.moves_this_game,
         times_discarded_this_game: st.times_discarded_this_game,
         returned_to_hand_this_game: st.returned_to_hand_this_game,
@@ -762,6 +768,8 @@ fn statics_key(st: &State) -> StaticsKey {
 /// or traits: the scan ignores silence (matching the historical function).
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ViewEmptyKey {
+    /// `CardDb` instance, not a pointer (addresses reuse).
+    db_id: u32,
     loc_id: [LocId; LOCATIONS],
     loc_flags: u8,
     occ: u32,
@@ -776,7 +784,7 @@ thread_local! {
     static VIEW_EMPTY_MEMO: Cell<Option<(ViewEmptyKey, bool)>> = const { Cell::new(None) };
 }
 
-fn view_empty_key(st: &State) -> ViewEmptyKey {
+fn view_empty_key(db: &CardDb, st: &State) -> ViewEmptyKey {
     let mut cards = [0; 18];
     let mut occ = 0u32;
     let mut bit = 1u32;
@@ -811,6 +819,7 @@ fn view_empty_key(st: &State) -> ViewEmptyKey {
         }
     }
     ViewEmptyKey {
+        db_id: db.instance_id(),
         loc_id,
         loc_flags: loc_flags(st),
         occ,
@@ -822,12 +831,11 @@ fn view_empty_key(st: &State) -> ViewEmptyKey {
     }
 }
 
-/// True when `board_view` would be empty: no overlay/silence static on a live
-/// location or unsilenced unit, and no emblem whose ability is itself static.
-/// KeepMana / damageMultiplier / barrierRespawn / redirect are walked at use
-/// and do not populate the view, so they do not disable this path.
 /// Compare `st` to a cached key without packing a new one. Occupancy first.
-fn view_empty_key_matches(st: &State, k: &ViewEmptyKey) -> bool {
+fn view_empty_key_matches(db: &CardDb, st: &State, k: &ViewEmptyKey) -> bool {
+    if k.db_id != db.instance_id() {
+        return false;
+    }
     if k.overflow {
         return false;
     }
@@ -876,11 +884,15 @@ fn view_empty_key_matches(st: &State, k: &ViewEmptyKey) -> bool {
     true
 }
 
+/// True when `board_view` would be empty: no overlay/silence static on a live
+/// location or unsilenced unit, and no emblem whose ability is itself static.
+/// KeepMana / damageMultiplier / barrierRespawn / redirect are walked at use
+/// and do not populate the view, so they do not disable this path.
 #[inline]
 fn view_is_empty(db: &CardDb, st: &State) -> bool {
     let hit = VIEW_EMPTY_MEMO.with(|c| {
         c.get()
-            .and_then(|(pk, pv)| view_empty_key_matches(st, &pk).then_some(pv))
+            .and_then(|(pk, pv)| view_empty_key_matches(db, st, &pk).then_some(pv))
     });
     if let Some(pv) = hit {
         debug_assert_eq!(
@@ -891,7 +903,7 @@ fn view_is_empty(db: &CardDb, st: &State) -> bool {
         return pv;
     }
     let v = view_is_empty_scan(db, st);
-    let k = view_empty_key(st);
+    let k = view_empty_key(db, st);
     if !k.overflow {
         VIEW_EMPTY_MEMO.with(|c| c.set(Some((k, v))));
     }
@@ -1175,7 +1187,7 @@ fn with_view_cached<R>(db: &CardDb, st: &State, f: impl FnOnce(&BoardView) -> R)
     let mut f = Some(f);
     let hit = STATICS_CACHE.with(|c| {
         c.borrow().as_ref().and_then(|(k, v)| {
-            if key_matches(st, k) {
+            if key_matches(db, st, k) {
                 Some((f.take().unwrap())(v))
             } else {
                 None
@@ -1189,7 +1201,7 @@ fn with_view_cached<R>(db: &CardDb, st: &State, f: impl FnOnce(&BoardView) -> R)
     let v = board_view(db, st);
     let r = f(&v);
     STATICS_CACHE.with(|c| {
-        *c.borrow_mut() = Some((statics_key(st), v));
+        *c.borrow_mut() = Some((statics_key(db, st), v));
     });
     r
 }

@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde::Deserialize;
 
@@ -10,7 +11,10 @@ use crate::card::{Ability, CardDef, Kind, LocationDef, Modifier};
 pub type CardId = u16;
 pub type LocId = u16;
 
-#[derive(Debug, Default)]
+/// Assigned to each `CardDb` at construction. Not a pointer (addresses reuse).
+static NEXT_INSTANCE_ID: AtomicU32 = AtomicU32::new(1);
+
+#[derive(Debug)]
 pub struct CardDb {
     pub cards: Vec<CardDef>,
     pub locations: Vec<LocationDef>,
@@ -28,6 +32,26 @@ pub struct CardDb {
     pub any_unit_damage_mult: bool,
     /// Some unit card has `mod:redirectBarrierDamage`.
     pub any_unit_redirect: bool,
+    /// Identity for thread-local statics caches. Unique per constructed db.
+    instance_id: u32,
+}
+
+impl Default for CardDb {
+    fn default() -> Self {
+        Self {
+            cards: Vec::new(),
+            locations: Vec::new(),
+            by_id: HashMap::new(),
+            loc_by_id: HashMap::new(),
+            random_spells: Vec::new(),
+            unsupported: HashMap::new(),
+            any_unit_view_statics: false,
+            any_unit_silence: false,
+            any_unit_damage_mult: false,
+            any_unit_redirect: false,
+            instance_id: NEXT_INSTANCE_ID.fetch_add(1, Ordering::Relaxed),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -149,6 +173,11 @@ impl CardDb {
 
     pub fn card(&self, id: CardId) -> &CardDef {
         &self.cards[id as usize]
+    }
+
+    /// Cheap identity for thread-local statics / `view_is_empty` memos.
+    pub fn instance_id(&self) -> u32 {
+        self.instance_id
     }
 
     pub fn location(&self, id: LocId) -> &LocationDef {
