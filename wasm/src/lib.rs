@@ -24,7 +24,7 @@ const APPLY_INFO_MASK: bool = true;
 
 /// Matrix options for the sandbox "strongest" bot. `strongest_spec()` prefixes
 /// `matrix@` or `matrix-net:<bundled>@` depending on whether a net is loaded.
-const STRONGEST_OPTS: &str = "oracle=2,worlds=8,cands=48,anchors=24";
+const STRONGEST_OPTS: &str = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8";
 
 #[cfg(kestrel_bundled_net)]
 const BUNDLED_NET_BYTES: Option<&[u8]> =
@@ -158,14 +158,14 @@ fn strongest_description_for(
 ) -> String {
     match (net, json_len, has_pnet) {
         (Some(net), Some(len), true) => format!(
-            "Strongest: value net {} + policy net + double oracle, 8x48",
+            "Strongest: value net {} + policy net + double oracle, 8x32",
             net_label(net, len)
         ),
         (Some(net), Some(len), false) => format!(
-            "Strongest: value net {} + double oracle, 8x48",
+            "Strongest: value net {} + double oracle, 8x32",
             net_label(net, len)
         ),
-        _ => "Strongest: double oracle, 8 worlds x 48 candidates (~0.4-1.1 s per round)".into(),
+        _ => "Strongest: double oracle, 8 worlds x 32 candidates (~0.3-0.9 s per round)".into(),
     }
 }
 
@@ -1429,7 +1429,7 @@ mod tests {
         assert!(desc.contains("double oracle"), "{desc}");
         if strongest_net().is_some() {
             assert!(desc.contains("value net"), "{desc}");
-            assert!(desc.contains("8x48"), "{desc}");
+            assert!(desc.contains("8x32"), "{desc}");
             if strongest_pnet().is_some() {
                 assert!(desc.contains("policy net"), "{desc}");
             } else {
@@ -1440,7 +1440,7 @@ mod tests {
             }
         } else {
             assert!(desc.contains("8 worlds"), "{desc}");
-            assert!(desc.contains("48 candidates"), "{desc}");
+            assert!(desc.contains("32 candidates"), "{desc}");
             assert!(!desc.contains("policy net"), "{desc}");
         }
     }
@@ -1452,8 +1452,9 @@ mod tests {
         let opts = spec.matrix_options().expect("matrix spec");
         assert_eq!(opts.oracle_iters, 2);
         assert_eq!(opts.worlds, Some(8));
-        assert_eq!(opts.cands, Some(48));
-        assert_eq!(opts.anchors, 24);
+        assert_eq!(opts.cands, Some(32));
+        assert_eq!(opts.anchors, 16);
+        assert_eq!(opts.mutate, 8);
         if strongest_net().is_some() {
             assert!(spec_s.starts_with("matrix-net:<bundled>@"), "{spec_s}");
         } else {
@@ -1506,6 +1507,52 @@ mod tests {
         assert!(
             spec_s.starts_with("matrix-net:<bundled>@"),
             "loaded net must use matrix-net spec, not fallback: {spec_s}"
+        );
+    }
+
+    /// Obliterate fixture (`engine/tests/saturate.rs`): sandbox `STRONGEST_OPTS`
+    /// must still win with bundled gen13d (closed deck info, 16 policy seeds).
+    #[test]
+    fn g437027280_obliterate_16_of_16_with_strongest_opts() {
+        use kestrel_engine::plan::Play;
+        use std::path::Path;
+        const FIXTURE_ROUNDS: usize = 9;
+        const BOT: usize = 1;
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
+        let db = CardDb::load_dir(&dir).unwrap();
+        let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/g437027280.json");
+        let rec: Record = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+        let st = record::replay(&db, &rec, FIXTURE_ROUNDS).unwrap();
+        let pool = db.supported_locations();
+        let net = strongest_net()
+            .expect("bundled net required for sandbox strongest obliterate gate");
+        let obl = db.id("obliterate").unwrap();
+        let mut hits = 0usize;
+        for seed in 0..16u64 {
+            let mut bot = strongest_matrix(
+                seed,
+                DeckInfo::Closed,
+                Some(net.clone()),
+                strongest_pnet(),
+            )
+            .expect("strongest matrix");
+            bot.deterministic = true;
+            let plan = bot.plan(&st, &db, BOT, &pool);
+            let has = plan.iter().any(|play| match play {
+                Play::Spell { hand, .. } | Play::Unit { hand, .. } => st.players[BOT]
+                    .hand
+                    .iter()
+                    .any(|h| h.uid == *hand && h.card == obl),
+                Play::Move { .. } => false,
+            });
+            if has {
+                hits += 1;
+            }
+        }
+        assert_eq!(
+            hits, 16,
+            "sandbox STRONGEST_OPTS must cast Obliterate 16/16; got {hits}/16"
         );
     }
 
@@ -2215,26 +2262,26 @@ mod tests {
         let named = ValueNet::from_json_with_db(&v.to_string(), Some(db())).unwrap();
         assert_eq!(
             strongest_description_for(Some(&named), Some(v.to_string().len()), false),
-            "Strongest: value net gen3 + double oracle, 8x48"
+            "Strongest: value net gen3 + double oracle, 8x32"
         );
         assert_eq!(
             strongest_description_for(Some(&named), Some(v.to_string().len()), true),
-            "Strongest: value net gen3 + policy net + double oracle, 8x48"
+            "Strongest: value net gen3 + policy net + double oracle, 8x32"
         );
         v["meta"].as_object_mut().unwrap().remove("name");
         let unnamed = ValueNet::from_json_with_db(&v.to_string(), Some(db())).unwrap();
         let desc = strongest_description_for(Some(&unnamed), Some(2_700_000), false);
         assert_eq!(
-            desc, "Strongest: value net (2.7 MB) + double oracle, 8x48",
+            desc, "Strongest: value net (2.7 MB) + double oracle, 8x32",
             "{desc}"
         );
         assert_eq!(
             strongest_description_for(None, None, false),
-            "Strongest: double oracle, 8 worlds x 48 candidates (~0.4-1.1 s per round)"
+            "Strongest: double oracle, 8 worlds x 32 candidates (~0.3-0.9 s per round)"
         );
         assert_eq!(
             strongest_description_for(None, None, true),
-            "Strongest: double oracle, 8 worlds x 48 candidates (~0.4-1.1 s per round)"
+            "Strongest: double oracle, 8 worlds x 32 candidates (~0.3-0.9 s per round)"
         );
     }
 

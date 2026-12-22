@@ -15,6 +15,8 @@ use std::path::Path;
 use std::time::Instant;
 
 const STRONGEST: &str = "oracle=2,worlds=8,cands=48,anchors=24";
+/// Current sandbox `STRONGEST_OPTS` in `wasm/src/lib.rs`.
+const SANDBOX_STRONGEST: &str = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8";
 const FIXTURE_ROUNDS: usize = 9;
 const BOT: usize = 1;
 
@@ -251,6 +253,20 @@ fn g437027280_obliterate_16_of_16_with_sat() {
     assert_eq!(
         hits_on, 16,
         "sat=1 (default) must cast Obliterate 16/16; got {hits_on}/16"
+    );
+}
+
+#[test]
+fn g437027280_obliterate_16_of_16_sandbox_strongest_opts() {
+    let (db, st, _pool) = fixture_position();
+    let opts = MatrixOptions::parse(SANDBOX_STRONGEST).unwrap();
+    let (hits_on, lines_on) = count_obliterate(&st, &db, &opts, 16);
+    for line in &lines_on {
+        eprintln!("{line}");
+    }
+    assert_eq!(
+        hits_on, 16,
+        "sandbox strongest options must cast Obliterate 16/16; got {hits_on}/16"
     );
 }
 
