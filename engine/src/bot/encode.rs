@@ -511,6 +511,7 @@ pub fn encode_layout(
     let id_own_gy = id_own_gy_for(layout);
     let id_opp_gy = id_opp_gy_for(layout);
     let id_leg = id_leg_for(layout);
+    let snap = game::statics_snap(db, st);
 
     // Board: me then opponent, location-major then space.
     for (side, p) in [me, opp].into_iter().enumerate() {
@@ -520,9 +521,9 @@ pub fn encode_layout(
                 let d0 = DENSE_BOARD + slot * SLOT_DENSE;
                 if st.board[p][l][s].is_some() {
                     let u = st.board[p][l][s].as_ref().unwrap();
-                    let pow = game::unit_power(db, st, p, l, s) as f32;
-                    let rem = game::unit_remaining(db, st, p, l, s) as f32;
-                    let tr = game::unit_traits(db, st, p, l, s);
+                    let pow = game::unit_power_snap(st, p, l, s, &snap) as f32;
+                    let rem = game::unit_remaining_snap(st, p, l, s, &snap) as f32;
+                    let tr = game::unit_traits_snap(db, st, p, l, s, &snap);
                     out.ids[ID_BOARD + slot] = vocab.card(db, u.card);
                     out.dense[d0] = 1.0;
                     out.dense[d0 + 1] = pow / 10.0;
@@ -575,7 +576,7 @@ pub fn encode_layout(
         let h = &my_hand[i];
         out.ids[ID_HAND + i] = vocab.card(db, h.card);
         let d0 = DENSE_HAND + i * hand_dense;
-        let cost = game::card_cost(st, db, me, h) as f32;
+        let cost = game::card_cost_snap(st, db, me, h, &snap) as f32;
         out.dense[d0] = 1.0;
         out.dense[d0 + 1] = cost / 10.0;
         out.dense[d0 + 2] = h.cost_delta as f32 / 5.0;

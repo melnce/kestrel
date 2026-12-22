@@ -1,7 +1,7 @@
 //! Rules: game setup, the round loop, effects, combat, barriers.
 //! Section numbers refer to `rules/rulebook.md`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use serde::Serialize;
@@ -139,6 +139,14 @@ pub fn card_cost_snap(state: &State, db: &CardDb, p: usize, h: &HandCard, snap: 
 
 pub fn unit_traits_snap(db: &CardDb, st: &State, p: usize, l: usize, s: usize, snap: &StaticsSnap) -> Traits {
     traits_from(snap_view(snap), db, st, p, l, s)
+}
+
+pub fn unit_power_snap(st: &State, p: usize, l: usize, s: usize, snap: &StaticsSnap) -> i32 {
+    power_from(snap_view(snap), st, p, l, s)
+}
+
+pub fn unit_remaining_snap(st: &State, p: usize, l: usize, s: usize, snap: &StaticsSnap) -> i32 {
+    remaining_from(snap_view(snap), st, p, l, s)
 }
 
 fn kind_ok(db: &CardDb, card: CardId, kind: Option<&str>) -> bool {
@@ -727,16 +735,110 @@ fn statics_key(st: &State) -> StaticsKey {
     }
 }
 
+/// Packed inputs `view_is_empty_scan` reads. Occupancy + card ids, not mute
+/// or traits: the scan ignores silence (matching the historical function).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ViewEmptyKey {
+    loc_id: [LocId; LOCATIONS],
+    loc_flags: u8,
+    occ: u32,
+    cards: [CardId; 18],
+    emblem_n: [u8; 2],
+    emblems: [[CardId; 8]; 2],
+    revealing: Uid,
+    overflow: bool,
+}
+
+thread_local! {
+    static VIEW_EMPTY_MEMO: Cell<Option<(ViewEmptyKey, bool)>> = const { Cell::new(None) };
+}
+
+fn view_empty_key(st: &State) -> ViewEmptyKey {
+    let mut cards = [0; 18];
+    let mut occ = 0u32;
+    let mut bit = 1u32;
+    let mut i = 0;
+    for p in 0..2 {
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                if let Some(u) = st.board[p][l][s].as_ref() {
+                    occ |= bit;
+                    cards[i] = u.card;
+                }
+                bit <<= 1;
+                i += 1;
+            }
+        }
+    }
+    let mut loc_id = [0; LOCATIONS];
+    for l in 0..LOCATIONS {
+        loc_id[l] = st.locations[l].id;
+    }
+    let mut emblem_n = [0u8; 2];
+    let mut emblems = [[0; 8]; 2];
+    let mut overflow = false;
+    for p in 0..2 {
+        let n = st.players[p].emblems.len();
+        if n > 8 {
+            overflow = true;
+        }
+        emblem_n[p] = n.min(8) as u8;
+        for (i, e) in st.players[p].emblems.iter().take(8).enumerate() {
+            emblems[p][i] = e.card;
+        }
+    }
+    ViewEmptyKey {
+        loc_id,
+        loc_flags: loc_flags(st),
+        occ,
+        cards,
+        emblem_n,
+        emblems,
+        revealing: st.revealing.unwrap_or(0),
+        overflow,
+    }
+}
+
 /// True when `board_view` would be empty: no overlay/silence static on a live
 /// location or unsilenced unit, and no emblem whose ability is itself static.
 /// KeepMana / damageMultiplier / barrierRespawn / redirect are walked at use
 /// and do not populate the view, so they do not disable this path.
 #[inline]
 fn view_is_empty(db: &CardDb, st: &State) -> bool {
-    for l in 0..LOCATIONS {
-        if loc_live(st, l) && db.location(st.locations[l].id).has_view_statics {
-            return false;
+    let k = view_empty_key(st);
+    if !k.overflow {
+        let hit = VIEW_EMPTY_MEMO.with(|c| {
+            c.get().and_then(|(pk, pv)| if pk == k { Some(pv) } else { None })
+        });
+        if let Some(pv) = hit {
+            debug_assert_eq!(
+                pv,
+                view_is_empty_scan(db, st),
+                "view_is_empty memo drifted from a fresh scan"
+            );
+            return pv;
         }
+    }
+    let v = view_is_empty_scan(db, st);
+    if !k.overflow {
+        VIEW_EMPTY_MEMO.with(|c| c.set(Some((k, v))));
+    }
+    v
+}
+
+#[inline]
+fn view_is_empty_scan(db: &CardDb, st: &State) -> bool {
+    let locs = &db.locations;
+    let sl = &st.locations;
+    // Three locations, unrolled: the common empty-view path still hits these.
+    if sl[0].revealed && !sl[0].ruined && locs[sl[0].id as usize].has_view_statics {
+        return false;
+    }
+    if sl[1].revealed && !sl[1].ruined && locs[sl[1].id as usize].has_view_statics {
+        return false;
+    }
+    if sl[2].revealed && !sl[2].ruined && locs[sl[2].id as usize].has_view_statics {
+        return false;
     }
     for p in 0..2 {
         if st.players[p].emblems.is_empty() {
@@ -751,11 +853,12 @@ fn view_is_empty(db: &CardDb, st: &State) -> bool {
     if !db.any_unit_view_statics {
         return true;
     }
+    let cards = &db.cards;
     for p in 0..2 {
         for l in 0..LOCATIONS {
             for s in 0..SPACES {
                 if let Some(u) = st.board[p][l][s].as_ref() {
-                    if db.card(u.card).has_view_statics {
+                    if cards[u.card as usize].has_view_statics {
                         return false;
                     }
                 }
