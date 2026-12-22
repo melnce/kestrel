@@ -738,6 +738,7 @@ fn view_json(db: &CardDb, st: &State, viewer: i32) -> Result<String, String> {
                     "hp": b.hp,
                     "max": b.max,
                     "respawned": b.respawned,
+                    "shield": b.shield,
                 })).collect::<Vec<_>>(),
                 "emblems": pl.emblems.iter().map(|e| json!({
                     "id": db.card(e.card).id,
@@ -2436,5 +2437,28 @@ mod tests {
             seed += 1;
         }
         assert_eq!(n, 4, "only {n} fixture-pnet strongest samples");
+    }
+
+    #[test]
+    fn view_json_barrier_shield_visible_to_all_viewers() {
+        let a = deck_json("three-pigs.json");
+        let b = deck_json("king-arthur.json");
+        let mut g = Inner::new(42, &a, &b).unwrap();
+        g.mulligan(0, 0).unwrap();
+        g.mulligan(1, 0).unwrap();
+        g.state.players[0].barriers[0].shield = true;
+        for viewer in [-1i32, 0, 1] {
+            let v: Value = serde_json::from_str(&g.view(viewer).unwrap()).unwrap();
+            for l in 0..3 {
+                let p0 = v["players"][0]["barriers"][l]["shield"]
+                    .as_bool()
+                    .unwrap_or(false);
+                let p1 = v["players"][1]["barriers"][l]["shield"]
+                    .as_bool()
+                    .unwrap_or(false);
+                assert_eq!(p0, l == 0, "viewer {viewer} P0 L{l}");
+                assert!(!p1, "viewer {viewer} P1 L{l}");
+            }
+        }
     }
 }

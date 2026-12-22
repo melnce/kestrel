@@ -347,13 +347,17 @@ function barrierHtml(
   const who = p === bottom ? "Your" : "Opponent";
   const side = ownerLetter(p);
   const resp = b.respawned ? "respawned" : "original";
+  const shieldMark = b.shield
+    ? ` <span class="barrier-shield" title="Shield: absorbs the next damage">${KEYWORD_ICONS.shield}</span>`
+    : "";
+  const shieldAria = b.shield ? ", Shield" : "";
   const pct = b.max > 0 ? Math.max(0, Math.min(100, (100 * b.hp) / b.max)) : 0;
   const hpLabel = b.respawned ? `${b.hp}/${b.max}` : `${b.hp}/${b.max}`;
-  return `<button type="button" class="barrier ${hl ? "highlight" : ""} ${ch ? "changed" : ""} ${b.respawned ? "respawned" : ""} ${p === 0 ? "owner-a" : "owner-b"}"
+  return `<button type="button" class="barrier ${hl ? "highlight" : ""} ${ch ? "changed" : ""} ${b.respawned ? "respawned" : ""} ${b.shield ? "shielded" : ""} ${p === 0 ? "owner-a" : "owner-b"}"
         data-act="barrier" data-p="${p}" data-l="${l}"
-        aria-label="${who} (${side}) barrier at L${l}: ${b.hp} of ${b.max} HP, ${resp}${hl ? ". Legal barrier target" : ""}">
+        aria-label="${who} (${side}) barrier at L${l}: ${b.hp} of ${b.max} HP, ${resp}${shieldAria}${hl ? ". Legal barrier target" : ""}">
         <span class="owner-tag" aria-hidden="true">${side}</span>
-        <span class="hp-readout">${hpLabel}${b.respawned ? " <span class=\"respawn-mark\" title=\"respawned\">↺</span>" : ""}</span>
+        <span class="hp-readout">${hpLabel}${b.respawned ? " <span class=\"respawn-mark\" title=\"respawned\">↺</span>" : ""}${shieldMark}</span>
         <span class="hp-track" aria-hidden="true"><span class="hp-fill" style="width:${pct}%"></span></span>
       </button>`;
 }

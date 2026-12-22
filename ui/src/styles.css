@@ -841,7 +841,17 @@ body.kestrel-anim-on .card.temp:not(.back) {
   position: relative;
   justify-content: center;
 }
-.barrier .hp-readout { font-variant-numeric: tabular-nums; font-weight: 650; padding-left: 1.2rem; }
+.barrier .hp-readout {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  padding-left: 1.2rem;
+  display: flex;
+  align-items: center;
+  gap: 0.15em;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  min-height: 1em;
+}
 .barrier .hp-track {
   display: block;
   height: 0.4rem;
@@ -1202,7 +1212,8 @@ body.kestrel-anim-on .card.temp:not(.back) {
   line-height: 1;
   pointer-events: none;
 }
-.space.unit.shielded::before {
+.space.unit.shielded::before,
+.barrier.shielded::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -1231,6 +1242,40 @@ body.kestrel-anim-on .card.temp:not(.back) {
     rgba(0, 0, 0, 0.2) 84%,
     transparent 100%
   );
+}
+.barrier.shielded::before {
+  -webkit-mask-image: none;
+  mask-image: none;
+  box-shadow:
+    inset 0 0 0 1px rgba(144, 200, 255, 0.85),
+    inset 0 0 10px rgba(45, 118, 255, 0.55);
+}
+.barrier.shielded {
+  isolation: isolate;
+}
+.barrier.shielded .owner-tag,
+.barrier.shielded .hp-readout,
+.barrier.shielded .hp-track {
+  z-index: 3;
+}
+.barrier.shielded .hp-readout,
+.barrier.shielded .hp-track {
+  position: relative;
+}
+.barrier-shield {
+  flex: 0 0 1.35em;
+  width: 1.35em;
+  height: 1.35em;
+  margin-top: -0.175em;
+  margin-bottom: -0.175em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.barrier-shield svg {
+  width: 1.35em;
+  height: 1.35em;
+  display: block;
 }
 .kw-stun {
   position: absolute;

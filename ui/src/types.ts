@@ -70,7 +70,7 @@ export type UnitView = {
   silenced?: boolean;
 };
 
-export type BarrierView = { hp: number; max: number; respawned: boolean };
+export type BarrierView = { hp: number; max: number; respawned: boolean; shield: boolean };
 
 export type PlayerView = {
   mana: number;
