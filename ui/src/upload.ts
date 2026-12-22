@@ -90,9 +90,11 @@ export function dequeue(id: string): void {
   saveQueue(loadQueue().filter((x) => x.id !== id));
 }
 
-export async function postEnvelope(env: GameEnvelope, opts?: { keepalive?: boolean }): Promise<boolean> {
+export type PostResult = "ok" | "reject" | "fail";
+
+export async function postEnvelope(env: GameEnvelope, opts?: { keepalive?: boolean }): Promise<PostResult> {
   const url = uploadUrl();
-  if (!url) return false;
+  if (!url) return "fail";
   try {
     const res = await fetch(url, {
       method: "POST",
@@ -100,9 +102,11 @@ export async function postEnvelope(env: GameEnvelope, opts?: { keepalive?: boole
       body: JSON.stringify(env),
       keepalive: Boolean(opts?.keepalive),
     });
-    return res.ok;
+    if (res.ok) return "ok";
+    if (res.status === 400 || res.status === 413) return "reject";
+    return "fail";
   } catch {
-    return false;
+    return "fail";
   }
 }
 
@@ -116,8 +120,8 @@ export async function retryQueuedUploads(): Promise<void> {
   try {
     const items = loadQueue();
     for (const env of items) {
-      const ok = await postEnvelope(env);
-      if (ok) dequeue(env.id);
+      const result = await postEnvelope(env);
+      if (result === "ok" || result === "reject") dequeue(env.id);
     }
   } finally {
     flushing = false;
@@ -133,22 +137,28 @@ export function uploadEnvelope(
   opts?.onStatus?.("uploading");
   if (opts?.keepalive) {
     enqueue(env);
-    void postEnvelope(env, { keepalive: true }).then((ok) => {
-      if (ok) {
+    void postEnvelope(env, { keepalive: true }).then((result) => {
+      if (result === "ok") {
         dequeue(env.id);
         opts.onStatus?.("ok");
         void retryQueuedUploads();
+      } else if (result === "reject") {
+        dequeue(env.id);
+        opts.onStatus?.("fail");
       } else {
         opts.onStatus?.("fail");
       }
     });
     return;
   }
-  void postEnvelope(env).then((ok) => {
-    if (ok) {
+  void postEnvelope(env).then((result) => {
+    if (result === "ok") {
       dequeue(env.id);
       opts?.onStatus?.("ok");
       void retryQueuedUploads();
+    } else if (result === "reject") {
+      dequeue(env.id);
+      opts?.onStatus?.("fail");
     } else {
       enqueue(env);
       opts?.onStatus?.("fail");
@@ -232,11 +242,10 @@ export async function backfillRecentGames(
     });
   }
   for (const env of pending) {
-    const ok = await postEnvelope(env);
-    if (!ok) {
-      enqueue(env);
-      return;
-    }
+    const result = await postEnvelope(env);
+    if (result === "ok" || result === "reject") continue;
+    enqueue(env);
+    return;
   }
   markBackfillDone();
 }

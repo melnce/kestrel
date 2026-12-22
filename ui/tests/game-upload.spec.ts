@@ -37,7 +37,7 @@ async function enableUploadUrl(page: Page): Promise<void> {
 
 async function interceptPosts(
   page: Page,
-  opts?: { failFirst?: boolean },
+  opts?: { failFirst?: boolean; statusForId?: Record<string, number> },
 ): Promise<{ posts: Envelope[]; statusCodes: number[] }> {
   const posts: Envelope[] = [];
   const statusCodes: number[] = [];
@@ -51,14 +51,15 @@ async function interceptPosts(
     seen += 1;
     const body = JSON.parse(req.postData() ?? "null") as Envelope;
     posts.push(body);
+    const byId = opts?.statusForId?.[body.id];
     const fail = Boolean(opts?.failFirst) && seen === 1;
-    const status = fail ? 500 : 200;
+    const status = byId ?? (fail ? 500 : 200);
     statusCodes.push(status);
     await route.fulfill({
       status,
       contentType: "application/json",
       headers: { "Cache-Control": "no-store" },
-      body: fail ? JSON.stringify({ error: "nope" }) : JSON.stringify({ ok: true, id: body.id }),
+      body: status >= 400 ? JSON.stringify({ error: "nope" }) : JSON.stringify({ ok: true, id: body.id }),
     });
   });
   return { posts, statusCodes };
@@ -97,6 +98,37 @@ async function playVsBotRound(page: Page): Promise<void> {
   if (await outcome.isVisible()) return;
   await skip.click();
   await passIfNeeded(page);
+}
+
+async function godPhase(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const k = (window as unknown as { __kestrel: { view: (v: number) => { phase: string } } }).__kestrel;
+    return k.view(-1).phase;
+  });
+}
+
+async function playUntilLastReveal(page: Page): Promise<void> {
+  for (let i = 0; i < 40; i++) {
+    await expect(page.locator("#outcomeScreen")).toBeHidden();
+    if (await page.locator("#keepAllBtn").isVisible()) {
+      await page.locator("#keepAllBtn").click();
+      await passIfNeeded(page);
+      continue;
+    }
+    if (await page.locator("#revealSkip").isVisible()) {
+      if ((await godPhase(page)) === "Over") return;
+      await page.locator("#revealSkip").click();
+      await passIfNeeded(page);
+      continue;
+    }
+    if (await page.locator("#readyBtn").isVisible()) {
+      await readyEmpty(page);
+      await expect(page.locator("#botThinking")).toBeHidden({ timeout: 60_000 });
+      continue;
+    }
+    await page.waitForTimeout(100);
+  }
+  throw new Error("never reached the last-round reveal");
 }
 
 async function playVsBotUntilOutcome(page: Page): Promise<void> {
@@ -348,4 +380,136 @@ test("backfill uploads seeded vs-bot recent games once", async ({ page }) => {
   await expect(page.locator("#engineVersion")).not.toHaveText("…", { timeout: 30_000 });
   await page.waitForTimeout(2000);
   expect(posts.length).toBe(2);
+});
+
+test("leaving during the last reveal uploads finished once and saves recent", async ({ page }) => {
+  test.setTimeout(180_000);
+  await enableUploadUrl(page);
+  const { posts } = await interceptPosts(page);
+  await boot(page);
+  await startVsBot(page, {
+    seed: "3",
+    policy: "eager",
+    side: "a",
+    deckInfo: "closed",
+    deckA: "king-arthur.json",
+    deckB: "three-pigs.json",
+  });
+  await playUntilLastReveal(page);
+  await expect(page.locator("#revealSkip")).toBeVisible();
+  await expect(page.locator("#outcomeScreen")).toBeHidden();
+  expect(await godPhase(page)).toBe("Over");
+  await page.evaluate(() => (document.getElementById("menuBtn") as HTMLButtonElement).click());
+  await expect(page.locator("#startScreen")).toBeVisible();
+  await expect.poll(() => posts.length, { timeout: 15_000 }).toBe(1);
+  expect(posts[0]!.status).toBe("finished");
+  expect(posts[0]!.outcome).not.toBeNull();
+  const recent = await page.evaluate(
+    () => JSON.parse(localStorage.getItem("kestrel.recentGames") ?? "[]") as { title: string }[],
+  );
+  expect(recent.filter((g) => g.title.startsWith("vs-bot")).length).toBe(1);
+  await page.waitForTimeout(1000);
+  expect(posts.length).toBe(1);
+});
+
+test("undo after the outcome screen starts a new id and keeps the original upload", async ({ page }) => {
+  test.setTimeout(240_000);
+  await enableUploadUrl(page);
+  const { posts } = await interceptPosts(page);
+  await boot(page);
+  await startVsBot(page, {
+    seed: "3",
+    policy: "eager",
+    side: "a",
+    deckInfo: "closed",
+    deckA: "king-arthur.json",
+    deckB: "three-pigs.json",
+  });
+  await playVsBotUntilOutcome(page);
+  await expect(page.locator("#outcomeScreen")).toBeVisible();
+  await expect.poll(() => posts.length, { timeout: 15_000 }).toBe(1);
+  const first = posts[0]!;
+  expect(first.status).toBe("finished");
+  expect(first.botPolicy).toBe("eager");
+  expect(first.humanSide).toBe("a");
+  expect(first.deckInfo).toBe("closed");
+  expect(first.undoCount).toBe(0);
+
+  await expect(page.locator("#undoRoundBtn")).toBeVisible();
+  await page.locator("#undoRoundBtn").click();
+  await passIfNeeded(page);
+  await expect(page.locator("#outcomeScreen")).toBeHidden();
+  await expect(page.locator("#readyBtn")).toBeVisible({ timeout: 20_000 });
+  await playVsBotUntilOutcome(page);
+  await expect(page.locator("#outcomeScreen")).toBeVisible();
+  await expect.poll(() => posts.length, { timeout: 15_000 }).toBe(2);
+  const second = posts[1]!;
+  expect(second.id).not.toBe(first.id);
+  expect(second.status).toBe("finished");
+  expect(second.botPolicy).toBe("eager");
+  expect(second.humanSide).toBe("a");
+  expect(second.botSide).toBe("b");
+  expect(second.deckInfo).toBe("closed");
+  expect(second.undoCount).toBe(1);
+  expect(posts[0]!.id).toBe(first.id);
+  expect(posts[0]!.status).toBe("finished");
+  const recent = await page.evaluate(
+    () => JSON.parse(localStorage.getItem("kestrel.recentGames") ?? "[]") as { title: string }[],
+  );
+  expect(recent.filter((g) => g.title.startsWith("vs-bot")).length).toBe(2);
+});
+
+test("a 400 or 413 envelope is dropped and backfill continues", async ({ page }) => {
+  test.setTimeout(60_000);
+  const recordA = {
+    version: 1,
+    start: "{}",
+    mulligans: [0, 0],
+    rounds: [[[], []]],
+    meta: { seed: 21 },
+  };
+  const recordB = {
+    version: 1,
+    start: "{}",
+    mulligans: [0, 0],
+    rounds: [[[], []], [[], []]],
+    meta: { seed: 22 },
+  };
+  const recordC = {
+    version: 1,
+    start: "{}",
+    mulligans: [0, 0],
+    rounds: [[[], []], [[], []], [[], []]],
+    meta: { seed: 23 },
+  };
+  await page.addInitScript(
+    ({ a, b, c }) => {
+      localStorage.setItem("kestrel.uploadUrl", "/api/games");
+      localStorage.setItem(
+        "kestrel.recentGames",
+        JSON.stringify([
+          { id: "reject400", at: 1_700_000_001_000, title: "vs-bot round 1", record: a },
+          { id: "reject413", at: 1_700_000_001_100, title: "vs-bot round 2", record: b },
+          { id: "keepgoing", at: 1_700_000_001_200, title: "vs-bot seed 23", record: c },
+        ]),
+      );
+    },
+    { a: recordA, b: recordB, c: recordC },
+  );
+  const { posts, statusCodes } = await interceptPosts(page, {
+    statusForId: { reject400: 400, reject413: 413, keepgoing: 200 },
+  });
+  await boot(page);
+  await expect.poll(() => posts.length, { timeout: 30_000 }).toBe(3);
+  expect(posts.map((p) => p.id)).toEqual(["reject400", "reject413", "keepgoing"]);
+  expect(statusCodes).toEqual([400, 413, 200]);
+  const queue = await page.evaluate(() => JSON.parse(localStorage.getItem("kestrel.uploadQueue") ?? "[]") as { id: string }[]);
+  expect(queue.map((q) => q.id)).not.toContain("reject400");
+  expect(queue.map((q) => q.id)).not.toContain("reject413");
+  const remaining = await page.evaluate(() => JSON.parse(localStorage.getItem("kestrel.recentGames") ?? "[]"));
+  expect(remaining).toHaveLength(3);
+  await page.reload();
+  await expect(page.locator("#engineVersion")).not.toHaveText("…", { timeout: 30_000 });
+  await page.waitForTimeout(2000);
+  expect(posts.length).toBe(3);
 });

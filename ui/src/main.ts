@@ -584,6 +584,30 @@ function sandboxMetaFor(status: "finished" | "abandoned"): SandboxMeta {
   };
 }
 
+function persistFinished(opts?: { keepalive?: boolean }): void {
+  if (!game) return;
+  const view = god();
+  if (!outcomeSaved) {
+    outcomeSaved = true;
+    saveRecent(JSON.parse(game.record()) as RecordJson, `${mode} round ${view.round}`);
+    $("uploadStatus").textContent = "";
+  }
+  if (mode === "vs-bot" && vsBot && !vsBot.uploadedFinished) {
+    vsBot.uploadedFinished = true;
+    vsBot.abandonedSent = true;
+    $("uploadStatus").textContent = "Uploading…";
+    uploadEnvelope(
+      { ...sandboxMetaFor("finished"), record: currentRecord() },
+      {
+        keepalive: opts?.keepalive,
+        onStatus: (s) => {
+          $("uploadStatus").textContent = s === "ok" ? "Game uploaded" : "Upload failed, will retry";
+        },
+      },
+    );
+  }
+}
+
 function maybeAbandon(opts?: { keepalive?: boolean }): void {
   if (!vsBot || !game) return;
   if (vsBot.uploadedFinished || vsBot.abandonedSent) return;
@@ -593,7 +617,10 @@ function maybeAbandon(opts?: { keepalive?: boolean }): void {
   } catch {
     return;
   }
-  if (phase === "Over") return;
+  if (phase === "Over") {
+    persistFinished({ keepalive: opts?.keepalive });
+    return;
+  }
   if (currentRecord().rounds.length < 1) return;
   vsBot.abandonedSent = true;
   uploadEnvelope(
@@ -628,24 +655,7 @@ function showOutcome(view: GameView, opts?: { persist?: boolean }): void {
   headerView(view, headerModeLabel(), version, null);
   paintSideMana(view, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
   if (opts?.persist === false) return;
-  if (game && !outcomeSaved) {
-    outcomeSaved = true;
-    saveRecent(JSON.parse(game.record()) as RecordJson, `${mode} round ${view.round}`);
-    $("uploadStatus").textContent = "";
-  }
-  if (mode === "vs-bot" && vsBot && !vsBot.uploadedFinished) {
-    vsBot.uploadedFinished = true;
-    vsBot.abandonedSent = true;
-    $("uploadStatus").textContent = "Uploading…";
-    uploadEnvelope(
-      { ...sandboxMetaFor("finished"), record: currentRecord() },
-      {
-        onStatus: (s) => {
-          $("uploadStatus").textContent = s === "ok" ? "Game uploaded" : "Upload failed, will retry";
-        },
-      },
-    );
-  }
+  persistFinished();
 }
 
 function refreshLegal(): void {
@@ -1678,7 +1688,24 @@ function bind(): void {
   $("saveGameOutcomeBtn").addEventListener("click", () => $("saveGameBtn").click());
   $("undoRoundBtn").addEventListener("click", () => {
     if (!undoSnap || !game) return;
-    if (vsBot) vsBot.undoCount += 1;
+    let over = false;
+    try {
+      over = god().phase === "Over";
+    } catch {
+      over = false;
+    }
+    if (vsBot) {
+      vsBot.undoCount += 1;
+      if (over) {
+        vsBot = {
+          ...vsBot,
+          id: newGameId(),
+          uploadedFinished: false,
+          abandonedSent: false,
+        };
+        outcomeSaved = false;
+      }
+    }
     gameHistory = popLastRound(gameHistory);
     const rec = game.record();
     const n = (JSON.parse(rec) as RecordJson).rounds.length;
