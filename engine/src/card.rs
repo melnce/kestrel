@@ -243,6 +243,12 @@ pub enum Effect {
         base: bool,
         power: Option<i32>,
         health: Option<i32>,
+        /// If true, the summoned copy runs its own On Reveal after it enters.
+        /// Default false: graveyard/deck/token summons and Tweedledum-style copies
+        /// do not reveal. Location copy triggers (Cloning Lab, Reflecting Pool,
+        /// Echo Cavern) set this.
+        #[serde(default)]
+        reveal: bool,
     },
     AddToHand {
         card: Option<String>,

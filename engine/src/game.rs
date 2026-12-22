@@ -2132,7 +2132,7 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
             ctx.targets = targets.clone();
             ctx.choices = choices.clone();
             ctx.chosen_chars = chosen_chars.clone();
-            run_own_trigger(db, st, uid, |t| matches!(t, Trigger::Reveal), &mut ctx);
+            run_own_reveal(db, st, uid, &mut ctx);
             fire_enters_play(db, st, uid, 0);
             fire_played(db, st, uid, p, l);
             fire_filled(db, st, p, l, 0);
@@ -2642,6 +2642,13 @@ fn run_triggered(
     }
     mark_ability_fired(st, ctx, first_only, once_per_round, loc_global);
     run(db, st, effects, ctx);
+}
+
+/// A played or `reveal:true` summoned character's On Reveal. Suppression
+/// (Morgiana), muted units, Mirror Dimension repeats, and A69 (`revealing`)
+/// all live in `run_own_trigger`; callers must not duplicate them.
+fn run_own_reveal(db: &CardDb, st: &mut State, uid: Uid, ctx: &mut Ctx) {
+    run_own_trigger(db, st, uid, |t| matches!(t, Trigger::Reveal), ctx);
 }
 
 fn run_own_trigger(db: &CardDb, st: &mut State, uid: Uid, want: impl Fn(&Trigger) -> bool, ctx: &mut Ctx) {
@@ -4119,7 +4126,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 }
             }
         }
-        Effect::Summon { card, copy_of, from_graveyard, from_deck, place, count, traits, base, power, health } => {
+        Effect::Summon { card, copy_of, from_graveyard, from_deck, place, count, traits, base, power, health, reveal } => {
             let n = count.unwrap_or(1);
             for _ in 0..n {
                 let spec = if let Some(sel) = copy_of {
@@ -4152,7 +4159,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 if let Some(hp) = health {
                     spec.health = *hp;
                 }
-                summon_spec(db, st, ctx, spec, place, from_graveyard.is_some()); // ctx mut for chosen space
+                summon_spec(db, st, ctx, spec, place, from_graveyard.is_some(), *reveal); // ctx mut for chosen space
             }
         }
         Effect::AddToHand { card, random, count, cost_delta, traits, from_graveyard, bind } => {
@@ -4708,7 +4715,7 @@ fn gy_summon_spec(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) ->
     }
 }
 
-fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: &Where, from_gy: bool) {
+fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: &Where, from_gy: bool, reveal: bool) {
     let p = match w.side {
         Some(Side::Enemy) => 1 - ctx.player,
         _ => ctx.player,
@@ -4733,6 +4740,10 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
             _ => Vec::new(),
         }
     };
+    // Place every copy first (left to right), then On Reveal in that order so a
+    // copy that has died or left before its turn does not trigger. Copies are
+    // summoned, not played: no `played` events, no `played_this_round`.
+    let mut placed: Vec<(Uid, usize, usize)> = Vec::new();
     for l in locs {
         let spaces: Vec<usize> = match w.space.as_str() {
             "this" => ctx.space.filter(|&s| st.space_free(p, l, s)).into_iter().collect(),
@@ -4746,7 +4757,7 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
                         vec![s]
                     } else if st.space_free(p, l2, s) {
                         let uid = place_copied(db, st, p, l2, s, &spec);
-                        after_summon(db, st, uid, p, l2, from_gy, ctx.depth);
+                        placed.push((uid, p, l2));
                         Vec::new()
                     } else {
                         Vec::new()
@@ -4760,9 +4771,27 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
         };
         for s in spaces {
             let uid = place_copied(db, st, p, l, s, &spec);
-            after_summon(db, st, uid, p, l, from_gy, ctx.depth);
+            placed.push((uid, p, l));
         }
     }
+    if reveal {
+        for &(uid, _, _) in &placed {
+            reveal_summoned(db, st, uid, ctx.depth);
+        }
+    }
+    for &(uid, p, l) in &placed {
+        after_summon(db, st, uid, p, l, from_gy, ctx.depth);
+    }
+}
+
+/// On Reveal for a `reveal:true` summon. Empty targets/choices: a copy has no
+/// player-chosen target or space (ASSUMED), so that part does nothing and
+/// cannot consume the original's or later plays' targets.
+fn reveal_summoned(db: &CardDb, st: &mut State, uid: Uid, depth: u32) {
+    let Some((p, l, s)) = st.find_uid(uid) else { return };
+    let mut ctx = unit_ctx(st, p, l, s, uid);
+    ctx.depth = depth + 1;
+    run_own_reveal(db, st, uid, &mut ctx);
 }
 
 fn place_copied(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, spec: &SummonSpec) -> Uid {

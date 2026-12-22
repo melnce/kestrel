@@ -584,7 +584,7 @@ fn walk_effect(v: &Value) -> Option<String> {
         "heal" => &["target", "amount"],
         "buff" => &["target", "power", "health", "powerAmount", "healthAmount", "multiplyPower", "until"],
         "grant" => &["target", "traits", "until", "randomOf"],
-        "summon" => &["card", "copyOf", "fromGraveyard", "fromDeck", "where", "count", "traits", "base", "power", "health"],
+        "summon" => &["card", "copyOf", "fromGraveyard", "fromDeck", "where", "count", "traits", "base", "power", "health", "reveal"],
         "addToHand" => &["card", "random", "count", "costDelta", "traits", "fromGraveyard"],
         "draw" => &["player", "count", "from", "filter", "pick", "setCost"],
         "discard" => &["target", "player"],
