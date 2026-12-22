@@ -244,6 +244,33 @@ test.describe("barrier shield display", () => {
     await assertNoBoxOverlap(icon, shielded.locator(".owner-tag"), "shield icon vs owner tag");
   });
 
+  test("shielded barrier stacks HP chrome above the ::before overlay", async ({ page }) => {
+    await boot(page);
+    await loadSnapshot(page, await buildBarrierShieldSnapshot(page));
+
+    const stacking = await page.evaluate(() => {
+      const bar = document.querySelector("#board .barrier.shielded");
+      if (!bar) return { error: "no shielded barrier" };
+      const beforeZ = Number.parseInt(getComputedStyle(bar, "::before").zIndex, 10);
+      const layers: Record<string, { zIndex: number; position: string }> = {};
+      for (const sel of [".owner-tag", ".hp-readout", ".hp-track"]) {
+        const el = bar.querySelector(sel);
+        if (!el) return { error: `missing ${sel}` };
+        const style = getComputedStyle(el);
+        layers[sel] = { zIndex: Number.parseInt(style.zIndex, 10), position: style.position };
+      }
+      return { beforeZ, layers };
+    });
+
+    expect(stacking.error, stacking.error ?? "").toBeUndefined();
+    expect(stacking.beforeZ).toBe(2);
+    for (const sel of [".owner-tag", ".hp-readout", ".hp-track"] as const) {
+      const layer = stacking.layers![sel]!;
+      expect(layer.position, sel).not.toBe("static");
+      expect(layer.zIndex, `${sel} above ::before`).toBeGreaterThan(stacking.beforeZ!);
+    }
+  });
+
   test("Queen Guinevere gives barrier shields then one hit consumes a single shield", async ({ page }) => {
     await boot(page);
     const snapshot = await runGuinevereShieldEngineFlow(page);

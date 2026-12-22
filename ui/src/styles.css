@@ -1256,20 +1256,25 @@ body.kestrel-anim-on .card.temp:not(.back) {
 .barrier.shielded .owner-tag,
 .barrier.shielded .hp-readout,
 .barrier.shielded .hp-track {
-  transform: translateZ(1px);
+  z-index: 3;
+}
+.barrier.shielded .hp-readout,
+.barrier.shielded .hp-track {
+  position: relative;
 }
 .barrier-shield {
-  flex: 0 0 1em;
-  width: 1em;
-  height: 1em;
+  flex: 0 0 1.35em;
+  width: 1.35em;
+  height: 1.35em;
+  margin-top: -0.175em;
+  margin-bottom: -0.175em;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  pointer-events: none;
 }
 .barrier-shield svg {
-  width: 1em;
-  height: 1em;
+  width: 1.35em;
+  height: 1.35em;
   display: block;
 }
 .kw-stun {
