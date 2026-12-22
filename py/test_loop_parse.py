@@ -50,3 +50,10 @@ def test_parse_datagen_new_format_in_multiline_output():
     stats = parse_datagen(text)
     assert stats["budget_hits"] == 0
     assert stats["max_triggers"] == 332
+
+
+def test_parse_datagen_with_explored_suffix():
+    line = NEW_LINE.replace("samples/s)", "samples/s), 12 explored")
+    stats = parse_datagen(line + "\n")
+    assert stats["samples"] == 469875
+    assert stats["shards"] == 4

@@ -965,6 +965,33 @@ def export_json(model: ValueNet, vocab: list[str], meta: dict, path: Path) -> No
     path.write_text(json.dumps(obj), encoding="utf-8")
 
 
+def load_net_json(
+    path: Path,
+    device: torch.device,
+    layout_version: int,
+    vocab_n: int,
+) -> ValueNet:
+    """Load a net.json using the architecture stored in the file (flat / set / set2, residual)."""
+    obj = json.loads(path.read_text(encoding="utf-8"))
+    arch = obj["arch"]
+    kind = parse_arch_kind(arch)
+    emb = int(arch["emb"])
+    hidden = [int(x) for x in arch["hidden"]]
+    return load_init(
+        path,
+        vocab_n,
+        emb,
+        hidden,
+        device,
+        layout_version,
+        kind=kind,
+        set_unit=int(arch.get("set_unit", SET_UNIT_DEFAULT)),
+        set_loc=int(arch.get("set_loc", SET_LOC_DEFAULT)),
+        set_hand=int(arch.get("set_hand", SET_HAND_DEFAULT)),
+        set_pair=int(arch.get("set_pair", SET_PAIR_DEFAULT)),
+    )
+
+
 def load_init(
     path: Path,
     vocab_n: int,
