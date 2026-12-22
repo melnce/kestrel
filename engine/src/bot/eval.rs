@@ -168,7 +168,13 @@ pub fn evaluate_weighted(st: &State, db: &CardDb, me: usize, w: &EvalWeights) ->
     if st.players[opp].destroyed >= BARRIERS_TO_LOSE {
         return 1.0;
     }
+    evaluate_ongoing(st, db, me, w)
+}
 
+/// Hand-written logistic eval of barrier damage and board, ignoring whether
+/// the game is already over. Used as a saturated-score gradient only.
+pub fn evaluate_ongoing(st: &State, db: &CardDb, me: usize, w: &EvalWeights) -> f32 {
+    let opp = 1 - me;
     let mut x = 0.0f32;
     x += w.destroyed * (st.players[opp].destroyed as f32 - st.players[me].destroyed as f32);
 

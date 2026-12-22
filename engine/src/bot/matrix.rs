@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use crate::bot::candidates::{
     candidates, candidates_tagged, climb_scored, prune_candidates, prune_candidates_tagged,
-    prune_plan, score_vs_pass, CandExtra, CandSource,
+    prune_plan, CandExtra, CandSource, PassScore,
 };
 use crate::bot::determinize::{determinize, resample_chance, sample_hidden_hand};
 use crate::bot::eval::EvalWeights;
@@ -84,6 +84,9 @@ pub struct MatrixOptions {
     pub deep_iters: usize,
     /// Blend `A ← (1−a)·A + a·v₂`. Default `1.0` (replace).
     pub deep_mix: f32,
+    /// Saturated vs-pass tie-break in candidate generation and prune.
+    /// Default on; `sat=0` is today's pass-only scores.
+    pub sat: bool,
 }
 
 impl Default for MatrixOptions {
@@ -111,6 +114,7 @@ impl Default for MatrixOptions {
             deep_cands: 4,
             deep_iters: 300,
             deep_mix: 1.0,
+            sat: true,
         }
     }
 }
@@ -168,6 +172,7 @@ impl MatrixOptions {
                 "deep_cands" => opts.deep_cands = parse_usize(k, v)?.max(1),
                 "deep_iters" => opts.deep_iters = parse_usize(k, v)?,
                 "deep_mix" => opts.deep_mix = parse_f32(k, v)?,
+                "sat" => opts.sat = parse_bool(k, v)?,
                 other => return Err(format!("unknown matrix option {other}")),
             }
         }
@@ -258,6 +263,9 @@ impl fmt::Display for MatrixOptions {
         }
         if !self.mana {
             parts.push("mana=0".into());
+        }
+        if !self.sat {
+            parts.push("sat=0".into());
         }
         write!(f, "{}", parts.join(","))
     }
@@ -377,6 +385,7 @@ impl Cstats {
 /// Per-round matrix bot. Defaults: 8 worlds, 12 candidates, 2000 CFR iterations.
 /// `deck_info` defaults to `Closed` (ladder); `prior` is filled from the card
 /// db on the first `plan`/`mulligan` if unset. `OppPrior` is only used in Closed.
+#[derive(Clone)]
 pub struct MatrixPolicy {
     pub worlds: usize,
     pub cands: usize,
@@ -424,6 +433,12 @@ pub struct MatrixPolicy {
     /// Final row set and row mix of the last solved root (`mine`, `p` as
     /// `pick_row` sees them). Empty-plan early returns store `[[], [1.0]]`.
     last_root_mix: Option<(Vec<Plan>, Vec<f32>)>,
+    /// Saturated vs-pass tie-break. Default on.
+    pub sat: bool,
+    /// Candidate counts before prune: (n, n with a spell).
+    pub last_raw_cands: (usize, usize),
+    /// Candidate counts after prune: (n, n with a spell).
+    pub last_pruned_cands: (usize, usize),
 }
 
 impl MatrixPolicy {
@@ -464,6 +479,9 @@ impl MatrixPolicy {
             last_deep_subgames: 0,
             last_root_value: None,
             last_root_mix: None,
+            sat: true,
+            last_raw_cands: (0, 0),
+            last_pruned_cands: (0, 0),
         }
     }
 
@@ -521,6 +539,7 @@ impl MatrixPolicy {
         self.deep_cands = opts.deep_cands.max(1);
         self.deep_iters = opts.deep_iters;
         self.deep_mix = opts.deep_mix;
+        self.sat = opts.sat;
         if !opts.mana {
             self.weights.max_mana = 0.0;
             self.weights.bonus_next_round = 0.0;
@@ -557,6 +576,11 @@ impl MatrixPolicy {
     /// Number of non-terminal depth-2 sub-games solved on the last `plan`.
     pub fn last_deep_subgames(&self) -> usize {
         self.last_deep_subgames
+    }
+
+    /// Policy-RNG state after the last `plan` / `mulligan` (bit-identity tests).
+    pub fn rng_state(&self) -> u64 {
+        self.rng.state()
     }
 }
 
@@ -640,6 +664,11 @@ impl Policy for MatrixPolicy {
             self.anchors,
             pnet,
             extra,
+            self.sat,
+        );
+        self.last_raw_cands = (
+            raw_mine.len(),
+            raw_mine.iter().filter(|p| plan_has_spell(p)).count(),
         );
         let (mine, sources) = if self.cstats {
             prune_candidates_tagged(
@@ -651,6 +680,7 @@ impl Policy for MatrixPolicy {
                 &self.weights,
                 cand_net,
                 self.order,
+                self.sat,
             )
         } else {
             (
@@ -662,10 +692,15 @@ impl Policy for MatrixPolicy {
                     &self.weights,
                     cand_net,
                     self.order,
+                    self.sat,
                 ),
                 Vec::new(),
             )
         };
+        self.last_pruned_cands = (
+            mine.len(),
+            mine.iter().filter(|p| plan_has_spell(p)).count(),
+        );
         let mut theirs: Vec<Vec<Plan>> = Vec::with_capacity(worlds.len());
         if chance_n > 1 {
             let hands_n = worlds.len() / chance_n;
@@ -682,6 +717,7 @@ impl Policy for MatrixPolicy {
                     self.anchors,
                     pnet,
                     extra,
+                    self.sat,
                 );
                 for _ in 0..chance_n {
                     theirs.push(cands.clone());
@@ -701,6 +737,7 @@ impl Policy for MatrixPolicy {
                     self.anchors,
                     pnet,
                     extra,
+                    self.sat,
                 );
                 theirs.push(cands);
             }
@@ -894,6 +931,7 @@ impl MatrixPolicy {
                             cand_net,
                             leaf_net,
                             self.order,
+                            self.sat,
                         )
                     };
                     let delta = (v2 - old).abs();
@@ -1076,8 +1114,9 @@ impl MatrixPolicy {
                 )
             })
         };
+        let mut sat_scorer = PassScore::new(&worlds[0], db, weights, leaf_net, self.sat);
         let br_us = prune_plan(&worlds[0], db, me, br_us, self.order, |pl| {
-            score_vs_pass(&worlds[0], db, me, pl, weights, leaf_net)
+            sat_scorer.score(me, pl)
         });
         let q_for_score = match self.solve {
             Solve::Pooled => solved.q_aligned(theirs),
@@ -1671,6 +1710,10 @@ fn fill_payoffs_and_leaves(
     (payoffs, leaves)
 }
 
+fn plan_has_spell(plan: &Plan) -> bool {
+    plan.iter().any(|p| matches!(p, Play::Spell { .. }))
+}
+
 fn deep_subgame_value(
     leaf: &State,
     db: &CardDb,
@@ -1682,9 +1725,10 @@ fn deep_subgame_value(
     cand_net: Option<&ValueNet>,
     leaf_net: Option<&ValueNet>,
     order: bool,
+    sat: bool,
 ) -> f32 {
     let mine = candidates(
-        leaf, db, me, n_cands, rng, weights, cand_net, order, 0, None,
+        leaf, db, me, n_cands, rng, weights, cand_net, order, 0, None, sat,
     );
     let theirs = candidates(
         leaf,
@@ -1697,6 +1741,7 @@ fn deep_subgame_value(
         order,
         0,
         None,
+        sat,
     );
     if mine.is_empty() || theirs.is_empty() {
         return leaf_value(leaf, db, me, weights, leaf_net);
@@ -2195,6 +2240,7 @@ mod tests {
             "deep=6,deep_cands=8",
             "deep=6,deep_cands=8,deep_iters=100,deep_mix=0.5",
             "worlds=4,cands=24,deep=6",
+            "sat=0",
         ] {
             let opts = MatrixOptions::parse(s).unwrap();
             let shown = opts.to_string();
