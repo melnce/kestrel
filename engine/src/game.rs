@@ -826,23 +826,72 @@ fn view_empty_key(st: &State) -> ViewEmptyKey {
 /// location or unsilenced unit, and no emblem whose ability is itself static.
 /// KeepMana / damageMultiplier / barrierRespawn / redirect are walked at use
 /// and do not populate the view, so they do not disable this path.
-#[inline]
-fn view_is_empty(db: &CardDb, st: &State) -> bool {
-    let k = view_empty_key(st);
-    if !k.overflow {
-        let hit = VIEW_EMPTY_MEMO.with(|c| {
-            c.get().and_then(|(pk, pv)| if pk == k { Some(pv) } else { None })
-        });
-        if let Some(pv) = hit {
-            debug_assert_eq!(
-                pv,
-                view_is_empty_scan(db, st),
-                "view_is_empty memo drifted from a fresh scan"
-            );
-            return pv;
+/// Compare `st` to a cached key without packing a new one. Occupancy first.
+fn view_empty_key_matches(st: &State, k: &ViewEmptyKey) -> bool {
+    if k.overflow {
+        return false;
+    }
+    let occ = occupancy(st);
+    if occ != k.occ {
+        return false;
+    }
+    if loc_flags(st) != k.loc_flags {
+        return false;
+    }
+    if k.revealing != st.revealing.unwrap_or(0) {
+        return false;
+    }
+    for l in 0..LOCATIONS {
+        if k.loc_id[l] != st.locations[l].id {
+            return false;
         }
     }
+    for p in 0..2 {
+        let emblems = &st.players[p].emblems;
+        if emblems.len() > 8 || k.emblem_n[p] as usize != emblems.len() {
+            return false;
+        }
+        for (i, e) in emblems.iter().enumerate() {
+            if k.emblems[p][i] != e.card {
+                return false;
+            }
+        }
+    }
+    let mut bit = 1u32;
+    let mut i = 0;
+    for p in 0..2 {
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                if occ & bit != 0 {
+                    let u = st.board[p][l][s].as_ref().unwrap();
+                    if k.cards[i] != u.card {
+                        return false;
+                    }
+                }
+                bit <<= 1;
+                i += 1;
+            }
+        }
+    }
+    true
+}
+
+#[inline]
+fn view_is_empty(db: &CardDb, st: &State) -> bool {
+    let hit = VIEW_EMPTY_MEMO.with(|c| {
+        c.get()
+            .and_then(|(pk, pv)| view_empty_key_matches(st, &pk).then_some(pv))
+    });
+    if let Some(pv) = hit {
+        debug_assert_eq!(
+            pv,
+            view_is_empty_scan(db, st),
+            "view_is_empty memo drifted from a fresh scan"
+        );
+        return pv;
+    }
     let v = view_is_empty_scan(db, st);
+    let k = view_empty_key(st);
     if !k.overflow {
         VIEW_EMPTY_MEMO.with(|c| c.set(Some((k, v))));
     }

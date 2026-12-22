@@ -447,6 +447,10 @@ fn expand(
                     }
                     return Vec::new();
                 }
+                if acc.len() == 1 && cands.len() == 1 {
+                    acc[0].0.push(cands[0].expect("target slot"));
+                    continue;
+                }
                 for (t, c) in &acc {
                     for cand in &cands {
                         let mut t2 = t.clone();

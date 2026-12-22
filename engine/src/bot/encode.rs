@@ -786,10 +786,16 @@ fn flag(b: bool) -> f32 {
 }
 
 fn fill_sorted_multiset(cards: &[CardId], db: &CardDb, vocab: &Vocab, dest: &mut [u16]) {
+    if cards.len() <= dest.len() {
+        for (i, &id) in cards.iter().enumerate() {
+            dest[i] = vocab.card(db, id);
+        }
+        dest[..cards.len()].sort_unstable();
+        return;
+    }
     let mut v: Vec<u16> = cards.iter().map(|&id| vocab.card(db, id)).collect();
     v.sort_unstable();
-    let n = v.len().min(dest.len());
-    dest[..n].copy_from_slice(&v[..n]);
+    dest.copy_from_slice(&v[..dest.len()]);
 }
 
 /// JSON object describing this compiled layout (stored in shards and nets).
