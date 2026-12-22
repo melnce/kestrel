@@ -564,6 +564,47 @@ fn cloning_lab_flying_monkey_copy_has_no_chosen_target() {
     );
 }
 
+/// Three Not So Little Pigs summons a token at each other location (`eachOther` +
+/// `random`, `reveal` false). The Gallows' `entersPlay` destroy consumes RNG.
+/// Interleaved place/`after_summon` uses that RNG before the next location's
+/// space pick; batched place-all-then-after_summon does not. So the loc-2 pig
+/// lands on a different space when Gallows has an enemy to destroy.
+fn not_so_little_pig_space_at_loc2(gallows_enemy: bool) -> usize {
+    let db = load_sets();
+    let mut st = setup(&db, 0, "loc-the-well");
+    st.locations[1].id = db.loc_id("loc-the-gallows").expect("loc-the-gallows");
+    st.locations[1].revealed = true;
+    if gallows_enemy {
+        put_named(&db, &mut st, 1, 1, 0, "roo");
+        put_named(&db, &mut st, 1, 1, 1, "mouse");
+    }
+    let a = h(&db, &mut st, 0, "three-not-so-little-pigs");
+    go(&db, &mut st, vec![pu(a, 0, 0)], vec![]);
+    assert_eq!(count_named(&db, &st, 0, "not-so-little-pig"), 2);
+    if gallows_enemy {
+        assert_eq!(
+            count_all(&st, 1),
+            1,
+            "Gallows destroyed one of the two enemies when the loc-1 pig entered"
+        );
+    }
+    (0..SPACES)
+        .find(|&s| st.board[0][2][s].is_some())
+        .expect("pig at loc 2")
+}
+
+#[test]
+fn multi_unit_non_reveal_summon_interleaves_after_summon() {
+    let with_enemy = not_so_little_pig_space_at_loc2(true);
+    let without = not_so_little_pig_space_at_loc2(false);
+    assert_ne!(
+        with_enemy, without,
+        "Gallows after_summon RNG must run before the next location's random space \
+         (interleaved place/after_summon, not place-all-then-after_summon); \
+         loc2 space with enemy={with_enemy} without={without}"
+    );
+}
+
 #[test]
 fn dr_frank_graveyard_el_charro_does_not_reveal() {
     let db = load_sets();

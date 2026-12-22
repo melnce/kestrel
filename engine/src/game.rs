@@ -4740,9 +4740,11 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
             _ => Vec::new(),
         }
     };
-    // Place every copy first (left to right), then On Reveal in that order so a
-    // copy that has died or left before its turn does not trigger. Copies are
-    // summoned, not played: no `played` events, no `played_this_round`.
+    // `reveal: false` (tokens, GY/deck, Tweedledum, …): place one, `after_summon`,
+    // then the next — the order before copy-reveal. `reveal: true` (Cloning Lab /
+    // Reflecting Pool / Echo Cavern): place every copy first, then On Reveal
+    // left to right, then `after_summon`. Copies are summoned, not played:
+    // no `played` events, no `played_this_round`.
     let mut placed: Vec<(Uid, usize, usize)> = Vec::new();
     for l in locs {
         let spaces: Vec<usize> = match w.space.as_str() {
@@ -4757,7 +4759,11 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
                         vec![s]
                     } else if st.space_free(p, l2, s) {
                         let uid = place_copied(db, st, p, l2, s, &spec);
-                        placed.push((uid, p, l2));
+                        if reveal {
+                            placed.push((uid, p, l2));
+                        } else {
+                            after_summon(db, st, uid, p, l2, from_gy, ctx.depth);
+                        }
                         Vec::new()
                     } else {
                         Vec::new()
@@ -4771,16 +4777,20 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
         };
         for s in spaces {
             let uid = place_copied(db, st, p, l, s, &spec);
-            placed.push((uid, p, l));
+            if reveal {
+                placed.push((uid, p, l));
+            } else {
+                after_summon(db, st, uid, p, l, from_gy, ctx.depth);
+            }
         }
     }
     if reveal {
         for &(uid, _, _) in &placed {
             reveal_summoned(db, st, uid, ctx.depth);
         }
-    }
-    for &(uid, p, l) in &placed {
-        after_summon(db, st, uid, p, l, from_gy, ctx.depth);
+        for &(uid, p, l) in &placed {
+            after_summon(db, st, uid, p, l, from_gy, ctx.depth);
+        }
     }
 }
 
