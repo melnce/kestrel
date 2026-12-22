@@ -6,7 +6,7 @@ use crate::bot::eval::EvalWeights;
 use crate::bot::net::ValueNet;
 use crate::bot::pnet::PolicyNet;
 use crate::bot::{argmax, sample_discrete, try_resolve_eval};
-use crate::card::Effect;
+use crate::card::{Ability, Effect, Trigger};
 use crate::db::{CardDb, CardId};
 use crate::game;
 use crate::plan::{legal_plays, validate, Plan, PlanState, Play};
@@ -310,16 +310,38 @@ pub fn prune_candidates_tagged(
 }
 
 /// Margin (win-probability units) a dead-on-entry unit must beat to stay.
-/// Tiny net/eval preferences for a corpse are noise; a real death trigger
-/// (Rebirth, On Death, location “dies here”) scores well above this.
+/// Tiny net/eval preferences for a corpse are noise. Cards with an own-death
+/// trigger are never droppable this way; see [`has_own_death_trigger`].
 const DEAD_EPS: f32 = 0.02;
+
+/// True when `card` has an ability the engine fires on *this* unit's death.
+///
+/// Own-death listeners in `settle`:
+/// - [`Trigger::Death`] (`event: death`) — On Death on the dying card
+/// - [`Trigger::DeathOrDiscarded`] (`event: deathOrDiscarded`) — same path
+///   via `fire_this_gy_card`
+///
+/// Not own-death (so not exempt): `kill` (the killer), `discarded` (discard
+/// only), location `death` listeners, `enterFromGraveyard`, rebirth trait.
+pub fn has_own_death_trigger(db: &CardDb, card: CardId) -> bool {
+    db.card(card).abilities.iter().any(|ab| {
+        matches!(
+            ab,
+            Ability::Triggered {
+                on: Trigger::Death | Trigger::DeathOrDiscarded,
+                ..
+            }
+        )
+    })
+}
 
 /// Try dropping each play from last to first. Spells drop if the rest of the
 /// plan stays legal and scores at least as well (`≥ score_with − 1e-4`).
 /// When `deadprune` is set, a [`Play::Unit`] that dies during its own entry
 /// (gone by combat, removed on its own play step — not by a later card)
-/// drops if the rest scores `≥ score_with − DEAD_EPS`. Live units and moves
-/// are never dropped (simultaneous-play hedges). Does not inspect target side.
+/// drops if the rest scores `≥ score_with − DEAD_EPS`, unless its card has an
+/// own-death trigger ([`has_own_death_trigger`]). Live units and moves are
+/// never dropped (simultaneous-play hedges). Does not inspect target side.
 /// The matrix bot passes `deadprune` only on the chosen plan after `pick_row`;
 /// candidate prune and oracle best-response prune always pass `false`.
 ///
@@ -354,7 +376,11 @@ where
         // play targets. A unit that dies on entry is not a hedge.
         let (droppable, eps) = match &plan[i] {
             Play::Spell { .. } => (true, 1e-4),
-            Play::Unit { .. } if deadprune && unit_dead_on_entry(st, db, p, &plan, i) => {
+            Play::Unit { hand, .. }
+                if deadprune
+                    && unit_dead_on_entry(st, db, p, &plan, i)
+                    && !hand_has_own_death_trigger(st, db, p, *hand) =>
+            {
                 (true, DEAD_EPS)
             }
             _ => (false, 0.0),
@@ -374,6 +400,14 @@ where
         }
     }
     plan
+}
+
+fn hand_has_own_death_trigger(st: &State, db: &CardDb, p: usize, hand: Uid) -> bool {
+    st.players[p]
+        .hand
+        .iter()
+        .find(|h| h.uid == hand)
+        .is_some_and(|h| has_own_death_trigger(db, h.card))
 }
 
 fn is_our_card_play_label(label: &str, p: usize) -> bool {

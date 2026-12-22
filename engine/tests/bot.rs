@@ -4,11 +4,11 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use kestrel_engine::bot::{
-    candidates, determinize, evaluate, evaluate_weighted, greedy_plan, known_deck,
-    known_deck_present, known_hand, pad_from_decklist, play_game, prune_plan, regret_matching,
-    resample_chance, sample_hidden_hand, sample_opponent_cards, seen_cards, unit_dead_on_entry,
-    unknown_hand_card, DeckInfo, EvalWeights, GreedyPolicy, MatrixPolicy, OppPrior, Policy,
-    RandomPolicy, Solve, SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
+    candidates, determinize, evaluate, evaluate_weighted, greedy_plan, has_own_death_trigger,
+    known_deck, known_deck_present, known_hand, pad_from_decklist, play_game, prune_plan,
+    regret_matching, resample_chance, sample_hidden_hand, sample_opponent_cards, seen_cards,
+    unit_dead_on_entry, unknown_hand_card, DeckInfo, EvalWeights, GreedyPolicy, MatrixPolicy,
+    OppPrior, Policy, RandomPolicy, Solve, SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
 };
 use kestrel_engine::card::{Effect, Of, Pick, Side};
 use kestrel_engine::db::{CardDb, CardId, LocId};
@@ -1867,7 +1867,7 @@ fn prune_plan_keeps_helpful_own_side_spell() {
     assert_eq!(pruned, plan, "helpful own-side spell must stay: {pruned:?}");
 }
 
-fn spike_hand_fixture(card: &str) -> (kestrel_engine::db::CardDb, State, Uid) {
+fn loc_hand_fixture(card: &str, loc: &str) -> (kestrel_engine::db::CardDb, State, Uid) {
     let db = {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
         CardDb::load_dir(&dir).unwrap()
@@ -1877,12 +1877,12 @@ fn spike_hand_fixture(card: &str) -> (kestrel_engine::db::CardDb, State, Uid) {
     let deck: Vec<CardId> = std::iter::once(leg)
         .chain(std::iter::repeat(v).take(24))
         .collect();
-    let spike = db.loc_id("loc-spikestone-ridge").unwrap();
+    let loc_id = db.loc_id(loc).unwrap();
     let mut st = game::new_game(
         &db,
         &Setup {
             decks: [deck.clone(), deck],
-            location_pool: vec![spike; 3],
+            location_pool: vec![loc_id; 3],
             seed: 7,
         },
     );
@@ -1902,7 +1902,7 @@ fn spike_hand_fixture(card: &str) -> (kestrel_engine::db::CardDb, State, Uid) {
     }
     st.priority = 0;
     for loc in st.locations.iter_mut() {
-        loc.id = spike;
+        loc.id = loc_id;
         loc.revealed = true;
     }
     let id = db.id(card).unwrap();
@@ -1916,6 +1916,10 @@ fn spike_hand_fixture(card: &str) -> (kestrel_engine::db::CardDb, State, Uid) {
         muted: false,
     });
     (db, st, uid)
+}
+
+fn spike_hand_fixture(card: &str) -> (kestrel_engine::db::CardDb, State, Uid) {
+    loc_hand_fixture(card, "loc-spikestone-ridge")
 }
 
 fn unit_at(hand: Uid, l: u8, s: u8) -> Play {
@@ -1975,27 +1979,83 @@ fn prune_plan_drops_dead_on_entry_bagheera_keeps_middle_and_spells() {
     );
 }
 
-/// Golden Egg (0/1) dies on Spikestone but On Death summons a 5/5 Goose.
-/// That death has value, so prune must keep the play.
+/// Own-death trigger cards stay even when a stub scorer slightly prefers
+/// dropping them. Bagheera (no death trigger) still drops under that scorer.
+/// Golden Egg used to stay because the goose scored well above `DEAD_EPS`;
+/// this tests the exemption instead.
 #[test]
-fn prune_plan_keeps_dead_on_entry_when_death_has_value() {
+fn prune_plan_keeps_own_death_trigger_units_when_scorer_prefers_drop() {
+    fn prefers_drop(pl: &plan::Plan) -> f32 {
+        -(pl.len() as f32)
+    }
+
     let (db, st, uid) = spike_hand_fixture("golden-egg");
-    let plan = vec![unit_at(uid, 1, 0)];
-    assert_eq!(plan::validate(&st, &db, 0, &plan), Ok(()));
-    let with = score_plan_vs_pass(&st, &db, 0, &plan);
-    let empty: plan::Plan = Vec::new();
-    let without = score_plan_vs_pass(&st, &db, 0, &empty);
+    let egg = vec![unit_at(uid, 1, 0)];
+    assert_eq!(plan::validate(&st, &db, 0, &egg), Ok(()));
     assert!(
-        with > without + 0.02,
-        "Golden Egg on Spikestone must clearly beat pass: with={with} without={without}"
+        unit_dead_on_entry(&st, &db, 0, &egg, 0),
+        "Golden Egg on a Spikestone corner must be dead-on-entry"
     );
-    let pruned = prune_plan(&st, &db, 0, plan.clone(), true, true, |pl| {
-        score_plan_vs_pass(&st, &db, 0, pl)
-    });
+    let kept_egg = prune_plan(&st, &db, 0, egg.clone(), true, true, prefers_drop);
     assert_eq!(
-        pruned, plan,
-        "a dead-on-entry unit whose death has value must stay: {pruned:?}"
+        kept_egg, egg,
+        "Golden Egg has On Death and must stay: {kept_egg:?}"
     );
+
+    let (db, st, uid) = loc_hand_fixture("koschei", "loc-human-cannon");
+    let kosh = vec![unit_at(uid, 1, 0)];
+    assert_eq!(plan::validate(&st, &db, 0, &kosh), Ok(()));
+    assert!(
+        unit_dead_on_entry(&st, &db, 0, &kosh, 0),
+        "Koschei on Human Cannon must be dead-on-entry"
+    );
+    let kept_kosh = prune_plan(&st, &db, 0, kosh.clone(), true, true, prefers_drop);
+    assert_eq!(
+        kept_kosh, kosh,
+        "Koschei has deathOrDiscarded and must stay: {kept_kosh:?}"
+    );
+
+    let (db, st, uid) = spike_hand_fixture("bagheera");
+    let bag = vec![unit_at(uid, 1, 0)];
+    assert_eq!(plan::validate(&st, &db, 0, &bag), Ok(()));
+    assert!(
+        unit_dead_on_entry(&st, &db, 0, &bag, 0),
+        "Bagheera on a Spikestone corner must be dead-on-entry"
+    );
+    let dropped = prune_plan(&st, &db, 0, bag, true, true, prefers_drop);
+    assert!(
+        dropped.is_empty(),
+        "Bagheera has no own-death trigger and must drop: {dropped:?}"
+    );
+}
+
+/// Own-death trigger ids from the live card db. Not a name allow-list in
+/// `prune_plan`; this pins the data the helper reads.
+#[test]
+fn own_death_trigger_cards_match_db() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
+    let db = CardDb::load_dir(&dir).unwrap();
+    let mut ids: Vec<String> = db
+        .cards
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| has_own_death_trigger(&db, *i as CardId))
+        .map(|(_, c)| c.id.clone())
+        .collect();
+    ids.sort();
+    eprintln!("own-death-trigger cards: {ids:?}");
+    for need in ["golden-egg", "koschei", "three-blind-mice", "baby-bear"] {
+        assert!(
+            ids.iter().any(|id| id == need),
+            "expected {need} in {ids:?}"
+        );
+    }
+    for no in ["bagheera", "galahad", "boogeyman"] {
+        assert!(
+            !ids.iter().any(|id| id == no),
+            "did not expect {no} in {ids:?}"
+        );
+    }
 }
 
 /// Cowardly Lion (5 HP, no Move) dies only if Lightning Strike (3 damage)
