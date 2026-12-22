@@ -15,7 +15,9 @@ use crate::bot::hidden::{DeckInfo, OppPrior};
 use crate::bot::mutate::mutate_neighbour_pool;
 use crate::bot::net::ValueNet;
 use crate::bot::pnet::PolicyNet;
-use crate::bot::{argmax, leaf_value, mulligan_cost_over, resolve_leaf, sample_discrete, Policy};
+use crate::bot::{
+    argmax, leaf_value, mulligan_cost_over, resolve_leaf, sample_discrete, score_leaf, Policy,
+};
 use crate::db::{CardDb, LocId};
 use crate::plan::{hand_cost, validate, Plan, Play};
 use crate::rng::Rng;
@@ -2192,7 +2194,12 @@ fn payoff_me(
     weights: &EvalWeights,
     leaf_net: Option<&ValueNet>,
 ) -> f32 {
-    payoff_me_leaf(world, db, me, mine, their, weights, leaf_net).1
+    bump_resolve();
+    if me == 0 {
+        score_leaf(world, db, me, [mine, their], weights, leaf_net)
+    } else {
+        score_leaf(world, db, me, [their, mine], weights, leaf_net)
+    }
 }
 
 fn payoff_me_leaf(

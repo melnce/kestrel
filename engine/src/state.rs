@@ -276,7 +276,13 @@ impl State {
     }
 
     pub fn empty_spaces(&self, p: usize, l: usize) -> Vec<usize> {
-        (0..SPACES).filter(|&s| self.space_free(p, l, s)).collect()
+        let mut v = Vec::with_capacity(SPACES);
+        for s in 0..SPACES {
+            if self.space_free(p, l, s) {
+                v.push(s);
+            }
+        }
+        v
     }
 
     /// No revealed unit and no face-down planned character on this space. [A38]
@@ -317,5 +323,69 @@ impl State {
         if let Some(i) = self.known_deck[owner].iter().position(|&c| c == card) {
             self.known_deck[owner].swap_remove(i);
         }
+    }
+
+    /// `Clone` that reuses this state's `Vec` allocations when they have
+    /// enough capacity. Same bytes as `clone` / `clone_from`.
+    pub fn clone_from_reuse(&mut self, src: &Self) {
+        self.round = src.round;
+        self.priority = src.priority;
+        self.phase = src.phase;
+        self.players[0].clone_from_reuse(&src.players[0]);
+        self.players[1].clone_from_reuse(&src.players[1]);
+        self.board.clone_from(&src.board);
+        self.locations.clone_from(&src.locations);
+        self.rng = src.rng.clone();
+        self.next_uid = src.next_uid;
+        self.outcome = src.outcome;
+        self.moves_this_game = src.moves_this_game;
+        self.played_this_round = src.played_this_round;
+        self.played_chars_this_round
+            .clone_from(&src.played_chars_this_round);
+        self.any_moved_this_round = src.any_moved_this_round;
+        self.returned_to_hand_this_game = src.returned_to_hand_this_game;
+        self.discarded_this_round = src.discarded_this_round;
+        self.times_discarded_this_game = src.times_discarded_this_game;
+        self.loc_first_only = src.loc_first_only;
+        self.first_only_fired.clone_from(&src.first_only_fired);
+        self.once_per_round.clone_from(&src.once_per_round);
+        self.hand_deltas.clone_from(&src.hand_deltas);
+        self.gy_delta[0].clone_from(&src.gy_delta[0]);
+        self.gy_delta[1].clone_from(&src.gy_delta[1]);
+        self.gy_muted[0].clone_from(&src.gy_muted[0]);
+        self.gy_muted[1].clone_from(&src.gy_muted[1]);
+        self.deck_delta[0].clone_from(&src.deck_delta[0]);
+        self.deck_delta[1].clone_from(&src.deck_delta[1]);
+        self.deck_muted[0].clone_from(&src.deck_muted[0]);
+        self.deck_muted[1].clone_from(&src.deck_muted[1]);
+        self.repeat_next_spell = src.repeat_next_spell;
+        self.spells_this_round = src.spells_this_round;
+        self.face_down = src.face_down;
+        self.known_hand[0].clone_from(&src.known_hand[0]);
+        self.known_hand[1].clone_from(&src.known_hand[1]);
+        self.known_deck[0].clone_from(&src.known_deck[0]);
+        self.known_deck[1].clone_from(&src.known_deck[1]);
+        self.triggers = src.triggers.clone();
+        self.revealing = src.revealing;
+        self.planned_aside[0].clone_from(&src.planned_aside[0]);
+        self.planned_aside[1].clone_from(&src.planned_aside[1]);
+    }
+}
+
+impl Player {
+    fn clone_from_reuse(&mut self, src: &Self) {
+        self.hand.clone_from(&src.hand);
+        self.deck.clone_from(&src.deck);
+        self.graveyard.clone_from(&src.graveyard);
+        self.mana = src.mana;
+        self.max_mana = src.max_mana;
+        self.bonus_next_round = src.bonus_next_round;
+        self.mana_perm = src.mana_perm;
+        self.barriers = src.barriers;
+        self.destroyed = src.destroyed;
+        self.fatigue = src.fatigue;
+        self.legendary = src.legendary;
+        self.emblems.clone_from(&src.emblems);
+        self.mulliganed = src.mulliganed;
     }
 }

@@ -8,12 +8,22 @@
 //! stands there when the play resolves (rulebook 5.3, A8).
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 
 use serde::{Deserialize, Serialize};
 
 use crate::card::{Ability, Effect, Kind, Of, Pick, Scope, Selector, Side, Trigger};
 use crate::db::CardDb;
 use crate::state::{State, Uid, LOCATIONS, SPACES};
+
+thread_local! {
+    static PLAN_VIEW: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+#[inline]
+fn space_bit(l: u8, s: u8) -> u16 {
+    1u16 << (l * SPACES as u8 + s)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "camelCase")]
@@ -55,7 +65,9 @@ pub type Plan = Vec<Play>;
 pub struct PlanState {
     pub mana_left: i32,
     pub used_hand: Vec<Uid>,
-    pub reserved: Vec<(u8, u8)>,
+    /// Bit `l * SPACES + s` of an own space reserved by a planned Unit or Move
+    /// (or a chosen `Target::Space`). Same membership as the old `Vec<(l, s)>`.
+    pub reserved: u16,
     pub moved: Vec<Uid>,
     /// Planned Moves as (unit, dest l, dest s), in plan order. Used to build
     /// the planning board view (plain relocation, no triggers).
@@ -81,7 +93,7 @@ impl PlanState {
             } => {
                 self.mana_left -= hand_cost(state, db, p, *hand);
                 self.used_hand.push(*hand);
-                self.reserved.push((*l, *s));
+                self.reserved |= space_bit(*l, *s);
                 reserve_chosen_spaces(self, targets);
             }
             Play::Spell { hand, targets, .. } => {
@@ -92,16 +104,21 @@ impl PlanState {
             Play::Move { unit, l, s } => {
                 self.moved.push(*unit);
                 self.planned_moves.push((*unit, *l, *s));
-                self.reserved.push((*l, *s));
+                self.reserved |= space_bit(*l, *s);
             }
         }
+    }
+
+    #[inline]
+    fn space_reserved(&self, l: u8, s: u8) -> bool {
+        self.reserved & space_bit(l, s) != 0
     }
 }
 
 fn reserve_chosen_spaces(ps: &mut PlanState, targets: &[Target]) {
     for t in targets {
         if let Target::Space { l, s } = *t {
-            ps.reserved.push((l, s));
+            ps.reserved |= space_bit(l, s);
         }
     }
 }
@@ -133,6 +150,19 @@ fn board_for_plan<'a>(state: &'a State, p: usize, ps: &PlanState) -> Cow<'a, Sta
         relocate_planned_moves(&mut view, p, &ps.planned_moves);
         Cow::Owned(view)
     }
+}
+
+fn with_plan_view<R>(state: &State, p: usize, ps: &PlanState, f: impl FnOnce(&State) -> R) -> R {
+    if ps.planned_moves.is_empty() {
+        return f(state);
+    }
+    PLAN_VIEW.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let view = slot.get_or_insert_with(|| state.clone());
+        view.clone_from_reuse(state);
+        relocate_planned_moves(view, p, &ps.planned_moves);
+        f(view)
+    })
 }
 
 /// Board as this player sees it while planning: own planned Moves applied
@@ -248,7 +278,7 @@ fn slots_in<'a>(db: &'a CardDb, effects: &'a [Effect], out: &mut Vec<Slot<'a>>) 
 /// The decisions playing this card needs, in the order its effects consume them.
 fn play_slots(db: &CardDb, card: crate::db::CardId) -> Vec<Slot<'_>> {
     let c = db.card(card);
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(4);
     match c.kind {
         Kind::Unit => {
             for a in &c.abilities {
@@ -271,12 +301,13 @@ fn play_slots(db: &CardDb, card: crate::db::CardId) -> Vec<Slot<'_>> {
     out
 }
 
-fn side_players(p: usize, side: Option<Side>) -> Vec<usize> {
-    match side.unwrap_or(Side::Any) {
-        Side::Ally => vec![p],
-        Side::Enemy => vec![1 - p],
-        Side::Any => vec![p, 1 - p],
-    }
+fn side_players(p: usize, side: Option<Side>) -> impl Iterator<Item = usize> {
+    let (a, b, n) = match side.unwrap_or(Side::Any) {
+        Side::Ally => (p, p, 1usize),
+        Side::Enemy => (1 - p, 1 - p, 1),
+        Side::Any => (p, 1 - p, 2),
+    };
+    [a, b].into_iter().take(n)
 }
 
 /// Candidate targets for one slot. `at` is the placement of the unit being
@@ -293,11 +324,11 @@ fn candidates(
         Slot::Choice(n) => (0..*n).map(|_| None).collect(), // expanded by the caller
         Slot::ChoiceBranches(_) => Vec::new(),              // expanded by the caller
         Slot::Space => {
-            let mut v = Vec::new();
+            let mut v = Vec::with_capacity(LOCATIONS * SPACES);
             for l in 0..LOCATIONS as u8 {
                 for s in 0..SPACES as u8 {
                     if state.board[p][l as usize][s as usize].is_none()
-                        && !ps.reserved.contains(&(l, s))
+                        && !ps.space_reserved(l, s)
                         && at != Some((l, s))
                     {
                         v.push(Some(Target::Space { l, s }));
@@ -307,7 +338,7 @@ fn candidates(
             v
         }
         Slot::MoveSpace => {
-            let mut v = Vec::new();
+            let mut v = Vec::with_capacity(LOCATIONS * SPACES);
             for l in 0..LOCATIONS as u8 {
                 for s in 0..SPACES as u8 {
                     if at != Some((l, s)) {
@@ -318,7 +349,7 @@ fn candidates(
             v
         }
         Slot::SwapSpace => {
-            let mut v = Vec::new();
+            let mut v = Vec::with_capacity(LOCATIONS * SPACES);
             for l in 0..LOCATIONS as u8 {
                 for s in 0..SPACES as u8 {
                     v.push(Some(Target::Space { l, s }));
@@ -329,13 +360,14 @@ fn candidates(
         Slot::Target(sel) => {
             let of = sel.of.unwrap_or(Of::Character);
             let other = sel.filter.as_ref().and_then(|f| f.other).unwrap_or(false);
-            let locs: Vec<u8> = match (sel.scope.unwrap_or(Scope::Everywhere), at) {
-                (Scope::Here, Some((l, _))) => vec![l],
-                _ => (0..LOCATIONS as u8).collect(),
+            let (loc0, locn) = match (sel.scope.unwrap_or(Scope::Everywhere), at) {
+                (Scope::Here, Some((l, _))) => (l, 1u8),
+                _ => (0, LOCATIONS as u8),
             };
-            let mut v = Vec::new();
+            let mut v = Vec::with_capacity(18);
             for q in side_players(p, sel.side) {
-                for &l in &locs {
+                for i in 0..locn {
+                    let l = loc0 + i;
                     if matches!(of, Of::Character | Of::CharacterOrBarrier) {
                         for s in 0..SPACES as u8 {
                             if other && at == Some((l, s)) && q == p {
@@ -345,7 +377,7 @@ fn candidates(
                                 Some(u) => {
                                     crate::game::matches_filter(db, state, u, sel.filter.as_ref(), None)
                                 }
-                                None => q == p && ps.reserved.contains(&(l, s)),
+                                None => q == p && ps.space_reserved(l, s),
                             };
                             if present {
                                 v.push(Some(Target::Char { p: q as u8, l, s }));
@@ -374,9 +406,10 @@ fn expand(
     at: Option<(u8, u8)>,
     is_unit: bool,
 ) -> Vec<(Vec<Target>, Vec<u8>)> {
-    let mut acc: Vec<(Vec<Target>, Vec<u8>)> = vec![(Vec::new(), Vec::new())];
+    let mut acc: Vec<(Vec<Target>, Vec<u8>)> = Vec::with_capacity(8);
+    acc.push((Vec::new(), Vec::new()));
     for slot in slots {
-        let mut next = Vec::new();
+        let mut next = Vec::with_capacity(acc.len().saturating_mul(4));
         match slot {
             Slot::Choice(n) => {
                 for (t, c) in &acc {
@@ -431,14 +464,11 @@ fn expand(
 /// Every legal next play for player `p` given what is already planned.
 /// Ending the plan ("Ready") is always legal and not listed.
 pub fn legal_plays(state: &State, db: &CardDb, p: usize, ps: &PlanState) -> Vec<Play> {
-    match board_for_plan(state, p, ps) {
-        Cow::Borrowed(st) => legal_plays_on(st, db, p, ps),
-        Cow::Owned(st) => legal_plays_on(&st, db, p, ps),
-    }
+    with_plan_view(state, p, ps, |st| legal_plays_on(st, db, p, ps))
 }
 
 fn legal_plays_on(state: &State, db: &CardDb, p: usize, ps: &PlanState) -> Vec<Play> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(48);
     let snap = crate::game::statics_snap(db, state);
     let pl = &state.players[p];
     for h in &pl.hand {
@@ -461,7 +491,7 @@ fn legal_plays_on(state: &State, db: &CardDb, p: usize, ps: &PlanState) -> Vec<P
                 for l in 0..LOCATIONS as u8 {
                     for s in 0..SPACES as u8 {
                         if state.board[p][l as usize][s as usize].is_some()
-                            || ps.reserved.contains(&(l, s))
+                            || ps.space_reserved(l, s)
                         {
                             continue;
                         }
@@ -502,7 +532,7 @@ fn legal_plays_on(state: &State, db: &CardDb, p: usize, ps: &PlanState) -> Vec<P
                         for l2 in 0..LOCATIONS as u8 {
                             for s2 in 0..SPACES as u8 {
                                 if state.board[p][l2 as usize][s2 as usize].is_none()
-                                    && !ps.reserved.contains(&(l2, s2))
+                                    && !ps.space_reserved(l2, s2)
                                 {
                                     out.push(Play::Move {
                                         unit: u.uid,

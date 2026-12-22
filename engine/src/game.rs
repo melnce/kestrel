@@ -3207,19 +3207,74 @@ fn discard_card(db: &CardDb, st: &mut State, p: usize, h: HandCard, fire: bool, 
 
 // ---------------------------------------------------------------- effects
 
-fn players_for(p: usize, side: Option<Side>) -> Vec<usize> {
-    match side.unwrap_or(Side::Any) {
-        Side::Ally => vec![p],
-        Side::Enemy => vec![1 - p],
-        Side::Any => vec![p, 1 - p],
+#[derive(Clone, Copy)]
+struct PlayersFor {
+    a: usize,
+    b: usize,
+    n: u8,
+}
+
+impl PlayersFor {
+    fn contains(self, q: &usize) -> bool {
+        (self.n >= 1 && self.a == *q) || (self.n == 2 && self.b == *q)
     }
 }
 
-fn locs_for(scope: Option<Scope>, here: Option<usize>) -> Vec<usize> {
+impl IntoIterator for PlayersFor {
+    type Item = usize;
+    type IntoIter = core::iter::Take<core::array::IntoIter<usize, 2>>;
+    fn into_iter(self) -> Self::IntoIter {
+        [self.a, self.b].into_iter().take(self.n as usize)
+    }
+}
+
+fn players_for(p: usize, side: Option<Side>) -> PlayersFor {
+    match side.unwrap_or(Side::Any) {
+        Side::Ally => PlayersFor { a: p, b: p, n: 1 },
+        Side::Enemy => PlayersFor {
+            a: 1 - p,
+            b: 1 - p,
+            n: 1,
+        },
+        Side::Any => PlayersFor { a: p, b: 1 - p, n: 2 },
+    }
+}
+
+#[derive(Clone, Copy)]
+struct LocsFor {
+    data: [usize; 3],
+    n: u8,
+}
+
+impl IntoIterator for LocsFor {
+    type Item = usize;
+    type IntoIter = core::iter::Take<core::array::IntoIter<usize, 3>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.data.into_iter().take(self.n as usize)
+    }
+}
+
+fn locs_for(scope: Option<Scope>, here: Option<usize>) -> LocsFor {
     match (scope.unwrap_or(Scope::Everywhere), here) {
-        (Scope::Here, Some(l)) => vec![l],
-        (Scope::OtherLocations, Some(l)) => (0..LOCATIONS).filter(|&x| x != l).collect(),
-        _ => (0..LOCATIONS).collect(),
+        (Scope::Here, Some(l)) => LocsFor {
+            data: [l, 0, 0],
+            n: 1,
+        },
+        (Scope::OtherLocations, Some(l)) => {
+            let mut data = [0; 3];
+            let mut n = 0u8;
+            for x in 0..LOCATIONS {
+                if x != l {
+                    data[n as usize] = x;
+                    n += 1;
+                }
+            }
+            LocsFor { data, n }
+        }
+        _ => LocsFor {
+            data: [0, 1, 2],
+            n: LOCATIONS as u8,
+        },
     }
 }
 
