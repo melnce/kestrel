@@ -26,12 +26,13 @@ use crate::sim::{random_plan, GameResult};
 use crate::state::{Outcome, Phase, State, BARRIERS_TO_LOSE};
 
 pub use candidates::{
-    candidates, candidates_tagged, greedy_plan, prune_candidates, prune_plan, CandExtra, CandSource,
+    candidates, candidates_tagged, greedy_plan, is_saturated, pack_saturated, prune_candidates,
+    prune_plan, CandExtra, CandSource, PassScore, SAT_EPS,
 };
 pub use decks::{themed_deck, DeckMix, NamedDeck, ThemedPick};
 pub use determinize::{determinize, resample_chance, sample_hidden_hand};
 pub use encode::{encode, Obs, Vocab, DENSE_LEN, IDS_LEN, LAYOUT_VERSION};
-pub use eval::{evaluate, evaluate_weighted, EvalVersion, EvalWeights};
+pub use eval::{evaluate, evaluate_ongoing, evaluate_weighted, EvalVersion, EvalWeights};
 pub use hidden::{
     known_deck, known_deck_present, known_hand, pad_from_decklist, sample_opponent_cards,
     seen_cards, unknown_hand_card, DeckInfo, OppPrior, SAMPLE_OPPONENT_CALLS,
@@ -430,6 +431,8 @@ mod policy_spec_tests {
         round_trip("matrix@mutate=8,mutate_support=2,mutate_cap=10");
         round_trip("matrix@pruneq=1");
         round_trip("matrix@oracle=2,mutate=8,pruneq=1");
+        round_trip("matrix@sat=0");
+        round_trip("matrix@oracle=2,sat=0");
     }
 
     #[test]
@@ -452,6 +455,7 @@ mod policy_spec_tests {
         assert_eq!(opts.mutate_support, 4);
         assert_eq!(opts.mutate_cap, 128);
         assert!(!opts.pruneq);
+        assert!(opts.sat);
         assert_eq!(spec.to_string(), "matrix");
     }
 

@@ -2,10 +2,10 @@
 //! evaluator-ranked first-play anchors, then (opt-in) vs-reply / hold / lane
 //! climbs, then random fill.
 
-use crate::bot::eval::EvalWeights;
+use crate::bot::eval::{evaluate_ongoing, EvalWeights};
 use crate::bot::net::ValueNet;
 use crate::bot::pnet::PolicyNet;
-use crate::bot::{argmax, sample_discrete, try_resolve_eval};
+use crate::bot::{argmax, resolve_leaf, sample_discrete, try_resolve_eval};
 use crate::card::Effect;
 use crate::db::{CardDb, CardId};
 use crate::plan::{legal_plays, validate, Plan, PlanState, Play};
@@ -74,6 +74,111 @@ impl CandSource {
     }
 }
 
+/// Terminal vs-pass band used by [`is_saturated`] and [`pack_saturated`].
+pub const SAT_EPS: f32 = 1e-4;
+const SAT_WIN_BASE: f32 = 2.0;
+const SAT_LOSS_BASE: f32 = -1.0;
+
+/// Pass-score is a decided game (`≥ 1 − 1e-4` or `≤ 1e-4`).
+pub fn is_saturated(v: f32) -> bool {
+    v >= 1.0 - SAT_EPS || v <= SAT_EPS
+}
+
+/// Lexicographic key: terminal win > non-terminal > terminal loss; within a
+/// class `secondary` (reference reply / ongoing eval) decides.
+///
+/// Sabotage: returning `pass` unchanged makes the saturated-position
+/// regression fail (every plan ties at 0 or 1).
+pub fn pack_saturated(pass: f32, secondary: f32) -> f32 {
+    let s = secondary.clamp(0.0, 1.0);
+    if pass >= 1.0 - SAT_EPS {
+        SAT_WIN_BASE + s
+    } else if pass <= SAT_EPS {
+        SAT_LOSS_BASE + s
+    } else {
+        pass
+    }
+}
+
+/// Scores plans against an empty opponent plan, with an optional saturated
+/// tie-break against a lazily computed reference reply of the other side.
+pub struct PassScore<'a> {
+    st: &'a State,
+    db: &'a CardDb,
+    eval: &'a EvalWeights,
+    net: Option<&'a ValueNet>,
+    sat: bool,
+    refs: [Option<Plan>; 2],
+}
+
+impl<'a> PassScore<'a> {
+    pub fn new(
+        st: &'a State,
+        db: &'a CardDb,
+        eval: &'a EvalWeights,
+        net: Option<&'a ValueNet>,
+        sat: bool,
+    ) -> Self {
+        PassScore {
+            st,
+            db,
+            eval,
+            net,
+            sat,
+            refs: [None, None],
+        }
+    }
+
+    /// Score `plan` for player `p`. Unsaturated pass scores are bit-identical
+    /// to [`score_vs_pass`]; the reference reply is not computed and the
+    /// policy RNG is not touched.
+    pub fn score(&mut self, p: usize, plan: &Plan) -> f32 {
+        let (leaf, pass) = self.resolve_vs(p, plan, &Vec::new());
+        let _ = leaf;
+        if !self.sat || !is_saturated(pass) {
+            return pass;
+        }
+        let opp = 1 - p;
+        if self.refs[opp].is_none() {
+            let reply = self.compute_ref(opp);
+            self.refs[opp] = Some(reply);
+        }
+        let reply = self.refs[opp].as_ref().unwrap();
+        let (leaf_ref, vs_ref) = self.resolve_vs(p, plan, reply);
+        let secondary = if is_saturated(vs_ref) {
+            evaluate_ongoing(&leaf_ref, self.db, p, self.eval)
+        } else {
+            vs_ref
+        };
+        pack_saturated(pass, secondary)
+    }
+
+    fn resolve_vs(&self, p: usize, plan: &Plan, opp_plan: &Plan) -> (State, f32) {
+        if p == 0 {
+            resolve_leaf(self.st, self.db, p, [plan, opp_plan], self.eval, self.net)
+        } else {
+            resolve_leaf(self.st, self.db, p, [opp_plan, plan], self.eval, self.net)
+        }
+    }
+
+    /// Other side's greedy climb vs our pass. Detached RNG so the policy
+    /// stream is unchanged on unsaturated decisions (this is never called).
+    fn compute_ref(&self, opp: usize) -> Plan {
+        let mut rng = Rng::new(0);
+        climb_scored(self.st, self.db, opp, &mut rng, None, |pl| {
+            self.ref_score(opp, pl)
+        })
+    }
+
+    fn ref_score(&self, opp: usize, plan: &Plan) -> f32 {
+        let (leaf, pass) = self.resolve_vs(opp, plan, &Vec::new());
+        if !is_saturated(pass) {
+            return pass;
+        }
+        pack_saturated(pass, evaluate_ongoing(&leaf, self.db, opp, self.eval))
+    }
+}
+
 /// Opt-in extra candidate sources. All default off (historical path).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CandExtra {
@@ -109,6 +214,7 @@ pub fn candidates(
     order: bool,
     anchors: usize,
     pnet: Option<&PolicyNet>,
+    sat: bool,
 ) -> Vec<Plan> {
     candidates_tagged(
         st,
@@ -122,6 +228,7 @@ pub fn candidates(
         anchors,
         pnet,
         CandExtra::default(),
+        sat,
     )
     .0
 }
@@ -139,17 +246,17 @@ pub fn candidates_tagged(
     anchors: usize,
     pnet: Option<&PolicyNet>,
     extra: CandExtra,
+    sat: bool,
 ) -> (Vec<Plan>, Vec<CandSource>) {
     let n = n.max(1);
     let mut out: Vec<Plan> = Vec::new();
     let mut srcs: Vec<CandSource> = Vec::new();
     push_unique_tagged(&mut out, &mut srcs, Vec::new(), CandSource::Empty);
 
-    let mut climbed = climb(st, db, p, rng, eval, None, net);
+    let mut scorer = PassScore::new(st, db, eval, net, sat);
+    let mut climbed = climb_scored(st, db, p, rng, None, |pl| scorer.score(p, pl));
     if order {
-        climbed = best_enabler_order(st, db, p, climbed, |pl| {
-            score_vs_pass(st, db, p, pl, eval, net)
-        });
+        climbed = best_enabler_order(st, db, p, climbed, |pl| scorer.score(p, pl));
     }
     let greedy = climbed.clone();
     push_unique_tagged(&mut out, &mut srcs, climbed, CandSource::Greedy);
@@ -157,31 +264,25 @@ pub fn candidates_tagged(
         if out.len() >= n {
             break;
         }
-        let mut noisy = climb(st, db, p, rng, eval, Some(temp), net);
+        let mut noisy = climb_scored(st, db, p, rng, Some(temp), |pl| scorer.score(p, pl));
         if order {
-            noisy = best_enabler_order(st, db, p, noisy, |pl| {
-                score_vs_pass(st, db, p, pl, eval, net)
-            });
+            noisy = best_enabler_order(st, db, p, noisy, |pl| scorer.score(p, pl));
         }
         push_unique_tagged(&mut out, &mut srcs, noisy, CandSource::Noisy);
     }
     if order {
-        inject_enabler_before_best_spell(st, db, p, eval, net, n, &mut out, &mut srcs);
+        inject_enabler_before_best_spell(st, db, p, &mut scorer, n, &mut out, &mut srcs);
     }
     if anchors > 0 && out.len() < n {
         let legal = legal_plays(st, db, p, &PlanState::new(st, p));
-        let ranked = rank_anchors(st, db, p, &legal, eval, net, pnet);
+        let ranked = rank_anchors(st, db, p, &legal, pnet, &mut scorer);
         for (play, _) in ranked.into_iter().take(anchors) {
             if out.len() >= n {
                 break;
             }
-            let mut plan = climb_from(st, db, p, rng, None, vec![play], |pl| {
-                score_vs_pass(st, db, p, pl, eval, net)
-            });
+            let mut plan = climb_from(st, db, p, rng, None, vec![play], |pl| scorer.score(p, pl));
             if order {
-                plan = best_enabler_order(st, db, p, plan, |pl| {
-                    score_vs_pass(st, db, p, pl, eval, net)
-                });
+                plan = best_enabler_order(st, db, p, plan, |pl| scorer.score(p, pl));
             }
             push_unique_tagged(&mut out, &mut srcs, plan, CandSource::Anchor);
         }
@@ -205,25 +306,22 @@ pub fn candidates_tagged(
         p,
         n,
         rng,
-        eval,
-        net,
         order,
         extra.holds,
         &greedy,
+        &mut scorer,
         &mut out,
         &mut srcs,
     );
     if extra.lanes {
-        push_lanes(st, db, p, n, rng, eval, net, order, &mut out, &mut srcs);
+        push_lanes(st, db, p, n, rng, order, &mut scorer, &mut out, &mut srcs);
     }
     let mut attempts = 0;
     while out.len() < n && attempts < n.saturating_mul(6) {
         attempts += 1;
         let mut rand = random_plan(st, db, p, rng);
         if order {
-            rand = best_enabler_order(st, db, p, rand, |pl| {
-                score_vs_pass(st, db, p, pl, eval, net)
-            });
+            rand = best_enabler_order(st, db, p, rand, |pl| scorer.score(p, pl));
         }
         push_unique_tagged(&mut out, &mut srcs, rand, CandSource::Random);
     }
@@ -236,22 +334,21 @@ pub fn candidates_tagged(
 /// Rank legal root plays descending. Ties keep the original `legal` order.
 ///
 /// With a policy net, scores are [`PolicyNet::logits`]; otherwise
-/// `score_vs_pass` of the singleton plan (historical).
+/// [`PassScore`] of the singleton plan (saturated tie-break when `sat=1`).
 pub(crate) fn rank_anchors(
     st: &State,
     db: &CardDb,
     p: usize,
     legal: &[Play],
-    eval: &EvalWeights,
-    net: Option<&ValueNet>,
     pnet: Option<&PolicyNet>,
+    scorer: &mut PassScore<'_>,
 ) -> Vec<(Play, f32)> {
     let scores: Vec<f32> = if let Some(pn) = pnet {
         pn.logits(st, db, p, legal)
     } else {
         legal
             .iter()
-            .map(|play| score_vs_pass(st, db, p, &vec![play.clone()], eval, net))
+            .map(|play| scorer.score(p, &vec![play.clone()]))
             .collect()
     };
     let mut ranked: Vec<(usize, Play, f32)> = legal
@@ -280,8 +377,9 @@ pub fn prune_candidates(
     eval: &EvalWeights,
     net: Option<&ValueNet>,
     order: bool,
+    sat: bool,
 ) -> Vec<Plan> {
-    prune_candidates_tagged(st, db, p, plans, None, eval, net, order).0
+    prune_candidates_tagged(st, db, p, plans, None, eval, net, order, sat).0
 }
 
 /// [`prune_candidates`] keeping the first source of each surviving unique plan.
@@ -294,13 +392,13 @@ pub fn prune_candidates_tagged(
     eval: &EvalWeights,
     net: Option<&ValueNet>,
     order: bool,
+    sat: bool,
 ) -> (Vec<Plan>, Vec<CandSource>) {
     let mut pruned: Vec<Plan> = Vec::new();
     let mut srcs: Vec<CandSource> = Vec::new();
+    let mut scorer = PassScore::new(st, db, eval, net, sat);
     for (i, plan) in plans.into_iter().enumerate() {
-        let plan = prune_plan(st, db, p, plan, order, |pl| {
-            score_vs_pass(st, db, p, pl, eval, net)
-        });
+        let plan = prune_plan(st, db, p, plan, order, |pl| scorer.score(p, pl));
         if push_unique(&mut pruned, plan) {
             if let Some(s) = sources {
                 srcs.push(s.get(i).copied().unwrap_or(CandSource::Oracle));
@@ -640,11 +738,10 @@ fn push_holds(
     p: usize,
     n: usize,
     rng: &mut Rng,
-    eval: &EvalWeights,
-    net: Option<&ValueNet>,
     order: bool,
     k: usize,
     greedy: &Plan,
+    scorer: &mut PassScore<'_>,
     out: &mut Vec<Plan>,
     srcs: &mut Vec<CandSource>,
 ) {
@@ -662,13 +759,11 @@ fn push_holds(
             rng,
             None,
             Vec::new(),
-            |pl| score_vs_pass(st, db, p, pl, eval, net),
+            |pl| scorer.score(p, pl),
             |pl| play_hand(pl) != Some(uid),
         );
         if order {
-            plan = best_enabler_order(st, db, p, plan, |pl| {
-                score_vs_pass(st, db, p, pl, eval, net)
-            });
+            plan = best_enabler_order(st, db, p, plan, |pl| scorer.score(p, pl));
         }
         push_unique_tagged(out, srcs, plan, CandSource::Holds);
     }
@@ -681,9 +776,8 @@ fn push_lanes(
     p: usize,
     n: usize,
     rng: &mut Rng,
-    eval: &EvalWeights,
-    net: Option<&ValueNet>,
     order: bool,
+    scorer: &mut PassScore<'_>,
     out: &mut Vec<Plan>,
     srcs: &mut Vec<CandSource>,
 ) {
@@ -698,13 +792,11 @@ fn push_lanes(
             rng,
             None,
             Vec::new(),
-            |pl| score_vs_pass(st, db, p, pl, eval, net),
+            |pl| scorer.score(p, pl),
             |pl| play_in_lane(pl, loc),
         );
         if order {
-            plan = best_enabler_order(st, db, p, plan, |pl| {
-                score_vs_pass(st, db, p, pl, eval, net)
-            });
+            plan = best_enabler_order(st, db, p, plan, |pl| scorer.score(p, pl));
         }
         push_unique_tagged(out, srcs, plan, CandSource::Lanes);
     }
@@ -816,8 +908,7 @@ fn inject_enabler_before_best_spell(
     st: &State,
     db: &CardDb,
     p: usize,
-    eval: &EvalWeights,
-    net: Option<&ValueNet>,
+    scorer: &mut PassScore<'_>,
     n: usize,
     out: &mut Vec<Plan>,
     srcs: &mut Vec<CandSource>,
@@ -848,7 +939,7 @@ fn inject_enabler_before_best_spell(
             if validate(st, db, p, &plan).is_err() {
                 continue;
             }
-            let s = score_vs_pass(st, db, p, &plan, eval, net);
+            let s = scorer.score(p, &plan);
             if s > best_s {
                 best_s = s;
                 best_plan = Some(plan);
@@ -906,6 +997,7 @@ mod tests {
             true,
             anchors,
             None,
+            true,
         )
     }
 
@@ -944,7 +1036,9 @@ mod tests {
             "opening needs several legal plays, got {}",
             legal.len()
         );
-        let ranked = rank_anchors(&st, &db, 0, &legal, &EvalWeights::default(), None, None);
+        let eval = EvalWeights::default();
+        let mut scorer = PassScore::new(&st, &db, &eval, None, true);
+        let ranked = rank_anchors(&st, &db, 0, &legal, None, &mut scorer);
         assert_eq!(ranked.len(), legal.len());
         for w in ranked.windows(2) {
             assert!(
@@ -974,7 +1068,9 @@ mod tests {
         let distinct = legal.len();
         let want = 4.min(distinct);
         assert!(want >= 1, "opening has no legal plays");
-        let ranked = rank_anchors(&st, &db, 0, &legal, &EvalWeights::default(), None, None);
+        let eval = EvalWeights::default();
+        let mut scorer = PassScore::new(&st, &db, &eval, None, true);
+        let ranked = rank_anchors(&st, &db, 0, &legal, None, &mut scorer);
         let top: Vec<Play> = ranked.iter().take(want).map(|(p, _)| p.clone()).collect();
         let out = cands(&st, &db, 1, 16, 4);
         let mut seen = HashSet::new();
@@ -1013,6 +1109,7 @@ mod tests {
             anchors,
             None,
             extra,
+            true,
         )
     }
 
@@ -1122,15 +1219,15 @@ mod tests {
         let mut isolated = Vec::new();
         let mut iso_src = Vec::new();
         let mut rng = Rng::new(1);
+        let mut scorer = PassScore::new(&st, &db, &eval, None, true);
         push_lanes(
             &st,
             &db,
             0,
             8,
             &mut rng,
-            &eval,
-            None,
             true,
+            &mut scorer,
             &mut isolated,
             &mut iso_src,
         );
@@ -1178,6 +1275,22 @@ mod tests {
     /// climb, then the same enabler reorder. Sabotage that swaps in
     /// `score_vs_pass` makes `expected == wrong` fail the `assert_ne`, or makes
     /// `out` contain `wrong` instead of `expected`.
+    #[test]
+    fn pack_saturated_is_lexicographic_not_identity() {
+        // Sabotage: `pack_saturated` returning `pass` makes the g437 regression
+        // fail (every terminal plan ties at 0 or 1).
+        assert!(
+            pack_saturated(1.0, 0.0) > 1.0 - SAT_EPS,
+            "a terminal win must outrank every non-terminal score"
+        );
+        assert!(pack_saturated(1.0, 1.0) > pack_saturated(1.0, 0.0));
+        assert!(pack_saturated(0.0, 0.5) < SAT_EPS);
+        assert!(pack_saturated(0.0, 1.0) > pack_saturated(0.0, 0.0));
+        assert_eq!(pack_saturated(0.5, 1.0), 0.5);
+        assert!(pack_saturated(1.0, 0.0) > pack_saturated(0.9, 1.0));
+        assert!(pack_saturated(0.1, 0.0) > pack_saturated(0.0, 1.0));
+    }
+
     #[test]
     fn vsreply_scores_against_opp_greedy_not_pass() {
         let eval = EvalWeights::default();

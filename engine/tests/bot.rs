@@ -1811,6 +1811,7 @@ fn candidates_and_matrix_play_repeat_enabler_before_spell() {
         true,
         0,
         None,
+        true,
     );
     assert!(
         cands

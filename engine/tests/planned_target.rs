@@ -126,33 +126,36 @@ fn empty_space_is_not_a_target_until_reserved() {
 
 /// (c) If the planned unit never enters, the later spell fizzles and nobody else is Shielded.
 ///
-/// Validate and resolve share `card_cost`, so an accepted unit cannot become
-/// unaffordable without an in-plan effect. Asanbosam discards the even-cost
-/// Lancelot from hand during its On Reveal; the Lancelot play then finds no
-/// card and returns without entering, while Defense Matrix is still accepted.
+/// Planned cards leave the hand at reveal start (A70), so Asanbosam can no
+/// longer discard a planned Lancelot. A realistic fizzle: B (priority) kills
+/// A's El Charro Negro (On Death −2 mana) before A's plays; Lancelot (4)
+/// then costs more than the remaining mana and returns to hand, while
+/// Defense Matrix is still spent.
 #[test]
 fn planned_unit_fizzle_leaves_spell_with_no_target() {
     let db = load_sets();
     let mut st = board(&db);
-    st.players[0].mana = 10;
-    put_named(&db, &mut st, 0, 1, 0, "musketeer");
-    put_named(&db, &mut st, 1, 0, 0, "little-pig");
-    let asa = into_hand(&mut st, 0, db.id("asanbosam").unwrap());
+    st.players[0].mana = 5;
+    st.players[1].mana = 10;
+    st.priority = 1;
+    put_named(&db, &mut st, 0, 1, 0, "el-charro-negro");
     let lan = into_hand(&mut st, 0, db.id("lancelot").unwrap());
     let dm = into_hand(&mut st, 0, db.id("defense-matrix").unwrap());
+    let axe = into_hand(&mut st, 1, db.id("axe-throw").unwrap());
     let a = vec![
-        pu(asa, 0, 0),
         pu(lan, 0, 1),
         ps(dm, vec![Target::Char { p: 0, l: 0, s: 1 }]),
     ];
+    let b = vec![ps(axe, vec![Target::Char { p: 0, l: 1, s: 0 }])];
     assert_eq!(plan::validate(&st, &db, 0, &a), Ok(()));
-    let accepted = game::resolve_round(&db, &mut st, [&a, &vec![]]);
-    assert_eq!(
-        accepted,
-        [3, 0],
-        "all three plays stay in the accepted plan"
-    );
+    assert_eq!(plan::validate(&st, &db, 1, &b), Ok(()));
+    let accepted = game::resolve_round(&db, &mut st, [&a, &b]);
+    assert_eq!(accepted, [2, 1], "both plans stay accepted");
     assert_eq!(card_id(&db, &st, 0, 0, 1), "-", "Lancelot never entered");
+    assert!(
+        st.players[0].hand.iter().any(|h| h.uid == lan),
+        "fizzled Lancelot returned to hand (not discarded, not entersHand)"
+    );
     let dm_id = db.id("defense-matrix").unwrap();
     assert!(
         st.players[0].graveyard.iter().any(|&c| c == dm_id),
