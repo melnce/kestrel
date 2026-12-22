@@ -20,6 +20,11 @@ type WorkerOk =
       helpers: number;
       mode: string;
       opts: string;
+      failCount: number;
+      banned: boolean;
+      batches: number;
+      medianBatch: number;
+      decisions: number;
     }
   | { id: number; ok: true; kind: "killed" };
 type WorkerErr = { id: number; ok: false; error: string };
@@ -54,14 +59,23 @@ function parFields(): {
   large: boolean;
   forceOff: boolean;
   blockHelpers: boolean;
+  hangWorlds: boolean;
+  failWorlds: boolean;
 } {
   const flags = parseParFlags(typeof location !== "undefined" ? location.search : "");
-  const w = globalThis as { __kestrelBlockHelpers?: boolean; __kestrelHelpers?: number };
+  const w = globalThis as {
+    __kestrelBlockHelpers?: boolean;
+    __kestrelHelpers?: number;
+    __kestrelHangWorlds?: boolean;
+    __kestrelFailWorlds?: boolean;
+  };
   return {
     helpers: w.__kestrelHelpers ?? flags.helpers,
     large: flags.large,
     forceOff: flags.forceOff,
     blockHelpers: flags.blockHelpers || !!w.__kestrelBlockHelpers,
+    hangWorlds: !!w.__kestrelHangWorlds,
+    failWorlds: !!w.__kestrelFailWorlds,
   };
 }
 
@@ -156,6 +170,11 @@ export async function workerParStatus(): Promise<{
   helpers: number;
   mode: string;
   opts: string;
+  failCount: number;
+  banned: boolean;
+  batches: number;
+  medianBatch: number;
+  decisions: number;
 }> {
   const msg = await callWorker({ kind: "status" });
   if (msg.kind !== "status") throw new Error("expected status");
@@ -175,5 +194,7 @@ export function shutdownBotWorkers(): void {
   }
   shared.terminate();
   shared = null;
+  const err = new Error("bot worker shutdown");
+  for (const wait of pending.values()) wait.reject(err);
   pending.clear();
 }

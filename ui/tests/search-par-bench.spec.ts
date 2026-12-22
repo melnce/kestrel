@@ -30,6 +30,11 @@ type Kestrel = {
     helpers: number;
     mode: string;
     opts: string;
+    failCount: number;
+    banned: boolean;
+    batches: number;
+    medianBatch: number;
+    decisions: number;
   }>;
 };
 
@@ -124,6 +129,9 @@ test("measure botPlan strongest helper scaling", async ({ page }) => {
         ...stats(times),
         firstMs,
         status,
+        batchesPerDecision:
+          status.decisions > 0 ? status.batches / status.decisions : 0,
+        medianBatch: status.medianBatch,
       };
       gameSeed += 50;
     }

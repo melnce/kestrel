@@ -1,6 +1,12 @@
-import init, { Game, setParHooks, setSearchPar, strongestOpts } from "../pkg/kestrel_wasm.js";
+import init, {
+  Game,
+  parTakeBatchStats,
+  setParHooks,
+  setSearchPar,
+  strongestOpts,
+} from "../pkg/kestrel_wasm.js";
 import SearchHelper from "./search-helper.ts?worker";
-import { allocSab, helperCount, waitDone, OFF } from "./par.ts";
+import { allocSab, BATCH_TIMEOUT_MS, CHUNK, helperCount, waitDone, OFF } from "./par.ts";
 
 type BotRequest = {
   id: number;
@@ -14,6 +20,8 @@ type BotRequest = {
   large?: boolean;
   forceOff?: boolean;
   blockHelpers?: boolean;
+  hangWorlds?: boolean;
+  failWorlds?: boolean;
 };
 
 type BotResponse =
@@ -27,6 +35,11 @@ type BotResponse =
       helpers: number;
       mode: string;
       opts: string;
+      failCount: number;
+      banned: boolean;
+      batches: number;
+      medianBatch: number;
+      decisions: number;
     }
   | { id: number; ok: true; kind: "killed" }
   | { id: number; ok: false; error: string };
@@ -42,6 +55,14 @@ let large = false;
 let hooksOn = false;
 let queue: Promise<void> = Promise.resolve();
 let lastWait: (() => Float32Array | null) | null = null;
+let stealNext: (() => number) | null = null;
+let writeResult: ((i: number, v: number) => void) | null = null;
+let failCount = 0;
+let poolBanned = false;
+let testHangWorlds = false;
+let testFailWorlds = false;
+let accBatchCounts: number[] = [];
+let accBatchSizes: number[] = [];
 
 const workerScope = self as unknown as {
   onmessage: ((ev: MessageEvent<BotRequest>) => void) | null;
@@ -91,6 +112,33 @@ function terminateHelpers(): void {
   setSearchPar(0, large, false);
 }
 
+function failPool(reason: string): void {
+  console.info("kestrel search: pool failed", reason);
+  terminateHelpers();
+  failCount += 1;
+  if (failCount >= 2) {
+    poolBanned = true;
+  }
+}
+
+function median(xs: number[]): number {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
+}
+
+function recordPlanStats(): void {
+  try {
+    const raw = parTakeBatchStats();
+    const s = JSON.parse(raw) as { batches?: number; sizes?: number[] };
+    accBatchCounts.push(s.batches ?? 0);
+    if (Array.isArray(s.sizes)) accBatchSizes.push(...s.sizes);
+  } catch {
+    /* stats are best-effort */
+  }
+}
+
 async function waitHelper(
   w: Worker,
   type: string,
@@ -118,43 +166,57 @@ function installHooks(): void {
   if (hooksOn) return;
   hooksOn = true;
   setParHooks(
-    (bytes: Uint8Array) => {
-      if (!sendWorlds(bytes)) {
-        mode = "inline";
-        setSearchPar(0, large, false);
-        throw new Error("par worlds handshake failed");
-      }
-    },
+    (bytes: Uint8Array) => sendWorlds(bytes),
     (jobs: Uint8Array, coordN: number, n: number) => {
       lastWait = startBatch(jobs, Number(coordN), Number(n));
+      return true;
     },
     () => (lastWait ? lastWait() : null),
+    () => (stealNext ? stealNext() : -1),
+    (i: number, v: number) => {
+      if (writeResult) writeResult(Number(i), Number(v));
+    },
   );
 }
 
 function sendWorlds(bytes: Uint8Array): boolean {
   const live = helpers.filter((h) => !h._dead);
-  if (live.length === 0) return false;
-  const handshake = new SharedArrayBuffer(8);
+  if (live.length === 0) {
+    failPool("no helpers for worlds");
+    return false;
+  }
+  const handshake = new SharedArrayBuffer(12);
   const ia = new Int32Array(handshake);
   Atomics.store(ia, 0, live.length);
   Atomics.store(ia, 1, 0);
+  Atomics.store(ia, 2, 0);
   const src = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const copySrc = src.slice();
-  for (const w of live) {
+  for (let i = 0; i < live.length; i++) {
+    const w = live[i]!;
     try {
       const copy = copySrc.slice().buffer;
-      w.postMessage({ type: "worlds", bytes: copy, handshake }, [copy]);
+      w.postMessage(
+        {
+          type: "worlds",
+          bytes: copy,
+          handshake,
+          hang: testHangWorlds && i === 0,
+          fail: testFailWorlds && i === 0,
+        },
+        [copy],
+      );
     } catch (e) {
       console.info("kestrel search: worlds postMessage failed", String(e));
+      failPool("worlds postMessage");
       return false;
     }
   }
   const t0 = Date.now();
   while (Atomics.load(ia, 1) === 0) {
-    const left = 8_000 - (Date.now() - t0);
+    const left = BATCH_TIMEOUT_MS - (Date.now() - t0);
     if (left <= 0) {
-      console.info("kestrel search: worlds handshake timeout");
+      failPool("worlds handshake timeout");
       return false;
     }
     try {
@@ -163,28 +225,39 @@ function sendWorlds(bytes: Uint8Array): boolean {
       /* spin */
     }
   }
-  return Atomics.load(ia, 0) === 0;
+  if (Atomics.load(ia, 2) !== 0 || Atomics.load(ia, 0) !== 0) {
+    failPool("worlds handshake error");
+    return false;
+  }
+  return true;
 }
 
 function startBatch(jobs: Uint8Array, coordN: number, n: number): () => Float32Array | null {
   const live = helpers.filter((h) => !h._dead);
-  if (live.length === 0 || coordN >= n) {
+  if (live.length === 0 || n <= 0 || coordN >= n) {
     if (live.length === 0) {
-      setSearchPar(0, large, false);
-      mode = "inline";
+      failPool("no helpers for jobs");
     }
-    return () => new Float32Array(0);
+    return () => null;
   }
   const { sab, ia, results, filled } = allocSab(n);
   Atomics.store(ia, OFF.next, coordN);
   Atomics.store(ia, OFF.jobStart, coordN);
   Atomics.store(ia, OFF.jobEnd, n);
-  Atomics.store(ia, OFF.remaining, live.length);
+  Atomics.store(ia, OFF.remaining, live.length + 1);
   Atomics.store(ia, OFF.done, 0);
   Atomics.store(ia, OFF.error, 0);
   Atomics.store(ia, OFF.die, 0);
-  Atomics.store(ia, OFF.chunk, 8);
+  Atomics.store(ia, OFF.chunk, CHUNK);
   Atomics.store(ia, OFF.nJobs, n);
+  stealNext = () => {
+    const i = Atomics.add(ia, OFF.next, CHUNK);
+    return i >= n ? -1 : i;
+  };
+  writeResult = (i, v) => {
+    results[i] = v;
+    filled[i] = 1;
+  };
   const jobU8 = jobs instanceof Uint8Array ? jobs : new Uint8Array(jobs);
   for (const w of live) {
     try {
@@ -192,41 +265,49 @@ function startBatch(jobs: Uint8Array, coordN: number, n: number): () => Float32A
       w.postMessage({ type: "jobs", sab, jobs: buf }, [buf]);
     } catch (e) {
       console.info("kestrel search: jobs postMessage failed", String(e));
-      setSearchPar(0, large, false);
-      mode = "inline";
+      failPool("jobs postMessage");
+      stealNext = null;
+      writeResult = null;
       return () => null;
     }
   }
   return () => {
+    if (Atomics.sub(ia, OFF.remaining, 1) === 1) {
+      Atomics.store(ia, OFF.done, 1);
+      Atomics.notify(ia, OFF.done);
+    }
     const ok = waitDone(ia);
+    stealNext = null;
+    writeResult = null;
     if (!ok) {
-      mode = "inline";
-      setSearchPar(0, large, false);
+      failPool("batch timeout or error");
       return null;
     }
-    for (let i = coordN; i < n; i++) {
+    for (let i = 0; i < n; i++) {
       if (!filled[i]) {
-        mode = "inline";
-        setSearchPar(0, large, false);
+        failPool("incomplete batch");
         return null;
       }
     }
-    const rest = new Float32Array(n - coordN);
-    for (let i = coordN; i < n; i++) {
-      rest[i - coordN] = results[i] ?? 0;
-    }
-    return rest;
+    return results.slice();
   };
 }
 
 async function ensureHelpers(want: number, block: boolean): Promise<number> {
   if (
+    poolBanned ||
     block ||
     want <= 0 ||
     !workerScope.crossOriginIsolated ||
     typeof SharedArrayBuffer === "undefined"
   ) {
-    terminateHelpers();
+    if (helpers.length) {
+      terminateHelpers();
+      accBatchCounts = [];
+      accBatchSizes = [];
+    } else {
+      terminateHelpers();
+    }
     mode = "inline";
     setSearchPar(0, large, false);
     return 0;
@@ -239,6 +320,8 @@ async function ensureHelpers(want: number, block: boolean): Promise<number> {
   }
   terminateHelpers();
   hooksOn = false;
+  accBatchCounts = [];
+  accBatchSizes = [];
   const mod = compiled ?? (await compileWasm());
   const started: HelperWorker[] = [];
   for (let i = 0; i < want; i++) {
@@ -261,8 +344,7 @@ async function ensureHelpers(want: number, block: boolean): Promise<number> {
       );
       w.terminate();
       for (const x of started) x.terminate();
-      mode = "inline";
-      setSearchPar(0, large, false);
+      failPool("helper start failed");
       return 0;
     }
     started.push(w);
@@ -302,10 +384,17 @@ workerScope.onmessage = (ev: MessageEvent<BotRequest>) => {
           helpers: helpers.length,
           mode,
           opts: strongestOpts(),
+          failCount,
+          banned: poolBanned,
+          batches: accBatchCounts.reduce((a, b) => a + b, 0),
+          medianBatch: median(accBatchSizes),
+          decisions: accBatchCounts.length,
         });
         return;
       }
       large = !!req.large;
+      testHangWorlds = !!req.hangWorlds;
+      testFailWorlds = !!req.failWorlds;
       const flagsOff = !!req.forceOff;
       const block = !!req.blockHelpers;
       const want = flagsOff || block ? 0 : helperCount(navigator.hardwareConcurrency, req.helpers);
@@ -328,6 +417,7 @@ workerScope.onmessage = (ev: MessageEvent<BotRequest>) => {
           workerScope.postMessage({ id: req.id, ok: true, kind: "mulligan", mask });
         } else {
           const plan = game.botPlan(req.policy, req.player, req.seed);
+          recordPlanStats();
           workerScope.postMessage({ id: req.id, ok: true, kind: "plan", plan });
         }
       } finally {

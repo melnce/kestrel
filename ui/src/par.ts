@@ -1,7 +1,10 @@
 /** SharedArrayBuffer protocol for helper pair-scoring. Coordinator only. */
 
 export const CHUNK = 8;
-const TIMEOUT_MS = 8_000;
+/** Cap for one batch. Large 4-helper decisions were ~2.0s median on 4 cores; a
+ * single fused neighbour/climb batch is well under that. 2500ms sits in the
+ * 2–3s band the review asked for. */
+export const BATCH_TIMEOUT_MS = 2_500;
 
 export const OFF = {
   wake: 0,
@@ -53,7 +56,7 @@ export function allocSab(nJobs: number): { sab: SharedArrayBuffer; ia: Int32Arra
   return { sab, ia, results, filled };
 }
 
-export function waitDone(ia: Int32Array, timeoutMs = TIMEOUT_MS): boolean {
+export function waitDone(ia: Int32Array, timeoutMs = BATCH_TIMEOUT_MS): boolean {
   const t0 = Date.now();
   while (Atomics.load(ia, OFF.done) === 0) {
     const left = timeoutMs - (Date.now() - t0);

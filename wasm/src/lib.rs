@@ -25,10 +25,13 @@ const APPLY_INFO_MASK: bool = true;
 /// Matrix options for the sandbox "strongest" bot. `strongest_spec()` prefixes
 /// `matrix@` or `matrix-net:<bundled>@` depending on whether a net is loaded.
 const STRONGEST_OPTS: &str = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8";
-/// Larger search (~4× pairs). Off in this PR unless `?bigsearch=1` and helpers run.
+/// Larger search (~4× pairs). Off in this PR unless `?bigsearch=1` forces it.
 const STRONGEST_OPTS_PAR: &str = "oracle=2,worlds=16,cands=64,anchors=32,mutate=8";
 /// Flip to true (one line) after the large setting's strength test finishes.
 const PAR_USES_LARGE_OPTS: bool = false;
+/// Large options need this many live helpers (plus the coordinator) when
+/// [`PAR_USES_LARGE_OPTS`] is on. `?bigsearch=1` bypasses the gate.
+const MIN_HELPERS_LARGE: u32 = 4;
 
 mod par;
 
@@ -445,9 +448,7 @@ impl Inner {
                         if self.deck_info == DeckInfo::Closed {
                             pol = pol.with_prior(sandbox_prior().clone());
                         }
-                        if par::par_active() {
-                            pol.set_scorer(par::wasm_scorer());
-                        }
+                        pol.set_scorer(par::wasm_scorer());
                         pol.plan(&st, db(), p, &self.loc_pool)
                     }
                     "greedy" => {
@@ -473,9 +474,7 @@ impl Inner {
     ) -> Result<Plan, String> {
         let st = policy_state(&self.state, p, seed, self.deck_info);
         let mut pol = strongest_matrix(seed, self.deck_info, net, pnet)?;
-        if par::par_active() {
-            pol.set_scorer(par::wasm_scorer());
-        }
+        pol.set_scorer(par::wasm_scorer());
         Ok(pol.plan(&st, db(), p, &self.loc_pool))
     }
 
@@ -544,14 +543,31 @@ fn strongest_matrix(
     Ok(pol)
 }
 
-fn strongest_opts() -> &'static str {
-    // `?bigsearch=1` is an explicit test switch (including 0 helpers).
-    // Production stays on STRONGEST_OPTS until PAR_USES_LARGE_OPTS is flipped.
-    if PAR_USES_LARGE_OPTS || par::large_requested() {
+/// Choose today's vs large options from the flag, the test force, and the live pool.
+/// Pure so flipping [`MIN_HELPERS_LARGE`] / [`PAR_USES_LARGE_OPTS`] stays testable.
+fn choose_strongest_opts(
+    par_uses_large: bool,
+    forced: bool,
+    par_active: bool,
+    helpers: u32,
+) -> &'static str {
+    if forced {
+        return STRONGEST_OPTS_PAR;
+    }
+    if par_uses_large && par_active && helpers >= MIN_HELPERS_LARGE {
         STRONGEST_OPTS_PAR
     } else {
         STRONGEST_OPTS
     }
+}
+
+fn strongest_opts() -> &'static str {
+    choose_strongest_opts(
+        PAR_USES_LARGE_OPTS,
+        par::large_requested(),
+        par::par_active(),
+        par::helpers(),
+    )
 }
 
 fn strongest_spec_for(has_net: bool) -> String {
@@ -1508,6 +1524,30 @@ mod tests {
         assert_eq!(po.anchors, 32);
         assert_eq!(po.mutate, 8);
         assert!(!PAR_USES_LARGE_OPTS, "large opts stay off in this PR");
+        assert_eq!(MIN_HELPERS_LARGE, 4);
+        assert_eq!(choose_strongest_opts(false, false, true, 8), STRONGEST_OPTS);
+        assert_eq!(
+            choose_strongest_opts(true, false, false, 0),
+            STRONGEST_OPTS,
+            "large flag without helpers stays on today's options"
+        );
+        assert_eq!(
+            choose_strongest_opts(true, false, true, MIN_HELPERS_LARGE - 1),
+            STRONGEST_OPTS
+        );
+        assert_eq!(
+            choose_strongest_opts(true, false, true, MIN_HELPERS_LARGE),
+            STRONGEST_OPTS_PAR
+        );
+        assert_eq!(
+            choose_strongest_opts(false, true, false, 0),
+            STRONGEST_OPTS_PAR,
+            "?bigsearch=1 forces large even with no helpers"
+        );
+        assert_eq!(
+            choose_strongest_opts(true, true, false, 0),
+            STRONGEST_OPTS_PAR
+        );
     }
 
     /// Sandbox ships `wasm/nets/strongest.json` at build time; a parse failure

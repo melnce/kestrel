@@ -2,10 +2,20 @@ import init, { parLoadJobs, parScoreRange, parSetWorlds } from "../pkg/kestrel_w
 import { HEADER_INTS, OFF, stealLoop } from "./par.ts";
 
 type InitMsg = { type: "init"; module: WebAssembly.Module };
-type WorldsMsg = { type: "worlds"; bytes: ArrayBuffer; handshake?: SharedArrayBuffer };
+type WorldsMsg = {
+  type: "worlds";
+  bytes: ArrayBuffer;
+  handshake?: SharedArrayBuffer;
+  hang?: boolean;
+  fail?: boolean;
+};
 type JobsMsg = { type: "jobs"; sab: SharedArrayBuffer; jobs: ArrayBuffer };
 type DieMsg = { type: "die" };
 type Msg = InitMsg | WorldsMsg | JobsMsg | DieMsg;
+
+const HS_REMAINING = 0;
+const HS_DONE = 1;
+const HS_ERROR = 2;
 
 const workerScope = self as unknown as {
   onmessage: ((ev: MessageEvent<Msg>) => void) | null;
@@ -18,10 +28,18 @@ let chain: Promise<void> = Promise.resolve();
 function ackWorlds(handshake?: SharedArrayBuffer): void {
   if (!handshake) return;
   const ia = new Int32Array(handshake);
-  if (Atomics.sub(ia, 0, 1) === 1) {
-    Atomics.store(ia, 1, 1);
-    Atomics.notify(ia, 1);
+  if (Atomics.sub(ia, HS_REMAINING, 1) === 1) {
+    Atomics.store(ia, HS_DONE, 1);
+    Atomics.notify(ia, HS_DONE);
   }
+}
+
+function failWorlds(handshake?: SharedArrayBuffer): void {
+  if (!handshake) return;
+  const ia = new Int32Array(handshake);
+  Atomics.store(ia, HS_ERROR, 1);
+  Atomics.store(ia, HS_DONE, 1);
+  Atomics.notify(ia, HS_DONE);
 }
 
 function failJobs(sab: SharedArrayBuffer): void {
@@ -48,6 +66,12 @@ workerScope.onmessage = (ev: MessageEvent<Msg>) => {
       }
       if (!ready) throw new Error("helper not init");
       if (msg.type === "worlds") {
+        if (msg.hang) {
+          await new Promise<void>(() => {
+            /* test hook: never ack the worlds handshake */
+          });
+        }
+        if (msg.fail) throw new Error("test fail worlds");
         parSetWorlds(new Uint8Array(msg.bytes));
         ackWorlds(msg.handshake);
         workerScope.postMessage({ type: "worlds-ok" });
@@ -81,7 +105,7 @@ workerScope.onmessage = (ev: MessageEvent<Msg>) => {
       }
       if (msg.type === "worlds") {
         try {
-          ackWorlds(msg.handshake);
+          failWorlds(msg.handshake);
         } catch {
           /* handshake gone */
         }

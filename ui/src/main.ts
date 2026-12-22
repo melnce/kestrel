@@ -66,6 +66,8 @@ type KestrelWindow = Window & {
   };
   __kestrelBlockHelpers?: boolean;
   __kestrelHelpers?: number;
+  __kestrelHangWorlds?: boolean;
+  __kestrelFailWorlds?: boolean;
 };
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -1762,9 +1764,11 @@ function bind(): void {
   $("animToggle").addEventListener("change", onAnimToggle);
   $("animToggleLive").addEventListener("change", onAnimToggle);
   syncAnimToggles();
-  window.addEventListener("pagehide", () => {
+  window.addEventListener("pagehide", (ev) => {
     maybeAbandon({ keepalive: true });
-    shutdownBotWorkers();
+    // bfcache (`persisted`) freezes workers in place; killing them here
+    // leaves a thinking bot hung when the page is restored.
+    if (!ev.persisted) shutdownBotWorkers();
   });
   document.body.appendChild($("cardTip"));
   document.addEventListener(
