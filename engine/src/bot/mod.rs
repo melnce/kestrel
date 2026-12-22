@@ -9,6 +9,7 @@ pub mod eval;
 pub mod features;
 pub mod hidden;
 pub mod matrix;
+pub mod mutate;
 pub mod net;
 pub mod par;
 pub mod pnet;
@@ -38,6 +39,7 @@ pub use hidden::{
     SAMPLE_OPPONENT_PAD_EVENTS,
 };
 pub use matrix::{regret_matching, Cstats, MatrixOptions, MatrixPolicy, Solve};
+pub use mutate::{mutate_neighbour_pool, mutate_neighbours, NeighbourKind};
 pub use net::{ArchKind, SharedNet, ValueNet};
 pub use par::parallel_map;
 pub use pnet::{encode_policy_play, PolicyNet, POLICY_DENSE_LEN, POLICY_IDS_LEN};
@@ -425,6 +427,12 @@ mod policy_spec_tests {
         round_trip("matrix@deep=6,deep_cands=8");
         round_trip("matrix@deep=6,deep_cands=8,deep_iters=100,deep_mix=0.5");
         round_trip("matrix@worlds=4,cands=24,deep=6,anchors=12");
+        round_trip("matrix@mutate=8");
+        round_trip("matrix@mutate=8,mutate_support=2,mutate_cap=10");
+        round_trip("matrix@mutate=8,mutate_opp=0");
+        round_trip("matrix@mutate=8,mutate_opp=3");
+        round_trip("matrix@pruneq=1");
+        round_trip("matrix@oracle=2,mutate=8,pruneq=1");
         round_trip("matrix@sat=0");
         round_trip("matrix@oracle=2,sat=0");
     }
@@ -445,6 +453,11 @@ mod policy_spec_tests {
         assert_eq!(opts.deep_cands, 4);
         assert_eq!(opts.deep_iters, 300);
         assert_eq!(opts.deep_mix, 1.0);
+        assert_eq!(opts.mutate, 0);
+        assert_eq!(opts.mutate_support, 4);
+        assert_eq!(opts.mutate_cap, 128);
+        assert_eq!(opts.mutate_opp, None);
+        assert!(!opts.pruneq);
         assert!(opts.sat);
         assert_eq!(spec.to_string(), "matrix");
     }
@@ -478,6 +491,16 @@ mod policy_spec_tests {
         assert!(e.contains("oracle=0"), "{e}");
         let e = PolicySpec::parse("matrix@solve=world,deep=6").unwrap_err();
         assert!(e.contains("solve=world"), "{e}");
+    }
+
+    #[test]
+    fn parse_mutate_rejects_unsupported_modes() {
+        let e = PolicySpec::parse("matrix@solve=hand,mutate=4").unwrap_err();
+        assert!(e.contains("solve=pooled"), "{e}");
+        let e = PolicySpec::parse("matrix@solve=world,mutate=1").unwrap_err();
+        assert!(e.contains("solve=world"), "{e}");
+        let e = PolicySpec::parse("matrix@deep=6,mutate=4").unwrap_err();
+        assert!(e.contains("deep=0"), "{e}");
     }
 
     #[test]

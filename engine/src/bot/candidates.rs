@@ -33,10 +33,12 @@ pub enum CandSource {
     Random = 8,
     /// Row added after candidate generation (double oracle).
     Oracle = 9,
+    /// Row added from a neighbourhood of the solved mix (`mutate=K`).
+    Mutate = 10,
 }
 
 impl CandSource {
-    pub const COUNT: usize = 10;
+    pub const COUNT: usize = 11;
     pub const ALL: [CandSource; Self::COUNT] = [
         CandSource::Empty,
         CandSource::Greedy,
@@ -48,6 +50,7 @@ impl CandSource {
         CandSource::Lanes,
         CandSource::Random,
         CandSource::Oracle,
+        CandSource::Mutate,
     ];
 
     pub fn index(self) -> usize {
@@ -66,6 +69,7 @@ impl CandSource {
             CandSource::Lanes => "lanes",
             CandSource::Random => "random",
             CandSource::Oracle => "oracle",
+            CandSource::Mutate => "mutate",
         }
     }
 }
