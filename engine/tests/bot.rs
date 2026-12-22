@@ -2318,31 +2318,8 @@ fn defaults_match_origin_main_midgame() {
         a.len(),
         b.len()
     );
-    if a != want0 || b != want2 {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/matrix_defaults_main.txt");
-        let mut dump = String::from(
-            "# oracle=0 n=32 regenerated after copy-reveal (Cloning Lab / Reflecting Pool / Echo Cavern). Recorder: MatrixPolicy::new(10000+g), deterministic, vs RandomPolicy::new(20000+g), deal 300+g, round>=3, seat 0.\n",
-        );
-        for line in &a {
-            dump.push_str(line);
-            dump.push('\n');
-        }
-        dump.push_str("# oracle=2 n=32 same recorder.\n");
-        for line in &b {
-            dump.push_str(line);
-            dump.push('\n');
-        }
-        std::fs::write(&path, &dump).unwrap();
-        panic!(
-            "midgame golden drifted (oracle0 {} vs {}, oracle2 {} vs {}); wrote {}",
-            a.len(),
-            want0.len(),
-            b.len(),
-            want2.len(),
-            path.display()
-        );
-    }
+    assert_eq!(a, want0, "oracle=0 drifted from origin/main");
+    assert_eq!(b, want2, "oracle=2 drifted from origin/main");
 }
 
 fn pig_vs_wolf_fixture() -> (CardDb, State, Vec<LocId>, Uid) {
