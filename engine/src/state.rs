@@ -250,6 +250,11 @@ pub struct State {
     /// Bookkeeping only — omitted from snapshots (always `None` at rest).
     #[serde(default, skip_serializing)]
     pub revealing: Option<Uid>,
+    /// Accepted planned Unit/Spell cards, set aside at the start of reveal
+    /// until each play resolves (A70). Empty at rest. Identities must not leak
+    /// in views or snapshots — omitted from serialization like `known_hand`.
+    #[serde(default, skip_serializing)]
+    pub planned_aside: [Vec<HandCard>; 2],
 }
 
 impl State {

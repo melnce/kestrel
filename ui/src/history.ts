@@ -31,6 +31,25 @@ export function faceDownFromUnitPlans(plans: [Plan, Plan]): boolean[][][] {
   return fd;
 }
 
+function plannedCardUids(plays: Plan): Set<number> {
+  const uids = new Set<number>();
+  for (const play of plays) {
+    if (play.play === "unit" || play.play === "spell") uids.add(play.hand);
+  }
+  return uids;
+}
+
+function dropPlannedFromHand(
+  hand: GameView["players"][0]["hand"],
+  uids: Set<number>,
+): GameView["players"][0]["hand"] {
+  if (uids.size === 0) return hand;
+  if (Array.isArray(hand)) {
+    return hand.filter((c) => c.uid == null || !uids.has(c.uid));
+  }
+  return { count: Math.max(0, hand.count - uids.size) };
+}
+
 /** Prepend the synthetic reveal-start step (round-start board + plan backs). */
 export function withRevealStart(
   startView: GameView,
@@ -38,10 +57,16 @@ export function withRevealStart(
   result: ResolveResult,
 ): ResolveResult {
   const view = JSON.parse(JSON.stringify(startView)) as GameView;
-  view.faceDown = faceDownFromUnitPlans([
+  const accepted: [Plan, Plan] = [
     plans[0]!.slice(0, result.accepted[0]),
     plans[1]!.slice(0, result.accepted[1]),
-  ]);
+  ];
+  view.faceDown = faceDownFromUnitPlans(accepted);
+  for (let p = 0; p < 2; p++) {
+    const uids = plannedCardUids(accepted[p]!);
+    if (uids.size === 0) continue;
+    view.players[p]!.hand = dropPlannedFromHand(view.players[p]!.hand, uids);
+  }
   return {
     accepted: result.accepted,
     steps: [{ label: REVEAL_START_LABEL, view }, ...result.steps],

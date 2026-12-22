@@ -197,8 +197,8 @@ fn knowledge_vault_simultaneous_both_draw() {
     );
     assert_eq!(
         after_a_last.players[1].hand.len(),
-        hand1 + 1,
-        "B drew from the vault at the same check, before B's plays resolve"
+        hand1 - 3 + 1,
+        "B drew from the vault at the same check; B's three planned mice already left the hand"
     );
 }
 
@@ -222,8 +222,8 @@ fn knowledge_vault_move_fill_draws() {
     let after_move = step_named(&steps, "moves Roo to L0 S1");
     assert_eq!(
         after_move.state.players[0].hand.len(),
-        before + 1,
-        "filler draws 1 from the vault when the Move fills (planned mouse still in hand)"
+        before,
+        "filler draws 1 from the vault when the Move fills (one planned card out, one drawn)"
     );
 }
 

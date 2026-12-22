@@ -210,6 +210,7 @@ fn face_down_marks_round_trip_in_a_mid_reveal_snapshot() {
     let mut round_tripped = back;
     round_tripped.known_hand = after.known_hand.clone();
     round_tripped.known_deck = after.known_deck.clone();
+    round_tripped.planned_aside = after.planned_aside.clone();
     assert_eq!(round_tripped, *after);
 
     let ellen_i = steps.iter().position(|s| s.label.contains("Ellen Trechend")).unwrap();

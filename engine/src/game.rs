@@ -346,6 +346,7 @@ pub fn new_game(db: &CardDb, setup: &Setup) -> State {
         known_deck: [Vec::new(), Vec::new()],
         triggers: TriggerBook::default(),
         revealing: None,
+        planned_aside: [Vec::new(), Vec::new()],
     };
     // The Legendary starts in the deck with the rest (it is a playable card).
     for p in 0..2 {
@@ -1615,11 +1616,16 @@ fn push_notes_if_any(steps: &mut Option<&mut Vec<Step>>, st: &State) {
     }
 }
 
-fn hand_name(db: &CardDb, st: &State, p: usize, uid: Uid) -> String {
+fn hand_or_planned(st: &State, p: usize, uid: Uid) -> Option<&HandCard> {
     st.players[p]
         .hand
         .iter()
         .find(|h| h.uid == uid)
+        .or_else(|| st.planned_aside[p].iter().find(|h| h.uid == uid))
+}
+
+fn hand_name(db: &CardDb, st: &State, p: usize, uid: Uid) -> String {
+    hand_or_planned(st, p, uid)
         .map(|h| db.card(h.card).name.clone())
         .unwrap_or_else(|| "?".into())
 }
@@ -1672,6 +1678,7 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
         snapshot_char_targets(st, &checked[1], 1),
     ];
     place_face_down_plans(st, &checked);
+    set_aside_planned(st, &checked);
     check_fills(db, st, 0);
     let mut move_chars = HashMap::new();
     for p in order {
@@ -1706,6 +1713,7 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
             }
         }
     }
+    restore_unresolved_planned(st);
     st.face_down = Default::default();
     let fight = !st.is_over();
     if fight {
@@ -1759,6 +1767,55 @@ fn place_face_down_plans(st: &mut State, plans: &[Plan; 2]) {
     }
 }
 
+/// Pull accepted planned Unit/Spell cards out of each hand (A70). No-op — no
+/// allocations — when neither plan has a card play.
+fn set_aside_planned(st: &mut State, plans: &[Plan; 2]) {
+    debug_assert!(st.planned_aside[0].is_empty() && st.planned_aside[1].is_empty());
+    let any = plans.iter().any(|pl| {
+        pl.iter().any(|play| matches!(play, Play::Unit { .. } | Play::Spell { .. }))
+    });
+    if !any {
+        return;
+    }
+    for p in 0..2 {
+        for play in &plans[p] {
+            let uid = match play {
+                Play::Unit { hand, .. } | Play::Spell { hand, .. } => *hand,
+                Play::Move { .. } => continue,
+            };
+            if let Some(i) = st.players[p].hand.iter().position(|h| h.uid == uid) {
+                st.planned_aside[p].push(st.players[p].hand.remove(i));
+            }
+        }
+    }
+}
+
+fn take_planned(st: &mut State, p: usize, uid: Uid) -> Option<HandCard> {
+    let i = st.planned_aside[p].iter().position(|h| h.uid == uid)?;
+    Some(st.planned_aside[p].swap_remove(i))
+}
+
+/// Fizzle: back to the end of the hand. Not `entersHand`. Vanishes if full.
+fn return_planned_to_hand(st: &mut State, p: usize, h: HandCard) {
+    if st.players[p].hand.len() >= HAND_LIMIT {
+        st.forget_known_hand(p, h.uid);
+        st.hand_deltas.retain(|(u, _, _)| *u != h.uid);
+        return;
+    }
+    st.players[p].hand.push(h);
+}
+
+/// Game ended mid-reveal, or a play was skipped: unresolved set-aside cards
+/// return so the final state loses nothing.
+fn restore_unresolved_planned(st: &mut State) {
+    for p in 0..2 {
+        if st.planned_aside[p].is_empty() {
+            continue;
+        }
+        st.players[p].hand.extend(st.planned_aside[p].drain(..));
+    }
+}
+
 /// Bind this player's `Target::Char`s from the board as they planned it:
 /// their own planned Moves applied, the opponent's not (rulebook 5.3/5.4).
 fn snapshot_char_targets(st: &State, plan: &Plan, planner: usize) -> HashMap<(u8, u8, u8), Uid> {
@@ -1793,10 +1850,10 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
             let (l, mut s) = (*l as usize, *s as usize);
             // A38: this play's face-down mark lifts whether it enters or fizzles.
             st.face_down[p][l][s] = false;
-            let Some(hi) = st.players[p].hand.iter().position(|h| h.uid == *hand) else { return };
-            let h = st.players[p].hand[hi].clone();
+            let Some(h) = take_planned(st, p, *hand) else { return };
             let cost = card_cost(st, db, p, &h);
             if cost > st.players[p].mana {
+                return_planned_to_hand(st, p, h);
                 return;
             }
             if st.board[p][l][s].is_some() {
@@ -1804,11 +1861,13 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
                 let empty = st.empty_spaces(p, l);
                 match st.rng.pick(&empty) {
                     Some(e) => s = e,
-                    None => return,
+                    None => {
+                        return_planned_to_hand(st, p, h);
+                        return;
+                    }
                 }
             }
             st.players[p].mana -= cost;
-            st.players[p].hand.remove(hi);
             st.forget_known_hand(p, h.uid);
             let uid = place_unit(db, st, p, l, s, h.card);
             if let Some(u) = st.board[p][l][s].as_mut() {
@@ -1835,14 +1894,13 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
             fire_filled(db, st, p, l, 0);
         }
         Play::Spell { hand, targets, choices } => {
-            let Some(hi) = st.players[p].hand.iter().position(|h| h.uid == *hand) else { return };
-            let h = st.players[p].hand[hi].clone();
+            let Some(h) = take_planned(st, p, *hand) else { return };
             let cost = card_cost(st, db, p, &h);
             if cost > st.players[p].mana {
+                return_planned_to_hand(st, p, h);
                 return;
             }
             st.players[p].mana -= cost;
-            st.players[p].hand.remove(hi);
             st.forget_known_hand(p, h.uid);
             let mut ctx = Ctx::new(p, h.card);
             ctx.targets = targets.clone();
