@@ -1,7 +1,7 @@
 //! Bit-identity gate for rules + matrix search.
 //!
-//! Golden hashes were produced on `origin/main` @ 19fbae9 (PR #113) BEFORE any
-//! rulefast engine change. Method:
+//! Golden hashes regenerated for A71 (tokens returned to hand, 2026-12-22).
+//! Method:
 //!   cargo test --release -p kestrel-engine --test rulefast_identity -- --nocapture
 //! On mismatch this test writes `tests/rulefast_identity.expected` with the
 //! computed constants (same pattern as `statics_exactness`).
@@ -24,13 +24,13 @@ use kestrel_engine::rng::Rng;
 use kestrel_engine::state::{HandCard, Phase, State, Unit};
 
 /// FNV-1a of (a) post-round state + accepted counts + both plans, 2000 games.
-/// Generated on origin/main @ 19fbae9 (PR #113), 2026-12-22, before any
-/// rulefast engine change: `cargo test --release -p kestrel-engine --test rulefast_identity`.
-const GAMES_HASH: u64 = 0xc6196b146c31654b;
+/// Regenerated vs origin/main @ f03d224 (A71 tokens returned to hand, 2026-12-22):
+/// `cargo test --release -p kestrel-engine --test rulefast_identity`.
+const GAMES_HASH: u64 = 0x89c51b3432bfb6fa;
 /// Number of rounds mixed into `GAMES_HASH` (extra check).
-const GAMES_ROUNDS: u64 = 17398;
+const GAMES_ROUNDS: u64 = 17453;
 /// FNV-1a of (b) plan + mix index/weight bits + value bits, 200 decisions.
-const DECISIONS_HASH: u64 = 0x72bfa3f6517273b5;
+const DECISIONS_HASH: u64 = 0xf7175c9db77fe3d9;
 const DECISIONS_N: usize = 200;
 
 const N_GAMES: u64 = 2000;
@@ -561,7 +561,7 @@ fn rulefast_identity_matches_origin_main() {
             );
         }
         panic!(
-            "identity drifted from origin/main @ 19fbae9: \
+            "identity drifted from origin/main @ f03d224 (A71): \
              games got 0x{games:016x} want 0x{GAMES_HASH:016x}, \
              rounds got {rounds} want {GAMES_ROUNDS}, \
              decisions got 0x{decisions:016x} want 0x{DECISIONS_HASH:016x}, n {n} vs {DECISIONS_N}; \

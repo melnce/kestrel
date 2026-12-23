@@ -335,8 +335,8 @@ fn loc_midnight_belltower_round_5_returns() {
     assert!(st.board[1][0][1].is_none());
     assert!(st.players[0].hand.iter().any(|c| db.card(c.card).id == "musketeer"));
     assert!(st.players[1].hand.iter().any(|c| db.card(c.card).id == "musketeer"));
-    assert!(!st.players[0].hand.iter().any(|c| db.card(c.card).id == "little-pig"), "token vanished");
-    assert!(!st.players[1].hand.iter().any(|c| db.card(c.card).id == "little-pig"), "token vanished");
+    assert!(st.players[0].hand.iter().any(|c| db.card(c.card).id == "little-pig"), "token returned to owner's hand");
+    assert!(st.players[1].hand.iter().any(|c| db.card(c.card).id == "little-pig"), "token returned to owner's hand");
 }
 
 #[test]
