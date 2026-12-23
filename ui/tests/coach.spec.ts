@@ -33,6 +33,7 @@ type CoachLimits = {
   horizonConfirm?: number;
   chunk?: number;
   failChunks?: number;
+  failInit?: boolean;
 };
 
 type CoachInst = {
@@ -43,6 +44,7 @@ type CoachInst = {
   report: () => CoachReport;
   dispose: () => void;
   chunksStarted: number;
+  workerCount: number;
   onUpdate: ((r: CoachReport) => void) | null;
 };
 
@@ -78,6 +80,7 @@ type GameHandle = {
   resolve: (a: string, b: string) => string;
   record: () => string;
   free: () => void;
+  validate: (p: number, planJson: string) => number;
 };
 
 const FAST: CoachLimits = {
@@ -335,5 +338,185 @@ test.describe("coach core", () => {
     }, FAST);
     expect(report.done).toBe(true);
     expect(report.checked).toBe(report.total);
+  });
+
+  test("init failure reaches done within 3s", async ({ page }) => {
+    await kestrel(page);
+    const out = await page.evaluate(async (fast) => {
+      const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
+      const a = k.catalog.decks.find((d) => d.file === "three-pigs.json")!;
+      const b = k.catalog.decks.find((d) => d.file === "king-arthur.json")!;
+      const da = JSON.stringify({ name: a.name, legendary: a.legendary, cards: a.cards });
+      const db = JSON.stringify({ name: b.name, legendary: b.legendary, cards: b.cards });
+      const g = new k.Game(5, da, db);
+      g.mulligan(0, 0);
+      g.mulligan(1, 0);
+      const v = JSON.parse(g.view(-1)) as { round: number };
+      const turn = { round: v.round, snapshot: g.snapshot(), plan: [] as Plan };
+      g.free();
+      const c = new k.Coach({
+        seat: 0,
+        deckInfo: "closed",
+        workers: 2,
+        limits: { ...fast, failInit: true },
+      });
+      const t0 = performance.now();
+      const done = new Promise<CoachReport>((resolve) => {
+        c.onUpdate = (r) => {
+          if (r.done) resolve(r);
+        };
+      });
+      c.addTurn(turn);
+      c.finish();
+      const report = await Promise.race([
+        done,
+        new Promise<CoachReport>((_, reject) => setTimeout(() => reject(new Error("hung")), 3_000)),
+      ]);
+      const ms = performance.now() - t0;
+      c.dispose();
+      return { report, ms };
+    }, FAST);
+    expect(out.report.done).toBe(true);
+    expect(out.report.checked).toBe(out.report.total);
+    expect(out.ms).toBeLessThan(3_000);
+  });
+
+  test("starts half the pool before finish and the rest after", async ({ page }) => {
+    await kestrel(page);
+    const out = await page.evaluate(async (fast) => {
+      const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
+      const a = k.catalog.decks.find((d) => d.file === "three-pigs.json")!;
+      const b = k.catalog.decks.find((d) => d.file === "king-arthur.json")!;
+      const da = JSON.stringify({ name: a.name, legendary: a.legendary, cards: a.cards });
+      const db = JSON.stringify({ name: b.name, legendary: b.legendary, cards: b.cards });
+      const g = new k.Game(6, da, db);
+      g.mulligan(0, 0);
+      g.mulligan(1, 0);
+      const v = JSON.parse(g.view(-1)) as { round: number };
+      const turn = { round: v.round, snapshot: g.snapshot(), plan: [] as Plan };
+      g.free();
+      const c = new k.Coach({ seat: 0, deckInfo: "closed", workers: 4, limits: fast });
+      c.setPaused(true);
+      c.addTurn(turn);
+      let before = 0;
+      for (let i = 0; i < 120 && before < 2; i++) {
+        await new Promise((r) => setTimeout(r, 25));
+        before = c.workerCount;
+      }
+      const done = new Promise<CoachReport>((resolve) => {
+        c.onUpdate = (r) => {
+          if (r.done) resolve(r);
+        };
+      });
+      c.finish();
+      let after = before;
+      for (let i = 0; i < 120 && after < 4; i++) {
+        await new Promise((r) => setTimeout(r, 25));
+        after = Math.max(after, c.workerCount);
+      }
+      const report = await done;
+      const afterDone = c.workerCount;
+      const stillReadable = c.report();
+      c.dispose();
+      return { before, after, afterDone, done: report.done, stillDone: stillReadable.done };
+    }, FAST);
+    expect(out.before).toBe(2);
+    expect(out.after).toBe(4);
+    expect(out.afterDone).toBe(0);
+    expect(out.done).toBe(true);
+    expect(out.stillDone).toBe(true);
+  });
+
+  test("dropFrom before finish does not terminate workers", async ({ page }) => {
+    await kestrel(page);
+    const out = await page.evaluate(async (fast) => {
+      const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
+      const a = k.catalog.decks.find((d) => d.file === "three-pigs.json")!;
+      const b = k.catalog.decks.find((d) => d.file === "king-arthur.json")!;
+      const da = JSON.stringify({ name: a.name, legendary: a.legendary, cards: a.cards });
+      const db = JSON.stringify({ name: b.name, legendary: b.legendary, cards: b.cards });
+      const g = new k.Game(8, da, db);
+      g.mulligan(0, 0);
+      g.mulligan(1, 0);
+      const v = JSON.parse(g.view(-1)) as { round: number };
+      const turn = { round: v.round, snapshot: g.snapshot(), plan: [] as Plan };
+      g.free();
+      const c = new k.Coach({ seat: 0, deckInfo: "closed", workers: 2, limits: fast });
+      c.setPaused(true);
+      c.addTurn(turn);
+      for (let i = 0; i < 120 && c.workerCount < 1; i++) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      const beforeDrop = c.workerCount;
+      c.dropFrom(turn.round);
+      await new Promise((r) => setTimeout(r, 200));
+      const afterDrop = c.workerCount;
+      const mid = c.report();
+      const done = new Promise<CoachReport>((resolve) => {
+        c.onUpdate = (r) => {
+          if (r.done) resolve(r);
+        };
+      });
+      c.finish();
+      const report = await done;
+      const afterDone = c.workerCount;
+      const readable = c.report();
+      c.dispose();
+      return { beforeDrop, afterDrop, midDone: mid.done, report, afterDone, readable };
+    }, FAST);
+    expect(out.beforeDrop).toBeGreaterThan(0);
+    expect(out.afterDrop).toBe(out.beforeDrop);
+    expect(out.midDone).toBe(false);
+    expect(out.report.done).toBe(true);
+    expect(out.afterDone).toBe(0);
+    expect(out.readable.done).toBe(true);
+    expect(out.readable.total).toBe(0);
+  });
+
+  test("invalid actual-plan tail is trimmed and still screened", async ({ page }) => {
+    await kestrel(page);
+    const out = await page.evaluate(async (fast) => {
+      const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
+      const a = k.catalog.decks.find((d) => d.file === "three-pigs.json")!;
+      const b = k.catalog.decks.find((d) => d.file === "king-arthur.json")!;
+      const da = JSON.stringify({ name: a.name, legendary: a.legendary, cards: a.cards });
+      const db = JSON.stringify({ name: b.name, legendary: b.legendary, cards: b.cards });
+      const g = new k.Game(11, da, db);
+      g.mulligan(0, 0);
+      g.mulligan(1, 0);
+      const v = JSON.parse(g.view(-1)) as { round: number };
+      const snapshot = g.snapshot();
+      const plan = JSON.parse(g.botPlan("eager", 0, 11)) as Plan;
+      if (!plan.length) throw new Error("eager plan was empty");
+      const bad: Plan = [
+        ...plan,
+        { play: "spell", hand: 9_999_999, targets: [], choices: [] },
+      ];
+      const chk = k.Game.fromSnapshot(snapshot);
+      const idx = chk.validate(0, JSON.stringify(bad));
+      chk.free();
+      g.free();
+      const run = async (p: Plan) => {
+        const c = new k.Coach({ seat: 0, deckInfo: "closed", workers: 1, limits: fast });
+        const done = new Promise<CoachReport>((resolve) => {
+          c.onUpdate = (r) => {
+            if (r.done) resolve(r);
+          };
+        });
+        c.addTurn({ round: v.round, snapshot, plan: p });
+        c.finish();
+        const report = await done;
+        c.dispose();
+        return report;
+      };
+      const good = await run(plan);
+      const trimmed = await run(bad);
+      return { idx, good, trimmed };
+    }, FAST);
+    expect(out.idx).toBeGreaterThanOrEqual(0);
+    expect(out.good.done).toBe(true);
+    expect(out.trimmed.done).toBe(true);
+    expect(out.trimmed).toEqual(out.good);
+    expect(out.trimmed.checked).toBe(1);
   });
 });

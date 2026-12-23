@@ -1,6 +1,6 @@
 import init, { Game } from "../pkg/kestrel_wasm.js";
 
-type InitMsg = { type: "init"; module: WebAssembly.Module };
+type InitMsg = { type: "init"; module: WebAssembly.Module; failInit?: boolean };
 type CandidatesMsg = {
   type: "candidates";
   id: number;
@@ -39,6 +39,7 @@ workerScope.onmessage = (ev: MessageEvent<Msg>) => {
   chain = chain.then(async () => {
     try {
       if (msg.type === "init") {
+        if (msg.failInit) throw new Error("test fail init");
         await init({ module_or_path: msg.module });
         ready = true;
         workerScope.postMessage({ type: "ready" });

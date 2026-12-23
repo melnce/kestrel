@@ -36,6 +36,7 @@ export type CoachLimits = {
   horizonConfirm?: number;
   chunk?: number;
   failChunks?: number;
+  failInit?: boolean;
 };
 
 const CANDIDATE_RUNS = 3;
@@ -202,6 +203,11 @@ export class Coach {
   private pending = new Map<number, Job>();
   private retryQueue: Job[] = [];
   private failLeft: number;
+  private failInit: boolean;
+  private startFails = 0;
+  private giveUpStarts = false;
+  private noWorkers = false;
+  private workersStopped = false;
 
   constructor(opts: CoachOpts) {
     this.seat = opts.seat;
@@ -224,18 +230,25 @@ export class Coach {
       horizonConfirm: L.horizonConfirm ?? HORIZON_CONFIRM,
       chunk: L.chunk ?? CHUNK,
       failChunks: L.failChunks ?? 0,
+      failInit: L.failInit ?? false,
     };
     this.failLeft = this.limits.failChunks;
+    this.failInit = this.limits.failInit;
+  }
+
+  get workerCount(): number {
+    return this.workers.filter((s) => s.ready && !s.dead).length;
   }
 
   addTurn(t: CoachTurn): void {
     if (this.disposed || this.finished) return;
-    this.turns.push({
+    const plan = this.validPrefix(t.snapshot, t.plan);
+    const turn: TurnWork = {
       id: this.nextTurnId++,
       round: t.round,
       snapshot: t.snapshot,
-      plan: t.plan,
-      phase: "cand",
+      plan,
+      phase: this.noWorkers ? "done" : "cand",
       candDispatched: 0,
       candDone: 0,
       cands: [],
@@ -250,7 +263,13 @@ export class Coach {
       screenedDiff: 0,
       screenWin: null,
       finding: null,
-    });
+    };
+    this.turns.push(turn);
+    if (this.noWorkers) {
+      this.notify();
+      this.maybeDone();
+      return;
+    }
     void this.ensureWorkers().then(() => this.pump());
     this.notify();
   }
@@ -268,8 +287,16 @@ export class Coach {
 
   finish(): void {
     this.finished = true;
-    this.paused = false;
-    this.pump();
+    if (this.report().done) {
+      this.paused = false;
+      this.maybeDone();
+      return;
+    }
+    void this.ensureWorkers().then(() => {
+      this.paused = false;
+      this.pump();
+      this.notify(true);
+    });
     this.notify(true);
   }
 
@@ -297,6 +324,12 @@ export class Coach {
       clearTimeout(this.notifyTimer);
       this.notifyTimer = 0;
     }
+    this.shutdownWorkers();
+  }
+
+  private shutdownWorkers(): void {
+    if (this.workersStopped && this.workers.length === 0) return;
+    this.workersStopped = true;
     for (const s of this.workers) {
       try {
         s.w.terminate();
@@ -309,34 +342,63 @@ export class Coach {
     this.retryQueue = [];
   }
 
+  private abandonWithoutWorkers(): void {
+    this.noWorkers = true;
+    this.giveUpStarts = true;
+    for (const t of this.turns) {
+      if (t.phase !== "done") this.markChecked(t);
+    }
+    this.notify(true);
+    this.maybeDone();
+  }
+
   private activeLimit(): number {
     const half = Math.max(1, Math.floor(this.poolSize / 2));
     return this.finished ? this.poolSize : half;
   }
 
+  private wantedCount(): number {
+    return this.activeLimit();
+  }
+
   private async ensureWorkers(): Promise<void> {
-    if (this.disposed) return;
-    if (this.workers.filter((w) => w.ready && !w.dead).length >= this.poolSize) return;
-    if (this.starting) {
-      await this.starting;
-      return;
+    if (this.disposed || this.workersStopped || this.noWorkers) return;
+    if (this.starting) await this.starting;
+    if (this.disposed || this.workersStopped || this.noWorkers) return;
+    if (this.workerCount >= this.wantedCount() || this.giveUpStarts) return;
+    const run = this.startLoop();
+    this.starting = run;
+    try {
+      await run;
+    } finally {
+      if (this.starting === run) this.starting = null;
     }
-    this.starting = (async () => {
-      try {
-        const mod = await this.compile();
-        while (this.workers.filter((w) => !w.dead).length < this.poolSize && !this.disposed) {
-          await this.spawn(mod);
+  }
+
+  private async startLoop(): Promise<void> {
+    try {
+      const mod = await this.compile();
+      while (
+        !this.disposed &&
+        !this.workersStopped &&
+        !this.giveUpStarts &&
+        this.workerCount < this.wantedCount()
+      ) {
+        const ok = await this.spawn(mod);
+        if (ok) {
+          this.startFails = 0;
+          continue;
         }
-      } catch {
-        for (const t of this.turns) {
-          if (t.phase !== "done") this.markChecked(t);
+        this.startFails += 1;
+        if (this.startFails >= 2) {
+          this.giveUpStarts = true;
+          if (this.workerCount === 0) this.abandonWithoutWorkers();
+          break;
         }
-        this.notify(true);
-      } finally {
-        this.starting = null;
       }
-    })();
-    await this.starting;
+    } catch {
+      this.abandonWithoutWorkers();
+    }
   }
 
   private async compile(): Promise<WebAssembly.Module> {
@@ -351,48 +413,63 @@ export class Coach {
     return this.module;
   }
 
-  private spawn(mod: WebAssembly.Module): Promise<void> {
+  private spawn(mod: WebAssembly.Module): Promise<boolean> {
     return new Promise((resolve) => {
+      let settled = false;
       const w = new CoachWorker();
       const slot: WorkerSlot = { w, ready: false, busy: false, dead: false };
-      const done = () => resolve();
-      const t = setTimeout(() => {
-        slot.dead = true;
-        try {
-          w.terminate();
-        } catch {
-          /* */
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(t);
+        if (!ok) {
+          slot.dead = true;
+          try {
+            w.terminate();
+          } catch {
+            /* */
+          }
+          const idx = this.workers.indexOf(slot);
+          if (idx >= 0) this.workers.splice(idx, 1);
         }
-        done();
-      }, 20_000);
-      w.onerror = () => this.onWorkerFail(slot);
+        resolve(ok);
+      };
+      const t = setTimeout(() => finish(false), 20_000);
+      w.onerror = () => {
+        if (!slot.ready) {
+          finish(false);
+          return;
+        }
+        this.onWorkerFail(slot);
+      };
       w.addEventListener(
         "message",
         (ev: MessageEvent<{ type?: string; id?: number; ok?: boolean; json?: string; error?: string }>) => {
           const msg = ev.data;
           if (msg?.type === "ready") {
-            clearTimeout(t);
             slot.ready = true;
-            done();
+            finish(true);
             this.pump();
             return;
           }
           if (msg?.type === "error") {
+            if (!slot.ready) {
+              finish(false);
+              return;
+            }
             this.onWorkerFail(slot);
             return;
           }
           if (typeof msg?.id === "number") {
-            this.onJobResult(slot, msg as { id: number; ok: boolean; json?: string });
+            this.onJobResult(slot, msg as { id: number; ok: boolean; json?: string; error?: string });
           }
         },
       );
       this.workers.push(slot);
       try {
-        w.postMessage({ type: "init", module: mod });
+        w.postMessage({ type: "init", module: mod, failInit: this.failInit });
       } catch {
-        clearTimeout(t);
-        slot.dead = true;
-        done();
+        finish(false);
       }
     });
   }
@@ -409,15 +486,17 @@ export class Coach {
     const stuck = [...this.pending.values()].filter((j) => j.slot === slot);
     const idx = this.workers.indexOf(slot);
     if (idx >= 0) this.workers.splice(idx, 1);
-    void this.ensureWorkers().then(() => {
-      for (const job of stuck) {
-        this.pending.delete(job.id);
-        const turn = this.turns.find((x) => x.id === job.turnId);
-        if (turn) turn.inflight = Math.max(0, turn.inflight - 1);
-        this.failOrRetry(job);
-      }
-      this.pump();
-    });
+    for (const job of stuck) {
+      this.pending.delete(job.id);
+      const turn = this.turns.find((x) => x.id === job.turnId);
+      if (turn) turn.inflight = Math.max(0, turn.inflight - 1);
+      this.failOrRetry(job);
+    }
+    if (this.workerCount === 0 && this.giveUpStarts) {
+      this.abandonWithoutWorkers();
+      return;
+    }
+    void this.ensureWorkers().then(() => this.pump());
   }
 
   private idle(): WorkerSlot | null {
@@ -429,7 +508,10 @@ export class Coach {
   }
 
   private pump(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.workersStopped) {
+      this.maybeDone();
+      return;
+    }
     if (this.paused) {
       this.maybeDone();
       return;
@@ -557,7 +639,7 @@ export class Coach {
     }
   }
 
-  private onJobResult(slot: WorkerSlot, msg: { id: number; ok: boolean; json?: string }): void {
+  private onJobResult(slot: WorkerSlot, msg: { id: number; ok: boolean; json?: string; error?: string }): void {
     slot.busy = false;
     const job = this.pending.get(msg.id);
     if (!job) {
@@ -572,6 +654,10 @@ export class Coach {
     }
     turn.inflight = Math.max(0, turn.inflight - 1);
     if (!msg.ok) {
+      if (job.msg.type === "samples" && this.trimActualFromSampleError(turn, job, msg.error)) {
+        this.pump();
+        return;
+      }
       this.failOrRetry(job);
       this.pump();
       return;
@@ -786,7 +872,43 @@ export class Coach {
   }
 
   private maybeDone(): void {
-    if (this.report().done) this.notify(true);
+    if (!this.report().done) return;
+    this.notify(true);
+    this.shutdownWorkers();
+  }
+
+  private trimActualFromSampleError(turn: TurnWork, job: Job, error?: string): boolean {
+    const m = /invalid plan 0 at play (\d+)/.exec(error ?? "");
+    if (!m || job.msg.type !== "samples") return false;
+    const idx = Number(m[1]);
+    const next = idx <= 0 ? [] : (turn.plan.slice(0, idx) as Plan);
+    if (planKey(next) === planKey(turn.plan)) return false;
+    turn.plan = next;
+    if (turn.plans.length > 0) turn.plans[0] = next;
+    job.msg.plansJson = JSON.stringify(turn.plans);
+    job.attempt = 0;
+    job.fail = false;
+    job.slot = null;
+    turn.inflight += 1;
+    this.retryQueue.push(job);
+    return true;
+  }
+
+  private validPrefix(snapshot: string, plan: Plan): Plan {
+    if (!Array.isArray(plan) || plan.length === 0) return plan;
+    try {
+      const g = Game.fromSnapshot(snapshot);
+      try {
+        const idx = g.validate(this.seat, JSON.stringify(plan));
+        if (idx < 0) return plan;
+        if (idx === 0) return [];
+        return plan.slice(0, idx) as Plan;
+      } finally {
+        g.free();
+      }
+    } catch {
+      return plan;
+    }
   }
 
   private notify(force = false): void {
