@@ -23,7 +23,7 @@ use crate::bot::pnet::encode_policy_play;
 use crate::bot::review::{
     self, origin_code, origin_kind, origin_label, DeckOrigin, GameReview, ReportMeta,
 };
-use crate::bot::{build_policy, DeckInfo, OppPrior, PolicySpec};
+use crate::bot::{build_policy, DeckInfo, OppPrior, PolicySpec, WeightedLists};
 use crate::db::{CardDb, CardId};
 use crate::npy;
 use crate::plan::{legal_plays, Plan, PlanState, Play};
@@ -84,6 +84,8 @@ pub struct DatagenConfig {
     /// Per-seat probability of replacing the search plan with a uniform draw
     /// from `last_mix()`. `0` is off (byte-identical to no exploration).
     pub explore: f64,
+    /// Weighted closed-deck prior file. `None` keeps today's known-deck path.
+    pub prior_file: Option<PathBuf>,
 }
 
 pub use crate::bot::pnet::{
@@ -234,6 +236,16 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
         if cfg.deck_mix.is_some() {
             p.known_decks
                 .extend(meta_pool.iter().map(|d| d.cards.clone()));
+        }
+        if let Some(path) = &cfg.prior_file {
+            let w = WeightedLists::load(path, &db)?;
+            eprintln!(
+                "weighted prior {}: {} lists kept, {} skipped (unknown/unsupported cards)",
+                path.display(),
+                w.kept,
+                w.skipped
+            );
+            p.weighted = Some(Arc::new(w));
         }
         Some(p)
     } else {

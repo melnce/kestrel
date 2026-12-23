@@ -191,6 +191,7 @@ def build_datagen_cmd(
     coverage: str | None = None,
     policy_data: bool = False,
     explore: float = 0.0,
+    prior_file: str | None = None,
 ) -> list[str]:
     cmd = [
         "cargo",
@@ -232,6 +233,8 @@ def build_datagen_cmd(
         cmd.append("--policy-data")
     if explore > 0.0:
         cmd += ["--explore", str(explore)]
+    if prior_file:
+        cmd += ["--prior-file", prior_file]
     return cmd
 
 
@@ -882,6 +885,11 @@ def main() -> None:
         help="pass --explore P to datagen (per-seat random mix draw; default 0, off)",
     )
     ap.add_argument(
+        "--datagen-prior-file",
+        default=None,
+        help="pass --prior-file FILE to datagen (weighted closed-deck prior; default none)",
+    )
+    ap.add_argument(
         "--train-policy",
         action="store_true",
         help="after value-net training, train a policy net if this gen has policy shards (default off)",
@@ -981,6 +989,7 @@ def main() -> None:
         coverage=coverage,
         policy_data=args.policy_data,
         explore=args.datagen_explore,
+        prior_file=args.datagen_prior_file,
     )
     if args.print_datagen_cmd:
         print(f"datagen seat A: {a}", flush=True)

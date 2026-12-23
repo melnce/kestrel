@@ -105,6 +105,7 @@ fn datagen_npy_byte_identical_across_thread_counts() {
         hand_eval: EvalVersion::V1,
         policy_data: false,
         explore: 0.0,
+        prior_file: None,
     };
     datagen::run(&mk(d1.clone(), 1)).unwrap();
     datagen::run(&mk(d4.clone(), 2)).unwrap();
@@ -164,6 +165,7 @@ fn datagen_npy_byte_identical_across_batch_sizes() {
         hand_eval: EvalVersion::V1,
         policy_data: false,
         explore: 0.0,
+        prior_file: None,
     };
     datagen::run(&mk(d_big.clone(), GAME_BATCH)).unwrap();
     datagen::run(&mk(d_one.clone(), 1)).unwrap();
@@ -236,6 +238,7 @@ fn cfg(out: PathBuf, threads: usize, games: u64, records: u64) -> DatagenConfig 
         hand_eval: EvalVersion::V1,
         policy_data: false,
         explore: 0.0,
+        prior_file: None,
     }
 }
 

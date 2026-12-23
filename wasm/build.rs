@@ -26,6 +26,11 @@ fn main() {
     fs::write(out.join("bundle.json"), text).expect("write bundle");
     fs::write(out.join("version.txt"), git_sha(&manifest)).expect("write version");
 
+    // Closed-deck prior. Kept out of `decks/` so it is not a selectable sandbox deck.
+    let prior = manifest.join("../priors/closed-decks.json");
+    println!("cargo:rerun-if-changed={}", prior.display());
+    fs::copy(&prior, out.join("closed-decks.json")).expect("copy priors/closed-decks.json");
+
     // Optional sandbox value net. Drop `wasm/nets/strongest.json` and rebuild to
     // bake it into the wasm module. Absent or empty → `strongest` stays matrix-only.
     let net_path = manifest.join("nets/strongest.json");
