@@ -1,5 +1,11 @@
-import init, { parLoadJobs, parScoreRange, parSetWorlds } from "../pkg/kestrel_wasm.js";
-import { HEADER_INTS, OFF, stealLoop } from "./par.ts";
+import init, {
+  parLoadJobs,
+  parLoadLeafJobs,
+  parScoreOneLeaf,
+  parScoreRange,
+  parSetWorlds,
+} from "../pkg/kestrel_wasm.js";
+import { HEADER_INTS, OFF, stealLoop, stealLoopLeaves } from "./par.ts";
 
 type InitMsg = { type: "init"; module: WebAssembly.Module };
 type WorldsMsg = {
@@ -85,15 +91,34 @@ workerScope.onmessage = (ev: MessageEvent<Msg>) => {
         const n = ia[OFF.nJobs] ?? 0;
         const results = new Float32Array(msg.sab, HEADER_INTS * 4, n);
         const filled = new Uint8Array(msg.sab, HEADER_INTS * 4 + n * 4, n);
-        parLoadJobs(new Uint8Array(msg.jobs));
-        stealLoop(
-          ia,
-          (start, end) => parScoreRange(start, end),
-          (i, v) => {
-            results[i] = v;
-            filled[i] = 1;
-          },
-        );
+        const jobU8 = new Uint8Array(msg.jobs);
+        const isLeaf =
+          jobU8.length >= 4 &&
+          jobU8[0] === 0x4b &&
+          jobU8[1] === 0x4c &&
+          jobU8[2] === 0x4a &&
+          jobU8[3] === 0x31;
+        if (isLeaf) {
+          parLoadLeafJobs(jobU8);
+          stealLoopLeaves(
+            ia,
+            (i) => parScoreOneLeaf(i),
+            (idx, v) => {
+              results[idx] = v;
+              filled[idx] = 1;
+            },
+          );
+        } else {
+          parLoadJobs(jobU8);
+          stealLoop(
+            ia,
+            (start, end) => parScoreRange(start, end),
+            (i, v) => {
+              results[i] = v;
+              filled[i] = 1;
+            },
+          );
+        }
       }
     } catch (e) {
       if (msg.type === "jobs") {

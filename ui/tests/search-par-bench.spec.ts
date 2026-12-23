@@ -35,6 +35,8 @@ type Kestrel = {
     batches: number;
     medianBatch: number;
     decisions: number;
+    leafJobs: number;
+    leafMedian: number;
   }>;
 };
 
@@ -51,25 +53,28 @@ test("measure botPlan strongest helper scaling", async ({ page }) => {
   test.setTimeout(900_000);
   await boot(page);
   const cores = await page.evaluate(() => navigator.hardwareConcurrency || 0);
-  const helperSets = [0, 2, 4, 6].filter((h) => h === 0 || h <= Math.max(cores, 6));
+  const helperSets = [0, 2, 4].filter((h) => h === 0 || h <= cores);
   const out: Record<string, unknown> = {
     cores,
     isolated: await page.evaluate(() => window.crossOriginIsolated),
-    note: "30 strongest decisions walking real games (p0 strongest, p1 greedy); nproc=4",
+    note: "30 strongest decisions walking real games (p0 strongest, p1 greedy); today vs ?top2=1",
   };
-  for (const large of [false, true]) {
-    const label = large ? "large" : "today";
+  for (const top2 of [false, true]) {
+    const label = top2 ? "top2" : "today";
     out[label] = {};
     for (const h of helperSets) {
       await page.evaluate(
-        ({ h, large }) => {
-          (window as unknown as { __kestrelHelpers?: number }).__kestrelHelpers = h;
+        ({ h, top2 }) => {
+          const w = window as unknown as { __kestrelHelpers?: number; __kestrelTop2?: boolean };
+          w.__kestrelHelpers = h;
+          w.__kestrelTop2 = top2;
           const u = new URL(location.href);
-          if (large) u.searchParams.set("bigsearch", "1");
-          else u.searchParams.delete("bigsearch");
+          u.searchParams.delete("bigsearch");
+          if (top2) u.searchParams.set("top2", "1");
+          else u.searchParams.delete("top2");
           history.replaceState(null, "", u);
         },
-        { h, large },
+        { h, top2 },
       );
       const times: number[] = [];
       let firstMs = 0;
@@ -125,6 +130,9 @@ test("measure botPlan strongest helper scaling", async ({ page }) => {
         const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
         return k.workerParStatus();
       });
+      const leafJobsPerDecision =
+        status.decisions > 0 ? status.leafJobs / status.decisions : 0;
+      const meanMs = stats(times).mean;
       (out[label] as Record<string, unknown>)[`helpers=${h}`] = {
         ...stats(times),
         firstMs,
@@ -132,6 +140,9 @@ test("measure botPlan strongest helper scaling", async ({ page }) => {
         batchesPerDecision:
           status.decisions > 0 ? status.batches / status.decisions : 0,
         medianBatch: status.medianBatch,
+        leafJobsPerDecision,
+        leafMedian: status.leafMedian,
+        msPerLeafJob: leafJobsPerDecision > 0 ? meanMs / leafJobsPerDecision : 0,
       };
       gameSeed += 50;
     }

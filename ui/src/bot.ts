@@ -25,6 +25,8 @@ type WorkerOk =
       batches: number;
       medianBatch: number;
       decisions: number;
+      leafJobs: number;
+      leafMedian: number;
     }
   | { id: number; ok: true; kind: "killed" };
 type WorkerErr = { id: number; ok: false; error: string };
@@ -57,6 +59,7 @@ function botWorker(): Worker {
 function parFields(): {
   helpers?: number;
   large: boolean;
+  top2: boolean;
   forceOff: boolean;
   blockHelpers: boolean;
   hangWorlds: boolean;
@@ -68,10 +71,12 @@ function parFields(): {
     __kestrelHelpers?: number;
     __kestrelHangWorlds?: boolean;
     __kestrelFailWorlds?: boolean;
+    __kestrelTop2?: boolean;
   };
   return {
     helpers: w.__kestrelHelpers ?? flags.helpers,
     large: flags.large,
+    top2: flags.top2 || !!w.__kestrelTop2,
     forceOff: flags.forceOff,
     blockHelpers: flags.blockHelpers || !!w.__kestrelBlockHelpers,
     hangWorlds: !!w.__kestrelHangWorlds,
@@ -199,6 +204,8 @@ export async function workerParStatus(): Promise<{
   batches: number;
   medianBatch: number;
   decisions: number;
+  leafJobs: number;
+  leafMedian: number;
 }> {
   const msg = await callWorker({ kind: "status" });
   if (msg.kind !== "status") throw new Error("expected status");

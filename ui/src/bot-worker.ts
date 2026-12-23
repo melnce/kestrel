@@ -3,10 +3,19 @@ import init, {
   parTakeBatchStats,
   setParHooks,
   setSearchPar,
+  setSearchTop2,
   strongestOpts,
 } from "../pkg/kestrel_wasm.js";
 import SearchHelper from "./search-helper.ts?worker";
-import { allocSab, BATCH_TIMEOUT_MS, CHUNK, helperCount, waitDone, OFF } from "./par.ts";
+import {
+  allocSab,
+  BATCH_TIMEOUT_MS,
+  CHUNK,
+  LEAF_BATCH_TIMEOUT_MS,
+  helperCount,
+  waitDone,
+  OFF,
+} from "./par.ts";
 
 type BotRequest = {
   id: number;
@@ -18,6 +27,7 @@ type BotRequest = {
   deckInfo?: "open" | "closed";
   helpers?: number;
   large?: boolean;
+  top2?: boolean;
   forceOff?: boolean;
   blockHelpers?: boolean;
   hangWorlds?: boolean;
@@ -40,6 +50,8 @@ type BotResponse =
       batches: number;
       medianBatch: number;
       decisions: number;
+      leafJobs: number;
+      leafMedian: number;
     }
   | { id: number; ok: true; kind: "killed" }
   | { id: number; ok: false; error: string };
@@ -52,6 +64,7 @@ let helpers: HelperWorker[] = [];
 let mode: "par" | "inline" = "inline";
 let logged = false;
 let large = false;
+let top2 = false;
 let hooksOn = false;
 let queue: Promise<void> = Promise.resolve();
 let lastWait: (() => Float32Array | null) | null = null;
@@ -63,6 +76,7 @@ let testHangWorlds = false;
 let testFailWorlds = false;
 let accBatchCounts: number[] = [];
 let accBatchSizes: number[] = [];
+let accLeafSizes: number[] = [];
 
 const workerScope = self as unknown as {
   onmessage: ((ev: MessageEvent<BotRequest>) => void) | null;
@@ -110,6 +124,7 @@ function terminateHelpers(): void {
   helpers = [];
   mode = "inline";
   setSearchPar(0, large, false);
+  setSearchTop2(top2);
 }
 
 function failPool(reason: string): void {
@@ -131,9 +146,10 @@ function median(xs: number[]): number {
 function recordPlanStats(): void {
   try {
     const raw = parTakeBatchStats();
-    const s = JSON.parse(raw) as { batches?: number; sizes?: number[] };
+    const s = JSON.parse(raw) as { batches?: number; sizes?: number[]; leafSizes?: number[] };
     accBatchCounts.push(s.batches ?? 0);
     if (Array.isArray(s.sizes)) accBatchSizes.push(...s.sizes);
+    if (Array.isArray(s.leafSizes)) accLeafSizes.push(...s.leafSizes);
   } catch {
     /* stats are best-effort */
   }
@@ -167,8 +183,8 @@ function installHooks(): void {
   hooksOn = true;
   setParHooks(
     (bytes: Uint8Array) => sendWorlds(bytes),
-    (jobs: Uint8Array, n: number) => {
-      lastWait = startBatch(jobs, Number(n));
+    (jobs: Uint8Array, n: number, spec?: string) => {
+      lastWait = startBatch(jobs, Number(n), spec);
       return true;
     },
     () => (lastWait ? lastWait() : null),
@@ -232,7 +248,7 @@ function sendWorlds(bytes: Uint8Array): boolean {
   return true;
 }
 
-function startBatch(jobs: Uint8Array, n: number): () => Float32Array | null {
+function startBatch(jobs: Uint8Array, n: number, specRaw?: string): () => Float32Array | null {
   const live = helpers.filter((h) => !h._dead);
   if (live.length === 0 || n <= 0) {
     if (live.length === 0) {
@@ -240,19 +256,32 @@ function startBatch(jobs: Uint8Array, n: number): () => Float32Array | null {
     }
     return () => null;
   }
-  const { sab, ia, results, filled } = allocSab(n);
+  let spec: { kind?: string; n?: number; steal?: number; chunk?: number; timeout?: number } = {};
+  if (typeof specRaw === "string" && specRaw.length) {
+    try {
+      spec = JSON.parse(specRaw) as typeof spec;
+    } catch {
+      spec = {};
+    }
+  }
+  const nResults = spec.n ?? n;
+  const nSteal = spec.steal ?? nResults;
+  const leaf = spec.kind === "leaf";
+  const chunk = spec.chunk ?? (leaf ? 1 : CHUNK);
+  const timeout = spec.timeout ?? (leaf ? LEAF_BATCH_TIMEOUT_MS : BATCH_TIMEOUT_MS);
+  const { sab, ia, results, filled } = allocSab(nResults);
   Atomics.store(ia, OFF.next, 0);
   Atomics.store(ia, OFF.jobStart, 0);
-  Atomics.store(ia, OFF.jobEnd, n);
+  Atomics.store(ia, OFF.jobEnd, nSteal);
   Atomics.store(ia, OFF.remaining, live.length + 1);
   Atomics.store(ia, OFF.done, 0);
   Atomics.store(ia, OFF.error, 0);
   Atomics.store(ia, OFF.die, 0);
-  Atomics.store(ia, OFF.chunk, CHUNK);
-  Atomics.store(ia, OFF.nJobs, n);
+  Atomics.store(ia, OFF.chunk, chunk);
+  Atomics.store(ia, OFF.nJobs, nResults);
   stealNext = () => {
-    const i = Atomics.add(ia, OFF.next, CHUNK);
-    return i >= n ? -1 : i;
+    const i = Atomics.add(ia, OFF.next, chunk);
+    return i >= nSteal ? -1 : i;
   };
   writeResult = (i, v) => {
     results[i] = v;
@@ -276,14 +305,14 @@ function startBatch(jobs: Uint8Array, n: number): () => Float32Array | null {
       Atomics.store(ia, OFF.done, 1);
       Atomics.notify(ia, OFF.done);
     }
-    const ok = waitDone(ia);
+    const ok = waitDone(ia, timeout);
     stealNext = null;
     writeResult = null;
     if (!ok) {
       failPool("batch timeout or error");
       return null;
     }
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < nResults; i++) {
       if (!filled[i]) {
         failPool("incomplete batch");
         return null;
@@ -305,15 +334,18 @@ async function ensureHelpers(want: number, block: boolean): Promise<number> {
       terminateHelpers();
       accBatchCounts = [];
       accBatchSizes = [];
+      accLeafSizes = [];
     } else {
       terminateHelpers();
     }
     mode = "inline";
     setSearchPar(0, large, false);
+    setSearchTop2(top2);
     return 0;
   }
   if (helpers.length === want && helpers.every((h) => !h._dead)) {
     setSearchPar(want, large, true);
+    setSearchTop2(top2);
     installHooks();
     mode = "par";
     return want;
@@ -322,6 +354,7 @@ async function ensureHelpers(want: number, block: boolean): Promise<number> {
   hooksOn = false;
   accBatchCounts = [];
   accBatchSizes = [];
+  accLeafSizes = [];
   const mod = compiled ?? (await compileWasm());
   const started: HelperWorker[] = [];
   for (let i = 0; i < want; i++) {
@@ -352,6 +385,7 @@ async function ensureHelpers(want: number, block: boolean): Promise<number> {
   helpers = started;
   mode = "par";
   setSearchPar(want, large, true);
+  setSearchTop2(top2);
   installHooks();
   return want;
 }
@@ -389,10 +423,14 @@ workerScope.onmessage = (ev: MessageEvent<BotRequest>) => {
           batches: accBatchCounts.reduce((a, b) => a + b, 0),
           medianBatch: median(accBatchSizes),
           decisions: accBatchCounts.length,
+          leafJobs: accLeafSizes.reduce((a, b) => a + b, 0),
+          leafMedian: median(accLeafSizes),
         });
         return;
       }
       large = !!req.large;
+      top2 = !!req.top2;
+      setSearchTop2(top2);
       testHangWorlds = !!req.hangWorlds;
       testFailWorlds = !!req.failWorlds;
       const flagsOff = !!req.forceOff;

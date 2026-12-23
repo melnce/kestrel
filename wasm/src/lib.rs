@@ -28,11 +28,19 @@ const APPLY_INFO_MASK: bool = true;
 const STRONGEST_OPTS: &str = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256";
 /// Larger search (~4× pairs). Off in this PR unless `?bigsearch=1` forces it.
 const STRONGEST_OPTS_PAR: &str = "oracle=2,worlds=16,cands=64,anchors=32,mutate=8,mull=256";
+/// Today's options plus a small next-round refine of the top mix cells.
+const STRONGEST_OPTS_TOP2: &str =
+    "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=3";
 /// Flip to true (one line) after the large setting's strength test finishes.
 const PAR_USES_LARGE_OPTS: bool = false;
+/// Flip to true after a paired test of `top2=5,top2w=3` vs today's options.
+const PAR_USES_TOP2: bool = false;
 /// Large options need this many live helpers (plus the coordinator) when
 /// [`PAR_USES_LARGE_OPTS`] is on. `?bigsearch=1` bypasses the gate.
 const MIN_HELPERS_LARGE: u32 = 4;
+/// Top2 options need this many live helpers when [`PAR_USES_TOP2`] is on.
+/// `?top2=1` bypasses the gate (any helper count, including 0).
+const MIN_HELPERS_TOP2: u32 = 4;
 /// Flip after a paired test of the weighted closed-deck prior vs today's
 /// known-deck / uniform sampler. Helpers receive already-determinized worlds
 /// (`encode_worlds` → `parSetWorlds`); they do not re-sample, so they see the
@@ -492,10 +500,20 @@ impl Inner {
                     _ => unreachable!(),
                 }
             }
-            "strongest" => self.strongest_plan(p, seed, strongest_net(), strongest_pnet())?,
+            "strongest" => self.strongest_play_plan(p, seed, strongest_net(), strongest_pnet())?,
             other => return Err(format!("unknown policy {other}")),
         };
         serde_json::to_string(&plan).map_err(|e| e.to_string())
+    }
+
+    fn strongest_play_plan(
+        &self,
+        p: usize,
+        seed: u64,
+        net: Option<Arc<ValueNet>>,
+        pnet: Option<Arc<PolicyNet>>,
+    ) -> Result<Plan, String> {
+        self.strongest_plan(p, seed, net, pnet)
     }
 
     fn strongest_plan(
@@ -505,8 +523,19 @@ impl Inner {
         net: Option<Arc<ValueNet>>,
         pnet: Option<Arc<PolicyNet>>,
     ) -> Result<Plan, String> {
+        self.strongest_plan_with(p, seed, net, pnet, strongest_opts())
+    }
+
+    fn strongest_plan_with(
+        &self,
+        p: usize,
+        seed: u64,
+        net: Option<Arc<ValueNet>>,
+        pnet: Option<Arc<PolicyNet>>,
+        opts: &str,
+    ) -> Result<Plan, String> {
         let st = policy_state(&self.state, p, seed, self.deck_info);
-        let mut pol = strongest_matrix(seed, self.deck_info, net, pnet)?;
+        let mut pol = strongest_matrix_opts(seed, self.deck_info, net, pnet, opts)?;
         pol.set_scorer(par::wasm_scorer());
         let plan = pol.plan(&st, db(), p, &self.loc_pool);
         remember_search(&pol, &plan);
@@ -554,7 +583,21 @@ pub(crate) fn strongest_matrix(
     net: Option<Arc<ValueNet>>,
     pnet: Option<Arc<PolicyNet>>,
 ) -> Result<MatrixPolicy, String> {
-    let spec = strongest_spec_for(net.is_some());
+    strongest_matrix_opts(seed, deck_info, net, pnet, STRONGEST_OPTS)
+}
+
+pub(crate) fn strongest_matrix_opts(
+    seed: u64,
+    deck_info: DeckInfo,
+    net: Option<Arc<ValueNet>>,
+    pnet: Option<Arc<PolicyNet>>,
+    opts: &str,
+) -> Result<MatrixPolicy, String> {
+    let spec = if net.is_some() {
+        format!("matrix-net:<bundled>@{opts}")
+    } else {
+        format!("matrix@{opts}")
+    };
     let parsed = PolicySpec::parse(&spec)?;
     let opts = parsed
         .matrix_options()
@@ -584,28 +627,38 @@ pub(crate) fn strongest_matrix(
     Ok(pol)
 }
 
-/// Choose today's vs large options from the flag, the test force, and the live pool.
-/// Pure so flipping [`MIN_HELPERS_LARGE`] / [`PAR_USES_LARGE_OPTS`] stays testable.
+/// Choose today's vs large vs top2 options from the flags, test forces, and the live pool.
+/// Pure so flipping the constants stays testable. Coach and mulligan always use
+/// [`STRONGEST_OPTS`].
 fn choose_strongest_opts(
     par_uses_large: bool,
-    forced: bool,
+    forced_large: bool,
+    par_uses_top2: bool,
+    forced_top2: bool,
     par_active: bool,
     helpers: u32,
 ) -> &'static str {
-    if forced {
+    if forced_large {
         return STRONGEST_OPTS_PAR;
     }
-    if par_uses_large && par_active && helpers >= MIN_HELPERS_LARGE {
-        STRONGEST_OPTS_PAR
-    } else {
-        STRONGEST_OPTS
+    if forced_top2 {
+        return STRONGEST_OPTS_TOP2;
     }
+    if par_uses_large && par_active && helpers >= MIN_HELPERS_LARGE {
+        return STRONGEST_OPTS_PAR;
+    }
+    if par_uses_top2 && par_active && helpers >= MIN_HELPERS_TOP2 {
+        return STRONGEST_OPTS_TOP2;
+    }
+    STRONGEST_OPTS
 }
 
 fn strongest_opts() -> &'static str {
     choose_strongest_opts(
         PAR_USES_LARGE_OPTS,
         par::large_requested(),
+        PAR_USES_TOP2,
+        par::top2_requested(),
         par::par_active(),
         par::helpers(),
     )
@@ -1643,30 +1696,53 @@ mod tests {
         assert_eq!(po.mutate, 8);
         assert_eq!(po.mull, 256);
         assert!(!PAR_USES_LARGE_OPTS, "large opts stay off in this PR");
+        assert!(!PAR_USES_TOP2, "top2 opts stay off in this PR");
         assert_eq!(MIN_HELPERS_LARGE, 4);
-        assert_eq!(choose_strongest_opts(false, false, true, 8), STRONGEST_OPTS);
+        assert_eq!(MIN_HELPERS_TOP2, 4);
         assert_eq!(
-            choose_strongest_opts(true, false, false, 0),
+            choose_strongest_opts(false, false, false, false, true, 8),
+            STRONGEST_OPTS
+        );
+        assert_eq!(
+            choose_strongest_opts(true, false, false, false, false, 0),
             STRONGEST_OPTS,
             "large flag without helpers stays on today's options"
         );
         assert_eq!(
-            choose_strongest_opts(true, false, true, MIN_HELPERS_LARGE - 1),
+            choose_strongest_opts(true, false, false, false, true, MIN_HELPERS_LARGE - 1),
             STRONGEST_OPTS
         );
         assert_eq!(
-            choose_strongest_opts(true, false, true, MIN_HELPERS_LARGE),
+            choose_strongest_opts(true, false, false, false, true, MIN_HELPERS_LARGE),
             STRONGEST_OPTS_PAR
         );
         assert_eq!(
-            choose_strongest_opts(false, true, false, 0),
+            choose_strongest_opts(false, true, false, false, false, 0),
             STRONGEST_OPTS_PAR,
             "?bigsearch=1 forces large even with no helpers"
         );
         assert_eq!(
-            choose_strongest_opts(true, true, false, 0),
+            choose_strongest_opts(true, true, false, false, false, 0),
             STRONGEST_OPTS_PAR
         );
+        assert_eq!(
+            choose_strongest_opts(false, false, true, false, true, MIN_HELPERS_TOP2 - 1),
+            STRONGEST_OPTS,
+            "top2 flag without enough helpers stays on today's options"
+        );
+        assert_eq!(
+            choose_strongest_opts(false, false, true, false, true, MIN_HELPERS_TOP2),
+            STRONGEST_OPTS_TOP2
+        );
+        assert_eq!(
+            choose_strongest_opts(false, false, false, true, false, 0),
+            STRONGEST_OPTS_TOP2,
+            "?top2=1 forces top2 even with no helpers"
+        );
+        let t2 = PolicySpec::parse(&format!("matrix@{STRONGEST_OPTS_TOP2}")).unwrap();
+        let t2o = t2.matrix_options().unwrap();
+        assert_eq!(t2o.top2, 5);
+        assert_eq!(t2o.top2w, 3);
     }
 
     /// Sandbox ships `wasm/nets/strongest.json` at build time; a parse failure
