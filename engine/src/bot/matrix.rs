@@ -17,8 +17,12 @@ use crate::bot::net::ValueNet;
 use crate::bot::pnet::PolicyNet;
 use crate::bot::score::payoff_me;
 use crate::bot::score::{inline_scorer, PairScorer, ScoreCtx, ScoreJob, ThreadScorer};
-use crate::bot::{argmax, leaf_value, mulligan_cost_over, resolve_leaf, sample_discrete, Policy};
-use crate::db::{CardDb, LocId};
+use crate::bot::{
+    argmax, leaf_value, mulligan_cost_over, resolve_leaf, sample_discrete, unique_mulligan_masks,
+    Policy,
+};
+use crate::db::{CardDb, CardId, LocId};
+use crate::game;
 use crate::plan::{hand_cost, validate, Plan, Play};
 use crate::rng::Rng;
 use crate::state::{State, BARRIERS_TO_LOSE};
@@ -199,6 +203,10 @@ pub struct MatrixOptions {
     /// Score greedy/noisy candidates with the value net. Default off.
     /// Refused when the attached net is layout 4 (would see the real root).
     pub value_cands: bool,
+    /// Opening mulligan worlds. `0` (default) is send-back-cost>4 and draws
+    /// nothing from the policy rng. `K>0` with a value net scores one
+    /// representative mask per sent-back card-id multiset over K worlds.
+    pub mull: usize,
 }
 
 impl Default for MatrixOptions {
@@ -233,6 +241,7 @@ impl Default for MatrixOptions {
             pruneq: false,
             sat: true,
             value_cands: false,
+            mull: 0,
         }
     }
 }
@@ -297,6 +306,7 @@ impl MatrixOptions {
                 "pruneq" => opts.pruneq = parse_bool(k, v)?,
                 "sat" => opts.sat = parse_bool(k, v)?,
                 "value_cands" => opts.value_cands = parse_bool(k, v)?,
+                "mull" => opts.mull = parse_usize(k, v)?,
                 other => return Err(format!("unknown matrix option {other}")),
             }
         }
@@ -358,6 +368,9 @@ impl fmt::Display for MatrixOptions {
         }
         if let Some(c) = self.cands {
             parts.push(format!("cands={c}"));
+        }
+        if self.mull != 0 {
+            parts.push(format!("mull={}", self.mull));
         }
         if self.deep != 0 {
             parts.push(format!("deep={}", self.deep));
@@ -613,6 +626,8 @@ pub struct MatrixPolicy {
     pub search_threads: usize,
     /// Optional override (wasm helper coordinator). `None` uses [`Self::search_threads`].
     scorer: Option<Arc<dyn PairScorer>>,
+    /// Opening mulligan worlds. `0` = cost-over-4 (no policy rng).
+    pub mull: usize,
 }
 
 impl MatrixPolicy {
@@ -670,6 +685,7 @@ impl MatrixPolicy {
             last_pruned_cands: (0, 0),
             search_threads: 1,
             scorer: None,
+            mull: 0,
         }
     }
 
@@ -754,6 +770,7 @@ impl MatrixPolicy {
         self.pruneq = opts.pruneq;
         self.sat = opts.sat;
         self.value_for_candidates = opts.value_cands;
+        self.mull = opts.mull;
         if !opts.mana {
             self.weights.max_mana = 0.0;
             self.weights.bonus_next_round = 0.0;
@@ -846,14 +863,133 @@ impl MatrixPolicy {
     }
 }
 
+/// Score unique opening-mulligan masks over `k` shared determinized worlds.
+/// `view` is the seat `leaf_value` is called with; production passes `me`.
+/// Passing the opponent is a sabotage: it maximises their win probability.
+fn choose_mulligan_mask(
+    st: &State,
+    db: &CardDb,
+    me: usize,
+    loc_pool: &[LocId],
+    rng: &mut Rng,
+    k: usize,
+    weights: &EvalWeights,
+    net: &ValueNet,
+    deck_info: DeckInfo,
+    prior: Option<&OppPrior>,
+    view: usize,
+    cost: u8,
+) -> u8 {
+    let ids: Vec<CardId> = st.players[me].hand.iter().map(|h| h.card).collect();
+    let masks = unique_mulligan_masks(&ids, cost);
+    let opp = 1 - me;
+    let mut sums = vec![0.0f32; masks.len()];
+    for _ in 0..k {
+        let mut world = determinize(st, db, me, loc_pool, rng, deck_info, prior);
+        // Draws after mulligan pick by index; sort so the true deck order
+        // cannot leak into which replacements arrive.
+        sort_own_deck(&mut world, me);
+        // `st` may already have the opponent's opening applied (wasm vs-bot,
+        // or play_game asking seats in order). Never re-mulligan that seat;
+        // Closed/Open resampling already hid their real cards.
+        let opp_mask = if world.players[opp].mulliganed {
+            0
+        } else {
+            mulligan_cost_over(&world, db, opp, 4)
+        };
+        for (i, &mask) in masks.iter().enumerate() {
+            let mut fork = world.clone();
+            let (m0, m1) = if me == 0 {
+                (mask, opp_mask)
+            } else {
+                (opp_mask, mask)
+            };
+            if !fork.players[0].mulliganed {
+                game::mulligan(db, &mut fork, 0, m0);
+            }
+            if !fork.players[1].mulliganed {
+                game::mulligan(db, &mut fork, 1, m1);
+            }
+            sums[i] += leaf_value(&fork, db, view, weights, Some(net));
+        }
+    }
+    let mut best = masks.iter().position(|&m| m == cost).unwrap_or(0);
+    for i in 0..masks.len() {
+        if sums[i] > sums[best] {
+            best = i;
+        }
+    }
+    masks[best]
+}
+
+fn sort_own_deck(st: &mut State, me: usize) {
+    let n = st.players[me].deck.len();
+    if n <= 1 {
+        return;
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_unstable_by_key(|&i| st.players[me].deck[i]);
+    if order.iter().copied().eq(0..n) {
+        return;
+    }
+    let deck: Vec<_> = order.iter().map(|&i| st.players[me].deck[i]).collect();
+    let delta = if st.deck_delta[me].is_empty() {
+        None
+    } else {
+        Some(
+            order
+                .iter()
+                .map(|&i| st.deck_delta[me].get(i).copied().unwrap_or((0, 0)))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let muted = if st.deck_muted[me].is_empty() {
+        None
+    } else {
+        Some(
+            order
+                .iter()
+                .map(|&i| st.deck_muted[me].get(i).copied().unwrap_or(false))
+                .collect::<Vec<_>>(),
+        )
+    };
+    st.players[me].deck = deck;
+    if let Some(d) = delta {
+        st.deck_delta[me] = d;
+    }
+    if let Some(m) = muted {
+        st.deck_muted[me] = m;
+    }
+}
+
 impl Policy for MatrixPolicy {
     fn name(&self) -> String {
         "matrix".into()
     }
 
-    fn mulligan(&mut self, st: &State, db: &CardDb, me: usize) -> u8 {
+    fn mulligan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> u8 {
         self.ensure_prior(db);
-        mulligan_cost_over(st, db, me, 4)
+        let cost = mulligan_cost_over(st, db, me, 4);
+        if self.mull == 0 {
+            return cost;
+        }
+        let Some(net) = self.value.clone() else {
+            return cost;
+        };
+        choose_mulligan_mask(
+            st,
+            db,
+            me,
+            loc_pool,
+            &mut self.rng,
+            self.mull,
+            &self.weights,
+            &net,
+            self.deck_info,
+            self.prior.as_ref(),
+            me,
+            cost,
+        )
     }
 
     fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Plan {
@@ -3119,6 +3255,8 @@ mod tests {
             "pruneq=1",
             "oracle=2,mutate=8,pruneq=1",
             "sat=0",
+            "mull=32",
+            "worlds=4,cands=8,mull=32",
         ] {
             let opts = MatrixOptions::parse(s).unwrap();
             let shown = opts.to_string();
@@ -3405,5 +3543,97 @@ mod tests {
             weighted, shield,
             "q on the wolf should keep the shield: {weighted:?}"
         );
+    }
+
+    fn load_tiny_net(db: &crate::db::CardDb) -> Arc<ValueNet> {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../wasm/tests/fixtures/tiny_net.json");
+        let bytes = std::fs::read(p).expect("tiny_net.json");
+        Arc::new(ValueNet::from_bytes_with_db(&bytes, Some(db)).expect("fixture net"))
+    }
+
+    fn starter_deal(db: &crate::db::CardDb, seed: u64) -> (State, Vec<LocId>) {
+        let load_deck = |f: &str| {
+            let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../decks")
+                .join(f);
+            db.deck(&serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap())
+                .unwrap()
+        };
+        let decks = [load_deck("three-pigs.json"), load_deck("king-arthur.json")];
+        let pool = db.supported_locations();
+        let st = game::new_game(
+            db,
+            &crate::game::Setup {
+                decks,
+                location_pool: pool.clone(),
+                seed,
+            },
+        );
+        (st, pool)
+    }
+
+    /// Scoring from the opponent's view must not be what `Policy::mulligan` returns.
+    /// Sabotage: pass `view = 1 - me` into `choose_mulligan_mask` from `mulligan`.
+    #[test]
+    fn mull_net_scores_from_me_not_opponent() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
+        let db = crate::db::CardDb::load_dir(&dir).unwrap();
+        let net = load_tiny_net(&db);
+        let weights = EvalWeights::default();
+        let mut found = None;
+        for seed in 1u64..120 {
+            let (st, pool) = starter_deal(&db, seed);
+            let me = 0usize;
+            let cost = mulligan_cost_over(&st, &db, me, 4);
+            let prior = OppPrior::from_db(&db);
+            let pol_seed = 700 + seed;
+            let me_mask = choose_mulligan_mask(
+                &st,
+                &db,
+                me,
+                &pool,
+                &mut Rng::new(pol_seed),
+                32,
+                &weights,
+                &net,
+                DeckInfo::Closed,
+                Some(&prior),
+                me,
+                cost,
+            );
+            let opp_mask = choose_mulligan_mask(
+                &st,
+                &db,
+                me,
+                &pool,
+                &mut Rng::new(pol_seed),
+                32,
+                &weights,
+                &net,
+                DeckInfo::Closed,
+                Some(&prior),
+                1 - me,
+                cost,
+            );
+            if me_mask != opp_mask {
+                let mut pol = MatrixPolicy::new(pol_seed);
+                pol.apply_options(&MatrixOptions::parse("mull=32").unwrap());
+                pol.value = Some(net.clone());
+                pol.deck_info = DeckInfo::Closed;
+                let got = pol.mulligan(&st, &db, me, &pool);
+                assert_eq!(
+                    got, me_mask,
+                    "seed {seed}: policy scored from the opponent (got {got}, me {me_mask}, opp {opp_mask})"
+                );
+                found = Some((seed, me_mask, opp_mask, got));
+                break;
+            }
+        }
+        let (seed, me_mask, opp_mask, got) =
+            found.expect("need a deal where me-best != opp-best so sabotage would go red");
+        assert_ne!(me_mask, opp_mask, "seed {seed}");
+        assert_eq!(got, me_mask);
+        println!("mull sabotage-sensitive seed {seed}: me={me_mask} opp={opp_mask} policy={got}");
     }
 }

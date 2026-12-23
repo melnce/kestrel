@@ -2,13 +2,15 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
 use kestrel_engine::bot::{
     candidates, determinize, evaluate, evaluate_weighted, greedy_plan, known_deck,
-    known_deck_present, known_hand, pad_from_decklist, play_game, prune_plan, regret_matching,
-    resample_chance, sample_hidden_hand, sample_opponent_cards, seen_cards, unknown_hand_card,
-    CandSource, DeckInfo, EvalWeights, GreedyPolicy, MatrixOptions, MatrixPolicy, OppPrior, Policy,
-    RandomPolicy, Solve, SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
+    known_deck_present, known_hand, mulligan_cost_over, pad_from_decklist, play_game, prune_plan,
+    regret_matching, resample_chance, sample_hidden_hand, sample_opponent_cards, seen_cards,
+    unique_mulligan_masks, unknown_hand_card, CandSource, DeckInfo, EvalWeights, GreedyPolicy,
+    MatrixOptions, MatrixPolicy, OppPrior, Policy, RandomPolicy, Solve, ValueNet,
+    SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
 };
 use kestrel_engine::card::{Effect, Of, Pick, Side};
 use kestrel_engine::db::{CardDb, CardId, LocId};
@@ -445,8 +447,8 @@ fn matrix_and_greedy_plans_validate() {
         fn name(&self) -> String {
             self.inner.name()
         }
-        fn mulligan(&mut self, st: &State, db: &CardDb, me: usize) -> u8 {
-            self.inner.mulligan(st, db, me)
+        fn mulligan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> u8 {
+            self.inner.mulligan(st, db, me, loc_pool)
         }
         fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> plan::Plan {
             let p = self.inner.plan(st, db, me, loc_pool);
@@ -1939,8 +1941,8 @@ impl Policy for SelfTargetProbe<'_> {
     fn name(&self) -> String {
         self.inner.name()
     }
-    fn mulligan(&mut self, st: &State, db: &CardDb, me: usize) -> u8 {
-        self.inner.mulligan(st, db, me)
+    fn mulligan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> u8 {
+        self.inner.mulligan(st, db, me, loc_pool)
     }
     fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> plan::Plan {
         let p = self.inner.plan(st, db, me, loc_pool);
@@ -2242,8 +2244,14 @@ fn defaults_match_origin_main_midgame() {
                 fn name(&self) -> String {
                     self.inner.name()
                 }
-                fn mulligan(&mut self, st: &State, db: &CardDb, me: usize) -> u8 {
-                    self.inner.mulligan(st, db, me)
+                fn mulligan(
+                    &mut self,
+                    st: &State,
+                    db: &CardDb,
+                    me: usize,
+                    loc_pool: &[LocId],
+                ) -> u8 {
+                    self.inner.mulligan(st, db, me, loc_pool)
                 }
                 fn plan(
                     &mut self,
@@ -2781,4 +2789,167 @@ fn layout4_net_does_not_see_real_hidden_cards() {
         );
         n = 0;
     }
+}
+
+fn fixture_tiny_net(db: &CardDb) -> Arc<ValueNet> {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../wasm/tests/fixtures/tiny_net.json");
+    let bytes = std::fs::read(&p).expect("wasm/tests/fixtures/tiny_net.json");
+    Arc::new(ValueNet::from_bytes_with_db(&bytes, Some(db)).expect("fixture net"))
+}
+
+fn deal(db: &CardDb, decks: [Vec<CardId>; 2], pool: Vec<LocId>, seed: u64) -> State {
+    game::new_game(
+        db,
+        &Setup {
+            decks,
+            location_pool: pool,
+            seed,
+        },
+    )
+}
+
+fn shuffle_deck(st: &mut State, p: usize, rng: &mut Rng) {
+    let n = st.players[p].deck.len();
+    for i in (1..n).rev() {
+        let j = rng.below(i + 1);
+        st.players[p].deck.swap(i, j);
+        if i < st.deck_delta[p].len() && j < st.deck_delta[p].len() {
+            st.deck_delta[p].swap(i, j);
+        }
+        if i < st.deck_muted[p].len() && j < st.deck_muted[p].len() {
+            st.deck_muted[p].swap(i, j);
+        }
+    }
+}
+
+fn shuffle_hand(st: &mut State, p: usize, rng: &mut Rng) {
+    let n = st.players[p].hand.len();
+    for i in (1..n).rev() {
+        let j = rng.below(i + 1);
+        st.players[p].hand.swap(i, j);
+    }
+}
+
+fn net_mull_policy(seed: u64, k: usize, net: Arc<ValueNet>, info: DeckInfo) -> MatrixPolicy {
+    let mut m = MatrixPolicy::new(seed);
+    m.apply_options(&MatrixOptions::parse(&format!("mull={k}")).unwrap());
+    m.value = Some(net);
+    m.deck_info = info;
+    m
+}
+
+#[test]
+fn mull_zero_matches_cost_rule_and_draws_no_rng() {
+    let (db, decks, pool) = load();
+    for seed in [1u64, 2, 5, 11, 42, 99] {
+        let st = deal(&db, decks.clone(), pool.clone(), seed);
+        let me = 0;
+        let cost = mulligan_cost_over(&st, &db, me, 4);
+        let mut a = MatrixPolicy::new(seed);
+        let mut b = MatrixPolicy::new(seed);
+        b.apply_options(&MatrixOptions::parse("mull=0").unwrap());
+        let ma = a.mulligan(&st, &db, me, &pool);
+        let mb = b.mulligan(&st, &db, me, &pool);
+        assert_eq!(ma, cost, "default seed {seed}");
+        assert_eq!(mb, cost, "mull=0 seed {seed}");
+        assert_eq!(a.rng_state(), b.rng_state(), "rng seed {seed}");
+        let c = MatrixPolicy::new(seed);
+        assert_eq!(c.rng_state(), a.rng_state());
+    }
+}
+
+#[test]
+fn unique_mulligan_masks_pair_is_twelve_classes() {
+    let ids = [3u16, 8, 3, 11];
+    let reps = unique_mulligan_masks(&ids, 0);
+    assert_eq!(reps.len(), 12, "got {reps:?}");
+    assert!(reps.contains(&1) && !reps.contains(&4));
+    let cost_is_other_a = unique_mulligan_masks(&ids, 4);
+    assert_eq!(cost_is_other_a.len(), 12);
+    assert!(cost_is_other_a.contains(&4) && !cost_is_other_a.contains(&1));
+}
+
+#[test]
+fn mull_without_net_is_cost_rule() {
+    let (db, decks, pool) = load();
+    for seed in [3u64, 8, 21] {
+        let st = deal(&db, decks.clone(), pool.clone(), seed);
+        let cost = mulligan_cost_over(&st, &db, 0, 4);
+        let mut m = MatrixPolicy::new(seed);
+        m.apply_options(&MatrixOptions::parse("mull=32").unwrap());
+        assert!(m.value.is_none());
+        let before = m.rng_state();
+        let mask = m.mulligan(&st, &db, 0, &pool);
+        assert_eq!(mask, cost, "seed {seed}");
+        assert_eq!(
+            m.rng_state(),
+            before,
+            "no rng draw without a net seed {seed}"
+        );
+    }
+}
+
+#[test]
+fn mull_net_is_valid_deterministic_and_no_peek() {
+    let (db, decks, pool) = load();
+    let net = fixture_tiny_net(&db);
+    for info in [DeckInfo::Closed, DeckInfo::Open] {
+        let mut saw_non_cost = false;
+        for seed in [1u64, 4, 9, 16, 25, 36] {
+            let st = deal(&db, decks.clone(), pool.clone(), seed);
+            let n = st.players[0].hand.len().min(8);
+            let mut a = net_mull_policy(100 + seed, 32, net.clone(), info);
+            let mut b = net_mull_policy(100 + seed, 32, net.clone(), info);
+            let ma = a.mulligan(&st, &db, 0, &pool);
+            let mb = b.mulligan(&st, &db, 0, &pool);
+            assert_eq!(ma, mb, "deterministic {info:?} seed {seed}");
+            assert!(
+                ma < (1 << n),
+                "mask {ma} has bits beyond hand len {n} seed {seed}"
+            );
+            if ma != mulligan_cost_over(&st, &db, 0, 4) {
+                saw_non_cost = true;
+            }
+
+            let mut shuffled = st.clone();
+            let mut rng = Rng::new(seed.wrapping_mul(0x9E37) ^ 0xC0FFEE);
+            shuffle_hand(&mut shuffled, 1, &mut rng);
+            shuffle_deck(&mut shuffled, 1, &mut rng);
+            shuffle_deck(&mut shuffled, 0, &mut rng);
+            let mut c = net_mull_policy(100 + seed, 32, net.clone(), info);
+            let mc = c.mulligan(&shuffled, &db, 0, &pool);
+            assert_eq!(
+                ma, mc,
+                "{info:?} seed {seed}: mask leaked hidden cards or deck order"
+            );
+        }
+        let _ = saw_non_cost;
+    }
+}
+
+#[test]
+fn mull_net_ok_if_opponent_already_mulliganed() {
+    let (db, decks, pool) = load();
+    let net = fixture_tiny_net(&db);
+    let mut st = deal(&db, decks, pool.clone(), 7);
+    let opp_mask = mulligan_cost_over(&st, &db, 0, 4);
+    game::mulligan(&db, &mut st, 0, opp_mask);
+    assert!(st.players[0].mulliganed);
+    assert!(!st.players[1].mulliganed);
+    let mut m = net_mull_policy(3, 32, net, DeckInfo::Closed);
+    let mask = m.mulligan(&st, &db, 1, &pool);
+    let n = st.players[1].hand.len().min(8);
+    assert!(mask < (1 << n), "mask {mask} hand {n}");
+}
+
+#[test]
+fn matrix_options_mull_parse_display() {
+    let opts = MatrixOptions::parse("mull=256").unwrap();
+    assert_eq!(opts.mull, 256);
+    assert_eq!(opts.to_string(), "mull=256");
+    assert_eq!(MatrixOptions::parse("").unwrap().mull, 0);
+    assert!(MatrixOptions::parse("").unwrap().to_string().is_empty());
+    let mixed = MatrixOptions::parse("worlds=4,cands=8,mull=32").unwrap();
+    assert_eq!(mixed.to_string(), "worlds=4,cands=8,mull=32");
 }

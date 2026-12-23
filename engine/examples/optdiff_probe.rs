@@ -255,9 +255,12 @@ fn run_game(
             seed: deal,
         },
     );
+    let masks = [
+        live[0].mulligan(&st, db, 0, loc_pool),
+        live[1].mulligan(&st, db, 1, loc_pool),
+    ];
     for p in 0..2 {
-        let mask = live[p].mulligan(&st, db, p);
-        game::mulligan(db, &mut st, p, mask);
+        game::mulligan(db, &mut st, p, masks[p]);
     }
     let mut decisions = 0usize;
     let mut sat_win = 0usize;
