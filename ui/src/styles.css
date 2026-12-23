@@ -70,7 +70,8 @@ h1 { font-size: 1.4rem; margin: 0 0 0.5rem; }
 h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
 
 #app { min-height: 100vh; display: flex; flex-direction: column; }
-#app:has(#table:not([hidden])) {
+#app:has(#table:not([hidden])),
+#app:has(#outcomeScreen:not([hidden])) {
   height: 100dvh;
   min-height: 0;
   overflow: hidden;
@@ -1492,6 +1493,178 @@ body.kestrel-anim-on .kw-stun {
 }
 .dropped { color: #e07a6a; font-weight: 650; }
 #outcomeScreen .winner { font-size: 1.3rem; margin: 1rem 0; }
+#outcomeScreen {
+  max-width: min(46rem, calc(100% - 2rem));
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  margin: 0.75rem auto;
+}
+
+#coachPanel {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+#coachPanel h2 {
+  margin: 0 0 0.65rem;
+  font-size: 1.05rem;
+  color: var(--ink);
+}
+.coach-status {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0 0 0.85rem;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.coach-progress-track {
+  height: 3px;
+  background: var(--line);
+  border-radius: 99px;
+  overflow: hidden;
+}
+.coach-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--gold);
+  border-radius: 99px;
+}
+.coach-done {
+  color: var(--ok);
+  font-weight: 650;
+}
+.coach-empty {
+  color: var(--muted);
+  margin: 0.4rem 0 0.8rem;
+}
+.coach-footnote {
+  margin: 0.85rem 0 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.coach-findings {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+.coach-finding {
+  background: #141a26;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.7rem 0.8rem 0.75rem;
+}
+.coach-finding-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.65rem;
+  align-items: baseline;
+  margin-bottom: 0.55rem;
+}
+.coach-finding-title {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 700;
+}
+.coach-win-label {
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-transform: lowercase;
+}
+.coach-drop {
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--dmg);
+  background: rgba(224, 122, 106, 0.12);
+  border: 1px solid rgba(224, 122, 106, 0.35);
+  border-radius: 999px;
+  padding: 0.05rem 0.45rem;
+}
+.coach-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  margin: 0.4rem 0;
+}
+.coach-plan-label {
+  font-size: 0.75rem;
+  font-weight: 650;
+  color: var(--muted);
+}
+.coach-nothing {
+  color: var(--muted);
+  font-style: italic;
+  font-size: 0.88rem;
+}
+.coach-play-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.coach-play {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  max-width: 100%;
+  background: #1c2230;
+  border: 1px solid #3a4a62;
+  border-radius: 6px;
+  padding: 0.28rem 0.45rem 0.28rem 0.28rem;
+  position: relative;
+  overflow: hidden;
+}
+.coach-play.dimmed {
+  opacity: 0.42;
+}
+.coach-thumb {
+  flex: 0 0 2.1rem;
+  width: 2.1rem;
+  height: 2.8rem;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #0e1118;
+  border: 1px solid #2c3548;
+  position: relative;
+}
+.coach-art.card-art {
+  position: absolute;
+  inset: 0;
+}
+.coach-thumb-fallback {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background:
+    repeating-linear-gradient(135deg, #2a3346 0 6px, #1c2230 6px 12px);
+}
+.coach-play-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+  min-width: 0;
+}
+.coach-play-name {
+  font-weight: 650;
+  font-size: 0.85rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.coach-play-dest {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.coach-finding-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.55rem;
+}
 #uploadStatus { font-size: 0.9rem; color: var(--muted); }
 .err { color: #e07a6a; }
 .opt-toggle {
@@ -1599,6 +1772,17 @@ body.kestrel-anim-on .kw-stun {
     --card-w: clamp(4.1rem, 7vw, 5.6rem);
     --card-h: clamp(5.6rem, 14vh, 7.6rem);
     --plan-w: 14.5rem;
+  }
+  #outcomeScreen {
+    max-width: calc(100% - 1.25rem);
+    margin: 0.5rem auto;
+    padding: 1rem;
+  }
+  .coach-finding {
+    padding: 0.55rem 0.6rem;
+  }
+  .coach-play-name {
+    white-space: normal;
   }
   #planPanel {
     padding: 0.4rem 0.45rem;

@@ -50,7 +50,20 @@ import {
   viewDiff,
 } from "./render.ts";
 import { downloadJson, loadRecent, saveRecent } from "./storage.ts";
-import { Coach, coachReview } from "./coach.ts";
+import { Coach, coachReview, type CoachReport } from "./coach.ts";
+import {
+  addCoachTurn,
+  currentCoach,
+  disposeCoach,
+  finishCoach,
+  initCoachPanel,
+  resetCoachForGame,
+  setCoachPaused,
+  showCoachPanel,
+  showCoachReport,
+  syncCoachToggle,
+  undoCoachRound,
+} from "./coach-panel.ts";
 import type { BotPolicyInfo, Catalog, CatalogDeck, GameView, Mode, Plan, Play, Policy, RecordJson, ResolveResult, StepView } from "./types.ts";
 import { handCards, isRecordJson, isSnapshotJson, playHandUid } from "./types.ts";
 import {
@@ -76,6 +89,8 @@ type KestrelWindow = Window & {
     workerKillHelper: typeof workerKillHelper;
     coachReview: typeof coachReview;
     Coach: typeof Coach;
+    coach: Coach | null;
+    showCoachReport: (r: CoachReport) => void;
   };
   __kestrelBlockHelpers?: boolean;
   __kestrelHelpers?: number;
@@ -238,6 +253,10 @@ function expose(): void {
     workerKillHelper,
     coachReview,
     Coach,
+    get coach() {
+      return currentCoach();
+    },
+    showCoachReport,
   };
 }
 
@@ -723,8 +742,12 @@ function showOutcome(view: GameView, opts?: { persist?: boolean }): void {
   $("outcomeText").textContent = text;
   headerView(view, headerModeLabel(), version, null);
   paintSideMana(view, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
-  if (opts?.persist === false) return;
+  if (opts?.persist === false) {
+    showCoachPanel();
+    return;
+  }
   persistFinished();
+  finishCoach();
 }
 
 function refreshLegal(): void {
@@ -802,6 +825,7 @@ function nextMulliganOrPlan(): void {
 
 function setBotThinking(on: boolean): void {
   $("botThinking").hidden = !on;
+  setCoachPaused(on);
 }
 
 function snapshotNow(): string {
@@ -903,6 +927,9 @@ async function doResolve(): Promise<void> {
   undoSnap = game.snapshot();
   const startView = god();
   const committed: [Plan, Plan] = [[...plans[0]], [...plans[1]]];
+  if (mode === "vs-bot" && human != null) {
+    addCoachTurn({ round: roundNum, snapshot: undoSnap, plan: committed[human]! });
+  }
   const resolved = JSON.parse(game.resolve(JSON.stringify(plans[0]), JSON.stringify(plans[1]))) as ResolveResult;
   const result = withRevealStart(startView, committed, resolved);
   rememberResolvedRound(undoSnap, committed, result, roundNum);
@@ -1074,17 +1101,21 @@ function showHistoryStep(): void {
   scrollCurrentStepIntoList();
 }
 
-function openHistory(opts?: { at?: "start" | "end" }): void {
+function openHistory(opts?: { at?: "start" | "end"; round?: number }): void {
   if (!gameHistory.length || historyFrom) return;
   stopRevealAuto();
   if (!$("outcomeScreen").hidden) historyFrom = "outcome";
   else if (reveal && !$("revealBar").hidden) historyFrom = "reveal";
   else if (mode === "watch" && $("planPanel").hidden) historyFrom = "watch";
   else historyFrom = "plan";
-  historyCursor =
-    opts?.at === "end"
-      ? lastRoundCursorAtEnd(gameHistory)
-      : lastRoundCursor(gameHistory);
+  if (opts?.round != null) {
+    const i = gameHistory.findIndex((h) => h.round === opts.round);
+    historyCursor = i >= 0 ? { roundIndex: i, stepIndex: 0 } : lastRoundCursor(gameHistory);
+  } else if (opts?.at === "end") {
+    historyCursor = lastRoundCursorAtEnd(gameHistory);
+  } else {
+    historyCursor = lastRoundCursor(gameHistory);
+  }
   $("outcomeScreen").hidden = true;
   $("table").hidden = false;
   $("planPanel").hidden = false;
@@ -1523,6 +1554,9 @@ function bootGame(
   hideAll();
   $("watchBar").hidden = mode !== "watch";
   $("showBotHandBtn").hidden = mode !== "vs-bot";
+  if (!opts?.continueSession) {
+    resetCoachForGame({ mode, human, deckInfo });
+  }
   syncHistoryBtn();
   nextMulliganOrPlan();
 }
@@ -1661,6 +1695,25 @@ function playFromHere(): void {
   loadedRecord = truncated;
   gameHistory = rebuildHistoryFromRecord(truncated);
   if (mode === "vs-bot") human = 0;
+  bootGame(g, { keepHistory: true, startedFrom: "replay" });
+}
+
+function playFromCoachRound(round: number): void {
+  if (!game || human == null) return;
+  const rec = currentRecord();
+  const idx = gameHistory.findIndex((h) => h.round === round);
+  if (idx < 0) return;
+  const truncated: RecordJson = { ...rec, rounds: rec.rounds.slice(0, idx) };
+  const g = Game.fromRecord(JSON.stringify(rec), idx);
+  loadedRecord = truncated;
+  gameHistory = rebuildHistoryFromRecord(truncated);
+  mode = "vs-bot";
+  if (vsBot) {
+    ($("modeSelect") as HTMLSelectElement).value = "vs-bot";
+    ($("deckInfoSelect") as HTMLSelectElement).value = vsBot.deckInfo;
+    ($("vsBotPolicy") as HTMLSelectElement).value = vsBot.botPolicy;
+    ($("humanSideSelect") as HTMLSelectElement).value = vsBot.humanSide;
+  }
   bootGame(g, { keepHistory: true, startedFrom: "replay" });
 }
 
@@ -1823,7 +1876,9 @@ function bind(): void {
         outcomeSaved = false;
       }
     }
+    const undoneRound = gameHistory[gameHistory.length - 1]?.round;
     gameHistory = popLastRound(gameHistory);
+    if (undoneRound != null) undoCoachRound(undoneRound);
     const rec = game.record();
     const n = (JSON.parse(rec) as RecordJson).rounds.length;
     bootGame(Game.fromRecord(rec, Math.max(0, n - 1)), { keepHistory: true, continueSession: true });
@@ -1833,6 +1888,7 @@ function bind(): void {
     watchPlaying = false;
     historyFrom = null;
     historyCursor = null;
+    disposeCoach();
     hideAll();
     $("startScreen").hidden = false;
     fillRecent();
@@ -1840,6 +1896,13 @@ function bind(): void {
   });
   $("outcomeMenuBtn").addEventListener("click", () => $("menuBtn").click());
   $("playFromHereBtn").addEventListener("click", playFromHere);
+  initCoachPanel({
+    openHistory,
+    playFromRound: playFromCoachRound,
+    catalog: () => cat,
+    humanSeat: () => human,
+  });
+  syncCoachToggle();
   $("replayBackBtn").addEventListener("click", () => $("menuBtn").click());
   $("roundScrubber").addEventListener("input", () => {
     scrub = Number(($("roundScrubber") as HTMLInputElement).value);
@@ -1875,7 +1938,10 @@ function bind(): void {
     maybeAbandon({ keepalive: true });
     // bfcache (`persisted`) freezes workers in place; killing them here
     // leaves a thinking bot hung when the page is restored.
-    if (!ev.persisted) shutdownBotWorkers();
+    if (!ev.persisted) {
+      disposeCoach();
+      shutdownBotWorkers();
+    }
   });
   document.body.appendChild($("cardTip"));
   document.addEventListener(
@@ -1984,6 +2050,7 @@ async function main(): Promise<void> {
   fillRecent();
   bind();
   syncAnimToggles();
+  syncCoachToggle();
   syncModeFields();
   syncHistoryBtn();
   headerView(null, "start", version, null);
