@@ -448,3 +448,29 @@ fn seeded_matchup_set2_fixture_completes() {
         "set2 fixture matchup should complete:\n{text}"
     );
 }
+
+#[test]
+fn prior_leave_out_rejects_open_deck_info() {
+    let out = matchup()
+        .args([
+            "--a",
+            "greedy",
+            "--b",
+            "random",
+            "--games",
+            "2",
+            "--deck-info",
+            "open",
+            "--prior-leave-out",
+            "on",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "open + leave-out must fail");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), err);
+    assert!(
+        combined.contains("--prior-leave-out on requires --deck-info closed"),
+        "{combined}"
+    );
+}

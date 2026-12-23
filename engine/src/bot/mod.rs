@@ -55,9 +55,9 @@ pub use determinize::{determinize, resample_chance, sample_hidden_hand};
 pub use encode::{encode, Obs, Vocab, DENSE_LEN, IDS_LEN, LAYOUT_VERSION};
 pub use eval::{evaluate, evaluate_ongoing, evaluate_weighted, EvalVersion, EvalWeights};
 pub use hidden::{
-    known_deck, known_deck_present, known_hand, pad_from_decklist, sample_opponent_cards,
-    seen_cards, unknown_hand_card, DeckInfo, OppPrior, SAMPLE_OPPONENT_CALLS,
-    SAMPLE_OPPONENT_PAD_EVENTS,
+    known_deck, known_deck_present, known_hand, pad_from_decklist, sample_decklist,
+    sample_opponent_cards, seen_cards, unknown_hand_card, DeckInfo, OppPrior, WeightedLists,
+    LIST_MISMATCH_DECAY, SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS, SLOT_REPLACE_P,
 };
 pub use matrix::{regret_matching, Cstats, MatrixOptions, MatrixPolicy, Solve};
 pub use mutate::{mutate_neighbour_pool, mutate_neighbours, NeighbourKind};

@@ -3,6 +3,7 @@
 //! cargo run --release --bin matchup -- --a matrix --b greedy --games 400 --seed 1
 //!     [--cards DIR] [--decks A.json,B.json] [--deck-pool DIR]
 //!     [--deck-info open|closed] [--known-decks on|off]
+//!     [--prior-a FILE|legacy] [--prior-b FILE|legacy] [--prior-leave-out on|off]
 //!     [--threads N] [--search-threads N] [--a matrix-net:PATH]
 //!     [--pairing on|off] [--sprt ELO0,ELO1] [--alpha A] [--beta B]
 //!     [--max-games N] [--chunk PAIRS] [--results-csv PATH]
@@ -18,7 +19,8 @@ use kestrel_engine::bot::decks::{
     load_deck_pool, load_starter_decks, matchup_pool_pair, resolve_pool_dir,
 };
 use kestrel_engine::bot::{
-    build_policy, parallel_map, play_game, Cstats, DeckInfo, OppPrior, Policy, PolicySpec, ValueNet,
+    build_policy, parallel_map, play_game, Cstats, DeckInfo, OppPrior, Policy, PolicySpec,
+    ValueNet, WeightedLists,
 };
 use kestrel_engine::card::Kind;
 use kestrel_engine::db::{CardDb, LocId};
@@ -43,6 +45,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut deck_pool: Option<PathBuf> = None;
     let mut deck_info = DeckInfo::Closed;
     let mut known_decks = true;
+    let mut prior_a_spec = "legacy".to_string();
+    let mut prior_b_spec = "legacy".to_string();
+    let mut prior_leave_out = false;
     let mut threads = default_threads();
     let mut search_threads = 1usize;
     let mut pairing = true;
@@ -85,6 +90,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     other => return Err(format!("--known-decks {other}: want on|off").into()),
                 }
             }
+            "--prior-a" => prior_a_spec = v,
+            "--prior-b" => prior_b_spec = v,
+            "--prior-leave-out" => {
+                prior_leave_out = match v.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => return Err(format!("--prior-leave-out {other}: want on|off").into()),
+                }
+            }
             "--threads" => threads = v.parse::<usize>()?.max(1),
             "--search-threads" => search_threads = v.parse::<usize>()?.max(1),
             "--pairing" => {
@@ -118,6 +132,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if !(alpha > 0.0 && alpha < 1.0 && beta > 0.0 && beta < 1.0) {
         return Err("--alpha/--beta must be in (0, 1)".into());
+    }
+    if prior_leave_out && deck_info == DeckInfo::Open {
+        return Err("--prior-leave-out on requires --deck-info closed".into());
     }
 
     let a_spec = PolicySpec::parse(&a_name)?;
@@ -165,7 +182,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         (load_deck(&decks[0])?, load_deck(&decks[1])?)
     };
-    let prior = if deck_info == DeckInfo::Closed {
+    let closed_base = if deck_info == DeckInfo::Closed {
         let mut p = OppPrior::from_db(&db);
         if known_decks {
             if let Some(pool) = pool_decks.as_ref() {
@@ -195,6 +212,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
+    let prior_a = attach_prior_spec(closed_base.as_ref(), &prior_a_spec, &db)?;
+    let prior_b = attach_prior_spec(closed_base.as_ref(), &prior_b_spec, &db)?;
     let net_a = load_spec_net(&a_spec, &db)?;
     let mut net_b = load_spec_net(&b_spec, &db)?;
     if sprt.is_some() && same_net_path(&a_spec, &b_spec) {
@@ -208,7 +227,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         deck0: deck0.clone(),
         deck1: deck1.clone(),
         pool_decks: pool_decks.clone(),
-        prior: prior.clone(),
+        prior_a: prior_a.clone(),
+        prior_b: prior_b.clone(),
+        prior_leave_out,
         net_a: net_a.clone(),
         net_b: net_b.clone(),
         a_spec: a_spec.clone(),
@@ -347,7 +368,9 @@ struct GameCtx {
     deck0: Vec<u16>,
     deck1: Vec<u16>,
     pool_decks: Option<Arc<Vec<Vec<u16>>>>,
-    prior: Option<OppPrior>,
+    prior_a: Option<OppPrior>,
+    prior_b: Option<OppPrior>,
+    prior_leave_out: bool,
     net_a: Option<Arc<ValueNet>>,
     net_b: Option<Arc<ValueNet>>,
     a_spec: PolicySpec,
@@ -369,7 +392,9 @@ fn play_games(ctx: &GameCtx, start: usize, n: usize, threads: usize) -> Vec<Game
     let deck0 = ctx.deck0.clone();
     let deck1 = ctx.deck1.clone();
     let pool_decks = ctx.pool_decks.clone();
-    let prior = ctx.prior.clone();
+    let prior_a = ctx.prior_a.clone();
+    let prior_b = ctx.prior_b.clone();
+    let prior_leave_out = ctx.prior_leave_out;
     let net_a = ctx.net_a.clone();
     let net_b = ctx.net_b.clone();
     let a_spec = ctx.a_spec.clone();
@@ -406,7 +431,9 @@ fn play_games(ctx: &GameCtx, start: usize, n: usize, threads: usize) -> Vec<Game
             &a_spec,
             &b_spec,
             deck_info,
-            prior.as_ref(),
+            prior_a.as_ref(),
+            prior_b.as_ref(),
+            prior_leave_out,
             net_a.clone(),
             net_b.clone(),
             &db,
@@ -497,7 +524,9 @@ fn run_one(
     a_spec: &PolicySpec,
     b_spec: &PolicySpec,
     deck_info: DeckInfo,
-    prior: Option<&OppPrior>,
+    prior_a: Option<&OppPrior>,
+    prior_b: Option<&OppPrior>,
+    prior_leave_out: bool,
     net_a: Option<Arc<ValueNet>>,
     net_b: Option<Arc<ValueNet>>,
     db: &CardDb,
@@ -509,11 +538,13 @@ fn run_one(
     piggy: Option<u16>,
     search_threads: usize,
 ) -> GameOut {
+    let prior_a_game = game_prior(prior_a, prior_leave_out, deck0, deck1);
+    let prior_b_game = game_prior(prior_b, prior_leave_out, deck0, deck1);
     let mut pa = build_policy(
         a_spec,
         seed.wrapping_mul(0x9E37_79B9) ^ (g.wrapping_mul(2)),
         deck_info,
-        prior,
+        prior_a_game.as_ref(),
         net_a,
         8,
         12,
@@ -524,7 +555,7 @@ fn run_one(
         b_spec,
         seed.wrapping_mul(0x7F4A_7C15) ^ (g.wrapping_mul(2).wrapping_add(1)),
         deck_info,
-        prior,
+        prior_b_game.as_ref(),
         net_b,
         8,
         12,
@@ -588,6 +619,42 @@ fn run_one(
         stats_b,
         cstats_a: pa.cstats().cloned(),
         cstats_b: pb.cstats().cloned(),
+    }
+}
+
+fn attach_prior_spec(
+    base: Option<&OppPrior>,
+    spec: &str,
+    db: &CardDb,
+) -> Result<Option<OppPrior>, Box<dyn std::error::Error>> {
+    let Some(base) = base else {
+        return Ok(None);
+    };
+    if spec == "legacy" {
+        return Ok(Some(base.clone()));
+    }
+    let path = PathBuf::from(spec);
+    let w = WeightedLists::load(&path, db)?;
+    println!(
+        "weighted prior {}: {} lists kept, {} skipped (unknown/unsupported cards)",
+        path.display(),
+        w.kept,
+        w.skipped
+    );
+    Ok(Some(base.clone().with_weighted(Arc::new(w))))
+}
+
+fn game_prior(
+    prior: Option<&OppPrior>,
+    leave_out: bool,
+    deck0: &[u16],
+    deck1: &[u16],
+) -> Option<OppPrior> {
+    let p = prior?;
+    if leave_out {
+        Some(p.with_exclude(&[deck0.to_vec(), deck1.to_vec()]))
+    } else {
+        Some(p.clone())
     }
 }
 

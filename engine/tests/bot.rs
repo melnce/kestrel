@@ -936,22 +936,30 @@ fn sample_closed_does_not_peek_morgan_or_shahryar_cards() {
     alt.players[opp].hand[0].card = rain;
     alt.players[opp].hand[1].card = wolf;
 
-    let prior = OppPrior::from_db(&db);
-    for seed in 1u64..=80 {
-        let mut rng = Rng::new(seed);
-        let a = sample_opponent_cards(&st, &db, me, &prior, &mut rng);
-        let mut rng = Rng::new(seed);
-        let b = sample_opponent_cards(&alt, &db, me, &prior, &mut rng);
-        assert_eq!(
-            a.players[opp].hand, b.players[opp].hand,
-            "seed {seed}: Morgan/Shahryar ids must not leak into Closed hand"
-        );
-        assert_eq!(
-            a.players[opp].deck, b.players[opp].deck,
-            "seed {seed}: Morgan/Shahryar ids must not leak into Closed deck"
-        );
-        assert_eq!(a.players[opp].hand[0].cost_delta, -2);
-        assert_eq!(a.players[opp].hand[1].discard_before_combat, Some(2));
+    let mut priors = vec![OppPrior::from_db(&db)];
+    if let Ok(w) = kestrel_engine::bot::WeightedLists::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../priors/closed-decks.json"),
+        &db,
+    ) {
+        priors.push(OppPrior::from_db(&db).with_weighted(std::sync::Arc::new(w)));
+    }
+    for (pi, prior) in priors.iter().enumerate() {
+        for seed in 1u64..=80 {
+            let mut rng = Rng::new(seed);
+            let a = sample_opponent_cards(&st, &db, me, &prior, &mut rng);
+            let mut rng = Rng::new(seed);
+            let b = sample_opponent_cards(&alt, &db, me, &prior, &mut rng);
+            assert_eq!(
+                a.players[opp].hand, b.players[opp].hand,
+                "prior {pi} seed {seed}: Morgan/Shahryar ids must not leak into Closed hand"
+            );
+            assert_eq!(
+                a.players[opp].deck, b.players[opp].deck,
+                "prior {pi} seed {seed}: Morgan/Shahryar ids must not leak into Closed deck"
+            );
+            assert_eq!(a.players[opp].hand[0].cost_delta, -2);
+            assert_eq!(a.players[opp].hand[1].discard_before_combat, Some(2));
+        }
     }
 }
 
