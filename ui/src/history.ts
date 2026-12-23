@@ -1,5 +1,5 @@
 import { Game } from "../pkg/kestrel_wasm.js";
-import type { GameView, Plan, RecordJson, ResolveResult, StepView } from "./types.ts";
+import type { GameView, Plan, RecordJson, ResolveResult, StepView, UnitView } from "./types.ts";
 
 export const REVEAL_START_LABEL = "Reveal: all planned characters placed face-down";
 
@@ -50,6 +50,53 @@ function dropPlannedFromHand(
   return { count: Math.max(0, hand.count - uids.size) };
 }
 
+function stripUnitStun(unit: UnitView): UnitView {
+  if (!unit.traits || !("stun" in unit.traits)) return unit;
+  const traits = { ...unit.traits };
+  delete traits.stun;
+  return { ...unit, traits };
+}
+
+/** Whole-view equality for playback. Stun flags on board units are not visible. */
+export function viewsVisiblyEqual(a: GameView, b: GameView): boolean {
+  const strip = (view: GameView): GameView => {
+    const next = JSON.parse(JSON.stringify(view)) as GameView;
+    for (const side of next.board) {
+      for (const lane of side) {
+        for (let s = 0; s < lane.length; s++) {
+          const u = lane[s];
+          if (u) lane[s] = stripUnitStun(u);
+        }
+      }
+    }
+    return next;
+  };
+  return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
+}
+
+export function isRoundBeginsLabel(label: string): boolean {
+  return /^round \d+ begins$/.test(label);
+}
+
+export function isGameOverLabel(label: string): boolean {
+  return label === "game over";
+}
+
+/**
+ * Live reveal omits the trailing "round N begins" stop, and omits a trailing
+ * "game over" stop when it shows nothing new. History and replay keep both.
+ */
+export function livePlaybackSteps(steps: StepView[]): StepView[] {
+  if (!steps.length) return steps;
+  const last = steps[steps.length - 1]!;
+  if (isRoundBeginsLabel(last.label)) return steps.slice(0, -1);
+  if (isGameOverLabel(last.label)) {
+    const prev = steps[steps.length - 2];
+    if (!prev || viewsVisiblyEqual(prev.view, last.view)) return steps.slice(0, -1);
+  }
+  return steps;
+}
+
 /** Prepend the synthetic reveal-start step (round-start board + plan backs). */
 export function withRevealStart(
   startView: GameView,
@@ -67,9 +114,18 @@ export function withRevealStart(
     if (uids.size === 0) continue;
     view.players[p]!.hand = dropPlannedFromHand(view.players[p]!.hand, uids);
   }
+  const steps: StepView[] = [{ label: REVEAL_START_LABEL, view }, ...result.steps];
+  const kept: StepView[] = [];
+  for (const step of steps) {
+    if (step.label === "combat" && kept.length) {
+      const prev = kept[kept.length - 1]!;
+      if (viewsVisiblyEqual(prev.view, step.view)) continue;
+    }
+    kept.push(step);
+  }
   return {
     accepted: result.accepted,
-    steps: [{ label: REVEAL_START_LABEL, view }, ...result.steps],
+    steps: kept,
   };
 }
 
@@ -96,7 +152,10 @@ export function lastRoundCursorAtEnd(history: HistoryRound[]): HistoryCursor | n
   if (!history.length) return null;
   const roundIndex = history.length - 1;
   const steps = history[roundIndex]!.steps;
-  return { roundIndex, stepIndex: Math.max(0, steps.length - 1) };
+  let stepIndex = Math.max(0, steps.length - 1);
+  const last = steps[stepIndex];
+  if (last && isRoundBeginsLabel(last.label) && stepIndex > 0) stepIndex -= 1;
+  return { roundIndex, stepIndex };
 }
 
 export function atHistoryStart(_history: HistoryRound[], c: HistoryCursor): boolean {

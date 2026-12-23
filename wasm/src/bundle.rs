@@ -8,6 +8,7 @@ use serde_json::{json, Map, Value};
 
 const BUNDLE_JSON: &str = include_str!(concat!(env!("OUT_DIR"), "/bundle.json"));
 const VERSION: &str = include_str!(concat!(env!("OUT_DIR"), "/version.txt"));
+pub const CLOSED_DECKS_JSON: &str = include_str!(concat!(env!("OUT_DIR"), "/closed-decks.json"));
 
 pub struct Bundle {
     pub db: CardDb,

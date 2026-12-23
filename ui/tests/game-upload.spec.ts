@@ -94,7 +94,7 @@ async function playVsBotRound(page: Page): Promise<void> {
   await expect(page.locator("#botThinking")).toBeHidden({ timeout: 60_000 });
   const outcome = page.locator("#outcomeScreen");
   const skip = page.locator("#revealSkip");
-  await expect.poll(async () => (await outcome.isVisible()) || (await skip.isVisible()), { timeout: 30_000 }).toBe(true);
+  await expect.poll(async () => (await outcome.isVisible()) || (await skip.isEnabled()), { timeout: 30_000 }).toBe(true);
   if (await outcome.isVisible()) return;
   await skip.click();
   await passIfNeeded(page);
@@ -115,7 +115,7 @@ async function playUntilLastReveal(page: Page): Promise<void> {
       await passIfNeeded(page);
       continue;
     }
-    if (await page.locator("#revealSkip").isVisible()) {
+    if (await page.locator("#revealSkip").isEnabled()) {
       if ((await godPhase(page)) === "Over") return;
       await page.locator("#revealSkip").click();
       await passIfNeeded(page);
@@ -143,7 +143,7 @@ async function playVsBotUntilOutcome(page: Page): Promise<void> {
       await playVsBotRound(page);
       continue;
     }
-    if (await page.locator("#revealSkip").isVisible()) {
+    if (await page.locator("#revealSkip").isEnabled()) {
       await page.locator("#revealSkip").click();
       await passIfNeeded(page);
       continue;
@@ -396,7 +396,7 @@ test("leaving during the last reveal uploads finished once and saves recent", as
     deckB: "three-pigs.json",
   });
   await playUntilLastReveal(page);
-  await expect(page.locator("#revealSkip")).toBeVisible();
+  await expect(page.locator("#revealSkip")).toBeEnabled();
   await expect(page.locator("#outcomeScreen")).toBeHidden();
   expect(await godPhase(page)).toBe("Over");
   await page.evaluate(() => (document.getElementById("menuBtn") as HTMLButtonElement).click());

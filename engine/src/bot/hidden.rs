@@ -9,12 +9,21 @@
 //! the tracker, and `OppPrior`.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use crate::card::{Ability, Effect};
 use crate::db::{CardDb, CardId};
 use crate::rng::Rng;
 use crate::state::{HandCard, State, Uid, LOCATIONS, SPACES};
+
+/// Down-weight a community list by this factor for each distinct seen card
+/// that is not in the list. Effective weight is `w * LIST_MISMATCH_DECAY^k`.
+pub const LIST_MISMATCH_DECAY: f64 = 0.1;
+/// Probability that a filled (non-seen) slot is replaced by a uniformly
+/// random pool card that is not already in the sampled 12.
+pub const SLOT_REPLACE_P: f32 = 0.05;
 
 /// Whether the bot may treat the opponent's remaining decklist as known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +96,12 @@ pub struct OppPrior {
     pub known_deck_weight: f32,
     /// Collectible ids any card/location effect can create (sorted).
     pub generated: Vec<CardId>,
+    /// Weighted community lists. `None` keeps today's known-deck / uniform path
+    /// bit-identical, including the number of RNG draws.
+    pub weighted: Option<Arc<WeightedLists>>,
+    /// Exact `db.deck` vectors skipped this sample (leave-one-out). Length 0–2.
+    /// Compared without cloning the list store.
+    pub exclude: Vec<Vec<CardId>>,
 }
 
 impl OppPrior {
@@ -103,12 +118,257 @@ impl OppPrior {
             known_decks: Vec::new(),
             known_deck_weight: 0.5,
             generated: collect_generated_collectibles(db),
+            weighted: None,
+            exclude: Vec::new(),
         }
     }
 
     pub fn is_generated(&self, id: CardId) -> bool {
         self.generated.binary_search(&id).is_ok()
     }
+
+    /// Attach a parsed weighted list store. Does not change today's path until
+    /// [`sample_decklist`] sees lists for the opponent Legendary.
+    pub fn with_weighted(mut self, lists: Arc<WeightedLists>) -> Self {
+        self.weighted = Some(lists);
+        self
+    }
+
+    /// Clone with a small exclude set. `weighted` stays shared (`Arc`).
+    pub fn with_exclude(&self, decks: &[Vec<CardId>]) -> Self {
+        let mut p = self.clone();
+        p.exclude = decks.to_vec();
+        p
+    }
+
+    fn deck_excluded(&self, deck: &[CardId]) -> bool {
+        self.exclude.iter().any(|e| e.as_slice() == deck)
+    }
+
+    fn list_excluded(&self, legendary: CardId, cards_sorted: &[CardId; 12]) -> bool {
+        self.exclude.iter().any(|e| {
+            deck_signature(e).is_some_and(|(leg, sig)| leg == legendary && &sig == cards_sorted)
+        })
+    }
+}
+
+/// Bitset over `CardId` (word `id / 64`). Built once per list at parse time.
+#[derive(Debug, Clone)]
+struct CardBits {
+    words: Vec<u64>,
+}
+
+impl CardBits {
+    fn new(n_ids: usize) -> Self {
+        CardBits {
+            words: vec![0; ((n_ids + 63) / 64).max(1)],
+        }
+    }
+
+    fn insert(&mut self, id: CardId) {
+        let i = id as usize;
+        let w = i / 64;
+        if w < self.words.len() {
+            self.words[w] |= 1u64 << (i % 64);
+        }
+    }
+
+    fn contains(&self, id: CardId) -> bool {
+        let i = id as usize;
+        let w = i / 64;
+        w < self.words.len() && (self.words[w] & (1u64 << (i % 64))) != 0
+    }
+}
+
+/// One community list: Legendary is the map key in [`WeightedLists`].
+#[derive(Debug, Clone)]
+struct WeightedList {
+    weight: f32,
+    /// JSON order of the 12 collectible ids.
+    cards: [CardId; 12],
+    /// Same 12, sorted, for leave-out identity.
+    cards_sorted: [CardId; 12],
+    bits: CardBits,
+}
+
+/// Parsed `priors/closed-decks.json`. Shared via `Arc` so per-game exclude
+/// clones do not copy the lists.
+#[derive(Debug)]
+pub struct WeightedLists {
+    by_leg: HashMap<CardId, Vec<WeightedList>>,
+    /// Lists skipped because a card is unknown or unsupported.
+    pub skipped: usize,
+    /// Lists kept after the skip filter.
+    pub kept: usize,
+    /// Default [`LIST_MISMATCH_DECAY`]; tests may set this to 1.0 to sabotage.
+    pub mismatch_decay: f64,
+    /// Default [`SLOT_REPLACE_P`].
+    pub slot_replace_p: f32,
+}
+
+impl WeightedLists {
+    pub fn load(path: &Path, db: &CardDb) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Self::from_json(&text, db)
+    }
+
+    pub fn from_json(text: &str, db: &CardDb) -> Result<Self, String> {
+        let v: serde_json::Value =
+            serde_json::from_str(text).map_err(|e| format!("weighted prior json: {e}"))?;
+        let cards_json = v
+            .get("cards")
+            .and_then(|c| c.as_array())
+            .ok_or_else(|| "weighted prior: missing cards array".to_string())?;
+        let mut names: Vec<String> = Vec::with_capacity(cards_json.len());
+        for (i, c) in cards_json.iter().enumerate() {
+            let s = c
+                .as_str()
+                .ok_or_else(|| format!("weighted prior: cards[{i}] is not a string"))?;
+            names.push(s.to_string());
+        }
+        let lists_json = v
+            .get("lists")
+            .and_then(|l| l.as_object())
+            .ok_or_else(|| "weighted prior: missing lists object".to_string())?;
+
+        let n_ids = db.cards.len();
+        let mut by_leg: HashMap<CardId, Vec<WeightedList>> = HashMap::new();
+        let mut skipped = 0usize;
+        let mut kept = 0usize;
+
+        for (leg_name, rows) in lists_json {
+            let Some(rows) = rows.as_array() else {
+                return Err(format!("weighted prior: lists.{leg_name} is not an array"));
+            };
+            let Ok(leg) = db.id(leg_name) else {
+                skipped += rows.len();
+                continue;
+            };
+            let lc = db.card(leg);
+            if !lc.legendary || lc.unsupported().is_some() {
+                skipped += rows.len();
+                continue;
+            }
+            let mut kept_for_leg = Vec::new();
+            for (ri, row) in rows.iter().enumerate() {
+                let Some(arr) = row.as_array() else {
+                    return Err(format!(
+                        "weighted prior: lists.{leg_name}[{ri}] is not an array"
+                    ));
+                };
+                if arr.len() != 13 {
+                    return Err(format!(
+                        "weighted prior: lists.{leg_name}[{ri}] has {} entries, want 13",
+                        arr.len()
+                    ));
+                }
+                let weight = json_f32(&arr[0]).ok_or_else(|| {
+                    format!("weighted prior: lists.{leg_name}[{ri}] weight is not a number")
+                })?;
+                if !weight.is_finite() || weight < 0.0 {
+                    return Err(format!(
+                        "weighted prior: lists.{leg_name}[{ri}] weight must be >= 0"
+                    ));
+                }
+                let mut cards = [0u16; 12];
+                let mut bad = false;
+                for k in 0..12 {
+                    let idx = json_usize(&arr[k + 1]).ok_or_else(|| {
+                        format!("weighted prior: lists.{leg_name}[{ri}] index {k} is not an int")
+                    })?;
+                    if idx >= names.len() {
+                        skipped += 1;
+                        bad = true;
+                        break;
+                    }
+                    let Ok(id) = db.id(&names[idx]) else {
+                        skipped += 1;
+                        bad = true;
+                        break;
+                    };
+                    let c = db.card(id);
+                    if c.token || c.legendary || c.unsupported().is_some() {
+                        skipped += 1;
+                        bad = true;
+                        break;
+                    }
+                    cards[k] = id;
+                }
+                if bad {
+                    continue;
+                }
+                let mut uniq = cards;
+                uniq.sort_unstable();
+                if uniq.windows(2).any(|w| w[0] == w[1]) {
+                    skipped += 1;
+                    continue;
+                }
+                let mut bits = CardBits::new(n_ids);
+                for &id in &cards {
+                    bits.insert(id);
+                }
+                let mut cards_sorted = cards;
+                cards_sorted.sort_unstable();
+                kept_for_leg.push(WeightedList {
+                    weight,
+                    cards,
+                    cards_sorted,
+                    bits,
+                });
+                kept += 1;
+            }
+            if !kept_for_leg.is_empty() {
+                by_leg.insert(leg, kept_for_leg);
+            }
+        }
+
+        Ok(WeightedLists {
+            by_leg,
+            skipped,
+            kept,
+            mismatch_decay: LIST_MISMATCH_DECAY,
+            slot_replace_p: SLOT_REPLACE_P,
+        })
+    }
+
+    pub fn has_lists(&self, legendary: CardId) -> bool {
+        self.by_leg.get(&legendary).is_some_and(|v| !v.is_empty())
+    }
+}
+
+fn json_f32(v: &serde_json::Value) -> Option<f32> {
+    v.as_f64().map(|x| x as f32)
+}
+
+fn json_usize(v: &serde_json::Value) -> Option<usize> {
+    if let Some(u) = v.as_u64() {
+        return Some(u as usize);
+    }
+    if let Some(i) = v.as_i64() {
+        if i >= 0 {
+            return Some(i as usize);
+        }
+    }
+    None
+}
+
+/// Legendary + sorted unique non-legendary 12 from a `db.deck` vector.
+fn deck_signature(deck: &[CardId]) -> Option<(CardId, [CardId; 12])> {
+    if deck.len() != 25 {
+        return None;
+    }
+    let leg = deck[0];
+    let mut cards = [0u16; 12];
+    for i in 0..12 {
+        let a = deck[1 + 2 * i];
+        let b = deck[2 + 2 * i];
+        if a != b {
+            return None;
+        }
+        cards[i] = a;
+    }
+    cards.sort_unstable();
+    Some((leg, cards))
 }
 
 /// Opponent hand card `me` cannot identify: not in the public-knowledge
@@ -443,17 +703,29 @@ pub fn resample_open_split(st: &State, me: usize, rng: &mut Rng) -> State {
     out
 }
 
-fn sample_decklist(
+/// Sample a 25-card decklist (Legendary + 2×12) from `prior`.
+///
+/// When `prior.weighted` is `None`, this is today's path and is bit-identical
+/// to it, including the number of RNG draws. When it is set and the opponent
+/// Legendary has kept lists (after leave-out), the weighted rule is used.
+pub fn sample_decklist(
     db: &CardDb,
     legendary: CardId,
     seen: &[CardId],
     prior: &OppPrior,
     rng: &mut Rng,
 ) -> Vec<CardId> {
+    if let Some(w) = prior.weighted.as_ref() {
+        if w.has_lists(legendary) {
+            if let Some(deck) = sample_weighted_decklist(db, legendary, seen, prior, w, rng) {
+                return deck;
+            }
+        }
+    }
     let matching: Vec<&Vec<CardId>> = prior
         .known_decks
         .iter()
-        .filter(|d| deck_matches(d, legendary, seen))
+        .filter(|d| deck_matches(d, legendary, seen) && !prior.deck_excluded(d))
         .collect();
     if !matching.is_empty() && unit_f32(rng) < prior.known_deck_weight {
         return matching[rng.below(matching.len())].clone();
@@ -488,6 +760,125 @@ fn sample_decklist(
         deck.push(id);
     }
     deck
+}
+
+fn sample_weighted_decklist(
+    db: &CardDb,
+    legendary: CardId,
+    seen: &[CardId],
+    prior: &OppPrior,
+    w: &WeightedLists,
+    rng: &mut Rng,
+) -> Option<Vec<CardId>> {
+    let lists = w.by_leg.get(&legendary)?;
+    let mut s: Vec<CardId> = Vec::new();
+    for &id in seen {
+        let c = db.card(id);
+        if c.token || c.legendary {
+            continue;
+        }
+        if !s.contains(&id) {
+            s.push(id);
+        }
+    }
+    if s.len() > 12 {
+        s.truncate(12);
+    }
+    let list = pick_weighted_list(lists, &s, prior, legendary, w.mismatch_decay, rng)?;
+    let mut extras: Vec<CardId> = list
+        .cards
+        .iter()
+        .copied()
+        .filter(|id| !s.contains(id))
+        .collect();
+    shuffle(&mut extras, rng);
+    let added_from = s.len();
+    for id in extras {
+        if s.len() >= 12 {
+            break;
+        }
+        s.push(id);
+    }
+    for i in added_from..s.len() {
+        if unit_f32(rng) < w.slot_replace_p {
+            if let Some(r) = pick_unused_pool(&prior.pool, &s, rng) {
+                s[i] = r;
+            }
+        }
+    }
+    let mut deck = vec![legendary];
+    for id in s {
+        deck.push(id);
+        deck.push(id);
+    }
+    Some(deck)
+}
+
+fn pick_weighted_list<'a>(
+    lists: &'a [WeightedList],
+    s: &[CardId],
+    prior: &OppPrior,
+    legendary: CardId,
+    decay: f64,
+    rng: &mut Rng,
+) -> Option<&'a WeightedList> {
+    let mut total = 0.0f64;
+    let mut last = None;
+    for list in lists {
+        if prior.list_excluded(legendary, &list.cards_sorted) {
+            continue;
+        }
+        total += (list.weight as f64) * decay.powi(mismatch_count(list, s) as i32);
+        last = Some(list);
+    }
+    let last = last?;
+    if total <= 0.0 {
+        return Some(last);
+    }
+    let mut x = unit_f64(rng) * total;
+    for list in lists {
+        if prior.list_excluded(legendary, &list.cards_sorted) {
+            continue;
+        }
+        let w = (list.weight as f64) * decay.powi(mismatch_count(list, s) as i32);
+        if x < w {
+            return Some(list);
+        }
+        x -= w;
+    }
+    Some(last)
+}
+
+fn mismatch_count(list: &WeightedList, s: &[CardId]) -> u32 {
+    s.iter().filter(|&&id| !list.bits.contains(id)).count() as u32
+}
+
+/// Uniform pool card not among the current distinct ids (the slot being
+/// replaced still counts as occupied, so a replacement is always a new id).
+fn pick_unused_pool(pool: &[CardId], ids: &[CardId], rng: &mut Rng) -> Option<CardId> {
+    if pool.is_empty() {
+        return None;
+    }
+    for _ in 0..48 {
+        let id = pool[rng.below(pool.len())];
+        if !ids.contains(&id) {
+            return Some(id);
+        }
+    }
+    let unused: Vec<CardId> = pool
+        .iter()
+        .copied()
+        .filter(|id| !ids.contains(id))
+        .collect();
+    if unused.is_empty() {
+        None
+    } else {
+        Some(unused[rng.below(unused.len())])
+    }
+}
+
+fn unit_f64(rng: &mut Rng) -> f64 {
+    rng.next_u64() as f64 / (u64::MAX as f64 + 1.0)
 }
 
 fn deck_matches(deck: &[CardId], legendary: CardId, seen: &[CardId]) -> bool {

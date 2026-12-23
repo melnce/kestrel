@@ -6,7 +6,7 @@
 //!    [--deck-pool DIR] [--same-category P] [--coverage FILE] [--min-card-count N]
 //!    [--deck-info closed|open] [--max-rounds R] [--layout 1|2|3]
 //!    [--hand-eval v1|v2] [--only-game I] [--records K] [--print-tags]
-//!    [--policy-data] [--explore P]
+//!    [--policy-data] [--explore P] [--prior-file FILE]
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -43,6 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut print_tags = false;
     let mut policy_data = false;
     let mut explore = 0.0f64;
+    let mut prior_file: Option<PathBuf> = None;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < args.len() {
@@ -103,6 +104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .into());
                         }
                     }
+                    "--prior-file" => prior_file = Some(PathBuf::from(&v)),
                     other => return Err(format!("unknown argument {other}").into()),
                 }
                 i += 2;
@@ -140,6 +142,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         hand_eval,
         policy_data,
         explore,
+        prior_file,
     };
     let decks_s = match cfg.deck_mix {
         Some(m) => m.as_arg(),
