@@ -3998,6 +3998,18 @@ fn eval(db: &CardDb, st: &mut State, a: &Amount, ctx: &mut Ctx) -> i32 {
     match a {
         Amount::Fixed(n) => *n,
         Amount::Stat { stat, of } => {
+            // Printed cost of a bound card is read from the binding itself so a
+            // discarded token (not in hand or GY) still deals its cost. Power,
+            // health, and damage keep looking the card up where it is now.
+            if stat.as_str() == "cost" && matches!(of.pick, Pick::Bound) {
+                return of
+                    .reference
+                    .as_ref()
+                    .and_then(|r| ctx.bound(r))
+                    .and_then(|b| bound_card(st, db, b))
+                    .map(|c| db.card(c).cost)
+                    .unwrap_or(0);
+            }
             let refs = select(db, st, of, ctx);
             match refs.first() {
                 Some(Ref::Unit(q, l, s)) => {

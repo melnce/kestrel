@@ -528,7 +528,10 @@ function paint(): void {
     selectedUid: pick.hand,
     used: acting === bottom ? used : [],
   });
-  renderPlanList($("planList"), isHuman(acting) && !pass ? plans[acting] : [], (uid) => nameOf(uid, godView));
+  renderPlanList($("planList"), isHuman(acting) && !pass ? plans[acting] : [], (uid) => nameOf(uid, godView), {
+    acting,
+    nameChar: (p, l, s) => view.board[p]?.[l]?.[s]?.name ?? null,
+  });
   const choiceRow = $("choiceRow");
   if (next.t === "choice") {
     choiceRow.innerHTML = next.options

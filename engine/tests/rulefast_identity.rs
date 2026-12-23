@@ -1,9 +1,10 @@
 //! Bit-identity gate for rules + matrix search.
 //!
-//! Golden hashes regenerated after a destroyed cost dies before the rest of
-//! its list (live client 2026-12-23). Per-rule identity drift: Tigger 4/2000;
-//! planned-cost (A73) 167/2000; this rule (A74) 360/2000. `DECISIONS_HASH`
-//! also moved (search simulates the new death order). Method:
+//! Golden hashes regenerated after Captain Ahab reads a discarded token's
+//! printed cost (A75). Per-rule identity drift vs previous main: 2/2000
+//! (`AHAB_TOKEN_IDENTITY_DRIFT_GAMES`; both replay with Ahab discarding a
+//! token). `DECISIONS_HASH` also moved (search simulates the new damage).
+//! Method:
 //!   cargo test --release -p kestrel-engine --test rulefast_identity -- --nocapture
 //! On mismatch this test writes `tests/rulefast_identity.expected` with the
 //! computed constants (same pattern as `statics_exactness`).
@@ -27,13 +28,13 @@ use kestrel_engine::rng::Rng;
 use kestrel_engine::state::{HandCard, Phase, State, Unit};
 
 /// FNV-1a of (a) post-round state + accepted counts + both plans, 2000 games.
-/// Regenerated after a destroyed cost dies before the rest of its list
-/// (live client 2026-12-23). Method: `cargo test --release -p kestrel-engine --test rulefast_identity`.
-const GAMES_HASH: u64 = 0xd62a6ceb8f11d65d;
+/// Regenerated after Captain Ahab uses a discarded token's printed cost (A75).
+/// Method: `cargo test --release -p kestrel-engine --test rulefast_identity`.
+const GAMES_HASH: u64 = 0x9335f92514dd5f7c;
 /// Number of rounds mixed into `GAMES_HASH` (extra check).
 const GAMES_ROUNDS: u64 = 17427;
 /// FNV-1a of (b) plan + mix index/weight bits + value bits, 200 decisions.
-const DECISIONS_HASH: u64 = 0x032ab44b83486f09;
+const DECISIONS_HASH: u64 = 0x79fcb5dabe62c131;
 const DECISIONS_N: usize = 200;
 
 const N_GAMES: u64 = 2000;
@@ -711,5 +712,73 @@ fn destroy_then_identity_drift_games_have_post_destroy_effect() {
     assert!(
         empty.is_empty(),
         "A74 identity games with no play whose list has an effect after destroy: {empty:?}"
+    );
+}
+
+/// Games whose `GAMES_HASH` drifted vs previous main because Ahab discarded a token.
+const AHAB_TOKEN_IDENTITY_DRIFT_GAMES: [u64; 2] = [1167, 1794];
+
+fn token_names(db: &CardDb) -> Vec<String> {
+    db.cards
+        .iter()
+        .filter(|c| c.token)
+        .map(|c| c.name.clone())
+        .collect()
+}
+
+fn ahab_token_discard_labels(db: &CardDb, steps: &[game::Step]) -> Vec<String> {
+    let tokens = token_names(db);
+    steps
+        .iter()
+        .filter(|s| s.label.contains("Captain Ahab") && s.label.contains("discarded"))
+        .filter(|s| tokens.iter().any(|n| s.label.contains(n)))
+        .map(|s| s.label.clone())
+        .collect()
+}
+
+#[test]
+fn ahab_token_identity_drift_games_discard_a_token() {
+    let db = load_db();
+    let meta_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../decks/meta");
+    let meta = load_deck_pool(&db, &meta_dir).expect("decks/meta");
+    let pool = db.supported_locations();
+    let want: std::collections::HashSet<u64> =
+        AHAB_TOKEN_IDENTITY_DRIFT_GAMES.iter().copied().collect();
+    let mut rng = Rng::new(0xA70F_A57);
+    let mut empty = Vec::new();
+    for game in 0..N_GAMES {
+        let decks = pair_decks(&meta, &db, &mut rng, game);
+        if !want.contains(&game) {
+            continue;
+        }
+        let mut st = game::new_game(
+            &db,
+            &Setup {
+                decks,
+                location_pool: pool.to_vec(),
+                seed: 10_000 + game,
+            },
+        );
+        let mut prng = Rng::new(0xC0FFEE ^ game.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        for p in 0..2 {
+            let mask = prng.below(16) as u8;
+            game::mulligan(&db, &mut st, p, mask);
+        }
+        let mut hits = Vec::new();
+        while st.phase == Phase::Plan && st.round <= 40 {
+            let a = kestrel_engine::sim::random_plan(&st, &db, 0, &mut prng);
+            let b = kestrel_engine::sim::random_plan(&st, &db, 1, &mut prng);
+            let (_acc, steps) = game::resolve_round_steps(&db, &mut st, [&a, &b]);
+            hits.extend(ahab_token_discard_labels(&db, &steps));
+        }
+        if hits.is_empty() {
+            empty.push(game);
+        } else {
+            eprintln!("game {game}: {}", hits.join(" | "));
+        }
+    }
+    assert!(
+        empty.is_empty(),
+        "A75 identity games with no Ahab token discard: {empty:?}"
     );
 }
