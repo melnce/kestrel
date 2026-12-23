@@ -428,11 +428,28 @@ def test_build_train_cmd_siblings_omitted_by_default(tmp_path: Path):
 
 def test_build_train_cmd_siblings_passthrough(tmp_path: Path):
     cmd, _ = build_train_cmd(
-        **_train_kwargs(tmp_path, siblings=True, sib_level=0.5, sib_rank=1.0)
+        **_train_kwargs(
+            tmp_path,
+            siblings=True,
+            sib_level=0.5,
+            sib_rank=1.0,
+            sib_ratio=2.0,
+            sib_data=["data/sib-only"],
+        )
     )
     assert "--siblings" in cmd
     assert cmd[cmd.index("--sib-level") + 1] == "0.5"
     assert cmd[cmd.index("--sib-rank") + 1] == "1.0"
+    assert cmd[cmd.index("--sib-ratio") + 1] == "2.0"
+    i = cmd.index("--sib-data")
+    assert cmd[i : i + 2] == ["--sib-data", "data/sib-only"]
+
+
+def test_build_train_cmd_sib_data_without_siblings_flag(tmp_path: Path):
+    cmd, _ = build_train_cmd(**_train_kwargs(tmp_path, sib_data=["data/extra-sib"]))
+    assert "--siblings" not in cmd
+    i = cmd.index("--sib-data")
+    assert cmd[i : i + 2] == ["--sib-data", "data/extra-sib"]
 
 
 def test_build_train_cmd_val_data_passthrough(tmp_path: Path):

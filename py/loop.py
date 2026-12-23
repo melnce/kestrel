@@ -527,6 +527,8 @@ def build_train_cmd(
     siblings: bool = False,
     sib_level: float | None = None,
     sib_rank: float | None = None,
+    sib_ratio: float | None = None,
+    sib_data: list[str] | None = None,
 ) -> tuple[list[str], str]:
     """Assemble train_value.py argv and a one-line init summary (for logging)."""
     train_cmd = [
@@ -637,6 +639,10 @@ def build_train_cmd(
             train_cmd += ["--sib-level", str(sib_level)]
         if sib_rank is not None:
             train_cmd += ["--sib-rank", str(sib_rank)]
+        if sib_ratio is not None:
+            train_cmd += ["--sib-ratio", str(sib_ratio)]
+    if sib_data:
+        train_cmd += ["--sib-data", *[str(d) for d in sib_data]]
     return train_cmd, init_line
 
 
@@ -998,6 +1004,20 @@ def main() -> None:
         metavar="W2",
         help="pass --sib-rank W2 to train_value.py",
     )
+    ap.add_argument(
+        "--sib-ratio",
+        type=float,
+        default=None,
+        metavar="R",
+        help="pass --sib-ratio R to train_value.py (sibling rows per normal row)",
+    )
+    ap.add_argument(
+        "--sib-data",
+        nargs="+",
+        default=None,
+        metavar="DIR",
+        help="pass --sib-data DIR to train_value.py (sibling-only extra dirs)",
+    )
     args = ap.parse_args()
     validate_policy_val_data_dirs(args.policy_val_data)
     if not 0.0 <= args.datagen_explore <= 1.0:
@@ -1112,6 +1132,8 @@ def main() -> None:
         siblings=args.siblings,
         sib_level=args.sib_level,
         sib_rank=args.sib_rank,
+        sib_ratio=args.sib_ratio,
+        sib_data=args.sib_data,
     )
     print(init_line, flush=True)
     run(train_cmd)

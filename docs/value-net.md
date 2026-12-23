@@ -227,10 +227,14 @@ Search picks a move by **ordering the leaves of one root**, not by knowing who i
 
 `train_value.py --siblings` trains on those files (mmap; groups stay together in a batch):
 
-- **Level** (`--sib-level W1`, default 0.5): BCE vs the search target.
-- **Rank** (`--sib-rank W2`, default 1.0): per `(root, seat, opponent-plan)` group, MSE of centred predicted probabilities vs centred targets, averaged over groups of size ≥ 2 so the scale does not grow with group size.
+- **Level** (`--sib-level W1`, default 1.0): BCE vs the search target.
+- **Rank** (`--sib-rank W2`, default 5.0): per `(root, seat, opponent-plan)` group, sum of squared centred errors divided by the sum of `(n_g − 1)` over the batch, so a group of 3 has twice the weight of a group of 2.
+- **`--sib-ratio R`** (default 1.0): sibling rows per normal row in each step. The sibling stream continues across epochs (wraps and reshuffles a pass) so a surplus of sibling rows is all seen.
+- **`--sib-data DIR`**: extra dirs that supply only sibling rows; their normal rows are excluded from the normal loss. `--data` dirs without `sib_*.npy` are fine when `--sib-data` has them. Vocab is checked on both.
 
-The game-level train/val split (hash of `game_id`) applies to sibling rows too. Validation prints rank error and within-root correlation with the target. Works with `--arch set`, layout 3, `--full-view` (partner = the other seat of the same leaf), `--residual`, from scratch and with `--init` (init json supplies arch / emb / hidden / set_*). `--siblings` is refused on non-layout-3 shards.
+The game-level train/val split (hash of `game_id`) applies to sibling rows too. With `--siblings`, the best epoch is the weighted validation sum `normal BCE + W1 · sibling BCE + W2 · rank error` (the same mix as training). Every epoch prints those parts and the within-root correlation. Works with `--arch set`, layout 3, `--full-view` (partner = the other seat of the same leaf), `--residual`, from scratch and with `--init` (init json supplies arch / emb / hidden / set_*). `--siblings` is refused on non-layout-3 shards.
+
+Leaf search on a sibling grid **reseeds** the two policies to the same two seeds before every leaf, so search noise is shared. `sibeval teacher-noise --roots N --repeats 8` reports the between-sibling variance of (one search − mean of 8) before (advancing RNG) and after (shared seeds).
 
 Yardstick (`engine/src/bin/sibeval.rs`):
 
@@ -241,7 +245,7 @@ cargo run --release --bin sibeval -- score --data DIR --nets a.json,b.json
 
 `gen` self-plays to a random round 2–7 (open lists, `worlds=4,cands=12`), picks one seat, 5 own plans (the two largest mix weights plus three random candidates of a `worlds=4,cands=24,anchors=12` search) against the other seat’s chosen plan, resolves, then K play-outs per leaf (`worlds=2,cands=8` both seats). Play-out k shares chance seed, policy seeds, and shuffle draws across siblings of a root; decks are reshuffled and unrevealed locations redrawn per play-out. Stores both seats’ layout-3 rows and the K results. `score` reports the noise-corrected within-root correlation, slope, prediction sd, RMSE of the root mean, and 95% bootstrap intervals over roots, including the difference vs the first net. Layout 3 and layout 4 nets both score from the stored rows (layout 4 via `join_layout4`). True variance of a root = sample variance of sibling play-out means minus two-way (no interaction) residual variance / K. Pooled correlation = mean covariance / sqrt(mean prediction variance × true variance).
 
-`py/loop.py` pass-through, default off: `--datagen-siblings`, `--sib-prob`, `--sib-search`, `--siblings`, `--sib-level`, `--sib-rank`.
+`py/loop.py` pass-through, default off: `--datagen-siblings`, `--sib-prob`, `--sib-search`, `--siblings`, `--sib-level`, `--sib-rank`, `--sib-ratio`, `--sib-data`.
 
 `--decks mix` is still 50% both-starter / 50% both-random (legacy, byte-identical `.npy` with `--layout 1`). `--deck-mix` is the training mix: community lists, themed random, and fully random. Per game the first seat is drawn from the mix weights; with probability `--same-category` the second seat uses the same category.
 
