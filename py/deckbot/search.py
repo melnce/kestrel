@@ -1,0 +1,359 @@
+"""Local search over the 12-card list, and disjoint two-deck search."""
+
+from __future__ import annotations
+
+import collections
+import itertools
+import random
+
+import numpy as np
+
+from deckbot.catalog import Catalog, Deck
+from deckbot.model import VAR, feature_matrix, fit, quad
+
+MIN_SPELLS = 2
+MAX_SPELLS = 5
+
+
+def _fix_spells(cat: Catalog, c: list[int], minsp: int, maxsp: int, bad: np.ndarray) -> list[int]:
+    """Swap toward [minsp, maxsp] so a banned/filled start is still legal."""
+    c = list(c)
+    ns = int(cat.isp[c].sum())
+    in_c = set(c)
+    free_u = [i for i in range(cat.n_c) if not cat.isp[i] and i not in in_c and not bad[i]]
+    free_s = [i for i in range(cat.n_c) if cat.isp[i] and i not in in_c and not bad[i]]
+    while ns > maxsp and free_u:
+        i = next(k for k, x in enumerate(c) if cat.isp[x])
+        in_c.discard(c[i])
+        c[i] = free_u.pop()
+        in_c.add(c[i])
+        ns -= 1
+    while ns < minsp and free_s:
+        i = next(k for k, x in enumerate(c) if not cat.isp[x])
+        in_c.discard(c[i])
+        c[i] = free_s.pop()
+        in_c.add(c[i])
+        ns += 1
+    return c
+
+
+def parts(cat: Catalog, b: np.ndarray):
+    p = b[cat.o_p : cat.o_t].reshape(cat.n_c, cat.n_c)
+    # F only stores unordered pairs at (a, b) with a < b. After MAP the lower
+    # triangle is zero; triu keeps random test vectors consistent with F.
+    p = np.triu(p, 1)
+    return (
+        b[: cat.n_l],
+        b[cat.o_c : cat.o_c + cat.n_c],
+        b[cat.o_lc : cat.o_lc + cat.n_l * cat.n_c].reshape(cat.n_l, cat.n_c),
+        p + p.T,
+    )
+
+
+def gen(cat: Catalog, b: np.ndarray):
+    return (
+        b[cat.o_t : cat.o_t + cat.n_t * 13].reshape(cat.n_t, 13),
+        b[-2:],
+        b[cat.o_n : cat.o_n + 13],
+    )
+
+
+def cstat(cat: Catalog, c, g) -> float:
+    t, q, _ = g
+    k = cat.st[:, c].sum(1)
+    u = quad(cat.co[c].sum())
+    return float(t[np.arange(cat.n_t), k].sum() + q[0] * u[0] + q[1] * u[1])
+
+
+def climb_value(cat: Catalog, leg_i: int, c, L, C, lc, p, g) -> float:
+    """Dense score of a 12-card index list. Must match `feature_matrix @ b`."""
+    v = C + lc[leg_i]
+    c = list(c)
+    return float(
+        L[leg_i]
+        + v[c].sum()
+        + p[np.ix_(c, c)].sum() / 2
+        + cstat(cat, c, g)
+        + g[2][cat.nov(leg_i, c)]
+    )
+
+
+def nongame_delta(
+    cat: Catalog, leg_i: int, c, x: int, g, drop: tuple[str, ...] = ()
+) -> np.ndarray:
+    """Change in count/cost/novelty if card `x` is replaced by each index.
+
+    `drop` names terms to omit (`novelty`, `counts`, `cost`). Production
+    climb passes `drop=()`; the sabotage test drops `novelty`.
+    """
+    t, qd, nv = g
+    ov = cat.hm[leg_i][:, c].sum(1)
+    k0 = cat.st[:, c].sum(1)
+    t0 = cat.co[c].sum()
+    g0 = cstat(cat, c, g)
+    kk = k0[:, None] - cat.st[:, [x]] + cat.st
+    u = quad(t0 - cat.co[x] + cat.co)
+    extra = np.zeros(cat.n_c)
+    if "counts" not in drop and "cost" not in drop:
+        extra = extra + t[np.arange(cat.n_t)[:, None], kk].sum(0) + qd[0] * u[0] + qd[1] * u[1] - g0
+    else:
+        if "counts" not in drop:
+            extra = extra + t[np.arange(cat.n_t)[:, None], kk].sum(0) - t[np.arange(cat.n_t), k0].sum()
+        if "cost" not in drop:
+            u0 = quad(t0)
+            extra = extra + qd[0] * u[0] + qd[1] * u[1] - (qd[0] * u0[0] + qd[1] * u0[1])
+    if "novelty" not in drop:
+        extra = extra + nv[
+            12 - np.minimum(12, (ov[:, None] - cat.hm[leg_i][:, [x]] + cat.hm[leg_i]).max(0))
+        ] - nv[12 - ov.max()]
+    return extra
+
+
+def swap_delta(
+    cat: Catalog, leg_i: int, c, x: int, v, p, g, drop: tuple[str, ...] = ()
+) -> np.ndarray:
+    """Length-nC delta of climb_value if `x` (in `c`) is replaced by each card."""
+    s_p = p[:, c].sum(1)
+    extra = nongame_delta(cat, leg_i, c, x, g, drop=drop)
+    return v + s_p - p[:, x] - (v[x] + s_p[x]) + extra
+
+
+def climb(
+    cat: Catalog,
+    leg_i: int,
+    c,
+    L,
+    C,
+    lc,
+    p,
+    g,
+    ban=(),
+    minsp: int = MIN_SPELLS,
+    maxsp: int = MAX_SPELLS,
+    rng=random,
+    drop: tuple[str, ...] = (),
+):
+    """Best single-swap ascent. `c` is a list of card indices.
+
+    `drop` omits named terms from the swap *delta* only (sabotage). The
+    returned value is always the full `climb_value`.
+    """
+    del rng
+    v = C + lc[leg_i]
+    c = list(c)
+    bad = np.zeros(cat.n_c, bool)
+    if len(list(ban)):
+        bad[list(ban)] = True
+    c = [x for x in c if not bad[x]]
+    free = [x for x in range(cat.n_c) if not bad[x] and x not in c]
+    while len(c) < 12 and free:
+        ns = cat.isp[c].sum() if c else 0
+        pick = None
+        best_s = -1e9
+        for j in free:
+            n2 = ns + cat.isp[j]
+            if not c:
+                n2 = cat.isp[j]
+            if len(c) == 11 and (n2 < minsp or n2 > maxsp):
+                continue
+            s = float(v[j] + (p[j, c].sum() if c else 0))
+            if s > best_s:
+                best_s = s
+                pick = j
+        if pick is None:
+            pick = free[0]
+        c.append(pick)
+        free.remove(pick)
+    if len(c) != 12:
+        return sorted(c), -1e9
+    c = _fix_spells(cat, c, minsp, maxsp, bad)
+    if len(c) != 12:
+        return sorted(c), -1e9
+    for _ in range(cat.n_c * 12 + 8):
+        ns = cat.isp[c].sum()
+        best = (1e-9, None)
+        for i, x in enumerate(c):
+            gv = swap_delta(cat, leg_i, c, x, v, p, g, drop=drop)
+            gv = np.where(bad, -9, gv)
+            gv[c] = -9
+            n2 = ns - cat.isp[x] + cat.isp
+            gv = np.where((n2 < minsp) | (n2 > maxsp), -9, gv)
+            j = int(gv.argmax())
+            if gv[j] > best[0]:
+                best = (gv[j], (i, j))
+        if best[1] is None:
+            break
+        c[best[1][0]] = best[1][1]
+    c = sorted(c)
+    return c, climb_value(cat, leg_i, c, L, C, lc, p, g)
+
+
+def field(cat: Catalog) -> tuple[list[Deck], np.ndarray]:
+    """Opponent mix: 75% tournament frequency (Q3/Main) + 25% sqrt list weights.
+
+    Without records the mix is the sqrt-weighted lists alone.
+    """
+    t_lists = sum(n**0.5 for *_, n in cat.weighted)
+    w: dict[Deck, float] = {}
+    list_frac = 0.25 if cat.records else 1.0
+    if t_lists > 0:
+        for leg, cs, n in cat.weighted:
+            w[(leg, cs)] = w.get((leg, cs), 0.0) + list_frac * n**0.5 / t_lists
+    if cat.records:
+        c: collections.Counter[Deck] = collections.Counter()
+        for rec in cat.records:
+            if rec.event in ("Q3", "Main"):
+                for d in rec.decks:
+                    if d in cat.pool_set:
+                        c[d] += 2 if rec.event == "Main" else 1
+        tot = sum(c.values())
+        if tot:
+            for d, n in c.items():
+                w[d] = w.get(d, 0.0) + 0.75 * n / tot
+    keys = list(w)
+    vals = np.array([w[k] for k in keys], float)
+    s = vals.sum()
+    if s <= 0:
+        raise ValueError("empty field")
+    return keys, vals / s
+
+
+def posterior(cat: Catalog, x, y, rng: np.random.Generator, k: int, var=VAR):
+    """Perturb-and-MAP: Poisson-reweighted bootstrap of the games."""
+    out = []
+    if len(y) == 0:
+        return out
+    for _ in range(k):
+        r = np.repeat(np.arange(len(y)), rng.poisson(1, len(y)))
+        if len(r) == 0:
+            r = np.arange(len(y))
+        out.append(fit(cat, x[r], y[r], var))
+    return out
+
+
+def starts(cat: Catalog, b: np.ndarray, leg_i: int, k: int = 25) -> list[list[int]]:
+    ds = [d for d in cat.pool if d[0] == cat.legs[leg_i]]
+    s = feature_matrix(cat, ds) @ b
+    order = np.argsort(-s)
+    return [[cat.ci[x] for x in ds[i][1]] for i in order[:k]]
+
+
+def optimise(
+    cat: Catalog,
+    leg_i: int,
+    b: np.ndarray,
+    start_lists: list[list[int]],
+    ban=(),
+) -> list[tuple[float, tuple[int, ...]]]:
+    L, C, lc, p = parts(cat, b)
+    g = gen(cat, b)
+    best = []
+    ban_set = set(ban)
+    for s in start_lists:
+        c = [x for x in s if x not in ban_set]
+        free = [x for x in range(cat.n_c) if x not in ban_set and x not in c]
+        while len(c) < 12 and free:
+            c.append(max(free, key=lambda x: C[x] + lc[leg_i, x] + p[x, c].sum()))
+            free.remove(c[-1])
+        if len(c) < 12:
+            continue
+        q, val = climb(cat, leg_i, c, L, C, lc, p, g, ban=ban)
+        best.append((val, tuple(int(i) for i in q)))
+    return sorted(set(best), reverse=True)
+
+
+def _pair_score_fn(cat: Catalog, b: np.ndarray):
+    L, C, lc, p = parts(cat, b)
+    g = gen(cat, b)
+
+    def s(leg_i, c):
+        c = list(c)
+        k = int(cat.isp[c].sum())
+        if k < MIN_SPELLS or k > MAX_SPELLS:
+            return -99.0
+        return climb_value(cat, leg_i, c, L, C, lc, p, g)
+
+    return s, (L, C, lc, p, g)
+
+
+def joint(cat: Catalog, l1, c1, l2, c2, s, m):
+    while True:
+        c1, v1 = climb(cat, l1, c1, *m, ban=c2)
+        c2, v2 = climb(cat, l2, c2, *m, ban=c1)
+        best = (v1 + v2 + 1e-6, None)
+        for i in range(12):
+            for j in range(12):
+                a = c1[:]
+                b = c2[:]
+                a[i], b[j] = b[j], a[i]
+                t = s(l1, a) + s(l2, b)
+                if t > best[0]:
+                    best = (t, (a, b))
+        if best[1] is None:
+            return v1 + v2, tuple(sorted(map(int, c1))), tuple(sorted(map(int, c2)))
+        c1, c2 = best[1]
+
+
+def pairs_search(
+    cat: Catalog, b: np.ndarray, max_starts: int = 20
+) -> list[tuple[float, tuple[int, tuple[int, ...], int, tuple[int, ...]]]]:
+    """Two decks, different legendaries, no shared card.
+
+    Starts from real-list pairs that already have no overlap (and, when
+    records exist, from pairs people actually brought).
+    """
+    s, m = _pair_score_fn(cat, b)
+    seeds: list[tuple[int, tuple[int, ...], int, tuple[int, ...]]] = []
+    seen: set[tuple] = set()
+
+    def add_seed(d1: Deck, d2: Deck) -> None:
+        if d1[0] == d2[0]:
+            return
+        if not all(x in cat.ci for x in d1[1] + d2[1]):
+            return
+        key = (
+            cat.li[d1[0]],
+            tuple(cat.ci[x] for x in d1[1]),
+            cat.li[d2[0]],
+            tuple(cat.ci[x] for x in d2[1]),
+        )
+        if key not in seen:
+            seeds.append(key)
+            seen.add(key)
+
+    if cat.records:
+        for rec in cat.records:
+            if len(rec.decks) != 2:
+                continue
+            add_seed(rec.decks[0], rec.decks[1])
+    # Disjoint real lists first, then overlapping (climb + ban separates them).
+    disjoint: list[tuple[Deck, Deck]] = []
+    overlap: list[tuple[Deck, Deck]] = []
+    for d1, d2 in itertools.combinations(cat.pool, 2):
+        if d1[0] == d2[0]:
+            continue
+        if set(d1[1]) & set(d2[1]):
+            overlap.append((d1, d2))
+        else:
+            disjoint.append((d1, d2))
+    for d1, d2 in disjoint + overlap:
+        add_seed(d1, d2)
+    ranked = sorted(((s(a, b) + s(c, d), (a, b, c, d)) for a, b, c, d in seeds), reverse=True)
+    out = {}
+    for _v, k in ranked[:max_starts]:
+        w, c1, c2 = joint(cat, k[0], list(k[1]), k[2], list(k[3]), s, m)
+        if set(c1) & set(c2) or k[0] == k[2]:
+            continue
+        if not (MIN_SPELLS <= int(cat.isp[list(c1)].sum()) <= MAX_SPELLS):
+            continue
+        if not (MIN_SPELLS <= int(cat.isp[list(c2)].sum()) <= MAX_SPELLS):
+            continue
+        if len(c1) != 12 or len(c2) != 12:
+            continue
+        out[(k[0], c1, k[2], c2)] = w
+    return sorted(((v, k) for k, v in out.items()), reverse=True)
+
+
+def vs_field_rate(cat: Catalog, b: np.ndarray, deck: Deck, fd: list[Deck], fw: np.ndarray) -> float:
+    z = float((feature_matrix(cat, [deck]) @ b)[0] - (feature_matrix(cat, fd) @ b) @ fw)
+    return float(1 / (1 + np.exp(-z)))
