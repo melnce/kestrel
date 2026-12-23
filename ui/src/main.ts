@@ -50,6 +50,7 @@ import {
   viewDiff,
 } from "./render.ts";
 import { downloadJson, loadRecent, saveRecent } from "./storage.ts";
+import { Coach, coachReview } from "./coach.ts";
 import type { BotPolicyInfo, Catalog, CatalogDeck, GameView, Mode, Plan, Play, Policy, RecordJson, ResolveResult, StepView } from "./types.ts";
 import { handCards, isRecordJson, isSnapshotJson, playHandUid } from "./types.ts";
 import {
@@ -73,6 +74,8 @@ type KestrelWindow = Window & {
     workerPlanDecision: typeof workerPlanDecision;
     workerParStatus: typeof workerParStatus;
     workerKillHelper: typeof workerKillHelper;
+    coachReview: typeof coachReview;
+    Coach: typeof Coach;
   };
   __kestrelBlockHelpers?: boolean;
   __kestrelHelpers?: number;
@@ -233,6 +236,8 @@ function expose(): void {
     workerPlanDecision,
     workerParStatus,
     workerKillHelper,
+    coachReview,
+    Coach,
   };
 }
 
