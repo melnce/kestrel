@@ -23,8 +23,9 @@ use kestrel_engine::bot::matrix::{MatrixOptions, MatrixPolicy};
 use kestrel_engine::bot::net::{logit_prob, sigmoid, ValueNet};
 use kestrel_engine::bot::par::parallel_map;
 use kestrel_engine::bot::siblings::{
-    exact_leaf_value, noise_corrected_true_var, percentile_sorted, pooled_slope,
-    pooled_within_root_corr, resample_playout, rmse_root_mean, sample_var, shuffle,
+    default_sib_search, exact_leaf_value, noise_corrected_true_var, percentile_sorted,
+    pick_sibling_plans, pooled_slope, pooled_within_root_corr, resample_playout, rmse_root_mean,
+    sample_var, shuffle,
 };
 use kestrel_engine::bot::{build_policy, Policy, PolicySpec};
 use kestrel_engine::db::CardDb;
@@ -42,7 +43,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match args[0].as_str() {
         "gen" => gen(&args[1..]),
         "score" => score(&args[1..]),
-        other => Err(format!("sibeval: unknown command {other} (want gen|score)").into()),
+        "teacher-noise" => teacher_noise(&args[1..]),
+        other => {
+            Err(format!("sibeval: unknown command {other} (want gen|score|teacher-noise)").into())
+        }
     }
 }
 
@@ -815,4 +819,264 @@ fn score(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+/// Mean over roots of the between-sibling variance of (one teacher search − mean of
+/// `repeats` independent searches). Shared seeds should drop this if search noise
+/// was a large common term.
+fn teacher_noise(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let mut roots_n = 200usize;
+    let mut repeats = 8usize;
+    let mut seed = 3u64;
+    let mut threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    let mut cards = PathBuf::from("cards/sets");
+    let mut net_path = PathBuf::from("wasm/nets/strongest.json");
+    let mut deck_mix = DeckMix::parse("meta=0.5,themed=0.33,random=0.17")?;
+    let mut deck_pool = PathBuf::from("decks/meta");
+    let mut same_category = 0.8f32;
+    let mut i = 0;
+    while i < args.len() {
+        let v = args.get(i + 1).cloned().unwrap_or_default();
+        match args[i].as_str() {
+            "--roots" => roots_n = v.parse()?,
+            "--repeats" => repeats = v.parse()?,
+            "--seed" => seed = v.parse()?,
+            "--threads" => threads = v.parse::<usize>()?.max(1),
+            "--cards" => cards = PathBuf::from(&v),
+            "--net" => net_path = PathBuf::from(&v),
+            "--deck-mix" => deck_mix = DeckMix::parse(&v)?,
+            "--deck-pool" => deck_pool = PathBuf::from(&v),
+            "--same-category" => same_category = v.parse()?,
+            other => return Err(format!("sibeval teacher-noise: unknown argument {other}").into()),
+        }
+        i += 2;
+    }
+    if repeats < 2 {
+        return Err("--repeats must be >= 2".into());
+    }
+    let db = Arc::new(CardDb::load_dir(&cards)?);
+    let loc_pool = Arc::new(db.supported_locations());
+    let starter = Arc::new(load_starter_decks(&db)?);
+    let meta_pool = Arc::new(load_deck_pool(&db, &resolve_pool_dir(&deck_pool))?);
+    let net = Arc::new(ValueNet::load_with_db(&net_path, Some(&db))?);
+    eprintln!(
+        "sibeval teacher-noise roots={roots_n} repeats={repeats} threads={threads} seed={seed} net={}",
+        net_path.display()
+    );
+    let t0 = Instant::now();
+    let mut collected: Vec<(f64, f64)> = Vec::new();
+    let mut g0 = 0u64;
+    let batch = threads.max(1) * 4;
+    while collected.len() < roots_n {
+        let take = batch;
+        let start = g0;
+        let batch_ids: Vec<u64> = (start..start + take as u64).collect();
+        let results: Vec<Option<(f64, f64)>> = parallel_map(take, threads, {
+            let db = db.clone();
+            let loc_pool = loc_pool.clone();
+            let starter = starter.clone();
+            let meta_pool = meta_pool.clone();
+            let net = net.clone();
+            let net_path = net_path.clone();
+            move |i| {
+                teacher_noise_one(
+                    batch_ids[i],
+                    seed,
+                    repeats,
+                    &db,
+                    &loc_pool,
+                    &starter,
+                    &meta_pool,
+                    deck_mix,
+                    same_category,
+                    &net,
+                    &net_path,
+                )
+            }
+        });
+        for r in results {
+            if let Some(p) = r {
+                collected.push(p);
+                if collected.len() >= roots_n {
+                    break;
+                }
+            }
+        }
+        g0 += take as u64;
+        if g0 > 1_000_000 && collected.is_empty() {
+            return Err("sibeval teacher-noise: no roots after 1e6 games".into());
+        }
+        eprintln!(
+            "sibeval teacher-noise {g0} games scanned  {}/{} roots  {:.1}s",
+            collected.len(),
+            roots_n,
+            t0.elapsed().as_secs_f64()
+        );
+    }
+    collected.truncate(roots_n);
+    let before: f64 = collected.iter().map(|p| p.0).sum::<f64>() / collected.len() as f64;
+    let after: f64 = collected.iter().map(|p| p.1).sum::<f64>() / collected.len() as f64;
+    println!(
+        "teacher-noise  roots {}  repeats {}  var_between_siblings(one-search − mean of {repeats}):",
+        collected.len(),
+        repeats
+    );
+    println!("  advancing rng (before)  {before:.6}");
+    println!("  shared seeds (after)    {after:.6}");
+    println!(
+        "  ratio after/before       {:.3}  ({:.1}s)",
+        if before > 0.0 {
+            after / before
+        } else {
+            f64::NAN
+        },
+        t0.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+fn teacher_search_policy(seed: u64, net: &Arc<ValueNet>) -> MatrixPolicy {
+    let mut m = MatrixPolicy::new(seed);
+    m.deck_info = DeckInfo::Open;
+    m.apply_options(&default_sib_search());
+    m.value = Some(net.clone());
+    m
+}
+
+fn leaf_target(pa: &MatrixPolicy, pb: &MatrixPolicy, me: usize) -> f32 {
+    let v0 = pa.last_value().unwrap_or(0.5);
+    let v1 = pb.last_value().unwrap_or(0.5);
+    let raw = [v0, v1];
+    (raw[me] + 1.0 - raw[1 - me]) * 0.5
+}
+
+fn teacher_noise_one(
+    g: u64,
+    seed: u64,
+    repeats: usize,
+    db: &CardDb,
+    loc_pool: &[u16],
+    starter: &[NamedDeck],
+    meta: &[NamedDeck],
+    mix: DeckMix,
+    same_category: f32,
+    net: &Arc<ValueNet>,
+    net_path: &Path,
+) -> Option<(f64, f64)> {
+    let mut rng = Rng::new(seed.wrapping_add(g).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let (c0, c1) = mix.sample_pair(same_category, &mut rng);
+    let decks = [
+        pick_deck(c0, db, starter, meta, &mut rng),
+        pick_deck(c1, db, starter, meta, &mut rng),
+    ];
+    let target_round = 2 + rng.below(6) as u32;
+    let spec = PolicySpec::parse(&format!(
+        "matrix-net:{}@worlds=2,cands=8",
+        net_path.display()
+    ))
+    .ok()?;
+    let mut pa = build_policy(
+        &spec,
+        seed.wrapping_mul(0x9E37_79B9) ^ (g.wrapping_mul(2)),
+        DeckInfo::Open,
+        None,
+        Some(net.clone()),
+        2,
+        8,
+    )
+    .ok()?;
+    let mut pb = build_policy(
+        &spec,
+        seed.wrapping_mul(0x7F4A_7C15) ^ (g.wrapping_mul(2).wrapping_add(1)),
+        DeckInfo::Open,
+        None,
+        Some(net.clone()),
+        2,
+        8,
+    )
+    .ok()?;
+    let mut st = game::new_game(
+        db,
+        &Setup {
+            decks,
+            location_pool: loc_pool.to_vec(),
+            seed: seed.wrapping_add(g),
+        },
+    );
+    let m0 = pa.mulligan(&st, db, 0, loc_pool);
+    let m1 = pb.mulligan(&st, db, 1, loc_pool);
+    game::mulligan(db, &mut st, 0, m0);
+    game::mulligan(db, &mut st, 1, m1);
+    while st.phase == Phase::Plan && st.round < target_round {
+        let a = pa.plan(&st, db, 0, loc_pool);
+        let b = pb.plan(&st, db, 1, loc_pool);
+        game::resolve_round(db, &mut st, [&a, &b]);
+    }
+    if st.phase != Phase::Plan || st.outcome.is_some() {
+        return None;
+    }
+    let a = pa.plan(&st, db, 0, loc_pool);
+    let mix_a = pa.last_mix()?;
+    let b = pb.plan(&st, db, 1, loc_pool);
+    let mix_b = pb.last_mix()?;
+    let p0 = pick_sibling_plans(&a, &mix_a.0, 3, &mut rng)?;
+    let p1 = pick_sibling_plans(&b, &mix_b.0, 3, &mut rng)?;
+    let chance = rng.next_u64();
+    let share_seeds = [rng.next_u64(), rng.next_u64()];
+    let mut leaves: Vec<State> = Vec::new();
+    for i in 0..p0.len() {
+        for j in 0..p1.len() {
+            let mut leaf = st.clone();
+            leaf.rng = Rng::new(chance);
+            game::resolve_round(db, &mut leaf, [&p0[i], &p1[j]]);
+            if exact_leaf_value(&leaf, 0).is_some() {
+                continue;
+            }
+            leaves.push(leaf);
+        }
+    }
+    if leaves.len() < 2 {
+        return None;
+    }
+    let me = 0usize;
+    let mut mean8 = vec![0.0f64; leaves.len()];
+    for (li, leaf) in leaves.iter().enumerate() {
+        let mut acc = 0.0f64;
+        for r in 0..repeats {
+            let s0 = seed
+                ^ g.wrapping_mul(0xA24B_A94C)
+                ^ ((li as u64 + 1) * 0x9E37)
+                ^ ((r as u64 + 1) * 0xD1B5);
+            let s1 = s0.rotate_left(17) ^ 0xC0FF_EE;
+            let mut qa = teacher_search_policy(s0, net);
+            let mut qb = teacher_search_policy(s1, net);
+            let _ = qa.plan(leaf, db, 0, loc_pool);
+            let _ = qb.plan(leaf, db, 1, loc_pool);
+            acc += leaf_target(&qa, &qb, me) as f64;
+        }
+        mean8[li] = acc / repeats as f64;
+    }
+    // Advancing RNG: one policy pair walks the grid.
+    let mut adv_a = teacher_search_policy(share_seeds[0], net);
+    let mut adv_b = teacher_search_policy(share_seeds[1], net);
+    let mut resid_adv = Vec::with_capacity(leaves.len());
+    for (li, leaf) in leaves.iter().enumerate() {
+        let _ = adv_a.plan(leaf, db, 0, loc_pool);
+        let _ = adv_b.plan(leaf, db, 1, loc_pool);
+        resid_adv.push(leaf_target(&adv_a, &adv_b, me) as f64 - mean8[li]);
+    }
+    // Shared seeds: reseed to the same pair before every leaf.
+    let mut sh_a = teacher_search_policy(share_seeds[0], net);
+    let mut sh_b = teacher_search_policy(share_seeds[1], net);
+    let mut resid_sh = Vec::with_capacity(leaves.len());
+    for (li, leaf) in leaves.iter().enumerate() {
+        sh_a.reseed(share_seeds[0]);
+        sh_b.reseed(share_seeds[1]);
+        let _ = sh_a.plan(leaf, db, 0, loc_pool);
+        let _ = sh_b.plan(leaf, db, 1, loc_pool);
+        resid_sh.push(leaf_target(&sh_a, &sh_b, me) as f64 - mean8[li]);
+    }
+    Some((sample_var(&resid_adv), sample_var(&resid_sh)))
 }

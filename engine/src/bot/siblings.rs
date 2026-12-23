@@ -6,6 +6,7 @@
 //! within-root correlation.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -200,6 +201,9 @@ fn make_search_policy(
 
 /// Resolve `p0[i] × p1[j]` on a clone of `st` sharing `chance_seed`, encode both
 /// seats, and label with a one-round search (or an exact terminal value).
+///
+/// The two search policies are built once per grid and **reseeded** to
+/// `search_seed` before every leaf, so search noise is shared across siblings.
 pub fn generate_sibling_grid(
     st: &State,
     db: &CardDb,
@@ -216,7 +220,51 @@ pub fn generate_sibling_grid(
     game_id: u64,
     round: u16,
     root_id: u64,
+    timings: Option<&mut SibGridTimings>,
 ) -> Vec<SibSample> {
+    generate_sibling_grid_with_noise(
+        st,
+        db,
+        vocab,
+        loc_pool,
+        plans,
+        chance_seed,
+        search_seed,
+        deck_info,
+        prior,
+        nets,
+        sib_search,
+        hand_eval,
+        game_id,
+        round,
+        root_id,
+        true,
+        timings,
+    )
+}
+
+/// Same as [`generate_sibling_grid`], with `share_search_noise = false` leaving
+/// the two policies' RNGs running across leaves (the old behaviour).
+pub fn generate_sibling_grid_with_noise(
+    st: &State,
+    db: &CardDb,
+    vocab: &Vocab,
+    loc_pool: &[LocId],
+    plans: [&[Plan]; 2],
+    chance_seed: u64,
+    search_seed: [u64; 2],
+    deck_info: DeckInfo,
+    prior: Option<&OppPrior>,
+    nets: [Option<Arc<ValueNet>>; 2],
+    sib_search: &MatrixOptions,
+    hand_eval: EvalVersion,
+    game_id: u64,
+    round: u16,
+    root_id: u64,
+    share_search_noise: bool,
+    timings: Option<&mut SibGridTimings>,
+) -> Vec<SibSample> {
+    let t_setup = Instant::now();
     let g0 = plans[0].len();
     let g1 = plans[1].len();
     let mut pa = make_search_policy(
@@ -234,12 +282,19 @@ pub fn generate_sibling_grid(
         sib_search,
     );
     let weights = hand_eval.weights();
+    let mut leaf = st.clone();
+    let setup_secs = t_setup.elapsed().as_secs_f64();
+    let mut resolve_secs = 0.0;
+    let mut search_secs = 0.0;
+    let mut encode_secs = 0.0;
     let mut out = Vec::with_capacity(g0 * g1 * 2);
     for i in 0..g0 {
         for j in 0..g1 {
-            let mut leaf = st.clone();
+            let t_res = Instant::now();
+            leaf.clone_from_reuse(st);
             leaf.rng = Rng::new(chance_seed);
             game::resolve_round(db, &mut leaf, [&plans[0][i], &plans[1][j]]);
+            resolve_secs += t_res.elapsed().as_secs_f64();
             let term = [exact_leaf_value(&leaf, 0), exact_leaf_value(&leaf, 1)];
             let terminal = term[0].is_some() || term[1].is_some();
             let (v0, v1) = if terminal {
@@ -250,14 +305,21 @@ pub fn generate_sibling_grid(
                     (None, None) => unreachable!(),
                 }
             } else {
+                let t_search = Instant::now();
+                if share_search_noise {
+                    pa.reseed(search_seed[0]);
+                    pb.reseed(search_seed[1]);
+                }
                 let _ = pa.plan(&leaf, db, 0, loc_pool);
                 let _ = pb.plan(&leaf, db, 1, loc_pool);
+                search_secs += t_search.elapsed().as_secs_f64();
                 (
                     pa.last_value().unwrap_or(0.5),
                     pb.last_value().unwrap_or(0.5),
                 )
             };
             let raw = [v0, v1];
+            let t_enc = Instant::now();
             for seat in 0..2 {
                 let obs = obs_layout3(&leaf, db, seat, vocab);
                 let (dense, ids) = copy_layout3(&obs);
@@ -283,9 +345,39 @@ pub fn generate_sibling_grid(
                     chance_seed,
                 });
             }
+            encode_secs += t_enc.elapsed().as_secs_f64();
         }
     }
+    if let Some(t) = timings {
+        t.setup_secs += setup_secs;
+        t.resolve_secs += resolve_secs;
+        t.search_secs += search_secs;
+        t.encode_secs += encode_secs;
+    }
     out
+}
+
+/// Wall time inside one sibling grid, split so datagen can report if anything
+/// other than search + rules is expensive.
+#[derive(Clone, Debug, Default)]
+pub struct SibGridTimings {
+    pub resolve_secs: f64,
+    pub search_secs: f64,
+    pub encode_secs: f64,
+    pub setup_secs: f64,
+}
+
+impl SibGridTimings {
+    pub fn add(&mut self, other: &Self) {
+        self.resolve_secs += other.resolve_secs;
+        self.search_secs += other.search_secs;
+        self.encode_secs += other.encode_secs;
+        self.setup_secs += other.setup_secs;
+    }
+
+    pub fn total_secs(&self) -> f64 {
+        self.resolve_secs + self.search_secs + self.encode_secs + self.setup_secs
+    }
 }
 
 /// Seeds for the two leaf-search policies of one grid. Independent of chance.

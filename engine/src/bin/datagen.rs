@@ -199,9 +199,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             0.0
         };
+        let split = stats.sib_resolve_secs
+            + stats.sib_search_secs
+            + stats.sib_encode_secs
+            + stats.sib_setup_secs;
+        let pct = |x: f64| {
+            if split > 0.0 {
+                100.0 * x / split
+            } else {
+                0.0
+            }
+        };
         format!(
-            ", {} sib rows, {} sib leaves, {share:.1}% sib time, {lps:.1} leaves/s",
-            stats.sib_rows, stats.sib_leaves
+            ", {} sib rows, {} sib leaves, {share:.1}% sib time, {lps:.1} leaves/s \
+             (search {s:.1}% resolve {r:.1}% encode {e:.1}% setup {u:.1}%)",
+            stats.sib_rows,
+            stats.sib_leaves,
+            s = pct(stats.sib_search_secs),
+            r = pct(stats.sib_resolve_secs),
+            e = pct(stats.sib_encode_secs),
+            u = pct(stats.sib_setup_secs),
         )
     } else {
         String::new()

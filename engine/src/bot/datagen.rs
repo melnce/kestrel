@@ -152,6 +152,11 @@ pub struct DatagenStats {
     pub sib_leaves: usize,
     /// Wall time spent inside sibling resolve + leaf search, summed over games.
     pub sib_secs: f64,
+    /// Split of [`Self::sib_secs`]: rules, leaf search, encode, policy setup.
+    pub sib_resolve_secs: f64,
+    pub sib_search_secs: f64,
+    pub sib_encode_secs: f64,
+    pub sib_setup_secs: f64,
 }
 
 struct Sample {
@@ -193,6 +198,7 @@ struct GameOut {
     sib_roots: Vec<crate::bot::siblings::SibRootRecord>,
     sib_secs: f64,
     sib_leaves: usize,
+    sib_timings: crate::bot::siblings::SibGridTimings,
 }
 
 struct GameMeta {
@@ -323,6 +329,7 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
     let mut total_sib_rows = 0usize;
     let mut total_sib_leaves = 0usize;
     let mut total_sib_secs = 0.0f64;
+    let mut total_sib_timings = crate::bot::siblings::SibGridTimings::default();
     let mut truncated = 0u64;
     let mut budget_hits = 0u64;
     let mut max_triggers_per_round = 0u32;
@@ -428,6 +435,7 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
             total_sib_rows += g.siblings.len();
             total_sib_leaves += g.sib_leaves;
             total_sib_secs += g.sib_secs;
+            total_sib_timings.add(&g.sib_timings);
             buf.siblings.extend(g.siblings);
             buf.sib_roots.extend(g.sib_roots);
             if let Some(rec) = g.record {
@@ -495,6 +503,10 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
         sib_rows: total_sib_rows,
         sib_leaves: total_sib_leaves,
         sib_secs: total_sib_secs,
+        sib_resolve_secs: total_sib_timings.resolve_secs,
+        sib_search_secs: total_sib_timings.search_secs,
+        sib_encode_secs: total_sib_timings.encode_secs,
+        sib_setup_secs: total_sib_timings.setup_secs,
     };
     Ok(stats)
 }
@@ -621,6 +633,7 @@ fn play_one(
     let mut sib_roots: Vec<crate::bot::siblings::SibRootRecord> = Vec::new();
     let mut sib_secs = 0.0f64;
     let mut sib_leaves = 0usize;
+    let mut sib_timings = crate::bot::siblings::SibGridTimings::default();
     while st.phase == Phase::Plan && st.round <= cfg.max_rounds {
         count_positions(db, &st, &mut positions);
         // Both seats are encoded from this same `st` before either `plan()`, so
@@ -707,6 +720,7 @@ fn play_one(
                             gid,
                             st.round as u16,
                             root_id,
+                            Some(&mut sib_timings),
                         );
                         sib_secs += t_sib.elapsed().as_secs_f64();
                         sib_leaves += p0.len() * p1.len();
@@ -827,6 +841,7 @@ fn play_one(
         sib_roots,
         sib_secs,
         sib_leaves,
+        sib_timings,
     })
 }
 
