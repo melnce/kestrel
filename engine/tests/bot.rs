@@ -2655,6 +2655,54 @@ fn swap_unknown_hand_and_reverse_deck(st: &mut State, opp: usize) -> bool {
     st.players[opp].hand[hi].card != old
 }
 
+/// Layout-4 + `value_for_candidates` would score the real root. Refuse it.
+#[test]
+fn layout4_refuses_value_for_candidates() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::Arc;
+    let (db, decks, pool) = load();
+    let net = Arc::new(dummy_layout4_net(&db));
+    let st = opening(&db, decks, pool.clone(), 1);
+    let mut m = test_matrix(1);
+    m.value = Some(net.clone());
+    m.value_for_candidates = true;
+    let err = catch_unwind(AssertUnwindSafe(|| m.plan(&st, &db, 0, &pool)));
+    let msg = match err {
+        Ok(_) => panic!("expected panic for layout-4 value_for_candidates"),
+        Err(p) => p
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| p.downcast_ref::<&str>().map(|s| (*s).to_string()))
+            .unwrap_or_else(|| format!("{p:?}")),
+    };
+    assert!(
+        msg.contains("value_for_candidates") && msg.contains("layout-4"),
+        "panic message: {msg}"
+    );
+    let spec = kestrel_engine::bot::PolicySpec::parse("matrix-net:unused.json").unwrap();
+    let built = kestrel_engine::bot::build_policy(
+        &spec,
+        1,
+        DeckInfo::Closed,
+        None,
+        Some(net.clone()),
+        3,
+        6,
+    );
+    // Default value_for_candidates is off, so attaching an L4 net is allowed.
+    assert!(built.is_ok(), "{built:?}");
+    let spec_cands =
+        kestrel_engine::bot::PolicySpec::parse("matrix-net:unused.json@value_cands=1").unwrap();
+    let err =
+        kestrel_engine::bot::build_policy(&spec_cands, 1, DeckInfo::Closed, None, Some(net), 3, 6)
+            .err()
+            .expect("layout-4 + value_cands must fail at build_policy");
+    assert!(
+        err.contains("value_for_candidates") && err.contains("layout-4"),
+        "{err}"
+    );
+}
+
 /// Layout-4 nets may only see sampled worlds. Changing an unknown opponent
 /// hand identity and the order of the remaining deck (keeping the Open pool
 /// multiset) must not change the bot's plan, mix, or value.

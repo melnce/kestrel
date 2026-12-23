@@ -196,6 +196,9 @@ pub struct MatrixOptions {
     /// Saturated vs-pass tie-break in candidate generation and prune.
     /// Default on; `sat=0` is today's pass-only scores.
     pub sat: bool,
+    /// Score greedy/noisy candidates with the value net. Default off.
+    /// Refused when the attached net is layout 4 (would see the real root).
+    pub value_cands: bool,
 }
 
 impl Default for MatrixOptions {
@@ -229,6 +232,7 @@ impl Default for MatrixOptions {
             mutate_opp: None,
             pruneq: false,
             sat: true,
+            value_cands: false,
         }
     }
 }
@@ -292,6 +296,7 @@ impl MatrixOptions {
                 "mutate_opp" => opts.mutate_opp = Some(parse_usize(k, v)?),
                 "pruneq" => opts.pruneq = parse_bool(k, v)?,
                 "sat" => opts.sat = parse_bool(k, v)?,
+                "value_cands" => opts.value_cands = parse_bool(k, v)?,
                 other => return Err(format!("unknown matrix option {other}")),
             }
         }
@@ -413,6 +418,9 @@ impl fmt::Display for MatrixOptions {
         }
         if !self.sat {
             parts.push("sat=0".into());
+        }
+        if self.value_cands {
+            parts.push("value_cands=1".into());
         }
         write!(f, "{}", parts.join(","))
     }
@@ -719,6 +727,7 @@ impl MatrixPolicy {
         self.mutate_opp = opts.mutate_opp;
         self.pruneq = opts.pruneq;
         self.sat = opts.sat;
+        self.value_for_candidates = opts.value_cands;
         if !opts.mana {
             self.weights.max_mana = 0.0;
             self.weights.bonus_next_round = 0.0;
@@ -822,6 +831,12 @@ impl Policy for MatrixPolicy {
     }
 
     fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Plan {
+        if let Some(msg) = layout4_value_for_candidates_error(
+            self.value_for_candidates,
+            self.value.as_ref().map(|n| n.layout_version),
+        ) {
+            panic!("{msg}");
+        }
         let mut clock = PhaseClock::new();
         self.last_deep_max_delta = None;
         self.last_deep_subgames = 0;
@@ -1016,6 +1031,12 @@ impl Policy for MatrixPolicy {
     }
 
     fn candidate_eval(&self) -> Option<(&EvalWeights, Option<&ValueNet>)> {
+        if let Some(msg) = layout4_value_for_candidates_error(
+            self.value_for_candidates,
+            self.value.as_ref().map(|n| n.layout_version),
+        ) {
+            panic!("{msg}");
+        }
         let net = if self.value_for_candidates {
             self.value.as_deref()
         } else {
@@ -2281,6 +2302,25 @@ fn fill_payoffs_and_leaves(
     (payoffs, leaves)
 }
 
+/// Layout-4 nets may only score determinized worlds. `value_for_candidates`
+/// feeds the net into greedy/noisy candidate generation; those callers can
+/// pass the real root (datagen `candidate_eval`, a test that scores `st`).
+/// Refuse the combination instead of peeking.
+pub(crate) fn layout4_value_for_candidates_error(
+    value_for_candidates: bool,
+    layout_version: Option<u32>,
+) -> Option<String> {
+    if value_for_candidates && layout_version.unwrap_or(0) >= 4 {
+        Some(
+            "value_for_candidates is not supported with a layout-4 (full-view) net; \
+             candidate scoring would see the real hidden state"
+                .into(),
+        )
+    } else {
+        None
+    }
+}
+
 /// Layout-4 nets must not see the real hidden state. Average the sampled worlds
 /// (already determinized) instead of scoring `st` directly. Layouts 1–3 keep
 /// the historical `leaf_value(st, …)` path so their plans stay bit-identical.
@@ -2766,6 +2806,16 @@ mod tests {
         let a = vec![vec![0.1], vec![0.9]];
         let mana = vec![0, 1];
         assert_eq!(keep_shorter_tied_rows(&mine, &a, &mana), vec![0, 1]);
+    }
+
+    #[test]
+    fn layout4_value_for_candidates_error_is_clear() {
+        assert!(super::layout4_value_for_candidates_error(false, Some(4)).is_none());
+        assert!(super::layout4_value_for_candidates_error(true, Some(3)).is_none());
+        assert!(super::layout4_value_for_candidates_error(true, None).is_none());
+        let e = super::layout4_value_for_candidates_error(true, Some(4)).unwrap();
+        assert!(e.contains("layout-4"), "{e}");
+        assert!(e.contains("value_for_candidates"), "{e}");
     }
 
     #[test]

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import resource
 import shutil
 import subprocess
 import sys
@@ -1424,6 +1423,17 @@ def parity_check(
     print(f"parity perturb-check ok  (diff rose to {diff2:.3e})")
 
 
+def rss_suffix() -> str:
+    """Linux RSS figure; omitted on Windows where `resource` is missing."""
+    try:
+        import resource as _resource
+
+        rss_mb = _resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss / 1024.0
+        return f"  max_rss_mb {rss_mb:.1f}"
+    except Exception:
+        return ""
+
+
 def fmt_row(name: str, m: dict) -> str:
     auc = m["auc"]
     if auc is None or (isinstance(auc, float) and auc != auc):
@@ -1801,10 +1811,10 @@ def main() -> None:
             vl = log_loss(y_val[clean], val_p[clean])
         else:
             vl = float("inf")
-        rss_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         print(
             f"epoch {epoch:02d}  train_bce {total / max(n, 1):.4f}  val_logloss {vl:.4f}  "
-            f"epoch_s {time.perf_counter() - t_epoch:.2f}  max_rss_mb {rss_kb / 1024:.1f}"
+            f"epoch_s {time.perf_counter() - t_epoch:.2f}"
+            f"{rss_suffix()}"
         )
         if vl < best_loss - 1e-6:
             best_loss = vl

@@ -271,7 +271,7 @@ Windows PowerShell: see `py/README.md`.
 
 ## Candidate generation
 
-`MatrixPolicy.value: Option<Arc<ValueNet>>` scores **payoff-matrix leaves** with the net. Greedy / noisy candidate generation still uses the hand-written eval unless `value_for_candidates` is set (default **off**). Measure before turning it on. A residual net.json adds the hand-eval logit on that leaf; a zero-initialised last layer therefore plays as plain `matrix`.
+`MatrixPolicy.value: Option<Arc<ValueNet>>` scores **payoff-matrix leaves** with the net. Greedy / noisy candidate generation still uses the hand-written eval unless `value_for_candidates` is set (default **off**). Measure before turning it on. A residual net.json adds the hand-eval logit on that leaf; a zero-initialised last layer therefore plays as plain `matrix`. **Layout 4 refuses `value_for_candidates`:** combining them would score the real root; `plan` panics and `build_policy` returns an error.
 
 ## Honesty
 
