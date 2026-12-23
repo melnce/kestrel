@@ -127,34 +127,43 @@ fn empty_space_is_not_a_target_until_reserved() {
 /// (c) If the planned unit never enters, the later spell fizzles and nobody else is Shielded.
 ///
 /// Planned cards leave the hand at reveal start (A70), so Asanbosam can no
-/// longer discard a planned Lancelot. A realistic fizzle: B (priority) kills
-/// A's El Charro Negro (On Death −2 mana) before A's plays; Lancelot (4)
-/// then costs more than the remaining mana and returns to hand, while
-/// Defense Matrix is still spent.
+/// longer discard a planned Lancelot. Reveal no longer re-prices, so El Charro
+/// On Death −2 mana cannot bounce Lancelot. A8 (location full) is the fizzle
+/// that returns the unit; Defense Matrix still spends.
+fn occupy_loc0_s1_from_s0(st: &mut kestrel_engine::state::State) {
+    let mut u = st.board[0][0][0].clone().expect("s0 filler for A8");
+    u.uid = st.alloc_uid();
+    st.board[0][0][1] = Some(u);
+}
+
 #[test]
 fn planned_unit_fizzle_leaves_spell_with_no_target() {
     let db = load_sets();
     let mut st = board(&db);
     st.players[0].mana = 5;
     st.players[1].mana = 10;
-    st.priority = 1;
-    put_named(&db, &mut st, 0, 1, 0, "el-charro-negro");
+    put_named(&db, &mut st, 0, 0, 0, "musketeer");
+    put_named(&db, &mut st, 0, 0, 2, "roo");
     let lan = into_hand(&mut st, 0, db.id("lancelot").unwrap());
     let dm = into_hand(&mut st, 0, db.id("defense-matrix").unwrap());
-    let axe = into_hand(&mut st, 1, db.id("axe-throw").unwrap());
     let a = vec![
         pu(lan, 0, 1),
         ps(dm, vec![Target::Char { p: 0, l: 0, s: 1 }]),
     ];
-    let b = vec![ps(axe, vec![Target::Char { p: 0, l: 1, s: 0 }])];
+    let b: Vec<Play> = vec![];
     assert_eq!(plan::validate(&st, &db, 0, &a), Ok(()));
-    assert_eq!(plan::validate(&st, &db, 1, &b), Ok(()));
-    let accepted = game::resolve_round(&db, &mut st, [&a, &b]);
-    assert_eq!(accepted, [2, 1], "both plans stay accepted");
-    assert_eq!(card_id(&db, &st, 0, 0, 1), "-", "Lancelot never entered");
+    let accepted = game::with_after_set_aside(occupy_loc0_s1_from_s0, || {
+        game::resolve_round(&db, &mut st, [&a, &b])
+    });
+    assert_eq!(accepted, [2, 0], "both plans stay accepted");
+    assert_eq!(
+        card_id(&db, &st, 0, 0, 1),
+        "musketeer",
+        "Lancelot never entered"
+    );
     assert!(
         st.players[0].hand.iter().any(|h| h.uid == lan),
-        "fizzled Lancelot returned to hand (not discarded, not entersHand)"
+        "A8-fizzled Lancelot returned to hand (not discarded, not entersHand)"
     );
     let dm_id = db.id("defense-matrix").unwrap();
     assert!(

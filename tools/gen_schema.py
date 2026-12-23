@@ -122,7 +122,7 @@ EFFECTS = [
     E("move", {"target": ref("Selector"), "to": {"enum": [
         "chosenSpace", "randomSpaceHere", "anotherLocation", "left", "right", "anySpaceSwap",
         "randomSpace", "randomFreeHere"]}, "includeFaceDown": BOOL}, ["target", "to"]),
-    E("returnToHand", {"target": ref("Selector"), "keepHealth": BOOL, "andAcross": BOOL}, ["target"]),
+    E("returnToHand", {"target": ref("Selector"), "andAcross": BOOL}, ["target"]),
     E("transform", {"target": ref("Selector"), "into": STR, "copyOf": ref("Selector")}, ["target"]),
     E("mana", {"amount": INT, "when": {"enum": ["now", "nextRound", "permanent"]}, "player": PLAYER}, ["amount", "when"]),
     E("repeat", {"what": {"enum": ["eventAbility", "nextSpell"]}}, ["what"]),

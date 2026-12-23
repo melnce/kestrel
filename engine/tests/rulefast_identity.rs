@@ -1,7 +1,9 @@
 //! Bit-identity gate for rules + matrix search.
 //!
-//! Golden hashes regenerated after live-client 0.9.1 vod-rules.
-//! Method:
+//! Golden hashes regenerated after a destroyed cost dies before the rest of
+//! its list (live client 2026-12-23). Per-rule identity drift: Tigger 4/2000;
+//! planned-cost (A73) 167/2000; this rule (A74) 360/2000. `DECISIONS_HASH`
+//! also moved (search simulates the new death order). Method:
 //!   cargo test --release -p kestrel-engine --test rulefast_identity -- --nocapture
 //! On mismatch this test writes `tests/rulefast_identity.expected` with the
 //! computed constants (same pattern as `statics_exactness`).
@@ -17,6 +19,7 @@
 use kestrel_engine::bot::datagen::random_legal_deck;
 use kestrel_engine::bot::decks::load_deck_pool;
 use kestrel_engine::bot::{play_game, MatrixPolicy, Policy, PolicySpec, RandomPolicy};
+use kestrel_engine::card::{Ability, Effect, Trigger};
 use kestrel_engine::db::{CardDb, CardId, LocId};
 use kestrel_engine::game::{self, Setup};
 use kestrel_engine::plan::{Plan, Play, Target};
@@ -24,13 +27,13 @@ use kestrel_engine::rng::Rng;
 use kestrel_engine::state::{HandCard, Phase, State, Unit};
 
 /// FNV-1a of (a) post-round state + accepted counts + both plans, 2000 games.
-/// Regenerated after live-client 0.9.1 vod-rules. Method:
-/// `cargo test --release -p kestrel-engine --test rulefast_identity`.
-const GAMES_HASH: u64 = 0x2e8f1175724d6566;
+/// Regenerated after a destroyed cost dies before the rest of its list
+/// (live client 2026-12-23). Method: `cargo test --release -p kestrel-engine --test rulefast_identity`.
+const GAMES_HASH: u64 = 0xd62a6ceb8f11d65d;
 /// Number of rounds mixed into `GAMES_HASH` (extra check).
-const GAMES_ROUNDS: u64 = 17436;
+const GAMES_ROUNDS: u64 = 17427;
 /// FNV-1a of (b) plan + mix index/weight bits + value bits, 200 decisions.
-const DECISIONS_HASH: u64 = 0xd119043ebd2d8b65;
+const DECISIONS_HASH: u64 = 0x032ab44b83486f09;
 const DECISIONS_N: usize = 200;
 
 const N_GAMES: u64 = 2000;
@@ -140,6 +143,8 @@ fn hash_hand(h: &mut u64, c: &HandCard) {
         None => fnv_u8(h, 0),
     }
     fnv_u8(h, c.muted as u8);
+    // paid_cost is 0 at rest (prepaid only while set aside). Hashing it would
+    // mix an extra zero into every hand and drift every identity game.
 }
 
 /// Canonical state hash: every rules-visible field plus `known_hand` /
@@ -380,7 +385,8 @@ fn write_expected(games: u64, rounds: u64, decisions: u64, n: usize) {
          const DECISIONS_HASH: u64 = 0x{decisions:016x};\n\
          const DECISIONS_N: usize = {n};\n"
     );
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rulefast_identity.expected");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rulefast_identity.expected");
     std::fs::write(&path, &body).unwrap();
     eprintln!("wrote {}", path.display());
 }
@@ -397,17 +403,27 @@ fn pair_decks(
         let b = &meta[(game as usize / n) % n];
         [a.cards.clone(), b.cards.clone()]
     } else {
-        [
-            random_legal_deck(db, rng),
-            random_legal_deck(db, rng),
-        ]
+        [random_legal_deck(db, rng), random_legal_deck(db, rng)]
     }
+}
+
+fn mix_game_round(h: &mut u64, st: &State, accepted: [usize; 2], a: &Plan, b: &Plan) {
+    fnv_u32(h, st.round);
+    fnv_u8(h, st.priority);
+    fnv_usize_as_u64(h, accepted[0]);
+    fnv_usize_as_u64(h, accepted[1]);
+    hash_plan(h, a);
+    hash_plan(h, b);
+    hash_state(h, st);
 }
 
 fn games_hash(db: &CardDb, meta: &[kestrel_engine::bot::NamedDeck], pool: &[LocId]) -> (u64, u64) {
     let mut h = fnv_new();
     let mut rounds = 0u64;
     let mut rng = Rng::new(0xA70F_A57);
+    let mut dump = std::env::var("KE_DUMP_GAME_HASHES")
+        .ok()
+        .map(|p| std::fs::File::create(&p).unwrap_or_else(|e| panic!("dump {p}: {e}")));
     for game in 0..N_GAMES {
         let decks = pair_decks(meta, db, &mut rng, game);
         let mut st = game::new_game(
@@ -423,18 +439,18 @@ fn games_hash(db: &CardDb, meta: &[kestrel_engine::bot::NamedDeck], pool: &[LocI
             let mask = prng.below(16) as u8;
             game::mulligan(db, &mut st, p, mask);
         }
+        let mut gh = fnv_new();
         while st.phase == Phase::Plan && st.round <= 40 {
             let a = kestrel_engine::sim::random_plan(&st, db, 0, &mut prng);
             let b = kestrel_engine::sim::random_plan(&st, db, 1, &mut prng);
             let accepted = game::resolve_round(db, &mut st, [&a, &b]);
-            fnv_u32(&mut h, st.round);
-            fnv_u8(&mut h, st.priority);
-            fnv_usize_as_u64(&mut h, accepted[0]);
-            fnv_usize_as_u64(&mut h, accepted[1]);
-            hash_plan(&mut h, &a);
-            hash_plan(&mut h, &b);
-            hash_state(&mut h, &st);
+            mix_game_round(&mut h, &st, accepted, &a, &b);
+            mix_game_round(&mut gh, &st, accepted, &a, &b);
             rounds += 1;
+        }
+        if let Some(f) = dump.as_mut() {
+            use std::io::Write;
+            writeln!(f, "{game} {gh:016x}").expect("dump game hash");
         }
     }
     (h, rounds)
@@ -478,13 +494,7 @@ fn decisions_hash(
             fn mulligan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> u8 {
                 self.inner.mulligan(st, db, me, loc_pool)
             }
-            fn plan(
-                &mut self,
-                st: &State,
-                db: &CardDb,
-                me: usize,
-                loc_pool: &[LocId],
-            ) -> Plan {
+            fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Plan {
                 let p = self.inner.plan(st, db, me, loc_pool);
                 if st.round >= 2 && *self.n < self.want {
                     let (mix, weights) = self.inner.last_mix().expect("mix");
@@ -515,14 +525,7 @@ fn decisions_hash(
             want: N_DECISIONS,
         };
         let mut rand = RandomPolicy::new(70_000 + game);
-        let _ = play_game(
-            db,
-            decks,
-            pool,
-            400 + game,
-            12,
-            [&mut rec, &mut rand],
-        );
+        let _ = play_game(db, decks, pool, 400 + game, 12, [&mut rec, &mut rand]);
         game += 1;
         if game > 400 {
             break;
@@ -570,4 +573,143 @@ fn rulefast_identity_matches_origin_main() {
     }
     assert!(n >= 200, "need ≥200 decisions, got {n}");
     assert!(rounds >= 2000, "need ≥2000 rounds mixed, got {rounds}");
+}
+
+const DESTROY_THEN_IDENTITY_DRIFT_GAMES: [u64; 360] = [
+    2, 10, 31, 33, 60, 61, 88, 101, 105, 113, 125, 127, 161, 163, 191, 208, 218, 241, 244, 245,
+    259, 271, 273, 283, 285, 293, 316, 317, 318, 319, 322, 323, 327, 330, 333, 337, 345, 349, 350,
+    351, 352, 363, 365, 366, 368, 375, 377, 386, 391, 397, 404, 408, 411, 417, 420, 422, 426, 429,
+    436, 439, 441, 442, 443, 444, 445, 452, 454, 455, 463, 464, 465, 466, 471, 476, 479, 489, 491,
+    496, 499, 501, 505, 506, 511, 513, 516, 521, 523, 524, 526, 533, 534, 535, 536, 538, 539, 543,
+    544, 545, 548, 552, 553, 557, 559, 561, 562, 565, 572, 573, 574, 580, 582, 583, 585, 590, 592,
+    598, 601, 605, 609, 620, 625, 627, 634, 637, 665, 682, 684, 692, 693, 711, 720, 724, 733, 747,
+    753, 757, 759, 761, 783, 792, 794, 795, 802, 803, 805, 806, 807, 808, 809, 810, 812, 813, 814,
+    819, 821, 823, 829, 831, 832, 834, 835, 836, 838, 840, 842, 844, 849, 850, 851, 853, 856, 857,
+    859, 860, 861, 862, 869, 873, 878, 879, 884, 885, 886, 888, 891, 892, 894, 897, 898, 899, 905,
+    906, 908, 909, 915, 917, 919, 921, 932, 933, 934, 936, 937, 943, 948, 950, 952, 955, 956, 957,
+    959, 960, 966, 968, 971, 972, 977, 978, 980, 981, 982, 983, 985, 988, 989, 992, 994, 995, 998,
+    1000, 1001, 1006, 1015, 1025, 1029, 1036, 1042, 1045, 1051, 1071, 1078, 1090, 1091, 1098, 1099,
+    1138, 1145, 1152, 1163, 1167, 1186, 1204, 1206, 1226, 1238, 1242, 1248, 1269, 1273, 1274, 1278,
+    1282, 1286, 1295, 1312, 1313, 1317, 1352, 1353, 1357, 1359, 1360, 1376, 1384, 1386, 1387, 1391,
+    1395, 1408, 1410, 1421, 1422, 1443, 1451, 1465, 1468, 1479, 1498, 1501, 1529, 1531, 1536, 1552,
+    1556, 1557, 1564, 1567, 1569, 1570, 1574, 1586, 1590, 1591, 1595, 1597, 1598, 1619, 1621, 1630,
+    1632, 1639, 1641, 1646, 1655, 1657, 1658, 1668, 1672, 1682, 1700, 1704, 1707, 1710, 1712, 1716,
+    1724, 1728, 1733, 1734, 1751, 1752, 1755, 1764, 1770, 1772, 1786, 1787, 1791, 1798, 1805, 1831,
+    1840, 1851, 1867, 1874, 1875, 1886, 1889, 1897, 1916, 1931, 1937, 1949, 1963, 1969, 1975, 1977,
+    1990, 1991, 1997,
+];
+
+fn effects_destroy_then_more(db: &CardDb, effects: &[Effect]) -> bool {
+    effects.iter().enumerate().any(|(i, e)| match e {
+        Effect::Destroy { .. } => i + 1 < effects.len(),
+        Effect::Choose { options } => options.iter().any(|o| effects_destroy_then_more(db, o)),
+        Effect::If {
+            then, otherwise, ..
+        } => {
+            effects_destroy_then_more(db, then)
+                || otherwise
+                    .as_ref()
+                    .is_some_and(|o| effects_destroy_then_more(db, o))
+        }
+        Effect::Chance { effects, .. } | Effect::Delayed { effects, .. } => {
+            effects_destroy_then_more(db, effects)
+        }
+        Effect::Cast { card } => db
+            .id(card)
+            .ok()
+            .is_some_and(|cid| card_play_destroy_then_more(db, cid)),
+        _ => false,
+    })
+}
+
+fn card_play_destroy_then_more(db: &CardDb, cid: CardId) -> bool {
+    let c = db.card(cid);
+    if let Some(sp) = &c.spell {
+        if effects_destroy_then_more(db, &sp.effects) {
+            return true;
+        }
+    }
+    for ab in &c.abilities {
+        if let Ability::Triggered {
+            on: Trigger::Reveal,
+            effects,
+            ..
+        } = ab
+        {
+            if effects_destroy_then_more(db, effects) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn plan_has_destroy_then_more(db: &CardDb, st: &State, p: usize, plan: &Plan) -> bool {
+    for play in plan {
+        let uid = match play {
+            Play::Unit { hand, .. } | Play::Spell { hand, .. } => *hand,
+            Play::Move { .. } => continue,
+        };
+        if let Some(h) = st.players[p].hand.iter().find(|h| h.uid == uid) {
+            if card_play_destroy_then_more(db, h.card) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[test]
+fn destroy_then_identity_drift_games_have_post_destroy_effect() {
+    let db = load_db();
+    let meta_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../decks/meta");
+    let meta = load_deck_pool(&db, &meta_dir).expect("decks/meta");
+    let pool = db.supported_locations();
+    let want: std::collections::HashSet<u64> =
+        DESTROY_THEN_IDENTITY_DRIFT_GAMES.iter().copied().collect();
+    let mut rng = Rng::new(0xA70F_A57);
+    let mut empty = Vec::new();
+    let mut sample = Vec::new();
+    for game in 0..N_GAMES {
+        let decks = pair_decks(&meta, &db, &mut rng, game);
+        if !want.contains(&game) {
+            continue;
+        }
+        let mut st = game::new_game(
+            &db,
+            &Setup {
+                decks,
+                location_pool: pool.to_vec(),
+                seed: 10_000 + game,
+            },
+        );
+        let mut prng = Rng::new(0xC0FFEE ^ game.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        for p in 0..2 {
+            let mask = prng.below(16) as u8;
+            game::mulligan(&db, &mut st, p, mask);
+        }
+        let mut hits = Vec::new();
+        while st.phase == Phase::Plan && st.round <= 40 {
+            let a = kestrel_engine::sim::random_plan(&st, &db, 0, &mut prng);
+            let b = kestrel_engine::sim::random_plan(&st, &db, 1, &mut prng);
+            for (p, plan) in [(0, &a), (1, &b)] {
+                if plan_has_destroy_then_more(&db, &st, p, plan) {
+                    hits.push(format!("r{} p{p}", st.round));
+                }
+            }
+            let _ = game::resolve_round(&db, &mut st, [&a, &b]);
+        }
+        if hits.is_empty() {
+            empty.push(game);
+        } else if sample.len() < 12 {
+            sample.push(format!("game {game}: {}", hits.join(", ")));
+        }
+    }
+    for line in &sample {
+        eprintln!("{line}");
+    }
+    assert!(
+        empty.is_empty(),
+        "A74 identity games with no play whose list has an effect after destroy: {empty:?}"
+    );
 }

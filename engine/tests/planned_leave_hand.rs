@@ -18,28 +18,51 @@ fn loc(db: &CardDb, st: &mut State, l: usize, name: &str) {
 }
 
 fn play_unit(hand: Uid, l: u8, s: u8) -> Play {
-    Play::Unit { hand, l, s, targets: vec![], choices: vec![] }
+    Play::Unit {
+        hand,
+        l,
+        s,
+        targets: vec![],
+        choices: vec![],
+    }
 }
 
 fn play_unit_t(hand: Uid, l: u8, s: u8, targets: Vec<Target>) -> Play {
-    Play::Unit { hand, l, s, targets, choices: vec![] }
+    Play::Unit {
+        hand,
+        l,
+        s,
+        targets,
+        choices: vec![],
+    }
 }
 
 fn play_spell(hand: Uid, targets: Vec<Target>) -> Play {
-    Play::Spell { hand, targets, choices: vec![] }
+    Play::Spell {
+        hand,
+        targets,
+        choices: vec![],
+    }
 }
 
 fn step_named<'a>(steps: &'a [game::Step], needle: &str) -> &'a game::Step {
-    steps.iter().find(|s| s.label.contains(needle)).unwrap_or_else(|| {
-        panic!(
-            "missing step containing {needle:?}; have {:?}",
-            steps.iter().map(|s| s.label.as_str()).collect::<Vec<_>>()
-        )
-    })
+    steps
+        .iter()
+        .find(|s| s.label.contains(needle))
+        .unwrap_or_else(|| {
+            panic!(
+                "missing step containing {needle:?}; have {:?}",
+                steps.iter().map(|s| s.label.as_str()).collect::<Vec<_>>()
+            )
+        })
 }
 
 fn hand_ids(db: &CardDb, st: &State, p: usize) -> Vec<String> {
-    st.players[p].hand.iter().map(|h| db.card(h.card).id.clone()).collect()
+    st.players[p]
+        .hand
+        .iter()
+        .map(|h| db.card(h.card).id.clone())
+        .collect()
 }
 
 fn count_id(db: &CardDb, st: &State, p: usize, id: &str) -> usize {
@@ -48,7 +71,11 @@ fn count_id(db: &CardDb, st: &State, p: usize, id: &str) -> usize {
 }
 
 fn spell_count(db: &CardDb, st: &State, p: usize) -> usize {
-    st.players[p].hand.iter().filter(|h| db.card(h.card).kind == Kind::Spell).count()
+    st.players[p]
+        .hand
+        .iter()
+        .filter(|h| db.card(h.card).kind == Kind::Spell)
+        .count()
 }
 
 /// 1. Mary at Mirror Dimension, hand [mary, 3 musketeer], Sherlock already on
@@ -67,7 +94,11 @@ fn mary_at_mirror_hand_excludes_mary_sherlock_plus_two() {
         into_hand(&mut st, 0, db.id("musketeer").unwrap());
     }
     assert_eq!(st.players[0].hand.len(), 4);
-    let mv = Play::Move { unit: roo, l: 2, s: 1 };
+    let mv = Play::Move {
+        unit: roo,
+        l: 2,
+        s: 1,
+    };
     let (acc, steps) =
         game::resolve_round_steps(&db, &mut st, [&vec![mv, play_unit(mary, 0, 0)], &vec![]]);
     assert_eq!(acc, [2, 0], "plans rejected");
@@ -110,7 +141,11 @@ fn hand_limit_two_lambs_fit_once_plans_leave() {
         into_hand(&mut st, 0, db.id("musketeer").unwrap());
     }
     assert_eq!(st.players[0].hand.len(), 10);
-    let plan = vec![play_unit(mary, 0, 0), play_unit(m1, 1, 0), play_unit(m2, 1, 1)];
+    let plan = vec![
+        play_unit(mary, 0, 0),
+        play_unit(m1, 1, 0),
+        play_unit(m2, 1, 1),
+    ];
     let (acc, steps) = game::resolve_round_steps(&db, &mut st, [&plan, &vec![]]);
     assert_eq!(acc, [3, 0], "plans rejected");
     let after = &step_named(&steps, "plays Mary").state;
@@ -137,9 +172,20 @@ fn genie_does_not_discard_planned_musketeer() {
     let (acc, steps) = game::resolve_round_steps(&db, &mut st, [&plan, &vec![]]);
     assert_eq!(acc, [2, 0], "plans rejected");
     let after_musk = &step_named(&steps, "plays Musketeer").state;
-    assert_eq!(after_musk.board[0][0][1].as_ref().unwrap().card, db.id("musketeer").unwrap());
-    assert_eq!(count_id(&db, after_musk, 0, "mouse"), 0, "only the unplanned Mouse is discarded");
-    assert_eq!(spell_count(&db, after_musk, 0), 3, "Genie added 3 spells; Musketeer was not discarded");
+    assert_eq!(
+        after_musk.board[0][0][1].as_ref().unwrap().card,
+        db.id("musketeer").unwrap()
+    );
+    assert_eq!(
+        count_id(&db, after_musk, 0, "mouse"),
+        0,
+        "only the unplanned Mouse is discarded"
+    );
+    assert_eq!(
+        spell_count(&db, after_musk, 0),
+        3,
+        "Genie added 3 spells; Musketeer was not discarded"
+    );
     assert_eq!(after_musk.players[0].hand.len(), 3);
 }
 
@@ -161,8 +207,16 @@ fn ahab_discards_unplanned_not_planned_higher_cost() {
     let (acc, steps) = game::resolve_round_steps(&db, &mut st, [&plan, &vec![]]);
     assert_eq!(acc, [2, 0], "plans rejected");
     let after_ahab = &step_named(&steps, "plays Captain Ahab").state;
-    assert_eq!(count_id(&db, after_ahab, 0, "musketeer"), 0, "unplanned cheaper card discarded");
-    assert_eq!(count_id(&db, after_ahab, 0, "sherlock"), 0, "planned Sherlock is set aside, not discarded");
+    assert_eq!(
+        count_id(&db, after_ahab, 0, "musketeer"),
+        0,
+        "unplanned cheaper card discarded"
+    );
+    assert_eq!(
+        count_id(&db, after_ahab, 0, "sherlock"),
+        0,
+        "planned Sherlock is set aside, not discarded"
+    );
     let after_sh = &step_named(&steps, "plays Sherlock").state;
     assert_eq!(
         after_sh.board[0][0][1].as_ref().unwrap().card,
@@ -185,56 +239,75 @@ fn genie_does_not_discard_planned_spell() {
     assert_eq!(acc, [2, 0], "plans rejected");
     let after = &step_named(&steps, "casts Merlin's Prophecy").state;
     assert!(
-        after.players[0].graveyard.iter().any(|&c| c == db.id("merlins-prophecy").unwrap()),
+        after.players[0]
+            .graveyard
+            .iter()
+            .any(|&c| c == db.id("merlins-prophecy").unwrap()),
         "planned spell still resolved"
     );
     assert_eq!(spell_count(&db, after, 0), 3);
     assert_eq!(count_id(&db, after, 0, "mouse"), 0);
-    assert_eq!(after.repeat_next_spell[0], 1, "Merlin's Prophecy set the flag");
+    assert_eq!(
+        after.repeat_next_spell[0], 1,
+        "Merlin's Prophecy set the flag"
+    );
 }
 
 /// 6. A play that cannot resolve puts its card back in hand, with no Sherlock
-/// buff. Bass Reeves (priority) raises the opponent's spell cost after planning.
+/// buff. A8 (location full) is the remaining fizzle that returns a card;
+/// reveal no longer re-prices, so Bass Reeves cannot bounce a planned spell.
+fn occupy_loc0_s0_from_s1(st: &mut State) {
+    let mut u = st.board[0][0][1].clone().expect("s1 filler for A8");
+    u.uid = st.alloc_uid();
+    st.board[0][0][0] = Some(u);
+}
+
 #[test]
 fn fizzle_returns_card_to_hand_without_enters_hand() {
     let db = load_sets();
     let mut st = board(&db);
-    st.players[0].mana = 2;
+    st.players[0].mana = 4;
     st.players[1].mana = 10;
     st.priority = 1;
     put_named(&db, &mut st, 0, 1, 0, "sherlock");
-    put_named(&db, &mut st, 1, 1, 0, "musketeer");
-    let axe = into_hand(&mut st, 0, db.id("axe-throw").unwrap());
+    put_named(&db, &mut st, 0, 0, 1, "musketeer");
+    put_named(&db, &mut st, 0, 0, 2, "roo");
     into_hand(&mut st, 0, db.id("musketeer").unwrap());
+    let toto = into_hand(&mut st, 0, db.id("toto").unwrap());
     let bass = into_hand(&mut st, 1, db.id("bass-reeves").unwrap());
-    let spell = play_spell(axe, vec![Target::Char { p: 1, l: 1, s: 0 }]);
-    let (acc, steps) = game::resolve_round_steps(
-        &db,
-        &mut st,
-        [&vec![spell], &vec![play_unit(bass, 0, 0)]],
-    );
+    let (acc, steps) = game::with_after_set_aside(occupy_loc0_s0_from_s1, || {
+        game::resolve_round_steps(
+            &db,
+            &mut st,
+            [&vec![play_unit(toto, 0, 0)], &vec![play_unit(bass, 0, 0)]],
+        )
+    });
     assert_eq!(acc, [1, 1], "plans rejected");
     let after_bass = &step_named(&steps, "plays Bass Reeves").state;
     assert_eq!(
-        count_id(&db, after_bass, 0, "axe-throw"),
+        count_id(&db, after_bass, 0, "toto"),
         0,
-        "planned spell has already left the hand when Bass Reeves reveals"
+        "planned unit has already left the hand when Bass Reeves reveals"
     );
-    let after_axe = step_named(&steps, "casts Axe Throw");
+    let after_toto = step_named(&steps, "plays Toto");
     assert!(
-        after_axe.label.contains("Axe Throw"),
-        "play_label must find the set-aside spell, got {:?}",
-        after_axe.label
+        after_toto.label.contains("Toto"),
+        "play_label must find the set-aside unit, got {:?}",
+        after_toto.label
     );
-    let ids = hand_ids(&db, &after_axe.state, 0);
+    let ids = hand_ids(&db, &after_toto.state, 0);
     assert_eq!(
         ids.last().map(String::as_str),
-        Some("axe-throw"),
-        "fizzled spell returns to the end of the hand, not as a new draw: {ids:?}"
+        Some("toto"),
+        "A8-fizzled unit returns to the end of the hand, not as a new draw: {ids:?}"
     );
-    assert_eq!(count_id(&db, &after_axe.state, 0, "axe-throw"), 1);
-    assert_eq!(power(&db, &after_axe.state, 0, 1, 0), 2, "return is not entersHand");
-    assert_eq!(health(&db, &after_axe.state, 0, 1, 0), 2);
+    assert_eq!(count_id(&db, &after_toto.state, 0, "toto"), 1);
+    assert_eq!(
+        power(&db, &after_toto.state, 0, 1, 0),
+        2,
+        "return is not entersHand"
+    );
+    assert_eq!(health(&db, &after_toto.state, 0, 1, 0), 2);
 }
 
 /// 7. A hand buff received in an earlier round still applies to a planned
@@ -246,7 +319,8 @@ fn earlier_hand_buff_still_applies_when_planned_unit_enters() {
     st.players[0].mana = 10;
     let musk = into_hand(&mut st, 0, db.id("musketeer").unwrap());
     st.hand_deltas.push((musk, 2, 2));
-    let (acc, steps) = game::resolve_round_steps(&db, &mut st, [&vec![play_unit(musk, 0, 0)], &vec![]]);
+    let (acc, steps) =
+        game::resolve_round_steps(&db, &mut st, [&vec![play_unit(musk, 0, 0)], &vec![]]);
     assert_eq!(acc, [1, 0], "plans rejected");
     let after = &step_named(&steps, "plays Musketeer").state;
     let u = after.board[0][0][0].as_ref().expect("Musketeer entered");
@@ -270,6 +344,9 @@ fn planned_aside_empty_at_rest_and_omitted_from_snapshots() {
     assert!(
         v["state"].get("planned_aside").is_none() && v["state"].get("plannedAside").is_none(),
         "set-aside list must not appear in snapshots: {}",
-        v["state"].as_object().map(|o| o.keys().cloned().collect::<Vec<_>>().join(",")).unwrap_or_default()
+        v["state"]
+            .as_object()
+            .map(|o| o.keys().cloned().collect::<Vec<_>>().join(","))
+            .unwrap_or_default()
     );
 }

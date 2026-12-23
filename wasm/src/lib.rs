@@ -1862,6 +1862,7 @@ mod tests {
                 temporary: false,
                 discard_before_combat: None,
                 muted: false,
+                paid_cost: 0,
             },
             HandCard {
                 uid: uid_a,
@@ -1870,6 +1871,7 @@ mod tests {
                 temporary: false,
                 discard_before_combat: None,
                 muted: false,
+                paid_cost: 0,
             },
             HandCard {
                 uid: uid_b,
@@ -1878,6 +1880,7 @@ mod tests {
                 temporary: false,
                 discard_before_combat: None,
                 muted: false,
+                paid_cost: 0,
             },
         ];
         g.state.hand_deltas = vec![(uid_k, 2, 2)];
@@ -1946,6 +1949,7 @@ mod tests {
                 temporary: false,
                 discard_before_combat: None,
                 muted: false,
+                paid_cost: 0,
             },
             HandCard {
                 uid: g.state.alloc_uid(),
@@ -1954,6 +1958,7 @@ mod tests {
                 temporary: false,
                 discard_before_combat: None,
                 muted: false,
+                paid_cost: 0,
             },
         ];
         g.state.known_hand[1].clear();
@@ -2006,6 +2011,7 @@ mod tests {
                 temporary: false,
                 discard_before_combat: None,
                 muted: false,
+                paid_cost: 0,
             },
             HandCard {
                 uid: uid_u,
@@ -2014,6 +2020,7 @@ mod tests {
                 temporary: false,
                 discard_before_combat: None,
                 muted: false,
+                paid_cost: 0,
             },
         ];
         g.state.known_hand[1] = vec![(uid_k, musk)];
@@ -2070,6 +2077,7 @@ mod tests {
                 temporary: false,
                 discard_before_combat: None,
                 muted: false,
+                paid_cost: 0,
             },
             HandCard {
                 uid: uid_s,
@@ -2078,6 +2086,7 @@ mod tests {
                 temporary: false,
                 discard_before_combat: Some(2),
                 muted: false,
+                paid_cost: 0,
             },
         ];
         g.state.known_hand[1].clear();

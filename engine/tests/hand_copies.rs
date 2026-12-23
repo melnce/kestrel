@@ -76,7 +76,9 @@ fn legal_plays_lists_copies_that_differ_only_in_discard_before_combat() {
         card: musk,
         cost_delta: 0,
         temporary: false,
-        discard_before_combat: None, muted: false,
+        discard_before_combat: None,
+        muted: false,
+        paid_cost: 0,
     });
     let b = st.alloc_uid();
     st.players[0].hand.push(HandCard {
@@ -84,7 +86,9 @@ fn legal_plays_lists_copies_that_differ_only_in_discard_before_combat() {
         card: musk,
         cost_delta: 0,
         temporary: false,
-        discard_before_combat: Some(1), muted: false,
+        discard_before_combat: Some(1),
+        muted: false,
+        paid_cost: 0,
     });
     let legal = plan::legal_plays(&st, &db, 0, &PlanState::new(&st, 0));
     let uids = hand_uids_in_legal(&legal);
@@ -171,10 +175,7 @@ fn ashen_grove_newest_copy_discards_oldest_oldest_copy_discards_y() {
         st.players[0].graveyard.contains(&musk),
         "the oldest X went to the graveyard"
     );
-    assert!(
-        st.players[0].hand.iter().any(|h| h.uid == y),
-        "Y remains"
-    );
+    assert!(st.players[0].hand.iter().any(|h| h.uid == y), "Y remains");
 
     let mut st = board(&db);
     let (oldest_x, y, newest_x) = setup(&mut st);

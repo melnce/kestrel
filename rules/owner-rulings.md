@@ -57,3 +57,19 @@ Chris's answers, verbatim where short. Newest last. A ruling supersedes printed 
 ## 2026-12-22 (Ballroom / token return to hand)
 
 - **Tokens returned to hand (Chris, 2026-12-22):** on Ballroom ("After combat, return a random character here to it's owner's hand for both players."): "didnt put it into our hands. it destroyed them". A token character returned from play to a hand goes to its owner's hand like any other character. Dying or discarded tokens still leave no graveyard card. No official text found. [A71]
+
+## 2026-12-23 (buffs on return to hand)
+
+- **Every card keeps its ⚔️ and ❤️ buffs when it returns to hand (Chris, 2026-12-23):** whatever returns it (Stroke of Midnight, Glass Slipper, White Queen, Barry, Butch Cassidy, Midnight Belltower, Tigger, a graveyard return such as Dracula, …). Shield and Double Attack grants still do not persist. [A11] [A60]
+
+## 2026-12-23 (Genie / Captain Ahab vs already-played cards)
+
+- **Cards already played this round cannot be discarded by Genie or Captain Ahab (Chris, 2026-12-23):** a unit or spell that has already been played this round is not a legal discard for Genie or Captain Ahab. Matches A70: planned cards leave the hand at the start of reveal and cannot be discarded.
+
+## 2026-12-23 (planned card price is fixed)
+
+- **Costs are paid at planning and fixed there (live client 0.9.1, 2026-12-23):** round 3, both players 4 mana; the priority player reveals Bass Reeves ("Your opponent's spells cost 2 more to play"); the opponent's earlier planned Toto (1), Defense Matrix (0), and En Passant (3) all resolve at exactly those prices. Mana is spent during planning; nothing that happens during the reveal changes the price of a planned card. [A73]
+
+## 2026-12-23 (destroyed cost dies before the rest of the effect)
+
+- **A destroyed cost dies before later effects of the same list (live client 0.9.1, 2026-12-23):** Off With Your Head! on Mary: Mary leaves, her On Death resolves, Queen of Hearts repeats it, then the copies appear. On Frank's Monster: it is destroyed, Rebirth brings it back, then the copies appear (base stats, not the reborn unit). Trash for Treasure on Golden Egg: the Golden Goose arrives, then the two cards are drawn; same with Three Blind Mice. [A74]

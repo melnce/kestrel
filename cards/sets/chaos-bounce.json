@@ -364,7 +364,7 @@
     "on": {"event": "afterCombat"},
     "printed": "After combat, I return to your hand and double my ⚔️.",
     "do": [
-     {"op": "returnToHand", "target": {"pick": "self"}, "keepHealth": false, "as": "t"},
+     {"op": "returnToHand", "target": {"pick": "self"}, "as": "t"},
      {"op": "buff", "target": {"pick": "bound", "ref": "t", "zone": "hand"}, "multiplyPower": 2, "until": "permanent"}
     ]
    }

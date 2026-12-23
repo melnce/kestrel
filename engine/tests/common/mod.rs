@@ -15,12 +15,18 @@ pub fn load_sets() -> CardDb {
 pub fn board(db: &CardDb) -> State {
     let leg = db.id("king-arthur").unwrap();
     let v = db.id("musketeer").unwrap();
-    let deck: Vec<u16> = std::iter::once(leg).chain(std::iter::repeat(v).take(24)).collect();
+    let deck: Vec<u16> = std::iter::once(leg)
+        .chain(std::iter::repeat(v).take(24))
+        .collect();
     // The Well only does something when a character is played here.
     let blank = db.loc_id("loc-the-well").unwrap();
     let mut st = game::new_game(
         db,
-        &Setup { decks: [deck.clone(), deck], location_pool: vec![blank; 3], seed: 7 },
+        &Setup {
+            decks: [deck.clone(), deck],
+            location_pool: vec![blank; 3],
+            seed: 7,
+        },
     );
     game::mulligan(db, &mut st, 0, 0);
     game::mulligan(db, &mut st, 1, 0);
@@ -64,7 +70,15 @@ pub fn put_named(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, name
 
 pub fn into_hand(st: &mut State, p: usize, card: kestrel_engine::db::CardId) -> Uid {
     let uid = st.alloc_uid();
-    st.players[p].hand.push(HandCard { uid, card, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false });
+    st.players[p].hand.push(HandCard {
+        uid,
+        card,
+        cost_delta: 0,
+        temporary: false,
+        discard_before_combat: None,
+        muted: false,
+        paid_cost: 0,
+    });
     uid
 }
 
@@ -107,7 +121,13 @@ pub fn health(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> i32 {
     kestrel_engine::game::unit_health(db, st, p, l, s)
 }
 
-pub fn traits(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> kestrel_engine::card::Traits {
+pub fn traits(
+    db: &CardDb,
+    st: &State,
+    p: usize,
+    l: usize,
+    s: usize,
+) -> kestrel_engine::card::Traits {
     kestrel_engine::game::unit_traits(db, st, p, l, s)
 }
 

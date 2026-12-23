@@ -318,7 +318,7 @@ fn full_hand_burns_the_draw() {
     let v = db.id("vanilla").unwrap();
     for _ in 0..HAND_LIMIT {
         let uid = st.alloc_uid();
-        st.players[0].hand.push(HandCard { uid, card: v, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false });
+        st.players[0].hand.push(HandCard { uid, card: v, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false, paid_cost: 0 });
     }
     let deck = st.players[0].deck.len();
     fight(&db, &mut st);
@@ -356,9 +356,9 @@ fn priority_alternates_and_priority_plays_resolve_first() {
     // Player 0 (priority) bolts space (0,0) of player 1; player 1 plays a unit there.
     // Player 0's bolt resolves first and finds the space empty: it fizzles.
     let b = st.alloc_uid();
-    st.players[0].hand.push(HandCard { uid: b, card: bolt, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false });
+    st.players[0].hand.push(HandCard { uid: b, card: bolt, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false, paid_cost: 0 });
     let u = st.alloc_uid();
-    st.players[1].hand.push(HandCard { uid: u, card: v, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false });
+    st.players[1].hand.push(HandCard { uid: u, card: v, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false, paid_cost: 0 });
     let x = put(&mut st, 1, 2, 2, 0, 5, t());
     // Bolt can only be planned at a character present now: target the one at (2,2).
     let p0 = vec![Play::Spell { hand: b, targets: vec![Target::Char { p: 1, l: 2, s: 2 }], choices: vec![] }];
@@ -379,7 +379,7 @@ fn illegal_plays_are_cut() {
     let mut st = board(&db);
     let bolt = db.id("bolt").unwrap();
     let b = st.alloc_uid();
-    st.players[0].hand.push(HandCard { uid: b, card: bolt, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false });
+    st.players[0].hand.push(HandCard { uid: b, card: bolt, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false, paid_cost: 0 });
     // No enemy character: the bolt has no target and is illegal.
     let p0 = vec![Play::Spell { hand: b, targets: vec![Target::Char { p: 1, l: 0, s: 0 }], choices: vec![] }];
     let acc = game::resolve_round(&db, &mut st, [&p0, &vec![]]);

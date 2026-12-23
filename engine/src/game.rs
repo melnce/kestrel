@@ -44,6 +44,10 @@ enum Ref {
 #[derive(Debug, Clone, Copy)]
 enum Bound {
     Unit(Uid),
+    /// Card and original space of a unit at the moment `destroy` bound it
+    /// (A74). Later effects in the same list use this after that death is
+    /// processed; they must not follow a Rebirth replacement.
+    Dead { card: CardId, loc: u8, space: u8 },
     Hand(usize, Uid),
     Card(CardId),
 }
@@ -391,7 +395,7 @@ pub fn new_game(db: &CardDb, setup: &Setup) -> State {
         for _ in 0..4 {
             let card = draw_card_id(&mut st, p).expect("deck has 25 cards");
             let uid = st.alloc_uid();
-            st.players[p].hand.push(HandCard { uid, card, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false });
+            st.players[p].hand.push(HandCard { uid, card, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false, paid_cost: 0 });
         }
     }
     st
@@ -427,7 +431,7 @@ pub fn mulligan(db: &CardDb, st: &mut State, p: usize, mask: u8) {
     for _ in 0..back.len() {
         let Some(card) = draw_card_id(st, p) else { break };
         let uid = st.alloc_uid();
-        st.players[p].hand.push(HandCard { uid, card, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false });
+        st.players[p].hand.push(HandCard { uid, card, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false, paid_cost: 0 });
     }
     // Draws pick a uniformly random deck index, so appending is a shuffle-in.
     for h in back {
@@ -1705,6 +1709,25 @@ thread_local! {
     static REVEAL_NOTES: RefCell<Option<Vec<RevealNote>>> = const { RefCell::new(None) };
 }
 
+thread_local! {
+    static AFTER_SET_ASIDE: RefCell<Option<fn(&mut State)>> = const { RefCell::new(None) };
+}
+
+/// Test helper: run after accepted plans are set aside, before Moves.
+/// Occupying a planned space with a real unit is how A8 (location full) is
+/// reached under A38, which otherwise blocks summons/moves onto that space.
+pub fn with_after_set_aside<R>(hook: fn(&mut State), body: impl FnOnce() -> R) -> R {
+    AFTER_SET_ASIDE.with(|s| *s.borrow_mut() = Some(hook));
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            AFTER_SET_ASIDE.with(|s| *s.borrow_mut() = None);
+        }
+    }
+    let _reset = Reset;
+    body()
+}
+
 struct RevealLogGuard;
 
 impl RevealLogGuard {
@@ -1867,7 +1890,12 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
         snapshot_char_targets(st, &checked[1], 1),
     ];
     place_face_down_plans(st, &checked);
-    set_aside_planned(st, &checked);
+    set_aside_planned(db, st, &checked);
+    AFTER_SET_ASIDE.with(|s| {
+        if let Some(f) = *s.borrow() {
+            f(st);
+        }
+    });
     check_fills(db, st, 0);
     let mut move_chars: ChosenChars = [None; 18];
     for p in order {
@@ -1962,9 +1990,11 @@ fn place_face_down_plans(st: &mut State, plans: &[Plan; 2]) {
     }
 }
 
-/// Pull accepted planned Unit/Spell cards out of each hand (A70). No-op — no
-/// allocations — when neither plan has a card play.
-fn set_aside_planned(st: &mut State, plans: &[Plan; 2]) {
+/// Pull accepted planned Unit/Spell cards out of each hand (A70) and pay
+/// each card's planning-time price (A73). Prices match `plan::validate` /
+/// `legal_plays`: own planned Moves applied, earlier card plays of this plan
+/// not on the board. No-op — no allocations — when neither plan has a card play.
+fn set_aside_planned(db: &CardDb, st: &mut State, plans: &[Plan; 2]) {
     debug_assert!(st.planned_aside[0].is_empty() && st.planned_aside[1].is_empty());
     let any = plans.iter().any(|pl| {
         pl.iter().any(|play| matches!(play, Play::Unit { .. } | Play::Spell { .. }))
@@ -1973,6 +2003,17 @@ fn set_aside_planned(st: &mut State, plans: &[Plan; 2]) {
         return;
     }
     for p in 0..2 {
+        let mut ps = crate::plan::PlanState::new(st, p);
+        for play in &plans[p] {
+            if let Play::Unit { hand, .. } | Play::Spell { hand, .. } = play {
+                let cost = crate::plan::plan_card_cost(st, db, p, &ps, *hand);
+                if let Some(h) = st.players[p].hand.iter_mut().find(|h| h.uid == *hand) {
+                    h.paid_cost = cost;
+                }
+                st.players[p].mana -= cost;
+            }
+            ps.apply(st, db, p, play);
+        }
         for play in &plans[p] {
             let uid = match play {
                 Play::Unit { hand, .. } | Play::Spell { hand, .. } => *hand,
@@ -2001,13 +2042,17 @@ fn return_planned_to_hand(st: &mut State, p: usize, h: HandCard) {
 }
 
 /// Game ended mid-reveal, or a play was skipped: unresolved set-aside cards
-/// return so the final state loses nothing.
+/// return so the final state loses nothing. Prepaid mana is not refunded
+/// (A73: the price was paid at planning).
 fn restore_unresolved_planned(st: &mut State) {
     for p in 0..2 {
         if st.planned_aside[p].is_empty() {
             continue;
         }
-        st.players[p].hand.extend(st.planned_aside[p].drain(..));
+        for mut h in st.planned_aside[p].drain(..) {
+            h.paid_cost = 0;
+            st.players[p].hand.push(h);
+        }
     }
 }
 
@@ -2105,23 +2150,21 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
             // A38: this play's face-down mark lifts whether it enters or fizzles.
             st.clear_face_down(p, l, s);
             let Some(h) = take_planned(st, p, *hand) else { return };
-            let cost = card_cost(st, db, p, &h);
-            if cost > st.players[p].mana {
-                return_planned_to_hand(st, p, h);
-                return;
-            }
+            let cost = h.paid_cost;
             if st.board[p][l][s].is_some() {
                 // A8: the planned space was filled; take a random empty one there.
                 let empty = st.empty_spaces(p, l);
                 match st.rng.pick(&empty) {
                     Some(e) => s = e,
                     None => {
+                        st.players[p].mana += cost;
+                        let mut h = h;
+                        h.paid_cost = 0;
                         return_planned_to_hand(st, p, h);
                         return;
                     }
                 }
             }
-            st.players[p].mana -= cost;
             st.forget_known_hand(p, h.uid);
             let uid = place_unit(db, st, p, l, s, h.card);
             if let Some(u) = st.board[p][l][s].as_mut() {
@@ -2153,12 +2196,6 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
         }
         Play::Spell { hand, targets, choices } => {
             let Some(h) = take_planned(st, p, *hand) else { return };
-            let cost = card_cost(st, db, p, &h);
-            if cost > st.players[p].mana {
-                return_planned_to_hand(st, p, h);
-                return;
-            }
-            st.players[p].mana -= cost;
             st.forget_known_hand(p, h.uid);
             let mut ctx = Ctx::new(p, h.card);
             ctx.targets = targets.clone();
@@ -2592,7 +2629,7 @@ fn add_to_hand(
         return None;
     }
     let uid = st.alloc_uid();
-    st.players[p].hand.push(HandCard { uid, card, cost_delta, temporary, discard_before_combat: None, muted });
+    st.players[p].hand.push(HandCard { uid, card, cost_delta, temporary, discard_before_combat: None, muted, paid_cost: 0 });
     fire_field_listeners(db, st, |t| matches!(t, Trigger::EntersHand { .. }), p, None, None, None, depth, false, None);
     Some(uid)
 }
@@ -3504,6 +3541,7 @@ fn sort_played_this_round(st: &State, v: &mut [Ref]) {
 fn bound_loc(st: &State, ctx: &Ctx, name: &str) -> Option<(usize, usize)> {
     match ctx.bound(name)? {
         Bound::Unit(uid) => st.find_uid(uid).map(|(_, l, s)| (l, s)),
+        Bound::Dead { loc, space, .. } => Some((loc as usize, space as usize)),
         Bound::Hand(..) | Bound::Card(_) => None,
     }
 }
@@ -3511,6 +3549,7 @@ fn bound_loc(st: &State, ctx: &Ctx, name: &str) -> Option<(usize, usize)> {
 fn bound_card(st: &State, db: &CardDb, b: Bound) -> Option<CardId> {
     match b {
         Bound::Unit(uid) => st.find_uid(uid).and_then(|(p, l, s)| st.board[p][l][s].as_ref().map(|u| u.card)),
+        Bound::Dead { card, .. } => Some(card),
         Bound::Hand(q, uid) => st.players[q].hand.iter().find(|h| h.uid == uid).map(|h| h.card),
         Bound::Card(c) => {
             let _ = db;
@@ -3631,6 +3670,9 @@ fn select(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) -> Vec<Ref
         }
         Pick::Bound => match sel.reference.as_ref().and_then(|r| ctx.bound(r)) {
             Some(Bound::Unit(uid)) => st.find_uid(uid).map(|(a, b, c)| vec![Ref::Unit(a, b, c)]).unwrap_or_default(),
+            // A74: the unit has left; `copyOf` reads the snapshot, not a
+            // Rebirth replacement occupying the same space.
+            Some(Bound::Dead { .. }) => Vec::new(),
             Some(Bound::Hand(q, uid)) => {
                 if st.players[q].hand.iter().any(|h| h.uid == uid) {
                     vec![Ref::Hand(q, uid)]
@@ -4045,12 +4087,34 @@ fn cond_ok(db: &CardDb, st: &mut State, cond: &Condition, ctx: &mut Ctx) -> bool
     }
 }
 
+fn any_doomed(st: &State) -> bool {
+    for p in 0..2 {
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                if st.board[p][l][s].as_ref().is_some_and(|u| u.doomed) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Walk one effect list. A74: a `destroy` that is not last, and that actually
+/// doomed a unit, fully processes that death (On Death with repeats, location
+/// death triggers, Rebirth, graveyard) before the next effect. Combat deaths
+/// and `damage_unit` are unchanged; a last-in-list `destroy` still settles
+/// after the play.
 fn run(db: &CardDb, st: &mut State, effects: &[Effect], ctx: &mut Ctx) {
-    for e in effects {
+    let n = effects.len();
+    for (i, e) in effects.iter().enumerate() {
         if st.is_over() {
             return;
         }
         apply(db, st, e, ctx);
+        if matches!(e, Effect::Destroy { .. }) && i + 1 < n && any_doomed(st) {
+            settle(db, st);
+        }
     }
 }
 
@@ -4110,7 +4174,9 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     if let Some(u) = st.board[q][l][s].as_mut() {
                         u.doomed = true;
                         if let Some(b) = bind {
-                            ctx.bind(b.clone(), Bound::Unit(u.uid));
+                            // Snapshot the card and space now: later ops in this
+                            // list (A74) must not pick up a Rebirth replacement.
+                            ctx.bind(b.clone(), Bound::Dead { card: u.card, loc: l as u8, space: s as u8 });
                         }
                         // Spells have no "here"; later `eachOther` is relative to this unit
                         // (Off With Your Head).
@@ -4440,7 +4506,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 pull_face_down_targets(db, st, target, to, dest, ctx);
             }
         }
-        Effect::ReturnToHand { target, bind, keep_health, and_across } => {
+        Effect::ReturnToHand { target, bind, and_across } => {
             let mut refs = select(db, st, target, ctx);
             if and_across == &Some(true) {
                 let mut extra = Vec::new();
@@ -4463,7 +4529,6 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     }
                 }
             }
-            let keep_h = keep_health.unwrap_or(true);
             for r in refs {
                 match r {
                     Ref::Unit(q, l, s) => {
@@ -4471,7 +4536,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         let Some(u) = st.board[q][l][s].take() else { continue };
                         st.returned_to_hand_this_game = st.returned_to_hand_this_game.saturating_add(1);
                         let pd = u.power - db.card(u.card).power;
-                        let hd = if keep_h { u.health - db.card(u.card).health } else { 0 };
+                        let hd = u.health - db.card(u.card).health;
                         let subject = u.uid;
                         let card = u.card;
                         let muted = u.muted;
@@ -4674,6 +4739,14 @@ fn spec_from_card(db: &CardDb, card: CardId) -> SummonSpec {
 }
 
 fn copy_spec(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, base: bool) -> Option<SummonSpec> {
+    // A74: `copyOf` a destroyed cost uses the snapshot from the moment of
+    // destruction, not the unit currently on that space (Rebirth).
+    if matches!(sel.pick, Pick::Bound) {
+        if let Some(Bound::Dead { card, .. }) = sel.reference.as_ref().and_then(|r| ctx.bound(r)) {
+            let _ = base;
+            return Some(spec_from_card(db, card));
+        }
+    }
     let r = select(db, st, sel, ctx).into_iter().next();
     match r {
         Some(Ref::Unit(q, l, s)) => {

@@ -415,6 +415,7 @@ fn two_lightning_save_fixture() -> (CardDb, State, Vec<LocId>, Uid, Uid) {
         temporary: false,
         discard_before_combat: None,
         muted: false,
+        paid_cost: 0,
     });
     st.players[0].hand.push(HandCard {
         uid: b,
@@ -423,6 +424,7 @@ fn two_lightning_save_fixture() -> (CardDb, State, Vec<LocId>, Uid, Uid) {
         temporary: false,
         discard_before_combat: None,
         muted: false,
+        paid_cost: 0,
     });
     (db, st, vec![well; 3], a, b)
 }
@@ -541,6 +543,7 @@ fn prune_plan_in_pass_win_keeps_ref_spell_drops_useless() {
         temporary: false,
         discard_before_combat: None,
         muted: false,
+        paid_cost: 0,
     });
     let obl = db.id("obliterate").unwrap();
     let obl_uid = st.alloc_uid();
@@ -551,6 +554,7 @@ fn prune_plan_in_pass_win_keeps_ref_spell_drops_useless() {
         temporary: false,
         discard_before_combat: None,
         muted: false,
+        paid_cost: 0,
     });
     let ls = db.id("lightning-strike").unwrap();
     let ls_uid = st.alloc_uid();
@@ -561,6 +565,7 @@ fn prune_plan_in_pass_win_keeps_ref_spell_drops_useless() {
         temporary: false,
         discard_before_combat: None,
         muted: false,
+        paid_cost: 0,
     });
     let empty: Plan = Vec::new();
     let pass = vs_pass(&st, &db, 0, &empty);
