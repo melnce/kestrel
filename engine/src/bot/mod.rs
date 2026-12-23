@@ -391,7 +391,14 @@ pub fn build_policy(
                 m = m.with_prior(p.clone());
             }
             if matches!(spec, PolicySpec::MatrixNet(_, _)) {
-                m.value = Some(net.ok_or_else(|| "matrix-net: net not loaded".to_string())?);
+                let n = net.ok_or_else(|| "matrix-net: net not loaded".to_string())?;
+                if let Some(msg) = matrix::layout4_value_for_candidates_error(
+                    m.value_for_candidates,
+                    Some(n.layout_version),
+                ) {
+                    return Err(msg);
+                }
+                m.value = Some(n);
             }
             Box::new(m)
         }
@@ -482,6 +489,7 @@ mod policy_spec_tests {
         round_trip("matrix@mutate=8,mutate_opp=3");
         round_trip("matrix@pruneq=1");
         round_trip("matrix@oracle=2,mutate=8,pruneq=1");
+        round_trip("matrix@value_cands=1");
         round_trip("matrix@sat=0");
         round_trip("matrix@oracle=2,sat=0");
     }

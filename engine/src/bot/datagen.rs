@@ -562,6 +562,8 @@ fn play_one(
     };
     while st.phase == Phase::Plan && st.round <= cfg.max_rounds {
         count_positions(db, &st, &mut positions);
+        // Both seats are encoded from this same `st` before either `plan()`, so
+        // a layout-4 join of the two layout-3 rows is the full position.
         let mut pending: Vec<(Obs, u16, u8, f32, u8)> = Vec::with_capacity(2);
         for me in 0..2 {
             let mut obs = Obs::default();
@@ -649,8 +651,16 @@ fn play_one(
                 let origin = codes[seat as usize];
                 let opp_origin = codes[1 - seat as usize];
                 Sample {
-                    dense: obs.dense,
-                    ids: obs.ids,
+                    dense: {
+                        let mut d = [0.0f32; DENSE_LEN];
+                        d.copy_from_slice(&obs.dense[..DENSE_LEN]);
+                        d
+                    },
+                    ids: {
+                        let mut i = [0u16; IDS_LEN];
+                        i.copy_from_slice(&obs.ids[..IDS_LEN]);
+                        i
+                    },
                     game_id: gid,
                     round,
                     seat,

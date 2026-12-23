@@ -17,6 +17,7 @@ N_DECK = 30
 N_GY = 40
 N_LEG = 2
 N_BAGS = 4
+N_BAGS_V4 = 5
 SLOT_DENSE = 18
 LOC_DENSE = 8
 HAND_DENSE_V2 = 4
@@ -33,17 +34,11 @@ N_BOARD_TRIG = 5
 N_ENABLER = 3
 N_TRIG = 30
 N_KIND = 2
-SYNERGY_DENSE = (
-    N_ALIGN
-    + N_BOARD_TRIG
-    + N_ALIGN
-    + N_BOARD_TRIG
-    + N_ENABLER
-    + N_TRIG
-    + N_ALIGN
-    + N_KIND
-)
+SYNERGY_PUBLIC = N_ALIGN + N_BOARD_TRIG + N_ALIGN + N_BOARD_TRIG
+PRIVATE_SYNERGY_DENSE = N_ENABLER + N_TRIG + N_ALIGN + N_KIND
+SYNERGY_DENSE = SYNERGY_PUBLIC + PRIVATE_SYNERGY_DENSE
 GLOBAL_DENSE = GLOBAL_DENSE_V1 + SYNERGY_DENSE
+GLOBAL_DENSE_V4 = GLOBAL_DENSE + PRIVATE_SYNERGY_DENSE
 DENSE_LEN_V1 = N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE_V2 + GLOBAL_DENSE_V1
 DENSE_LEN_V2 = N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE_V2 + GLOBAL_DENSE
 DENSE_LEN = (
@@ -53,11 +48,20 @@ DENSE_LEN = (
     + N_HAND * OPP_HAND_DENSE
     + GLOBAL_DENSE
 )
+DENSE_LEN_V4 = (
+    N_BOARD * SLOT_DENSE
+    + N_LOC * LOC_DENSE
+    + N_HAND * HAND_DENSE
+    + N_HAND * HAND_DENSE
+    + GLOBAL_DENSE_V4
+)
 IDS_LEN_V2 = N_BOARD + N_LOC + N_HAND + N_DECK + N_GY + N_GY + N_LEG
 IDS_LEN = N_BOARD + N_LOC + N_HAND + N_HAND + N_DECK + N_GY + N_GY + N_LEG
+IDS_LEN_V4 = N_BOARD + N_LOC + N_HAND + N_HAND + N_DECK + N_DECK + N_GY + N_GY + N_LEG
 LAYOUT_VERSION = 3
 LAYOUT_VERSION_V1 = 1
 LAYOUT_VERSION_V2 = 2
+LAYOUT_VERSION_V4 = 4
 FORMAT_VERSION = 1
 EVAL_V1 = "eval_v1"
 EVAL_V2 = "eval_v2"
@@ -77,21 +81,26 @@ ID_HAND = ID_LOC + N_LOC
 ID_OPP_HAND = ID_HAND + N_HAND
 ID_DECK_V2 = ID_HAND + N_HAND
 ID_DECK = ID_OPP_HAND + N_HAND
+ID_OPP_DECK = ID_DECK + N_DECK
 ID_OWN_GY_V2 = ID_DECK_V2 + N_DECK
 ID_OWN_GY = ID_DECK + N_DECK
+ID_OWN_GY_V4 = ID_OPP_DECK + N_DECK
 ID_OPP_GY_V2 = ID_OWN_GY_V2 + N_GY
 ID_OPP_GY = ID_OWN_GY + N_GY
+ID_OPP_GY_V4 = ID_OWN_GY_V4 + N_GY
 ID_LEG_V2 = ID_OPP_GY_V2 + N_GY
 ID_LEG = ID_OPP_GY + N_GY
+ID_LEG_V4 = ID_OPP_GY_V4 + N_GY
 DENSE_HAND = N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE
 DENSE_OPP_HAND = DENSE_HAND + N_HAND * HAND_DENSE
 DENSE_GLOBAL = DENSE_OPP_HAND + N_HAND * OPP_HAND_DENSE
+DENSE_GLOBAL_V4 = DENSE_OPP_HAND + N_HAND * HAND_DENSE
 
 
 def hand_dense_for(layout: int) -> int:
     if layout in (LAYOUT_VERSION_V1, LAYOUT_VERSION_V2):
         return HAND_DENSE_V2
-    if layout == LAYOUT_VERSION:
+    if layout in (LAYOUT_VERSION, LAYOUT_VERSION_V4):
         return HAND_DENSE
     raise ValueError(f"unknown layout_version {layout}")
 
@@ -101,14 +110,24 @@ def opp_hand_dense_for(layout: int) -> int:
         return 0
     if layout == LAYOUT_VERSION:
         return OPP_HAND_DENSE
+    if layout == LAYOUT_VERSION_V4:
+        return HAND_DENSE
     raise ValueError(f"unknown layout_version {layout}")
 
 
 def n_opp_hand_for(layout: int) -> int:
     if layout in (LAYOUT_VERSION_V1, LAYOUT_VERSION_V2):
         return 0
-    if layout == LAYOUT_VERSION:
+    if layout in (LAYOUT_VERSION, LAYOUT_VERSION_V4):
         return N_HAND
+    raise ValueError(f"unknown layout_version {layout}")
+
+
+def n_bags_for(layout: int) -> int:
+    if layout == LAYOUT_VERSION_V4:
+        return N_BAGS_V4
+    if layout in (LAYOUT_VERSION_V1, LAYOUT_VERSION_V2, LAYOUT_VERSION):
+        return N_BAGS
     raise ValueError(f"unknown layout_version {layout}")
 
 
@@ -119,6 +138,8 @@ def dense_len_for(layout: int) -> int:
         return DENSE_LEN_V2
     if layout == LAYOUT_VERSION:
         return DENSE_LEN
+    if layout == LAYOUT_VERSION_V4:
+        return DENSE_LEN_V4
     raise ValueError(f"unknown layout_version {layout}")
 
 
@@ -127,6 +148,8 @@ def ids_len_for(layout: int) -> int:
         return IDS_LEN_V2
     if layout == LAYOUT_VERSION:
         return IDS_LEN
+    if layout == LAYOUT_VERSION_V4:
+        return IDS_LEN_V4
     raise ValueError(f"unknown layout_version {layout}")
 
 
@@ -135,16 +158,54 @@ def global_dense_for(layout: int) -> int:
         return GLOBAL_DENSE_V1
     if layout in (LAYOUT_VERSION_V2, LAYOUT_VERSION):
         return GLOBAL_DENSE
+    if layout == LAYOUT_VERSION_V4:
+        return GLOBAL_DENSE_V4
     raise ValueError(f"unknown layout_version {layout}")
 
 
 def id_offsets(layout: int) -> tuple[int, int | None, int, int, int, int]:
     """hand, opp_hand (None if absent), deck, own_gy, opp_gy, leg."""
+    if layout == LAYOUT_VERSION_V4:
+        return ID_HAND, ID_OPP_HAND, ID_DECK, ID_OWN_GY_V4, ID_OPP_GY_V4, ID_LEG_V4
     if layout == LAYOUT_VERSION:
         return ID_HAND, ID_OPP_HAND, ID_DECK, ID_OWN_GY, ID_OPP_GY, ID_LEG
     if layout in (LAYOUT_VERSION_V1, LAYOUT_VERSION_V2):
         return ID_HAND, None, ID_DECK_V2, ID_OWN_GY_V2, ID_OPP_GY_V2, ID_LEG_V2
     raise ValueError(f"unknown layout_version {layout}")
+
+
+def join_layout4(
+    me_dense: np.ndarray,
+    me_ids: np.ndarray,
+    opp_dense: np.ndarray,
+    opp_ids: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Layout-4 row of `me` from the two layout-3 rows of `me` and the opponent."""
+    dense = np.zeros(DENSE_LEN_V4, dtype=np.float32)
+    ids = np.zeros(IDS_LEN_V4, dtype=np.int64)
+    me_dense = np.asarray(me_dense)
+    me_ids = np.asarray(me_ids)
+    opp_dense = np.asarray(opp_dense)
+    opp_ids = np.asarray(opp_ids)
+    dense[:DENSE_OPP_HAND] = me_dense[:DENSE_OPP_HAND]
+    ids[:ID_OPP_HAND] = me_ids[:ID_OPP_HAND]
+    ids[ID_OPP_HAND : ID_OPP_HAND + N_HAND] = opp_ids[ID_HAND : ID_HAND + N_HAND]
+    dense[DENSE_OPP_HAND : DENSE_OPP_HAND + N_HAND * HAND_DENSE] = opp_dense[
+        DENSE_HAND : DENSE_HAND + N_HAND * HAND_DENSE
+    ]
+    ids[ID_DECK : ID_DECK + N_DECK] = me_ids[ID_DECK : ID_DECK + N_DECK]
+    ids[ID_OPP_DECK : ID_OPP_DECK + N_DECK] = opp_ids[ID_DECK : ID_DECK + N_DECK]
+    ids[ID_OWN_GY_V4 : ID_OWN_GY_V4 + N_GY] = me_ids[ID_OWN_GY : ID_OWN_GY + N_GY]
+    ids[ID_OPP_GY_V4 : ID_OPP_GY_V4 + N_GY] = me_ids[ID_OPP_GY : ID_OPP_GY + N_GY]
+    ids[ID_LEG_V4 : ID_LEG_V4 + N_LEG] = me_ids[ID_LEG : ID_LEG + N_LEG]
+    dense[DENSE_GLOBAL_V4 : DENSE_GLOBAL_V4 + GLOBAL_DENSE] = me_dense[
+        DENSE_GLOBAL : DENSE_GLOBAL + GLOBAL_DENSE
+    ]
+    priv0 = DENSE_GLOBAL + GLOBAL_DENSE_V1 + SYNERGY_PUBLIC
+    dense[DENSE_GLOBAL_V4 + GLOBAL_DENSE : DENSE_LEN_V4] = opp_dense[
+        priv0 : priv0 + PRIVATE_SYNERGY_DENSE
+    ]
+    return dense, ids
 
 
 def uses_features(layout: int) -> bool:
@@ -156,12 +217,13 @@ def in_dim(e: int, layout: int = LAYOUT_VERSION) -> int:
     hd = hand_dense_for(layout)
     n_opp = n_opp_hand_for(layout)
     ohd = opp_hand_dense_for(layout)
+    bags = n_bags_for(layout)
     return (
         N_BOARD * (e + SLOT_DENSE)
         + N_LOC * (e + LOC_DENSE)
         + N_HAND * (e + hd)
         + n_opp * (e + ohd)
-        + N_BAGS * e
+        + bags * e
         + g
     )
 
@@ -178,7 +240,7 @@ def set_trunk_in_dim(
     loc_part = N_LOC * set_loc
     hand_part = 2 * set_hand
     opp_part = 2 * set_hand if n_opp else 0
-    return loc_part + hand_part + opp_part + N_BAGS * e + g
+    return loc_part + hand_part + opp_part + n_bags_for(layout) * e + g
 
 
 def parse_arch_kind(arch: dict | None) -> str:
@@ -325,6 +387,9 @@ def _init_embed_tables(
     module.emb_loc = nn.Embedding(vocab_n, emb)
     module.emb_hand = nn.Embedding(vocab_n, emb)
     module.emb_deck = nn.Embedding(vocab_n, emb)
+    module.emb_opp_deck = (
+        nn.Embedding(vocab_n, emb) if layout_version >= LAYOUT_VERSION_V4 else None
+    )
     module.emb_own_gy = nn.Embedding(vocab_n, emb)
     module.emb_opp_gy = nn.Embedding(vocab_n, emb)
     module.emb_leg = nn.Embedding(vocab_n, emb)
@@ -359,6 +424,10 @@ class ValueNet(nn.Module):
         f_loc: int = 0,
     ):
         super().__init__()
+        if layout_version >= LAYOUT_VERSION_V4:
+            raise ValueError(
+                "layout 4 (full view) does not support --arch flat; use --arch set"
+            )
         _init_embed_tables(self, vocab_n, emb, hidden, layout_version, f_card, f_loc)
         dims = [in_dim(emb, self.layout_version)] + list(hidden) + [1]
         self.layers = nn.ModuleList(nn.Linear(a, b) for a, b in zip(dims, dims[1:]))
@@ -584,6 +653,10 @@ class SetValueNet(ValueNet):
         set_pair: int | None = None,
     ):
         nn.Module.__init__(self)
+        if layout_version >= LAYOUT_VERSION_V4 and set_pair is not None:
+            raise ValueError(
+                "layout 4 (full view) does not support --arch set2; use --arch set"
+            )
         _init_embed_tables(self, vocab_n, emb, hidden, layout_version, f_card, f_loc)
         if set_unit < 1 or set_loc < 1 or set_hand < 1:
             raise ValueError("set_unit, set_loc, set_hand must be >= 1")
@@ -616,8 +689,11 @@ class SetValueNet(ValueNet):
         self.psi = nn.ModuleList([nn.Linear(psi_in, self.set_loc)])
         # χ: [card_emb, hand_dense] → Linear → ReLU; pool sum+max
         self.chi = nn.ModuleList([nn.Linear(emb + hd, self.set_hand)])
+        # Layout 4 uses χ for both hands; ω is layout-3 only.
         self.omega = (
-            nn.ModuleList([nn.Linear(emb + ohd, self.set_hand)]) if n_opp else None
+            nn.ModuleList([nn.Linear(emb + ohd, self.set_hand)])
+            if n_opp and self.layout_version < LAYOUT_VERSION_V4
+            else None
         )
         dims = [set_trunk_in_dim(emb, self.set_loc, self.set_hand, self.layout_version)]
         dims.extend(self.hidden)
@@ -729,8 +805,8 @@ class SetValueNet(ValueNet):
         parts = [loc_cat, hand_pool]
         n_opp = n_opp_hand_for(self.layout_version)
         ohd = opp_hand_dense_for(self.layout_version)
-        if n_opp and id_opp_hand is not None and self.omega is not None:
-            omega_in = []
+        if n_opp and id_opp_hand is not None:
+            opp_in = []
             for s in range(n_opp):
                 e = self._card_emb(
                     self.emb_hand,
@@ -740,11 +816,16 @@ class SetValueNet(ValueNet):
                 )
                 feat_d = dense[:, d : d + ohd]
                 d += ohd
-                omega_in.append(torch.cat([e, feat_d], dim=1))
-            omega = F.relu(self.omega[0](torch.stack(omega_in, dim=1)))
-            parts.append(torch.cat([omega.sum(dim=1), omega.amax(dim=1)], dim=1))
-        elif n_opp:
-            d += n_opp * ohd
+                opp_in.append(torch.cat([e, feat_d], dim=1))
+            stacked = torch.stack(opp_in, dim=1)
+            if self.layout_version >= LAYOUT_VERSION_V4:
+                opp_h = F.relu(self.chi[0](stacked))
+            elif self.omega is not None:
+                opp_h = F.relu(self.omega[0](stacked))
+            else:
+                opp_h = None
+            if opp_h is not None:
+                parts.append(torch.cat([opp_h.sum(dim=1), opp_h.amax(dim=1)], dim=1))
 
         bags = [
             self._bag(
@@ -755,31 +836,46 @@ class SetValueNet(ValueNet):
                 self.W_f_card if use_card else None,
                 slice(id_deck, id_deck + N_DECK),
             ),
-            self._bag(
-                self.emb_own_gy,
-                dropped,
-                orig,
-                self.card_feat_table,
-                self.W_f_card if use_card else None,
-                slice(id_own_gy, id_own_gy + N_GY),
-            ),
-            self._bag(
-                self.emb_opp_gy,
-                dropped,
-                orig,
-                self.card_feat_table,
-                self.W_f_card if use_card else None,
-                slice(id_opp_gy, id_opp_gy + N_GY),
-            ),
-            self._bag(
-                self.emb_leg,
-                dropped,
-                orig,
-                self.card_feat_table,
-                self.W_f_card if use_card else None,
-                slice(id_leg, id_leg + N_LEG),
-            ),
         ]
+        if self.layout_version >= LAYOUT_VERSION_V4 and self.emb_opp_deck is not None:
+            bags.append(
+                self._bag(
+                    self.emb_opp_deck,
+                    dropped,
+                    orig,
+                    self.card_feat_table,
+                    self.W_f_card if use_card else None,
+                    slice(ID_OPP_DECK, ID_OPP_DECK + N_DECK),
+                )
+            )
+        bags.extend(
+            [
+                self._bag(
+                    self.emb_own_gy,
+                    dropped,
+                    orig,
+                    self.card_feat_table,
+                    self.W_f_card if use_card else None,
+                    slice(id_own_gy, id_own_gy + N_GY),
+                ),
+                self._bag(
+                    self.emb_opp_gy,
+                    dropped,
+                    orig,
+                    self.card_feat_table,
+                    self.W_f_card if use_card else None,
+                    slice(id_opp_gy, id_opp_gy + N_GY),
+                ),
+                self._bag(
+                    self.emb_leg,
+                    dropped,
+                    orig,
+                    self.card_feat_table,
+                    self.W_f_card if use_card else None,
+                    slice(id_leg, id_leg + N_LEG),
+                ),
+            ]
+        )
         parts.extend(bags)
         parts.append(dense[:, d:])
         x = torch.cat(parts, dim=1)
@@ -823,6 +919,10 @@ class SetValueNet2(SetValueNet):
         set_hand: int = SET_HAND_DEFAULT,
         set_pair: int = SET_PAIR_DEFAULT,
     ):
+        if layout_version >= LAYOUT_VERSION_V4:
+            raise ValueError(
+                "layout 4 (full view) does not support --arch set2; use --arch set"
+            )
         super().__init__(
             vocab_n,
             emb,
@@ -882,7 +982,7 @@ def layout_dict(layout_version: int = LAYOUT_VERSION) -> dict:
         "n_deck": N_DECK,
         "n_gy": N_GY,
         "n_leg": N_LEG,
-        "n_bags": N_BAGS,
+        "n_bags": n_bags_for(layout_version),
         "n_slots": N_BOARD + N_LOC + N_HAND + n_opp,
         "slot_dense": SLOT_DENSE,
         "loc_dense": LOC_DENSE,
@@ -904,6 +1004,8 @@ def layout_dict(layout_version: int = LAYOUT_VERSION) -> dict:
     if id_opp_hand is not None:
         out["id_opp_hand"] = id_opp_hand
         out["dense_opp_hand"] = DENSE_OPP_HAND
+    if layout_version >= LAYOUT_VERSION_V4:
+        out["id_opp_deck"] = ID_OPP_DECK
     return out
 
 
@@ -916,8 +1018,10 @@ def export_json(model: ValueNet, vocab: list[str], meta: dict, path: Path) -> No
         "emb_own_gy": model.emb_own_gy.weight.detach().cpu().tolist(),
         "emb_opp_gy": model.emb_opp_gy.weight.detach().cpu().tolist(),
         "emb_leg": model.emb_leg.weight.detach().cpu().tolist(),
-        "layers": _linear_specs(model.layers),
     }
+    if getattr(model, "emb_opp_deck", None) is not None:
+        weights["emb_opp_deck"] = model.emb_opp_deck.weight.detach().cpu().tolist()
+    weights["layers"] = _linear_specs(model.layers)
     if model.W_f_card is not None:
         weights["W_f_card"] = model.W_f_card.weight.detach().cpu().tolist()
     if model.W_f_loc is not None:
@@ -1011,8 +1115,8 @@ def load_init(
     migrate_v2_to_v3 = init_layout == LAYOUT_VERSION_V2 and layout_version == LAYOUT_VERSION
     if not can_migrate_layout(init_layout, layout_version):
         raise SystemExit(
-            f"--init is layout v{init_layout} but the shards are layout v{layout_version}; "
-            "retrain from scratch when switching to v2 (no --init from a v1 net)"
+            f"--init is layout v{init_layout} but this run is layout v{layout_version}; "
+            "retrain from scratch (no --init from another layout)"
         )
     arch = obj["arch"]
     init_kind = parse_arch_kind(arch)
@@ -1087,6 +1191,10 @@ def load_init(
         model.emb_loc.weight.copy_(torch.tensor(w["emb_loc"]))
         model.emb_hand.weight.copy_(torch.tensor(w["emb_hand"]))
         model.emb_deck.weight.copy_(torch.tensor(w["emb_deck"]))
+        if model.emb_opp_deck is not None:
+            if "emb_opp_deck" not in w:
+                raise SystemExit("--init layout-4 net missing weights.emb_opp_deck")
+            model.emb_opp_deck.weight.copy_(torch.tensor(w["emb_opp_deck"]))
         model.emb_own_gy.weight.copy_(torch.tensor(w["emb_own_gy"]))
         model.emb_opp_gy.weight.copy_(torch.tensor(w["emb_opp_gy"]))
         model.emb_leg.weight.copy_(torch.tensor(w["emb_leg"]))

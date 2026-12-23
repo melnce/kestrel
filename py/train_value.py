@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -23,15 +24,18 @@ from value_arch import (
     ARCH_SET2,
     DENSE_LEN,
     DENSE_LEN_V2,
+    DENSE_LEN_V4,
     DENSE_OPP_HAND,
     EVAL_V1,
     EVAL_V2,
     IDS_LEN,
     IDS_LEN_V2,
+    IDS_LEN_V4,
     ID_OPP_HAND,
     LAYOUT_VERSION,
     LAYOUT_VERSION_V1,
     LAYOUT_VERSION_V2,
+    LAYOUT_VERSION_V4,
     SET_HAND_DEFAULT,
     SET_LOC_DEFAULT,
     SET_PAIR_DEFAULT,
@@ -46,6 +50,7 @@ from value_arch import (
     export_json,
     ids_len_for,
     ids_v2_to_v3,
+    join_layout4,
     load_init,
     log_loss,
     logit_prob_t,
@@ -227,6 +232,89 @@ class RowSet(Dataset):
             torch.tensor(y, dtype=torch.float32),
             torch.tensor(hand, dtype=torch.float32),
         )
+
+
+def build_partner_index(data: dict) -> tuple[list[np.ndarray], int]:
+    """Same-shard partner row for (game_id, round, other seat). -1 if unpaired.
+
+    Datagen writes both seats of a game into the same shard, taken at the same
+    moment before either plan. Cross-shard partners are not expected; those
+    rows are counted as dropped.
+    """
+    partners: list[np.ndarray] = []
+    n_drop = 0
+    for s, gid_arr in enumerate(data["game_id"]):
+        gid = np.asarray(gid_arr)
+        rnd = np.asarray(data["round"][s])
+        seat = np.asarray(data["seat"][s])
+        n = int(gid.shape[0])
+        key_to_row: dict[tuple[int, int, int], int] = {}
+        for r in range(n):
+            key_to_row[(int(gid[r]) & MASK64, int(rnd[r]), int(seat[r]))] = r
+        p = np.full(n, -1, dtype=np.int64)
+        for r in range(n):
+            other = 1 - int(seat[r])
+            hit = key_to_row.get((int(gid[r]) & MASK64, int(rnd[r]), other))
+            if hit is None:
+                n_drop += 1
+            else:
+                p[r] = hit
+        partners.append(p)
+    return partners, n_drop
+
+
+def paired_pairs(pairs: np.ndarray, partners: list[np.ndarray]) -> np.ndarray:
+    """Keep rows whose partner index is present in the same shard."""
+    if pairs.size == 0:
+        return pairs
+    keep = []
+    for s, r in pairs:
+        s, r = int(s), int(r)
+        if int(partners[s][r]) >= 0:
+            keep.append((s, r))
+    if not keep:
+        return np.zeros((0, 2), dtype=np.int64)
+    return np.asarray(keep, dtype=np.int64)
+
+
+class FullViewRowSet(Dataset):
+    """Join a layout-3 row with its same-game other-seat partner into layout 4.
+
+    Does not materialise a joined copy of the shards: the partner index is
+    one int64 per mmap row (~8 bytes), and join_layout4 runs per sample.
+    """
+
+    def __init__(self, data: dict, pairs: np.ndarray, partners: list[np.ndarray]):
+        self.data = data
+        self.pairs = pairs
+        self.partners = partners
+
+    def __len__(self) -> int:
+        return int(self.pairs.shape[0])
+
+    def __getitem__(self, i: int):
+        s, r = int(self.pairs[i, 0]), int(self.pairs[i, 1])
+        pr = int(self.partners[s][r])
+        dense, ids = join_layout4(
+            self.data["dense"][s][r],
+            self.data["ids"][s][r],
+            self.data["dense"][s][pr],
+            self.data["ids"][s][pr],
+        )
+        y = float(self.data["target"][s][r])
+        hand = float(self.data["hand_eval"][s][r])
+        return (
+            torch.from_numpy(np.asarray(dense, dtype=np.float32)),
+            torch.from_numpy(np.asarray(ids, dtype=np.int64)),
+            torch.tensor(y, dtype=torch.float32),
+            torch.tensor(hand, dtype=torch.float32),
+        )
+
+
+def make_rowset(data: dict, pairs: np.ndarray, partners: list[np.ndarray] | None):
+    if partners is None:
+        return RowSet(data, pairs)
+    return FullViewRowSet(data, pairs, partners)
 
 
 def split_by_game(data: dict, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
@@ -600,6 +688,15 @@ def perturb_output_bias(model: ValueNet, delta: float = 0.5) -> None:
         model.layers[-1].bias[0] += delta
 
 
+def refuse_full_view_arch(arch: str, full_view: bool) -> None:
+    if not full_view:
+        return
+    if arch != ARCH_SET:
+        raise SystemExit(
+            f"--full-view requires --arch set (got {arch}; flat and set2 are refused)"
+        )
+
+
 def make_model(
     vocab_n: int,
     emb: int,
@@ -613,6 +710,10 @@ def make_model(
     set_hand: int,
     set_pair: int = SET_PAIR_DEFAULT,
 ) -> ValueNet:
+    if layout >= LAYOUT_VERSION_V4 and arch != ARCH_SET:
+        raise SystemExit(
+            f"layout 4 (full view) requires --arch set (got {arch}; flat and set2 are refused)"
+        )
     if arch == ARCH_SET:
         return SetValueNet(
             vocab_n,
@@ -1050,6 +1151,61 @@ def selftest() -> None:
         )
         if not isinstance(loaded_set2, SetValueNet2):
             raise ParityError("selftest broken: load_init set2 did not return SetValueNet2")
+        l4 = SetValueNet(
+            8, 4, [8, 4], layout_version=LAYOUT_VERSION_V4, set_unit=8, set_loc=8, set_hand=8
+        )
+        if l4.omega is not None:
+            raise ParityError("selftest broken: layout-4 set net still has omega")
+        if l4.emb_opp_deck is None:
+            raise ParityError("selftest broken: layout-4 set net missing emb_opp_deck")
+        l4_path = tmp / "set_l4.json"
+        export_json(l4, vocab, {"test": True}, l4_path)
+        l4_obj = json.loads(l4_path.read_text(encoding="utf-8"))
+        if int(l4_obj["encoding"]["layout_version"]) != 4:
+            raise ParityError("selftest broken: layout-4 export layout_version")
+        if "emb_opp_deck" not in l4_obj["weights"]:
+            raise ParityError("selftest broken: layout-4 export missing emb_opp_deck")
+        if "omega" in l4_obj["weights"]:
+            raise ParityError("selftest broken: layout-4 export wrote omega")
+        try:
+            load_init(
+                set_path,
+                8,
+                4,
+                [8, 4],
+                torch.device("cpu"),
+                LAYOUT_VERSION_V4,
+                kind=ARCH_SET,
+                set_unit=8,
+                set_loc=8,
+                set_hand=8,
+            )
+            raise ParityError("selftest broken: v3→v4 init refusal did not fire")
+        except SystemExit as e:
+            if "another layout" not in str(e) and "layout v" not in str(e):
+                raise ParityError(str(e)) from e
+        try:
+            ValueNet(8, 4, [8, 4], layout_version=LAYOUT_VERSION_V4)
+            raise ParityError("selftest broken: flat layout 4 did not refuse")
+        except ValueError as e:
+            if "flat" not in str(e):
+                raise ParityError(str(e)) from e
+        try:
+            SetValueNet2(
+                8,
+                4,
+                [8, 4],
+                layout_version=LAYOUT_VERSION_V4,
+                set_unit=8,
+                set_loc=8,
+                set_hand=8,
+                set_pair=8,
+            )
+            raise ParityError("selftest broken: set2 layout 4 did not refuse")
+        except ValueError as e:
+            if "set2" not in str(e):
+                raise ParityError(str(e)) from e
+    _full_view_selftest()
     mig = migrate_v2_v3_selftest()
     cargo_mig = migrate_v2_v3_datagen_selftest()
     extra = f"  v2→v3 max abs diff {mig:.3e}"
@@ -1059,8 +1215,83 @@ def selftest() -> None:
         f"selftest ok  unperturbed diff {d1:.3e}  perturbed-bias diff {d2:.3e}  "
         f"set unperturbed {d1s:.3e}  set perturbed-bias {d2s:.3e}  "
         f"set2 unperturbed {d1s2:.3e}  set2 perturbed-bias {d2s2:.3e}  "
-        f"mix/lambda/residual ok{extra}"
+        f"mix/lambda/residual/full-view ok{extra}"
     )
+
+
+def _full_view_selftest() -> None:
+    """Join property, partner index, unpaired drop, game-level split, sabotage."""
+    n = 8
+    rng = np.random.RandomState(1)
+    dense = rng.randn(n, DENSE_LEN).astype(np.float32)
+    ids = rng.randint(0, 8, size=(n, IDS_LEN), dtype=np.int64)
+    # Two games × two seats × two rounds, plus one unpaired row.
+    gid = np.array([10, 10, 10, 10, 11, 11, 11, 11], dtype=np.uint64)
+    rnd = np.array([1, 1, 2, 2, 1, 1, 2, 2], dtype=np.int32)
+    seat = np.array([0, 1, 0, 1, 0, 1, 0, 1], dtype=np.int32)
+    # Duplicate last as unpaired extra with unique (gid, round, seat) already used
+    # — instead append a lonely seat-0 round of game 12.
+    gid = np.concatenate([gid, np.array([12], dtype=np.uint64)])
+    rnd = np.concatenate([rnd, np.array([1], dtype=np.int32)])
+    seat = np.concatenate([seat, np.array([0], dtype=np.int32)])
+    dense = np.concatenate([dense, rng.randn(1, DENSE_LEN).astype(np.float32)], axis=0)
+    ids = np.concatenate([ids, rng.randint(0, 8, size=(1, IDS_LEN), dtype=np.int64)], axis=0)
+    data = {
+        "dense": [dense],
+        "ids": [ids],
+        "game_id": [gid],
+        "round": [rnd],
+        "seat": [seat],
+        "label": [np.zeros(len(gid), dtype=np.float32)],
+        "hand_eval": [np.full(len(gid), 0.5, dtype=np.float32)],
+        "target": [np.zeros(len(gid), dtype=np.float32)],
+    }
+    partners, n_drop = build_partner_index(data)
+    if n_drop != 1:
+        raise ParityError(f"selftest partner drop {n_drop}")
+    if int(partners[0][0]) != 1 or int(partners[0][1]) != 0:
+        raise ParityError("selftest partner of seat 0 round 1")
+    if int(partners[0][-1]) != -1:
+        raise ParityError("selftest unpaired last row")
+    all_p = all_row_pairs(data)
+    kept = paired_pairs(all_p, partners)
+    if len(kept) != 8:
+        raise ParityError(f"selftest paired_pairs {len(kept)}")
+    ds = FullViewRowSet(data, kept, partners)
+    d0, i0, _, _ = ds[0]
+    j_dense, j_ids = join_layout4(dense[0], ids[0], dense[1], ids[1])
+    if not np.array_equal(d0.numpy(), j_dense) or not np.array_equal(i0.numpy(), j_ids):
+        raise ParityError("selftest FullViewRowSet join mismatch")
+    if j_dense.shape != (DENSE_LEN_V4,) or j_ids.shape != (IDS_LEN_V4,):
+        raise ParityError("selftest join_layout4 shape")
+    # Sabotage: join with the other seat's next round. Must differ.
+    sab_d, sab_i = join_layout4(dense[0], ids[0], dense[3], ids[3])
+    if np.array_equal(sab_d, j_dense) and np.array_equal(sab_i, j_ids):
+        raise ParityError("selftest sabotage join matched the true partner")
+    train, val = split_by_game(data, seed=0)
+    train_g = {int(gid[int(r)]) & MASK64 for _, r in train}
+    val_g = {int(gid[int(r)]) & MASK64 for _, r in val}
+    if train_g & val_g:
+        raise ParityError(f"selftest split mixed seats of a game: {train_g & val_g}")
+    for g in set(int(x) & MASK64 for x in gid):
+        seats_train = {(int(seat[int(r)]), int(rnd[int(r)])) for s, r in train if int(gid[int(r)]) & MASK64 == g}
+        seats_val = {(int(seat[int(r)]), int(rnd[int(r)])) for s, r in val if int(gid[int(r)]) & MASK64 == g}
+        if seats_train and seats_val:
+            raise ParityError(f"selftest game {g} split across train/val")
+    try:
+        refuse_full_view_arch(ARCH_FLAT, True)
+        raise ParityError("selftest broken: full-view flat refusal did not fire")
+    except SystemExit as e:
+        if "arch set" not in str(e):
+            raise ParityError(str(e)) from e
+    try:
+        refuse_full_view_arch(ARCH_SET2, True)
+        raise ParityError("selftest broken: full-view set2 refusal did not fire")
+    except SystemExit as e:
+        if "arch set" not in str(e):
+            raise ParityError(str(e)) from e
+    refuse_full_view_arch(ARCH_SET, True)
+    refuse_full_view_arch(ARCH_FLAT, False)
 
 
 def first_rows(data_dir: Path, n: int):
@@ -1087,12 +1318,61 @@ def first_rows(data_dir: Path, n: int):
     )
 
 
-def parity_check(net_path: Path, data_dir: Path, model: ValueNet, device: torch.device, rows: int = 2000) -> None:
+def first_rows_joined(data_dir: Path, n: int):
+    """Join layout-3 shard rows into layout 4, skipping unpaired, up to n rows."""
+    shards = find_shards([data_dir])
+    data = load_shards(shards)
+    partners, _ = build_partner_index(data)
+    dense = []
+    ids = []
+    hand = []
+    got = 0
+    for s in range(data["n_shards"]):
+        p = partners[s]
+        n_s = int(data["dense"][s].shape[0])
+        for r in range(n_s):
+            pr = int(p[r])
+            if pr < 0:
+                continue
+            d, i = join_layout4(
+                data["dense"][s][r],
+                data["ids"][s][r],
+                data["dense"][s][pr],
+                data["ids"][s][pr],
+            )
+            dense.append(d)
+            ids.append(i)
+            hand.append(float(data["hand_eval"][s][r]))
+            got += 1
+            if got >= n:
+                break
+        if got >= n:
+            break
+    if not dense:
+        raise SystemExit(f"no paired layout-3 rows in {data_dir}")
+    return (
+        np.stack(dense, axis=0),
+        np.stack(ids, axis=0),
+        np.asarray(hand, dtype=np.float32),
+    )
+
+
+def parity_check(
+    net_path: Path,
+    data_dir: Path,
+    model: ValueNet,
+    device: torch.device,
+    rows: int = 2000,
+    full_view: bool = False,
+) -> None:
     cargo = shutil.which("cargo")
     if cargo is None:
         print("cargo not on PATH; skipping Rust/Python parity check")
         return
-    dense, ids, hand = first_rows(data_dir, rows)
+    if full_view or int(getattr(model, "layout_version", LAYOUT_VERSION)) >= LAYOUT_VERSION_V4:
+        dense, ids, hand = first_rows_joined(data_dir, rows)
+    else:
+        dense, ids, hand = first_rows(data_dir, rows)
     model.eval()
     with torch.no_grad():
         py = model.predict_proba(
@@ -1141,6 +1421,17 @@ def parity_check(net_path: Path, data_dir: Path, model: ValueNet, device: torch.
     except ParityError as e:
         raise SystemExit(str(e)) from e
     print(f"parity perturb-check ok  (diff rose to {diff2:.3e})")
+
+
+def rss_suffix() -> str:
+    """Linux RSS figure; omitted on Windows where `resource` is missing."""
+    try:
+        import resource as _resource
+
+        rss_mb = _resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss / 1024.0
+        return f"  max_rss_mb {rss_mb:.1f}"
+    except Exception:
+        return ""
 
 
 def fmt_row(name: str, m: dict) -> str:
@@ -1315,6 +1606,11 @@ def main() -> None:
         action="store_true",
         help="train a residual on logit(hand_eval); last layer starts at 0",
     )
+    ap.add_argument(
+        "--full-view",
+        action="store_true",
+        help="join each layout-3 row with the other seat of the same game/round into layout 4 (set arch only)",
+    )
     args = ap.parse_args()
     if args.selftest:
         try:
@@ -1341,7 +1637,21 @@ def main() -> None:
         refuse_explored_target(data, args.target)
     data["target"] = make_targets(data, args.target, args.mix, args.td_lambda)
     vocab = data["vocab"]
-    layout = int(data["layout_version"])
+    shard_layout = int(data["layout_version"])
+    full_view = bool(args.full_view)
+    if full_view:
+        if shard_layout != LAYOUT_VERSION:
+            raise SystemExit(
+                f"--full-view needs layout-3 shards (got layout {shard_layout})"
+            )
+        refuse_full_view_arch(parse_arch_kind({"kind": args.arch}), True)
+        layout = LAYOUT_VERSION_V4
+    else:
+        layout = shard_layout
+    partners = None
+    if full_view:
+        partners, n_unpaired = build_partner_index(data)
+        print(f"full-view join: dropped {n_unpaired} unpaired layout-3 rows")
     train_pairs, val_pairs = split_by_game(data, seed=args.seed)
     n_train_all = len(train_pairs)
     train_pairs = finite_target_pairs(data, train_pairs)
@@ -1350,6 +1660,15 @@ def main() -> None:
         print(f"dropped {n_drop} train rows with non-finite lambda targets after exploration")
     if len(train_pairs) == 0:
         raise SystemExit("no training rows left after dropping non-finite lambda targets")
+    if partners is not None:
+        n_before = len(train_pairs)
+        train_pairs = paired_pairs(train_pairs, partners)
+        val_pairs = paired_pairs(val_pairs, partners)
+        n_join_drop = n_before - len(train_pairs)
+        if n_join_drop:
+            print(f"full-view: dropped {n_join_drop} unpaired train rows after split")
+        if len(train_pairs) == 0:
+            raise SystemExit("no training rows left after full-view partner join")
     val_fixed = None
     val_fixed_dirs: list[Path] = []
     if args.val_data:
@@ -1364,10 +1683,15 @@ def main() -> None:
         if len(train_pairs) == 0:
             raise SystemExit("no training rows left after excluding --val-data game_ids")
         val_fixed["target"] = make_targets(val_fixed, "outcome", args.mix, args.td_lambda)
+    vf_partners = None
+    if full_view and val_fixed is not None:
+        vf_partners, vf_unpaired = build_partner_index(val_fixed)
+        print(f"full-view val-data join: dropped {vf_unpaired} unpaired rows")
     f_card = int(data["card_features"].shape[1]) if data["card_features"] is not None else 0
     f_loc = int(data["loc_features"].shape[1]) if data["loc_features"] is not None else 0
-    id_dropout = float(args.id_dropout) if uses_features(layout) else 0.0
+    id_dropout = float(args.id_dropout) if uses_features(shard_layout) else 0.0
     arch = parse_arch_kind({"kind": args.arch})
+    refuse_full_view_arch(arch, full_view)
     print(
         f"rows {data['n']}  shards {data['n_shards']}  vocab {len(vocab)}  "
         f"layout v{layout}  F_card {f_card}  F_loc {f_loc}  "
@@ -1384,6 +1708,7 @@ def main() -> None:
             if is_set_kind(arch)
             else ""
         )
+        + ("  full-view" if full_view else "")
     )
 
     init_residual = False
@@ -1442,14 +1767,14 @@ def main() -> None:
     print(f"params {n_params}")
 
     train_loader = DataLoader(
-        RowSet(data, train_pairs),
+        make_rowset(data, train_pairs, partners),
         batch_size=args.batch,
         shuffle=True,
         num_workers=0,
         drop_last=False,
     )
     val_loader = DataLoader(
-        RowSet(data, val_pairs),
+        make_rowset(data, val_pairs, partners),
         batch_size=args.batch,
         shuffle=False,
         num_workers=0,
@@ -1464,6 +1789,7 @@ def main() -> None:
         model.train()
         total = 0.0
         n = 0
+        t_epoch = time.perf_counter()
         for dense, ids, y, hand in train_loader:
             dense = dense.to(device)
             ids = ids.to(device)
@@ -1485,7 +1811,11 @@ def main() -> None:
             vl = log_loss(y_val[clean], val_p[clean])
         else:
             vl = float("inf")
-        print(f"epoch {epoch:02d}  train_bce {total / max(n, 1):.4f}  val_logloss {vl:.4f}")
+        print(
+            f"epoch {epoch:02d}  train_bce {total / max(n, 1):.4f}  val_logloss {vl:.4f}  "
+            f"epoch_s {time.perf_counter() - t_epoch:.2f}"
+            f"{rss_suffix()}"
+        )
         if vl < best_loss - 1e-6:
             best_loss = vl
             best_epoch = epoch
@@ -1541,8 +1871,10 @@ def main() -> None:
     vf_net = vf_hand = None
     if val_fixed is not None:
         vf_pairs = all_row_pairs(val_fixed)
+        if vf_partners is not None:
+            vf_pairs = paired_pairs(vf_pairs, vf_partners)
         vf_loader = DataLoader(
-            RowSet(val_fixed, vf_pairs),
+            make_rowset(val_fixed, vf_pairs, vf_partners),
             batch_size=args.batch,
             shuffle=False,
             num_workers=0,
@@ -1580,6 +1912,7 @@ def main() -> None:
         "best_epoch": best_epoch,
         "id_dropout": id_dropout,
         "layout_version": layout,
+        "full_view": full_view,
         "target": args.target,
         "mix": args.mix,
         "lambda": args.td_lambda,
@@ -1605,7 +1938,7 @@ def main() -> None:
     out = Path(args.out)
     export_json(model, vocab, meta, out)
     print(f"wrote {out}")
-    parity_check(out, data_dirs[0], model, device)
+    parity_check(out, data_dirs[0], model, device, full_view=full_view)
 
 
 if __name__ == "__main__":

@@ -1,8 +1,9 @@
 //! Perspective-masked observation of a `Phase::Plan` position.
 //!
-//! Layout version [`LAYOUT_VERSION`]. See `docs/value-net.md` for the full
-//! diagram. `me` is always encoded first; unknown opponent-hand identities, deck
-//! contents/order, unrevealed location ids, and `st.rng` are never written.
+//! Layout version [`LAYOUT_VERSION`] (3) is the public view. Layout 4 is the
+//! full-view encoding of a state where both seats' private cards are known
+//! (sampled worlds, never the real hidden state at search time). See
+//! `docs/value-net.md`. Layouts 1–3 stay bit-identical.
 
 use std::collections::HashMap;
 
@@ -15,10 +16,12 @@ use crate::db::{CardDb, CardId, LocId};
 use crate::game;
 use crate::state::{State, BARRIER_RESPAWN, HAND_LIMIT, LOCATIONS, MANA_CAP, SPACES};
 
-/// Bumped when `DENSE_LEN`, `IDS_LEN`, or the meaning of any slot changes.
+/// Default public encoder (perspective-masked). Layout 4 is opt-in full view.
 pub const LAYOUT_VERSION: u32 = 3;
 pub const LAYOUT_VERSION_V1: u32 = 1;
 pub const LAYOUT_VERSION_V2: u32 = 2;
+pub const LAYOUT_VERSION_V3: u32 = 3;
+pub const LAYOUT_VERSION_V4: u32 = 4;
 
 pub const N_BOARD: usize = 2 * LOCATIONS * SPACES; // 18
 pub const N_LOC: usize = LOCATIONS; // 3
@@ -26,7 +29,8 @@ pub const N_HAND: usize = HAND_LIMIT; // 10
 pub const N_DECK: usize = 30;
 pub const N_GY: usize = 40;
 pub const N_LEG: usize = 2;
-pub const N_BAGS: usize = 4; // own deck, own gy, opp gy, legendaries
+pub const N_BAGS: usize = 4; // own deck, own gy, opp gy, legendaries (v1–v3)
+pub const N_BAGS_V4: usize = 5; // + opponent remaining deck
 
 pub const SLOT_DENSE: usize = 18;
 pub const LOC_DENSE: usize = 8;
@@ -43,6 +47,11 @@ pub const OPP_HAND_POWER_DELTA: usize = 1;
 pub const OPP_HAND_HEALTH_DELTA: usize = 2;
 pub const GLOBAL_DENSE_V1: usize = 18;
 pub const GLOBAL_DENSE: usize = GLOBAL_DENSE_V1 + SYNERGY_DENSE;
+/// Own-board + opp-board synergy (public). The rest of [`SYNERGY_DENSE`] is private.
+pub const SYNERGY_PUBLIC: usize = N_ALIGN + N_BOARD_TRIG + N_ALIGN + N_BOARD_TRIG;
+/// Opponent private synergy appended in layout 4: hand enablers/triggers + remaining deck.
+pub const PRIVATE_SYNERGY_DENSE: usize = N_ENABLER + N_TRIG + N_ALIGN + N_KIND;
+pub const GLOBAL_DENSE_V4: usize = GLOBAL_DENSE + PRIVATE_SYNERGY_DENSE;
 
 pub const DENSE_LEN_V1: usize =
     N_BOARD * SLOT_DENSE + N_LOC * LOC_DENSE + N_HAND * HAND_DENSE_V2 + GLOBAL_DENSE_V1;
@@ -53,8 +62,16 @@ pub const DENSE_LEN: usize = N_BOARD * SLOT_DENSE
     + N_HAND * HAND_DENSE
     + N_HAND * OPP_HAND_DENSE
     + GLOBAL_DENSE;
+/// Layout 4: 6-wide opponent hand + opponent private synergy.
+pub const DENSE_LEN_V4: usize = N_BOARD * SLOT_DENSE
+    + N_LOC * LOC_DENSE
+    + N_HAND * HAND_DENSE
+    + N_HAND * HAND_DENSE
+    + GLOBAL_DENSE_V4;
 pub const IDS_LEN_V2: usize = N_BOARD + N_LOC + N_HAND + N_DECK + N_GY + N_GY + N_LEG;
 pub const IDS_LEN: usize = N_BOARD + N_LOC + N_HAND + N_HAND + N_DECK + N_GY + N_GY + N_LEG;
+pub const IDS_LEN_V4: usize =
+    N_BOARD + N_LOC + N_HAND + N_HAND + N_DECK + N_DECK + N_GY + N_GY + N_LEG;
 
 pub const ID_BOARD: usize = 0;
 pub const ID_LOC: usize = ID_BOARD + N_BOARD;
@@ -62,12 +79,16 @@ pub const ID_HAND: usize = ID_LOC + N_LOC;
 pub const ID_OPP_HAND: usize = ID_HAND + N_HAND;
 pub const ID_DECK_V2: usize = ID_HAND + N_HAND;
 pub const ID_DECK: usize = ID_OPP_HAND + N_HAND;
+pub const ID_OPP_DECK: usize = ID_DECK + N_DECK;
 pub const ID_OWN_GY_V2: usize = ID_DECK_V2 + N_DECK;
 pub const ID_OWN_GY: usize = ID_DECK + N_DECK;
+pub const ID_OWN_GY_V4: usize = ID_OPP_DECK + N_DECK;
 pub const ID_OPP_GY_V2: usize = ID_OWN_GY_V2 + N_GY;
 pub const ID_OPP_GY: usize = ID_OWN_GY + N_GY;
+pub const ID_OPP_GY_V4: usize = ID_OWN_GY_V4 + N_GY;
 pub const ID_LEG_V2: usize = ID_OPP_GY_V2 + N_GY;
 pub const ID_LEG: usize = ID_OPP_GY + N_GY;
+pub const ID_LEG_V4: usize = ID_OPP_GY_V4 + N_GY;
 
 pub const DENSE_BOARD: usize = 0;
 pub const DENSE_LOC: usize = DENSE_BOARD + N_BOARD * SLOT_DENSE;
@@ -75,6 +96,7 @@ pub const DENSE_HAND: usize = DENSE_LOC + N_LOC * LOC_DENSE;
 pub const DENSE_GLOBAL_V2: usize = DENSE_HAND + N_HAND * HAND_DENSE_V2;
 pub const DENSE_OPP_HAND: usize = DENSE_HAND + N_HAND * HAND_DENSE;
 pub const DENSE_GLOBAL: usize = DENSE_OPP_HAND + N_HAND * OPP_HAND_DENSE;
+pub const DENSE_GLOBAL_V4: usize = DENSE_OPP_HAND + N_HAND * HAND_DENSE;
 
 pub const VOCAB_EMPTY: u16 = 0;
 pub const VOCAB_UNKNOWN: u16 = 1;
@@ -84,39 +106,41 @@ pub const VOCAB_EMPTY_STR: &str = "";
 pub const VOCAB_UNKNOWN_STR: &str = "<unknown>";
 pub const VOCAB_UNREVEALED_STR: &str = "<unrevealed>";
 
-/// Hand-slot dense width for a compiled layout (v1/v2 = 4, v3 = 6).
+/// Hand-slot dense width for a compiled layout (v1/v2 = 4, v3/v4 = 6).
 pub fn hand_dense_for(layout: u32) -> usize {
-    if layout >= LAYOUT_VERSION {
+    if layout >= LAYOUT_VERSION_V3 {
         HAND_DENSE
     } else {
         HAND_DENSE_V2
     }
 }
 
-/// Opponent-hand dense width (v3 = 3; v1/v2 have no opp-hand slots).
+/// Opponent-hand dense width (v4 = 6; v3 = 3; v1/v2 have no opp-hand slots).
 pub fn opp_hand_dense_for(layout: u32) -> usize {
-    if layout >= LAYOUT_VERSION {
+    if layout >= LAYOUT_VERSION_V4 {
+        HAND_DENSE
+    } else if layout >= LAYOUT_VERSION_V3 {
         OPP_HAND_DENSE
     } else {
         0
     }
 }
 
-/// Opponent-hand id slots (v3 = 10; v1/v2 = 0).
+/// Opponent-hand id slots (v3/v4 = 10; v1/v2 = 0).
 pub fn n_opp_hand_for(layout: u32) -> usize {
-    if layout >= LAYOUT_VERSION {
+    if layout >= LAYOUT_VERSION_V3 {
         N_HAND
     } else {
         0
     }
 }
 
-/// Global-dense width (v1 = 18, v2/v3 = 72).
+/// Global-dense width (v1 = 18, v2/v3 = 72, v4 = 110).
 pub fn global_dense_for(layout: u32) -> usize {
-    if layout == LAYOUT_VERSION_V1 {
-        GLOBAL_DENSE_V1
-    } else {
-        GLOBAL_DENSE
+    match layout {
+        LAYOUT_VERSION_V1 => GLOBAL_DENSE_V1,
+        LAYOUT_VERSION_V4 => GLOBAL_DENSE_V4,
+        _ => GLOBAL_DENSE,
     }
 }
 
@@ -125,12 +149,15 @@ pub fn dense_len_for(layout: u32) -> usize {
     match layout {
         LAYOUT_VERSION_V1 => DENSE_LEN_V1,
         LAYOUT_VERSION_V2 => DENSE_LEN_V2,
+        LAYOUT_VERSION_V4 => DENSE_LEN_V4,
         _ => DENSE_LEN,
     }
 }
 
 pub fn ids_len_for(layout: u32) -> usize {
-    if layout >= LAYOUT_VERSION {
+    if layout >= LAYOUT_VERSION_V4 {
+        IDS_LEN_V4
+    } else if layout >= LAYOUT_VERSION_V3 {
         IDS_LEN
     } else {
         IDS_LEN_V2
@@ -141,16 +168,34 @@ pub fn n_slots_for(layout: u32) -> usize {
     N_BOARD + N_LOC + N_HAND + n_opp_hand_for(layout)
 }
 
+pub fn n_bags_for(layout: u32) -> usize {
+    if layout >= LAYOUT_VERSION_V4 {
+        N_BAGS_V4
+    } else {
+        N_BAGS
+    }
+}
+
 pub fn id_deck_for(layout: u32) -> usize {
-    if layout >= LAYOUT_VERSION {
+    if layout >= LAYOUT_VERSION_V3 {
         ID_DECK
     } else {
         ID_DECK_V2
     }
 }
 
+pub fn id_opp_deck_for(layout: u32) -> Option<usize> {
+    if layout >= LAYOUT_VERSION_V4 {
+        Some(ID_OPP_DECK)
+    } else {
+        None
+    }
+}
+
 pub fn id_own_gy_for(layout: u32) -> usize {
-    if layout >= LAYOUT_VERSION {
+    if layout >= LAYOUT_VERSION_V4 {
+        ID_OWN_GY_V4
+    } else if layout >= LAYOUT_VERSION_V3 {
         ID_OWN_GY
     } else {
         ID_OWN_GY_V2
@@ -158,7 +203,9 @@ pub fn id_own_gy_for(layout: u32) -> usize {
 }
 
 pub fn id_opp_gy_for(layout: u32) -> usize {
-    if layout >= LAYOUT_VERSION {
+    if layout >= LAYOUT_VERSION_V4 {
+        ID_OPP_GY_V4
+    } else if layout >= LAYOUT_VERSION_V3 {
         ID_OPP_GY
     } else {
         ID_OPP_GY_V2
@@ -166,7 +213,9 @@ pub fn id_opp_gy_for(layout: u32) -> usize {
 }
 
 pub fn id_leg_for(layout: u32) -> usize {
-    if layout >= LAYOUT_VERSION {
+    if layout >= LAYOUT_VERSION_V4 {
+        ID_LEG_V4
+    } else if layout >= LAYOUT_VERSION_V3 {
         ID_LEG
     } else {
         ID_LEG_V2
@@ -192,6 +241,7 @@ pub fn in_dim_for(e: usize, layout: u32) -> usize {
         hand_dense_for(layout),
         n_opp_hand_for(layout),
         opp_hand_dense_for(layout),
+        n_bags_for(layout),
     )
 }
 
@@ -199,23 +249,23 @@ pub fn in_dim_for(e: usize, layout: u32) -> usize {
 ///
 /// Concat order: 3 location vectors (`set_loc` each), own-hand sum+max
 /// (`2 * set_hand`), opponent-hand sum+max when the layout has opp-hand slots,
-/// four bag embeddings, then global dense. Board empty slots still run through
-/// the shared unit encoder; they are not skipped.
+/// bag embeddings, then global dense. Layout 4 uses χ for both hands (no ω)
+/// and five bags. Board empty slots still run through the shared unit encoder.
 pub fn set_trunk_in_dim(e: usize, set_loc: usize, set_hand: usize, layout: u32) -> usize {
     let n_opp = n_opp_hand_for(layout);
     N_LOC * set_loc
         + 2 * set_hand
         + if n_opp > 0 { 2 * set_hand } else { 0 }
-        + N_BAGS * e
+        + n_bags_for(layout) * e
         + global_dense_for(layout)
 }
 
 pub fn in_dim_globals(e: usize, global_dense: usize) -> usize {
-    in_dim_full(e, global_dense, HAND_DENSE, N_HAND, OPP_HAND_DENSE)
+    in_dim_full(e, global_dense, HAND_DENSE, N_HAND, OPP_HAND_DENSE, N_BAGS)
 }
 
 pub fn in_dim_hand(e: usize, global_dense: usize, hand_dense: usize) -> usize {
-    in_dim_full(e, global_dense, hand_dense, 0, 0)
+    in_dim_full(e, global_dense, hand_dense, 0, 0, N_BAGS)
 }
 
 fn in_dim_full(
@@ -224,12 +274,13 @@ fn in_dim_full(
     hand_dense: usize,
     n_opp_hand: usize,
     opp_hand_dense: usize,
+    n_bags: usize,
 ) -> usize {
     N_BOARD * (e + SLOT_DENSE)
         + N_LOC * (e + LOC_DENSE)
         + N_HAND * (e + hand_dense)
         + n_opp_hand * (e + opp_hand_dense)
-        + N_BAGS * e
+        + n_bags * e
         + global_dense
 }
 
@@ -250,6 +301,7 @@ pub fn x_col_for_dense_for(dense_idx: usize, e: usize, layout: u32) -> usize {
         hand_dense_for(layout),
         n_opp_hand_for(layout),
         opp_hand_dense_for(layout),
+        n_bags_for(layout),
     )
 }
 
@@ -259,6 +311,7 @@ pub fn x_col_for_dense_hand(
     hand_dense: usize,
     n_opp_hand: usize,
     opp_hand_dense: usize,
+    n_bags: usize,
 ) -> usize {
     let dense_own_end = DENSE_HAND + N_HAND * hand_dense;
     let dense_opp_end = dense_own_end + n_opp_hand * opp_hand_dense;
@@ -293,7 +346,7 @@ pub fn x_col_for_dense_hand(
         + N_LOC * (e + LOC_DENSE)
         + N_HAND * (e + hand_dense)
         + n_opp_hand * (e + opp_hand_dense)
-        + N_BAGS * e
+        + n_bags * e
         + g
 }
 
@@ -393,17 +446,19 @@ pub const N_SLOTS_V2: usize = N_BOARD + N_LOC + N_HAND;
 pub const N_SLOTS: usize = N_BOARD + N_LOC + N_HAND + N_HAND;
 
 /// Fixed-size observation: numeric features plus vocab indices.
+/// Arrays are sized for layout 4 (the longest). Layouts 1–3 write a prefix
+/// and leave the tail zero, so v1–v3 encodings stay bit-identical in that prefix.
 #[derive(Clone, Debug)]
 pub struct Obs {
-    pub dense: [f32; DENSE_LEN],
-    pub ids: [u16; IDS_LEN],
+    pub dense: [f32; DENSE_LEN_V4],
+    pub ids: [u16; IDS_LEN_V4],
 }
 
 impl Default for Obs {
     fn default() -> Self {
         Obs {
-            dense: [0.0; DENSE_LEN],
-            ids: [0; IDS_LEN],
+            dense: [0.0; DENSE_LEN_V4],
+            ids: [0; IDS_LEN_V4],
         }
     }
 }
@@ -520,10 +575,11 @@ pub fn encode_layout(
     out: &mut Obs,
     layout: u32,
 ) {
-    out.dense = [0.0; DENSE_LEN];
-    out.ids = [0; IDS_LEN];
+    out.dense = [0.0; DENSE_LEN_V4];
+    out.ids = [0; IDS_LEN_V4];
     let opp = 1 - me;
     let hand_dense = hand_dense_for(layout);
+    let opp_hand_dense = opp_hand_dense_for(layout);
     let dense_global = dense_global_for(layout);
     let id_deck = id_deck_for(layout);
     let id_own_gy = id_own_gy_for(layout);
@@ -586,32 +642,24 @@ pub fn encode_layout(
         out.dense[d0 + 7] = flag(ob.respawned);
     }
 
-    let my_hand = &st.players[me].hand;
-    for i in 0..N_HAND {
-        if i >= my_hand.len() {
-            break;
-        }
-        let h = &my_hand[i];
-        out.ids[ID_HAND + i] = vocab.card(db, h.card);
-        let d0 = DENSE_HAND + i * hand_dense;
-        let cost = game::card_cost_snap(st, db, me, h, &snap) as f32;
-        out.dense[d0] = 1.0;
-        out.dense[d0 + 1] = cost / 10.0;
-        out.dense[d0 + 2] = h.cost_delta as f32 / 5.0;
-        out.dense[d0 + 3] = flag(h.temporary);
-        if layout >= LAYOUT_VERSION {
-            let (pd, hd) = st
-                .hand_deltas
-                .iter()
-                .find(|(u, _, _)| *u == h.uid)
-                .map(|(_, p, h)| (*p, *h))
-                .unwrap_or((0, 0));
-            out.dense[d0 + HAND_POWER_DELTA] = pd as f32 / 10.0;
-            out.dense[d0 + HAND_HEALTH_DELTA] = hd as f32 / 10.0;
-        }
-    }
+    fill_own_hand(
+        st, db, me, vocab, &snap, layout, hand_dense, ID_HAND, DENSE_HAND, out,
+    );
 
-    if layout >= LAYOUT_VERSION {
+    if layout >= LAYOUT_VERSION_V4 {
+        fill_own_hand(
+            st,
+            db,
+            opp,
+            vocab,
+            &snap,
+            layout,
+            opp_hand_dense,
+            ID_OPP_HAND,
+            DENSE_OPP_HAND,
+            out,
+        );
+    } else if layout >= LAYOUT_VERSION_V3 {
         let known = known_hand(st, me, opp);
         let opp_hand = &st.players[opp].hand;
         for i in 0..N_HAND {
@@ -642,6 +690,14 @@ pub fn encode_layout(
         vocab,
         &mut out.ids[id_deck..id_deck + N_DECK],
     );
+    if let Some(id_opp_deck) = id_opp_deck_for(layout) {
+        fill_sorted_multiset(
+            &st.players[opp].deck,
+            db,
+            vocab,
+            &mut out.ids[id_opp_deck..id_opp_deck + N_DECK],
+        );
+    }
     fill_sorted_multiset(
         &st.players[me].graveyard,
         db,
@@ -681,6 +737,51 @@ pub fn encode_layout(
 
     if layout >= LAYOUT_VERSION_V2 {
         encode_synergy(st, db, me, opp, &mut out.dense[g + GLOBAL_DENSE_V1..]);
+    }
+    if layout >= LAYOUT_VERSION_V4 {
+        let mut opp_syn = [0.0f32; SYNERGY_DENSE];
+        encode_synergy(st, db, opp, me, &mut opp_syn);
+        let dst = g + GLOBAL_DENSE;
+        out.dense[dst..dst + PRIVATE_SYNERGY_DENSE]
+            .copy_from_slice(&opp_syn[SYNERGY_PUBLIC..SYNERGY_PUBLIC + PRIVATE_SYNERGY_DENSE]);
+    }
+}
+
+fn fill_own_hand(
+    st: &State,
+    db: &CardDb,
+    owner: usize,
+    vocab: &Vocab,
+    snap: &game::StaticsSnap,
+    layout: u32,
+    hand_dense: usize,
+    id0: usize,
+    dense0: usize,
+    out: &mut Obs,
+) {
+    let hand = &st.players[owner].hand;
+    for i in 0..N_HAND {
+        if i >= hand.len() {
+            break;
+        }
+        let h = &hand[i];
+        out.ids[id0 + i] = vocab.card(db, h.card);
+        let d0 = dense0 + i * hand_dense;
+        let cost = game::card_cost_snap(st, db, owner, h, snap) as f32;
+        out.dense[d0] = 1.0;
+        out.dense[d0 + 1] = cost / 10.0;
+        out.dense[d0 + 2] = h.cost_delta as f32 / 5.0;
+        out.dense[d0 + 3] = flag(h.temporary);
+        if layout >= LAYOUT_VERSION_V3 && hand_dense >= HAND_DENSE {
+            let (pd, hd) = st
+                .hand_deltas
+                .iter()
+                .find(|(u, _, _)| *u == h.uid)
+                .map(|(_, p, h)| (*p, *h))
+                .unwrap_or((0, 0));
+            out.dense[d0 + HAND_POWER_DELTA] = pd as f32 / 10.0;
+            out.dense[d0 + HAND_HEALTH_DELTA] = hd as f32 / 10.0;
+        }
     }
 }
 
@@ -798,12 +899,41 @@ fn fill_sorted_multiset(cards: &[CardId], db: &CardDb, vocab: &Vocab, dest: &mut
     dest.copy_from_slice(&v[..dest.len()]);
 }
 
+/// Build the layout-4 row of `me` from the two layout-3 rows of `me` and the
+/// opponent for the same state. Bit-identical to `encode_layout(..., 4)`.
+pub fn join_layout4(me: &Obs, opp: &Obs, out: &mut Obs) {
+    out.dense = [0.0; DENSE_LEN_V4];
+    out.ids = [0; IDS_LEN_V4];
+    // Board, locations, own hand: from me.
+    out.ids[..ID_OPP_HAND].copy_from_slice(&me.ids[..ID_OPP_HAND]);
+    out.dense[..DENSE_OPP_HAND].copy_from_slice(&me.dense[..DENSE_OPP_HAND]);
+    // Opponent hand (full 6-wide) = opponent's own-hand block.
+    out.ids[ID_OPP_HAND..ID_OPP_HAND + N_HAND].copy_from_slice(&opp.ids[ID_HAND..ID_HAND + N_HAND]);
+    out.dense[DENSE_OPP_HAND..DENSE_OPP_HAND + N_HAND * HAND_DENSE]
+        .copy_from_slice(&opp.dense[DENSE_HAND..DENSE_HAND + N_HAND * HAND_DENSE]);
+    // Own deck from me; opponent remaining deck from opponent's own-deck block.
+    out.ids[ID_DECK..ID_DECK + N_DECK].copy_from_slice(&me.ids[ID_DECK..ID_DECK + N_DECK]);
+    out.ids[ID_OPP_DECK..ID_OPP_DECK + N_DECK].copy_from_slice(&opp.ids[ID_DECK..ID_DECK + N_DECK]);
+    // Graveyards and legendaries from me (same public view).
+    out.ids[ID_OWN_GY_V4..ID_OWN_GY_V4 + N_GY]
+        .copy_from_slice(&me.ids[ID_OWN_GY..ID_OWN_GY + N_GY]);
+    out.ids[ID_OPP_GY_V4..ID_OPP_GY_V4 + N_GY]
+        .copy_from_slice(&me.ids[ID_OPP_GY..ID_OPP_GY + N_GY]);
+    out.ids[ID_LEG_V4..ID_LEG_V4 + N_LEG].copy_from_slice(&me.ids[ID_LEG..ID_LEG + N_LEG]);
+    // Globals 72 from me, then opponent private synergy.
+    out.dense[DENSE_GLOBAL_V4..DENSE_GLOBAL_V4 + GLOBAL_DENSE]
+        .copy_from_slice(&me.dense[DENSE_GLOBAL..DENSE_GLOBAL + GLOBAL_DENSE]);
+    let priv0 = DENSE_GLOBAL + GLOBAL_DENSE_V1 + SYNERGY_PUBLIC;
+    out.dense[DENSE_GLOBAL_V4 + GLOBAL_DENSE..DENSE_LEN_V4]
+        .copy_from_slice(&opp.dense[priv0..priv0 + PRIVATE_SYNERGY_DENSE]);
+}
+
 /// JSON object describing this compiled layout (stored in shards and nets).
 pub fn layout_json() -> serde_json::Value {
     layout_json_for(LAYOUT_VERSION)
 }
 
-/// Encoding metadata for layout v1 (406 dense), v2 (460), or v3 (510).
+/// Encoding metadata for layout v1 (406 dense), v2 (460), v3 (510), or v4 (578).
 pub fn layout_json_for(layout: u32) -> serde_json::Value {
     let dense_len = dense_len_for(layout);
     let global_dense = global_dense_for(layout);
@@ -822,7 +952,7 @@ pub fn layout_json_for(layout: u32) -> serde_json::Value {
         "n_deck": N_DECK,
         "n_gy": N_GY,
         "n_leg": N_LEG,
-        "n_bags": N_BAGS,
+        "n_bags": n_bags_for(layout),
         "n_slots": n_slots_for(layout),
         "slot_dense": SLOT_DENSE,
         "loc_dense": LOC_DENSE,
@@ -841,9 +971,12 @@ pub fn layout_json_for(layout: u32) -> serde_json::Value {
         "dense_hand": DENSE_HAND,
         "dense_global": dense_global,
     });
-    if layout >= LAYOUT_VERSION {
+    if layout >= LAYOUT_VERSION_V3 {
         v["id_opp_hand"] = serde_json::json!(ID_OPP_HAND);
         v["dense_opp_hand"] = serde_json::json!(DENSE_OPP_HAND);
+    }
+    if layout >= LAYOUT_VERSION_V4 {
+        v["id_opp_deck"] = serde_json::json!(ID_OPP_DECK);
     }
     v
 }

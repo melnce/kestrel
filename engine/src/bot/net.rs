@@ -11,12 +11,12 @@ use serde_json::Value as Json;
 
 use crate::bot::encode::{
     dense_global_for, dense_len_for, encode_layout, global_dense_for, hand_dense_for, id_deck_for,
-    id_leg_for, id_opp_gy_for, id_own_gy_for, ids_len_for, in_dim_for, layout_json_for,
-    n_opp_hand_for, n_slots_for, opp_hand_dense_for, set_trunk_in_dim, x_col_bag_for,
-    x_col_for_dense_for, x_col_slot_emb_for, Obs, Vocab, DENSE_HAND, DENSE_LOC, DENSE_OPP_HAND,
-    ID_HAND, ID_LOC, ID_OPP_HAND, LAYOUT_VERSION, LAYOUT_VERSION_V1, LAYOUT_VERSION_V2, LOC_DENSE,
-    N_BAGS, N_BOARD, N_DECK, N_GY, N_HAND, N_LEG, N_LOC, SLOT_DENSE, VOCAB_EMPTY, VOCAB_EMPTY_STR,
-    VOCAB_UNKNOWN_STR, VOCAB_UNREVEALED_STR,
+    id_leg_for, id_opp_deck_for, id_opp_gy_for, id_own_gy_for, ids_len_for, in_dim_for,
+    layout_json_for, n_bags_for, n_opp_hand_for, n_slots_for, opp_hand_dense_for, set_trunk_in_dim,
+    x_col_bag_for, x_col_for_dense_for, x_col_slot_emb_for, Obs, Vocab, DENSE_HAND, DENSE_LOC,
+    DENSE_OPP_HAND, ID_HAND, ID_LOC, ID_OPP_HAND, LAYOUT_VERSION, LAYOUT_VERSION_V1,
+    LAYOUT_VERSION_V2, LAYOUT_VERSION_V4, LOC_DENSE, N_BAGS, N_BOARD, N_DECK, N_GY, N_HAND, N_LEG,
+    N_LOC, SLOT_DENSE, VOCAB_EMPTY, VOCAB_EMPTY_STR, VOCAB_UNKNOWN_STR, VOCAB_UNREVEALED_STR,
 };
 use crate::bot::eval::EvalVersion;
 use crate::bot::features::{map_features_by_name, FeatureLayout};
@@ -51,6 +51,8 @@ struct SetArch {
     loc: usize,
     hand: usize,
     has_opp: bool,
+    /// Layout 4: opponent hand runs through χ (same 6 dense fields). No ω.
+    opp_uses_chi: bool,
     hand_dense: usize,
     opp_hand_dense: usize,
     dense_global: usize,
@@ -184,6 +186,7 @@ pub struct ValueNet {
     ids_len: usize,
     n_slots: usize,
     id_deck: usize,
+    id_opp_deck: Option<usize>,
     id_own_gy: usize,
     id_opp_gy: usize,
     id_leg: usize,
@@ -321,9 +324,13 @@ impl ValueNet {
             .get("encoding")
             .ok_or_else(|| NetError("net.json missing encoding".into()))?;
         let layout = as_u32(enc.get("layout_version"), "encoding.layout_version")?;
-        if layout != LAYOUT_VERSION_V1 && layout != LAYOUT_VERSION_V2 && layout != LAYOUT_VERSION {
+        if layout != LAYOUT_VERSION_V1
+            && layout != LAYOUT_VERSION_V2
+            && layout != LAYOUT_VERSION
+            && layout != LAYOUT_VERSION_V4
+        {
             return Err(format!(
-                "net encoding layout_version {layout}, compiled {LAYOUT_VERSION} (v1 and v2 nets still load)"
+                "net encoding layout_version {layout}, compiled {LAYOUT_VERSION} (v1, v2, and v4 nets still load)"
             )
             .into());
         }
@@ -397,6 +404,11 @@ impl ValueNet {
             return Err("arch.hidden must have at least one layer".into());
         }
         let kind = parse_arch_kind(arch)?;
+        if layout == LAYOUT_VERSION_V4 && kind != ArchKind::Set {
+            return Err(
+                "layout 4 (full view) requires arch.kind set (flat and set2 are refused)".into(),
+            );
+        }
         let residual = v
             .get("residual")
             .and_then(|x| x.as_bool())
@@ -415,17 +427,13 @@ impl ValueNet {
         let weights = v
             .get("weights")
             .ok_or_else(|| NetError("net.json missing weights".into()))?;
-        let embs = [
-            "emb_board",
-            "emb_loc",
-            "emb_hand",
-            "emb_deck",
-            "emb_own_gy",
-            "emb_opp_gy",
-            "emb_leg",
-        ];
-        let mut emb_tables: Vec<Vec<f32>> = Vec::with_capacity(embs.len());
-        for name in embs {
+        let mut emb_names: Vec<&str> = vec!["emb_board", "emb_loc", "emb_hand", "emb_deck"];
+        if layout >= LAYOUT_VERSION_V4 {
+            emb_names.push("emb_opp_deck");
+        }
+        emb_names.extend(["emb_own_gy", "emb_opp_gy", "emb_leg"]);
+        let mut emb_tables: Vec<Vec<f32>> = Vec::with_capacity(emb_names.len());
+        for name in &emb_names {
             let t = matrix(
                 weights.get(name),
                 &format!("weights.{name}"),
@@ -588,6 +596,7 @@ impl ValueNet {
             ids_len,
             n_slots,
             id_deck,
+            id_opp_deck: id_opp_deck_for(layout),
             id_own_gy,
             id_opp_gy,
             id_leg,
@@ -800,6 +809,8 @@ impl ValueNet {
         let ohd = opp_hand_dense_for(layout);
         let n_opp = n_opp_hand_for(layout);
         let has_opp = n_opp > 0;
+        let opp_uses_chi = layout >= LAYOUT_VERSION_V4;
+        let n_bags = n_bags_for(layout);
         let global_n = global_dense_for(layout);
         let dense_global = dense_global_for(layout);
 
@@ -820,7 +831,7 @@ impl ValueNet {
             (Vec::new(), Vec::new())
         };
         let (chi_w, chi_b) = parse_named_mlp(weights, "chi", &[(set_hand, emb + hd)])?;
-        let (omega_w, omega_b) = if has_opp {
+        let (omega_w, omega_b) = if has_opp && !opp_uses_chi {
             parse_named_mlp(weights, "omega", &[(set_hand, emb + ohd)])?
         } else {
             (Vec::new(), Vec::new())
@@ -938,7 +949,7 @@ impl ValueNet {
         };
         let (chi_id, chi_dense) =
             fold_encoder_first(&chi_w[0], &chi_b[0], &emb_tables[2], set_hand, emb, vn, hd);
-        let (omega_id, omega_dense) = if has_opp {
+        let (omega_id, omega_dense) = if has_opp && !opp_uses_chi {
             fold_encoder_first(
                 &omega_w[0],
                 &omega_b[0],
@@ -987,8 +998,8 @@ impl ValueNet {
         } else {
             (Vec::new(), Vec::new())
         };
-        let mut bag_table = vec![0.0f32; N_BAGS * vn * h1];
-        for z in 0..N_BAGS {
+        let mut bag_table = vec![0.0f32; n_bags * vn * h1];
+        for z in 0..n_bags {
             let table = &emb_tables[3 + z];
             let col0 = col + z * emb;
             for vid in 0..vn {
@@ -1001,7 +1012,7 @@ impl ValueNet {
                 }
             }
         }
-        col += N_BAGS * emb;
+        col += n_bags * emb;
         let mut global_w = vec![0.0f32; global_n * h1];
         for j in 0..global_n {
             for h in 0..h1 {
@@ -1016,7 +1027,7 @@ impl ValueNet {
         // Same op order as the per-call φ / χ / ω MLPs on empty-id + zero dense.
         let empty_phi = empty_phi_from_tables(&phi_id, &phi_w[1], &phi_b[1], set_unit);
         let empty_chi = empty_relu_id(&chi_id, set_hand);
-        let empty_omega = if has_opp {
+        let empty_omega = if has_opp && !opp_uses_chi {
             empty_relu_id(&omega_id, set_hand)
         } else {
             Vec::new()
@@ -1043,6 +1054,7 @@ impl ValueNet {
             loc: set_loc,
             hand: set_hand,
             has_opp,
+            opp_uses_chi,
             hand_dense: hd,
             opp_hand_dense: ohd,
             dense_global,
@@ -1130,11 +1142,75 @@ impl ValueNet {
             ids_len,
             n_slots: n_slots_for(layout),
             id_deck: id_deck_for(layout),
+            id_opp_deck: id_opp_deck_for(layout),
             id_own_gy: id_own_gy_for(layout),
             id_opp_gy: id_opp_gy_for(layout),
             id_leg: id_leg_for(layout),
             members: Vec::new(),
         })
+    }
+
+    fn add_obs_bags(&self, acc: &mut [f32], table: &[f32], vn: usize, h1: usize, obs: &Obs) {
+        add_bag(
+            acc,
+            table,
+            vn,
+            h1,
+            0,
+            &obs.ids[self.id_deck..self.id_deck + N_DECK],
+        );
+        if let Some(id_opp) = self.id_opp_deck {
+            add_bag(acc, table, vn, h1, 1, &obs.ids[id_opp..id_opp + N_DECK]);
+            add_bag(
+                acc,
+                table,
+                vn,
+                h1,
+                2,
+                &obs.ids[self.id_own_gy..self.id_own_gy + N_GY],
+            );
+            add_bag(
+                acc,
+                table,
+                vn,
+                h1,
+                3,
+                &obs.ids[self.id_opp_gy..self.id_opp_gy + N_GY],
+            );
+            add_bag(
+                acc,
+                table,
+                vn,
+                h1,
+                4,
+                &obs.ids[self.id_leg..self.id_leg + N_LEG],
+            );
+        } else {
+            add_bag(
+                acc,
+                table,
+                vn,
+                h1,
+                1,
+                &obs.ids[self.id_own_gy..self.id_own_gy + N_GY],
+            );
+            add_bag(
+                acc,
+                table,
+                vn,
+                h1,
+                2,
+                &obs.ids[self.id_opp_gy..self.id_opp_gy + N_GY],
+            );
+            add_bag(
+                acc,
+                table,
+                vn,
+                h1,
+                3,
+                &obs.ids[self.id_leg..self.id_leg + N_LEG],
+            );
+        }
     }
 
     fn logit_set(&self, obs: &Obs) -> f32 {
@@ -1260,16 +1336,30 @@ impl ValueNet {
                 if obs.ids[ID_OPP_HAND + slot] == VOCAB_EMPTY
                     && dense_all_zero(&obs.dense[d0..d0 + s.opp_hand_dense])
                 {
-                    h.copy_from_slice(&s.empty_omega);
+                    h.copy_from_slice(if s.opp_uses_chi {
+                        &s.empty_chi
+                    } else {
+                        &s.empty_omega
+                    });
                 } else {
                     let vid = map_vid(obs.ids[ID_OPP_HAND + slot], vn);
-                    h.copy_from_slice(&s.omega_id[vid * hdim..(vid + 1) * hdim]);
+                    let id_tab = if s.opp_uses_chi {
+                        &s.chi_id
+                    } else {
+                        &s.omega_id
+                    };
+                    let dense_tab = if s.opp_uses_chi {
+                        &s.chi_dense
+                    } else {
+                        &s.omega_dense
+                    };
+                    h.copy_from_slice(&id_tab[vid * hdim..(vid + 1) * hdim]);
                     for j in 0..s.opp_hand_dense {
                         let x = obs.dense[d0 + j];
                         if x == 0.0 {
                             continue;
                         }
-                        saxpy_col(h, &s.omega_dense[j * hdim..(j + 1) * hdim], x);
+                        saxpy_col(h, &dense_tab[j * hdim..(j + 1) * hdim], x);
                     }
                     relu_inplace(h);
                 }
@@ -1284,38 +1374,7 @@ impl ValueNet {
             saxpy_block(&mut acc[..h1], &s.opp_max_w, &opp_max[..hdim], h1);
         }
 
-        add_bag(
-            &mut acc[..h1],
-            &s.bag_table,
-            vn,
-            h1,
-            0,
-            &obs.ids[self.id_deck..self.id_deck + N_DECK],
-        );
-        add_bag(
-            &mut acc[..h1],
-            &s.bag_table,
-            vn,
-            h1,
-            1,
-            &obs.ids[self.id_own_gy..self.id_own_gy + N_GY],
-        );
-        add_bag(
-            &mut acc[..h1],
-            &s.bag_table,
-            vn,
-            h1,
-            2,
-            &obs.ids[self.id_opp_gy..self.id_opp_gy + N_GY],
-        );
-        add_bag(
-            &mut acc[..h1],
-            &s.bag_table,
-            vn,
-            h1,
-            3,
-            &obs.ids[self.id_leg..self.id_leg + N_LEG],
-        );
+        self.add_obs_bags(&mut acc[..h1], &s.bag_table, vn, h1, obs);
 
         let g0 = s.dense_global;
         let gn = s.global_w.len() / h1;
@@ -1552,16 +1611,30 @@ impl ValueNet {
                 if obs.ids[ID_OPP_HAND + slot] == VOCAB_EMPTY
                     && dense_all_zero(&obs.dense[d0..d0 + s.opp_hand_dense])
                 {
-                    h.copy_from_slice(&s.empty_omega);
+                    h.copy_from_slice(if s.opp_uses_chi {
+                        &s.empty_chi
+                    } else {
+                        &s.empty_omega
+                    });
                 } else {
                     let vid = map_vid(obs.ids[ID_OPP_HAND + slot], vn);
-                    h.copy_from_slice(&s.omega_id[vid * hdim..(vid + 1) * hdim]);
+                    let id_tab = if s.opp_uses_chi {
+                        &s.chi_id
+                    } else {
+                        &s.omega_id
+                    };
+                    let dense_tab = if s.opp_uses_chi {
+                        &s.chi_dense
+                    } else {
+                        &s.omega_dense
+                    };
+                    h.copy_from_slice(&id_tab[vid * hdim..(vid + 1) * hdim]);
                     for j in 0..s.opp_hand_dense {
                         let x = obs.dense[d0 + j];
                         if x == 0.0 {
                             continue;
                         }
-                        saxpy_col(h, &s.omega_dense[j * hdim..(j + 1) * hdim], x);
+                        saxpy_col(h, &dense_tab[j * hdim..(j + 1) * hdim], x);
                     }
                     relu_inplace(h);
                 }
@@ -1576,38 +1649,7 @@ impl ValueNet {
             saxpy_block(&mut acc[..h1], &s.opp_max_w, &opp_max[..hdim], h1);
         }
 
-        add_bag(
-            &mut acc[..h1],
-            &s.bag_table,
-            vn,
-            h1,
-            0,
-            &obs.ids[self.id_deck..self.id_deck + N_DECK],
-        );
-        add_bag(
-            &mut acc[..h1],
-            &s.bag_table,
-            vn,
-            h1,
-            1,
-            &obs.ids[self.id_own_gy..self.id_own_gy + N_GY],
-        );
-        add_bag(
-            &mut acc[..h1],
-            &s.bag_table,
-            vn,
-            h1,
-            2,
-            &obs.ids[self.id_opp_gy..self.id_opp_gy + N_GY],
-        );
-        add_bag(
-            &mut acc[..h1],
-            &s.bag_table,
-            vn,
-            h1,
-            3,
-            &obs.ids[self.id_leg..self.id_leg + N_LEG],
-        );
+        self.add_obs_bags(&mut acc[..h1], &s.bag_table, vn, h1, obs);
 
         let g0 = s.dense_global;
         let gn = s.global_w.len() / h1;
@@ -1755,9 +1797,14 @@ impl ValueNet {
         if s.has_opp {
             let mut opp_sum = vec![0.0f32; hdim];
             let mut opp_max = vec![f32::NEG_INFINITY; hdim];
+            let (id_tab, dense_tab) = if s.opp_uses_chi {
+                (&s.chi_id, &s.chi_dense)
+            } else {
+                (&s.omega_id, &s.omega_dense)
+            };
             for slot in 0..N_HAND {
                 let vid = map_vid(obs.ids[ID_OPP_HAND + slot], vn);
-                let mut h = s.omega_id[vid * hdim..(vid + 1) * hdim].to_vec();
+                let mut h = id_tab[vid * hdim..(vid + 1) * hdim].to_vec();
                 let d0 = DENSE_OPP_HAND + slot * s.opp_hand_dense;
                 for j in 0..s.opp_hand_dense {
                     let x = obs.dense[d0 + j];
@@ -1766,7 +1813,7 @@ impl ValueNet {
                     }
                     let base = j * hdim;
                     for o in 0..hdim {
-                        h[o] += s.omega_dense[base + o] * x;
+                        h[o] += dense_tab[base + o] * x;
                     }
                 }
                 relu_inplace(&mut h);
@@ -1781,38 +1828,7 @@ impl ValueNet {
             saxpy_block(&mut acc, &s.opp_max_w, &opp_max, h1);
         }
 
-        add_bag(
-            &mut acc,
-            &s.bag_table,
-            vn,
-            h1,
-            0,
-            &obs.ids[self.id_deck..self.id_deck + N_DECK],
-        );
-        add_bag(
-            &mut acc,
-            &s.bag_table,
-            vn,
-            h1,
-            1,
-            &obs.ids[self.id_own_gy..self.id_own_gy + N_GY],
-        );
-        add_bag(
-            &mut acc,
-            &s.bag_table,
-            vn,
-            h1,
-            2,
-            &obs.ids[self.id_opp_gy..self.id_opp_gy + N_GY],
-        );
-        add_bag(
-            &mut acc,
-            &s.bag_table,
-            vn,
-            h1,
-            3,
-            &obs.ids[self.id_leg..self.id_leg + N_LEG],
-        );
+        self.add_obs_bags(&mut acc, &s.bag_table, vn, h1, obs);
 
         let g0 = s.dense_global;
         let gn = s.global_w.len() / h1;
@@ -2401,6 +2417,54 @@ mod set_fast_tests {
         .to_string()
     }
 
+    fn default_dim_set_v4_json() -> String {
+        let e = 8usize;
+        let u = 32usize;
+        let l = 64usize;
+        let h = 32usize;
+        let h1 = 64usize;
+        let h2 = 32usize;
+        let inn = set_trunk_in_dim(e, l, h, LAYOUT_VERSION_V4);
+        let vn = 4usize;
+        let z = fill_pat(vn, e, 1);
+        serde_json::json!({
+            "format_version": 1,
+            "encoding": layout_json_for(LAYOUT_VERSION_V4),
+            "vocab": ["", "<unknown>", "<unrevealed>", "dummy"],
+            "arch": {
+                "kind": "set",
+                "emb": e,
+                "hidden": [h1, h2],
+                "set_unit": u,
+                "set_loc": l,
+                "set_hand": h
+            },
+            "weights": {
+                "emb_board": z.clone(),
+                "emb_loc": fill_pat(vn, e, 2),
+                "emb_hand": fill_pat(vn, e, 3),
+                "emb_deck": fill_pat(vn, e, 4),
+                "emb_opp_deck": fill_pat(vn, e, 25),
+                "emb_own_gy": fill_pat(vn, e, 5),
+                "emb_opp_gy": fill_pat(vn, e, 6),
+                "emb_leg": fill_pat(vn, e, 7),
+                "phi": [
+                    { "w": fill_pat(u, e + SD, 8), "b": fill_vec(u, 9) },
+                    { "w": fill_pat(u, u, 10), "b": fill_vec(u, 11) },
+                ],
+                "psi": [{ "w": fill_pat(l, 2 * u + e + LOC_DENSE, 12), "b": fill_vec(l, 13) }],
+                "chi": [{ "w": fill_pat(h, e + HAND_DENSE, 14), "b": fill_vec(h, 15) }],
+                "layers": [
+                    { "w": fill_pat(h1, inn, 18), "b": fill_vec(h1, 19) },
+                    { "w": fill_pat(h2, h1, 20), "b": fill_vec(h2, 21) },
+                    { "w": fill_pat(1, h2, 22), "b": [0.05] },
+                ]
+            },
+            "meta": { "test": true }
+        })
+        .to_string()
+    }
+
     fn default_dim_set2_json() -> String {
         let e = 8usize;
         let u = 32usize;
@@ -2710,6 +2774,37 @@ mod set_fast_tests {
         );
         assert_eq!(b.to_bits(), net.logit_set_reference(&dirty).to_bits());
         assert_eq!(a.to_bits(), net.logit_set_reference(&empty).to_bits());
+    }
+
+    #[test]
+    fn layout4_set_loads_and_matches_reference() {
+        let net = ValueNet::from_json(&default_dim_set_v4_json()).unwrap();
+        assert_eq!(net.kind, ArchKind::Set);
+        assert_eq!(net.layout_version, LAYOUT_VERSION_V4);
+        assert!(net.set.as_ref().unwrap().opp_uses_chi);
+        assert!(net.id_opp_deck.is_some());
+        let empty = Obs::default();
+        let a = net.logit(&empty);
+        assert_eq!(a.to_bits(), net.logit_set_reference(&empty).to_bits());
+        let mut dirty = Obs::default();
+        dirty.ids[ID_OPP_HAND] = 3;
+        dirty.dense[DENSE_OPP_HAND] = 1.0;
+        dirty.ids[net.id_opp_deck.unwrap()] = 3;
+        let b = net.logit(&dirty);
+        assert_eq!(b.to_bits(), net.logit_set_reference(&dirty).to_bits());
+        assert_ne!(a.to_bits(), b.to_bits());
+    }
+
+    #[test]
+    fn layout4_refuses_flat_and_set2() {
+        let mut v: serde_json::Value = serde_json::from_str(&default_dim_set_v4_json()).unwrap();
+        v["arch"].as_object_mut().unwrap().remove("kind");
+        let err = ValueNet::from_json(&v.to_string()).unwrap_err();
+        assert!(err.0.contains("arch.kind set"), "flat refusal: {}", err.0);
+        v["arch"]["kind"] = serde_json::json!("set2");
+        v["arch"]["set_pair"] = serde_json::json!(32);
+        let err = ValueNet::from_json(&v.to_string()).unwrap_err();
+        assert!(err.0.contains("arch.kind set"), "set2 refusal: {}", err.0);
     }
 
     #[test]
