@@ -77,7 +77,8 @@ pub use wire::{
 pub trait Policy {
     fn name(&self) -> String;
     /// Opening mulligan mask (bit i = send back hand index i), from `me`'s view.
-    fn mulligan(&mut self, st: &State, db: &CardDb, me: usize) -> u8;
+    /// `loc_pool` = the location pool the game drew from (same meaning as in [`Policy::plan`]).
+    fn mulligan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> u8;
     /// The plan for this round. `loc_pool` = the location pool the game drew from.
     fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Plan;
     /// Game value of the last `plan`, from `me`'s view, in `[0, 1]`.
@@ -123,7 +124,7 @@ impl Policy for RandomPolicy {
         "random".into()
     }
 
-    fn mulligan(&mut self, _st: &State, _db: &CardDb, _me: usize) -> u8 {
+    fn mulligan(&mut self, _st: &State, _db: &CardDb, _me: usize, _loc_pool: &[LocId]) -> u8 {
         self.rng.below(16) as u8
     }
 
@@ -155,7 +156,7 @@ impl Policy for GreedyPolicy {
         "greedy".into()
     }
 
-    fn mulligan(&mut self, st: &State, db: &CardDb, me: usize) -> u8 {
+    fn mulligan(&mut self, st: &State, db: &CardDb, me: usize, _loc_pool: &[LocId]) -> u8 {
         mulligan_cost_over(st, db, me, 4)
     }
 
@@ -179,6 +180,33 @@ pub fn mulligan_cost_over(st: &State, db: &CardDb, me: usize, cost: i32) -> u8 {
     mask
 }
 
+/// One representative mask per distinct multiset of sent-back card ids.
+/// `cost_mask` (the cost-over-4 rule) is always the representative of its class;
+/// other classes keep the lowest mask. Opening hand of four with one pair → 12.
+pub fn unique_mulligan_masks(card_ids: &[CardId], cost_mask: u8) -> Vec<u8> {
+    let n = card_ids.len().min(8);
+    let n_masks = 1u16 << n;
+    let mut seen: Vec<(Vec<CardId>, u8)> = Vec::new();
+    for m in 0..n_masks {
+        let mask = m as u8;
+        let mut key = Vec::new();
+        for (i, &id) in card_ids.iter().enumerate().take(n) {
+            if mask & (1 << i) != 0 {
+                key.push(id);
+            }
+        }
+        key.sort_unstable();
+        if let Some((_, rep)) = seen.iter_mut().find(|(k, _)| *k == key) {
+            if mask == cost_mask {
+                *rep = mask;
+            }
+        } else {
+            seen.push((key, mask));
+        }
+    }
+    seen.into_iter().map(|(_, m)| m).collect()
+}
+
 /// Play one game between two policies. Written like `sim::random_game`, but each
 /// seat asks its `Policy` for the mulligan and the plan.
 pub fn play_game(
@@ -197,9 +225,12 @@ pub fn play_game(
             seed,
         },
     );
+    let masks = [
+        policies[0].mulligan(&st, db, 0, loc_pool),
+        policies[1].mulligan(&st, db, 1, loc_pool),
+    ];
     for p in 0..2 {
-        let mask = policies[p].mulligan(&st, db, p);
-        game::mulligan(db, &mut st, p, mask);
+        game::mulligan(db, &mut st, p, masks[p]);
     }
     while st.phase == Phase::Plan && st.round <= max_rounds {
         let a = policies[0].plan(&st, db, 0, loc_pool);
@@ -492,6 +523,9 @@ mod policy_spec_tests {
         round_trip("matrix@value_cands=1");
         round_trip("matrix@sat=0");
         round_trip("matrix@oracle=2,sat=0");
+        round_trip("matrix@mull=32");
+        round_trip("matrix@worlds=4,cands=8,mull=32");
+        round_trip("matrix@oracle=2,worlds=8,cands=32,mull=256,mutate=8,anchors=16");
     }
 
     #[test]
@@ -516,7 +550,37 @@ mod policy_spec_tests {
         assert_eq!(opts.mutate_opp, None);
         assert!(!opts.pruneq);
         assert!(opts.sat);
+        assert_eq!(opts.mull, 0);
         assert_eq!(spec.to_string(), "matrix");
+    }
+
+    #[test]
+    fn unique_mulligan_masks_collapses_a_pair() {
+        let a = 7;
+        let b = 11;
+        let c = 13;
+        let ids = [a, b, a, c];
+        assert_eq!(1u16 << 4, 16);
+        let lowest = unique_mulligan_masks(&ids, 0);
+        assert_eq!(
+            lowest.len(),
+            12,
+            "4 cards with one pair → 12 classes, got {lowest:?}"
+        );
+        assert!(
+            lowest.contains(&1),
+            "lowest mask for a singleton A is bit 0"
+        );
+        assert!(
+            !lowest.contains(&4),
+            "sending the other A (bit 2) is the same class as bit 0"
+        );
+        let cost_rep = unique_mulligan_masks(&ids, 4);
+        assert_eq!(cost_rep.len(), 12);
+        assert!(cost_rep.contains(&4), "cost-over-4 stays as its class rep");
+        assert!(!cost_rep.contains(&1), "the other A is not also scored");
+        let distinct = unique_mulligan_masks(&[1, 2, 3, 4], 0);
+        assert_eq!(distinct.len(), 16);
     }
 
     #[test]
