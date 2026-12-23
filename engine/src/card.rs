@@ -244,9 +244,8 @@ pub enum Effect {
         power: Option<i32>,
         health: Option<i32>,
         /// If true, the summoned copy runs its own On Reveal after it enters.
-        /// Default false: graveyard/deck/token summons and Tweedledum-style copies
-        /// do not reveal. Location copy triggers (Cloning Lab, Reflecting Pool,
-        /// Echo Cavern) set this.
+        /// Default false: graveyard/deck/token summons, Tweedledum-style copies,
+        /// and Echo Cavern copies do not reveal. Cloning Lab and Reflecting Pool set this.
         #[serde(default)]
         reveal: bool,
     },
@@ -284,6 +283,10 @@ pub enum Effect {
         to: String,
         #[serde(rename = "as")]
         bind: Option<String>,
+        /// Pull enemy face-down planned characters as well as revealed ones
+        /// (Jabberwock). Default false: other moves never touch face-down cards. [A38]
+        #[serde(default, rename = "includeFaceDown")]
+        include_face_down: bool,
     },
     ReturnToHand {
         target: Selector,

@@ -113,7 +113,7 @@ EFFECTS = [
     E("summon", {"card": STR, "copyOf": ref("Selector"), "fromGraveyard": ref("Selector"),
                  "fromDeck": ref("Selector"),
                  "where": ref("Where"), "count": POS, "power": INT, "health": INT,
-                 "traits": ref("Traits"), "base": BOOL}, ["where"]),
+                 "traits": ref("Traits"), "base": BOOL, "reveal": BOOL}, ["where"]),
     E("addToHand", {"card": STR, "random": ref("Filter"), "count": POS, "costDelta": INT,
                     "traits": ref("Traits"), "fromGraveyard": ref("Selector")}),
     E("draw", {"player": PLAYER, "count": POS, "from": {"enum": ["ownDeck", "opponentDeck"]},
@@ -121,7 +121,7 @@ EFFECTS = [
     E("discard", {"target": ref("Selector"), "player": PLAYER}, ["target"]),
     E("move", {"target": ref("Selector"), "to": {"enum": [
         "chosenSpace", "randomSpaceHere", "anotherLocation", "left", "right", "anySpaceSwap",
-        "randomSpace", "leftmostHere"]}}, ["target", "to"]),
+        "randomSpace", "randomFreeHere"]}, "includeFaceDown": BOOL}, ["target", "to"]),
     E("returnToHand", {"target": ref("Selector"), "keepHealth": BOOL, "andAcross": BOOL}, ["target"]),
     E("transform", {"target": ref("Selector"), "into": STR, "copyOf": ref("Selector")}, ["target"]),
     E("mana", {"amount": INT, "when": {"enum": ["now", "nextRound", "permanent"]}, "player": PLAYER}, ["amount", "when"]),

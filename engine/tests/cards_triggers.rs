@@ -516,13 +516,15 @@ fn ashen_grove_blessed_darkwood_human_cannon_spikestone_well() {
     let mut st = board(&db);
     st.locations[0].id = db.loc_id("loc-ashen-grove").unwrap();
     st.players[0].mana = 10;
+    let oldest = into_hand(&mut st, 0, db.id("axe-throw").unwrap());
+    let newest = into_hand(&mut st, 0, db.id("mind-palace").unwrap());
     let u = into_hand(&mut st, 0, db.id("roo").unwrap());
-    let right = into_hand(&mut st, 0, db.id("axe-throw").unwrap());
-    let _ = right;
+    let _ = (oldest, newest);
     let deck = st.players[0].deck.len();
     stun_blockers(&db, &mut st);
     resolve(&db, &mut st, &[Play::Unit { hand: u, l: 0, s: 0, targets: vec![], choices: vec![] }], &[]);
-    assert!(!st.players[0].hand.iter().any(|h| h.card == db.id("axe-throw").unwrap()), "rightmost discarded");
+    assert!(!st.players[0].hand.iter().any(|h| h.card == db.id("axe-throw").unwrap()), "oldest (rightmost) discarded");
+    assert!(st.players[0].hand.iter().any(|h| h.card == db.id("mind-palace").unwrap()), "newest remains");
     // Ashen Grove draws 1; resolve_round then draws the round-2 card.
     assert_eq!(st.players[0].deck.len(), deck - 2, "ashen draw plus round-2 draw");
 

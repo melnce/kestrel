@@ -227,9 +227,17 @@ pub struct State {
     pub spells_this_round: [u8; 2],
     /// Face-down planned characters during reveal: [player][location][space].
     /// `true` while that player's planned character waits face-down on the space;
-    /// all false outside reveal. Bools only — no card id (must not leak). [A38]
+    /// all false outside reveal. Public bools only — card identity is in
+    /// `face_down_hand` (skip-serialized, must not leak). [A38]
     #[serde(default)]
     pub face_down: [[[bool; SPACES]; LOCATIONS]; 2],
+    /// Hand uid occupying each face-down space (0 = none). Parallel to `face_down`.
+    /// Copy-sized; omitted from snapshots and views so hidden cards do not leak.
+    #[serde(default, skip_serializing)]
+    pub face_down_hand: [[[Uid; SPACES]; LOCATIONS]; 2],
+    /// 1-based plan-order index of the face-down card on that space (0 = none).
+    #[serde(default, skip_serializing)]
+    pub face_down_seq: [[[u8; SPACES]; LOCATIONS]; 2],
     /// Hand cards the *other* player can identify, keyed by hand uid with the
     /// public card id: bounced/returned from board or graveyard, named
     /// `addToHand`, revealed creates. Not random draws (Genie). Bookkeeping
@@ -288,6 +296,33 @@ impl State {
     /// No revealed unit and no face-down planned character on this space. [A38]
     pub fn space_free(&self, p: usize, l: usize, s: usize) -> bool {
         self.board[p][l][s].is_none() && !self.face_down[p][l][s]
+    }
+
+    pub fn clear_face_down(&mut self, p: usize, l: usize, s: usize) {
+        self.face_down[p][l][s] = false;
+        self.face_down_hand[p][l][s] = 0;
+        self.face_down_seq[p][l][s] = 0;
+    }
+
+    pub fn occupy_face_down(&mut self, p: usize, l: usize, s: usize, hand: Uid, seq: u8) {
+        self.face_down[p][l][s] = true;
+        self.face_down_hand[p][l][s] = hand;
+        self.face_down_seq[p][l][s] = seq;
+    }
+
+    /// Current space of a face-down planned card, by its hand uid.
+    pub fn find_face_down_hand(&self, p: usize, uid: Uid) -> Option<(usize, usize)> {
+        if uid == 0 {
+            return None;
+        }
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                if self.face_down_hand[p][l][s] == uid {
+                    return Some((l, s));
+                }
+            }
+        }
+        None
     }
 
     pub fn alloc_uid(&mut self) -> Uid {
@@ -358,6 +393,8 @@ impl State {
             repeat_next_spell,
             spells_this_round,
             face_down,
+            face_down_hand,
+            face_down_seq,
             known_hand,
             known_deck,
             triggers,
@@ -397,6 +434,8 @@ impl State {
         self.repeat_next_spell = *repeat_next_spell;
         self.spells_this_round = *spells_this_round;
         self.face_down = *face_down;
+        self.face_down_hand = *face_down_hand;
+        self.face_down_seq = *face_down_seq;
         self.known_hand[0].clone_from(&known_hand[0]);
         self.known_hand[1].clone_from(&known_hand[1]);
         self.known_deck[0].clone_from(&known_deck[0]);

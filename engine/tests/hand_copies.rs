@@ -1,6 +1,6 @@
 //! Each hand instance is its own play. Copies are not interchangeable:
-//! Ashen Grove discards the rightmost remaining card, so which copy you play
-//! changes what is left.
+//! Ashen Grove discards the rightmost remaining card (oldest; index 0), so
+//! which copy you play changes what is left.
 
 mod common;
 
@@ -135,7 +135,7 @@ fn validate_accepts_the_second_copy_and_resolves_that_instance() {
 }
 
 #[test]
-fn ashen_grove_right_copy_discards_y_left_copy_discards_x() {
+fn ashen_grove_newest_copy_discards_oldest_oldest_copy_discards_y() {
     let db = load_sets();
     let musk = db.id("musketeer").unwrap();
     let axe = db.id("axe-throw").unwrap();
@@ -145,56 +145,57 @@ fn ashen_grove_right_copy_discards_y_left_copy_discards_x() {
         st.locations[0].id = ashen;
         st.locations[0].revealed = true;
         st.players[0].mana = 10;
-        let left_x = into_hand(st, 0, musk);
+        // Storage: index 0 = oldest = rightmost on screen; last = newest = left.
+        let oldest_x = into_hand(st, 0, musk);
         let y = into_hand(st, 0, axe);
-        let right_x = into_hand(st, 0, musk);
+        let newest_x = into_hand(st, 0, musk);
         stun_blockers(&db, st);
-        (left_x, y, right_x)
+        (oldest_x, y, newest_x)
     };
 
     let mut st = board(&db);
-    let (left_x, y, right_x) = setup(&mut st);
+    let (oldest_x, y, newest_x) = setup(&mut st);
     let legal = plan::legal_plays(&st, &db, 0, &PlanState::new(&st, 0));
     assert!(
         legal
             .iter()
-            .any(|p| matches!(p, Play::Unit { hand, l: 0, .. } if *hand == right_x)),
-        "legal_plays must include the right copy at Ashen Grove"
+            .any(|p| matches!(p, Play::Unit { hand, l: 0, .. } if *hand == newest_x)),
+        "legal_plays must include the newest copy at Ashen Grove"
     );
-    resolve(&db, &mut st, &[unit_play(right_x, 0, 0)], &[]);
+    resolve(&db, &mut st, &[unit_play(newest_x, 0, 0)], &[]);
+    assert!(
+        !st.players[0].hand.iter().any(|h| h.uid == oldest_x),
+        "playing the newest X leaves [oldest X, Y]; oldest X is rightmost and discarded"
+    );
+    assert!(
+        st.players[0].graveyard.contains(&musk),
+        "the oldest X went to the graveyard"
+    );
+    assert!(
+        st.players[0].hand.iter().any(|h| h.uid == y),
+        "Y remains"
+    );
+
+    let mut st = board(&db);
+    let (oldest_x, y, newest_x) = setup(&mut st);
+    let legal = plan::legal_plays(&st, &db, 0, &PlanState::new(&st, 0));
+    assert!(
+        legal
+            .iter()
+            .any(|p| matches!(p, Play::Unit { hand, l: 0, .. } if *hand == oldest_x)),
+        "legal_plays must include the oldest copy at Ashen Grove"
+    );
+    resolve(&db, &mut st, &[unit_play(oldest_x, 0, 0)], &[]);
     assert!(
         !st.players[0].hand.iter().any(|h| h.uid == y),
-        "playing the right X leaves [X, Y]; Y is rightmost and discarded"
+        "playing the oldest X leaves [Y, newest X]; Y is now oldest / rightmost and discarded"
     );
     assert!(
         st.players[0].graveyard.contains(&axe),
         "Y (axe-throw) went to the graveyard"
     );
     assert!(
-        st.players[0].hand.iter().any(|h| h.uid == left_x),
-        "the left X remains"
-    );
-
-    let mut st = board(&db);
-    let (left_x, y, right_x) = setup(&mut st);
-    let legal = plan::legal_plays(&st, &db, 0, &PlanState::new(&st, 0));
-    assert!(
-        legal
-            .iter()
-            .any(|p| matches!(p, Play::Unit { hand, l: 0, .. } if *hand == left_x)),
-        "legal_plays must include the left copy at Ashen Grove"
-    );
-    resolve(&db, &mut st, &[unit_play(left_x, 0, 0)], &[]);
-    assert!(
-        !st.players[0].hand.iter().any(|h| h.uid == right_x),
-        "playing the left X leaves [Y, X]; X is rightmost and discarded"
-    );
-    assert!(
-        st.players[0].graveyard.contains(&musk),
-        "the remaining X went to the graveyard"
-    );
-    assert!(
-        st.players[0].hand.iter().any(|h| h.uid == y),
-        "Y remains after the left X is played"
+        st.players[0].hand.iter().any(|h| h.uid == newest_x),
+        "the newest X remains"
     );
 }

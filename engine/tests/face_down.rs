@@ -206,11 +206,24 @@ fn face_down_marks_round_trip_in_a_mid_reveal_snapshot() {
     snapshot_has_face_down_field(&db, after);
     let back = snapshot::load(&db, &snapshot::save(&db, after)).unwrap();
     assert_eq!(back.face_down, after.face_down);
+    assert_eq!(
+        back.face_down_hand,
+        [[[0; SPACES]; LOCATIONS]; 2],
+        "snapshot serde skips face_down_hand so hidden uids do not leak"
+    );
+    assert_eq!(
+        back.face_down_seq,
+        [[[0; SPACES]; LOCATIONS]; 2],
+        "snapshot serde skips face_down_seq so hidden order does not leak"
+    );
     // known_hand / known_deck are bot bookkeeping and are omitted from snapshots.
+    // face_down_hand / face_down_seq are skipped so hidden uids stay off disk.
     let mut round_tripped = back;
     round_tripped.known_hand = after.known_hand.clone();
     round_tripped.known_deck = after.known_deck.clone();
     round_tripped.planned_aside = after.planned_aside.clone();
+    round_tripped.face_down_hand = after.face_down_hand;
+    round_tripped.face_down_seq = after.face_down_seq;
     assert_eq!(round_tripped, *after);
 
     let ellen_i = steps.iter().position(|s| s.label.contains("Ellen Trechend")).unwrap();

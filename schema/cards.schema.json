@@ -1005,8 +1005,11 @@
         "right",
         "anySpaceSwap",
         "randomSpace",
-        "leftmostHere"
+        "randomFreeHere"
        ]
+      },
+      "includeFaceDown": {
+       "type": "boolean"
       },
       "printed": {
        "type": "string",

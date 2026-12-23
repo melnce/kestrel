@@ -160,7 +160,7 @@
    {
     "on": {"event": "reveal"},
     "printed": "On Reveal: Enemies played this round move here.",
-    "do": [{"op": "move", "target": {"pick": "all", "side": "enemy", "of": "character", "scope": "everywhere", "filter": {"playedThisRound": true}}, "to": "leftmostHere"}]
+    "do": [{"op": "move", "target": {"pick": "all", "side": "enemy", "of": "character", "scope": "everywhere", "filter": {"playedThisRound": true}}, "to": "randomFreeHere", "includeFaceDown": true}]
    }
   ]
  },

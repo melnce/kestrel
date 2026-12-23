@@ -569,7 +569,8 @@ pub fn validate(state: &State, db: &CardDb, p: usize, plan: &Plan) -> Result<(),
 }
 
 /// Equal, comparing hand instance uids exactly. Copies are never interchangeable:
-/// which copy you play can change hand order (Ashen Grove discards the rightmost).
+/// which copy you play can change hand order (Ashen Grove discards the rightmost
+/// remaining card = oldest, storage index 0).
 fn same_play(a: &Play, b: &Play) -> bool {
     match (a, b) {
         (

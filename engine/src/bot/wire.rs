@@ -1,7 +1,8 @@
 //! Complete world / job encoding for helper transfer.
 //!
 //! Snapshot serde skips `known_hand`, `known_deck`, `triggers`, `revealing`,
-//! and `planned_aside`. Search worlds must round-trip those fields exactly.
+//! `planned_aside`, `face_down_hand`, and `face_down_seq`. Search worlds must
+//! round-trip those fields exactly.
 
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +27,8 @@ struct CompleteWire {
     triggers_max: u32,
     revealing: Option<Uid>,
     planned_aside: [Vec<HandCard>; 2],
+    face_down_hand: [[[Uid; 3]; 3]; 2],
+    face_down_seq: [[[u8; 3]; 3]; 2],
 }
 
 impl CompleteWire {
@@ -40,6 +43,8 @@ impl CompleteWire {
             triggers_max: st.triggers.max,
             revealing: st.revealing,
             planned_aside: st.planned_aside.clone(),
+            face_down_hand: st.face_down_hand,
+            face_down_seq: st.face_down_seq,
         }
     }
 
@@ -54,6 +59,8 @@ impl CompleteWire {
         };
         self.state.revealing = self.revealing;
         self.state.planned_aside = self.planned_aside;
+        self.state.face_down_hand = self.face_down_hand;
+        self.state.face_down_seq = self.face_down_seq;
         self.state
     }
 }
