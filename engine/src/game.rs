@@ -373,6 +373,8 @@ pub fn new_game(db: &CardDb, setup: &Setup) -> State {
         repeat_next_spell: [0; 2],
         spells_this_round: [0; 2],
         face_down: Default::default(),
+        face_down_hand: Default::default(),
+        face_down_seq: Default::default(),
         known_hand: [Vec::new(), Vec::new()],
         known_deck: [Vec::new(), Vec::new()],
         triggers: TriggerBook::default(),
@@ -1902,6 +1904,8 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
     }
     restore_unresolved_planned(st);
     st.face_down = Default::default();
+    st.face_down_hand = Default::default();
+    st.face_down_seq = Default::default();
     let fight = !st.is_over();
     if fight {
         // "Discard it before combat" cards, plus Temporary cards not played. [A40]
@@ -1945,10 +1949,14 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
 
 fn place_face_down_plans(st: &mut State, plans: &[Plan; 2]) {
     st.face_down = Default::default();
+    st.face_down_hand = Default::default();
+    st.face_down_seq = Default::default();
     for p in 0..2 {
+        let mut seq = 0u8;
         for play in &plans[p] {
-            if let Play::Unit { l, s, .. } = play {
-                st.face_down[p][*l as usize][*s as usize] = true;
+            if let Play::Unit { hand, l, s, .. } = play {
+                seq = seq.saturating_add(1);
+                st.occupy_face_down(p, *l as usize, *s as usize, *hand, seq);
             }
         }
     }
@@ -2087,10 +2095,15 @@ fn find_uid_overlay(
 fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars: &mut ChosenChars) {
     match play {
         Play::Unit { hand, l, s, targets, choices } => {
+            let planned_l = *l;
             let planned_s = *s;
-            let (l, mut s) = (*l as usize, *s as usize);
+            // After a face-down pull the card sits at a new space; reveal there.
+            // A39 still binds Chosen targets to the originally planned space.
+            let (l, mut s) = st
+                .find_face_down_hand(p, *hand)
+                .unwrap_or((*l as usize, *s as usize));
             // A38: this play's face-down mark lifts whether it enters or fizzles.
-            st.face_down[p][l][s] = false;
+            st.clear_face_down(p, l, s);
             let Some(h) = take_planned(st, p, *hand) else { return };
             let cost = card_cost(st, db, p, &h);
             if cost > st.players[p].mana {
@@ -2117,7 +2130,8 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
             stamp_muted_if_stripped(db, st, p, l, s);
             // A39: later Chosen targets on this own planned space bind to this uid.
             // Keep an existing snapshot entry (a character already stood there).
-            let slot = chosen_idx(p as u8, l as u8, planned_s);
+            // Use the originally planned space, not a face-down-pulled destination.
+            let slot = chosen_idx(p as u8, planned_l, planned_s);
             if chosen_chars[slot].is_none() {
                 chosen_chars[slot] = Some(uid);
             }
@@ -2204,7 +2218,7 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
 fn place_unit(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, card: CardId) -> Uid {
     let c = db.card(card);
     let uid = st.alloc_uid();
-    st.face_down[p][l][s] = false;
+    st.clear_face_down(p, l, s);
     st.board[p][l][s] = Some(Unit {
         uid,
         card,
@@ -2248,6 +2262,110 @@ fn fire_moved(db: &CardDb, st: &mut State, uid: Uid, from: (usize, usize), depth
         true,
         Some(from),
     );
+}
+
+fn move_dest(
+    st: &mut State,
+    to: &str,
+    dest: Option<(usize, usize)>,
+    ctx: &Ctx,
+    q: usize,
+    l: usize,
+    s: usize,
+) -> Option<(usize, usize)> {
+    match to {
+        "left" => {
+            if s > 0 {
+                st.space_free(q, l, s - 1).then_some((l, s - 1))
+            } else if l > 0 && st.space_free(q, l - 1, SPACES - 1) {
+                Some((l - 1, SPACES - 1))
+            } else {
+                None
+            }
+        }
+        "right" => {
+            if s + 1 < SPACES {
+                st.space_free(q, l, s + 1).then_some((l, s + 1))
+            } else if l + 1 < LOCATIONS && st.space_free(q, l + 1, 0) {
+                Some((l + 1, 0))
+            } else {
+                None
+            }
+        }
+        "chosenSpace" | "anySpaceSwap" => dest,
+        "randomSpaceHere" => {
+            let here = ctx.loc.unwrap_or(l);
+            let empty = st.empty_spaces(q, here);
+            st.rng.pick(&empty).map(|e| (here, e))
+        }
+        "anotherLocation" => {
+            let opts: Vec<(usize, usize)> = (0..LOCATIONS)
+                .filter(|&x| x != l)
+                .flat_map(|x| st.empty_spaces(q, x).into_iter().map(move |e| (x, e)))
+                .collect();
+            st.rng.pick(&opts)
+        }
+        "randomSpace" => {
+            let opts: Vec<(usize, usize)> = (0..LOCATIONS)
+                .flat_map(|loc| st.empty_spaces(q, loc).into_iter().map(move |e| (loc, e)))
+                .filter(|&pos| pos != (l, s))
+                .collect();
+            st.rng.pick(&opts)
+        }
+        // Uniform over free spaces at this location; skip if already here
+        // (Jabberwock). Distinct from `randomSpaceHere`, which re-rolls a card
+        // already at the location (Flying Monkey).
+        "randomFreeHere" => {
+            let here = ctx.loc.unwrap_or(l);
+            if here == l {
+                None
+            } else {
+                let empty = st.empty_spaces(q, here);
+                st.rng.pick(&empty).map(|e| (here, e))
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Slide face-down planned characters of `target.side` to a free space at
+/// `ctx.loc`. Occupies the new space and frees the old one immediately
+/// (`face_down` marks). Not a `moved` event. [A38] [A52]
+fn pull_face_down_targets(
+    db: &CardDb,
+    st: &mut State,
+    target: &Selector,
+    to: &str,
+    dest: Option<(usize, usize)>,
+    ctx: &Ctx,
+) {
+    let mut slots: Vec<(u8, usize, usize, usize)> = Vec::new();
+    for q in players_for(ctx.player, target.side) {
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                if st.face_down[q][l][s] {
+                    slots.push((st.face_down_seq[q][l][s], q, l, s));
+                }
+            }
+        }
+    }
+    slots.sort_by_key(|t| (t.1, t.0));
+    for (_, q, l, s) in slots {
+        if !st.face_down[q][l][s] {
+            continue;
+        }
+        let Some(t) = move_dest(st, to, dest, ctx, q, l, s) else {
+            continue;
+        };
+        if t == (l, s) || !st.space_free(q, t.0, t.1) {
+            continue;
+        }
+        let hand = st.face_down_hand[q][l][s];
+        let seq = st.face_down_seq[q][l][s];
+        st.clear_face_down(q, l, s);
+        st.occupy_face_down(q, t.0, t.1, hand, seq);
+        check_fills(db, st, ctx.depth);
+    }
 }
 
 fn move_unit(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (usize, usize), depth: u32) -> bool {
@@ -3699,8 +3817,22 @@ fn select_zone(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, zone:
             }
             out
         }
-        Pick::Leftmost => v.first().copied().into_iter().collect(),
-        Pick::Rightmost => v.last().copied().into_iter().collect(),
+        // Hand storage: index 0 = oldest = rightmost on screen; last = newest
+        // = leftmost. Other zones keep first = leftmost, last = rightmost.
+        Pick::Leftmost => {
+            if zone == Zone::Hand {
+                v.last().copied().into_iter().collect()
+            } else {
+                v.first().copied().into_iter().collect()
+            }
+        }
+        Pick::Rightmost => {
+            if zone == Zone::Hand {
+                v.first().copied().into_iter().collect()
+            } else {
+                v.last().copied().into_iter().collect()
+            }
+        }
         Pick::Top => {
             if v.is_empty() {
                 Vec::new()
@@ -4264,7 +4396,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
             }
             ctx.player = saved;
         }
-        Effect::Move { target, to, bind } => {
+        Effect::Move { target, to, bind, include_face_down } => {
             let mut refs = select(db, st, target, ctx);
             if to == "right" {
                 refs.reverse(); // the rightmost moves first, making room
@@ -4283,52 +4415,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
             for r in refs {
                 let Ref::Unit(q, l, s) = r else { continue };
                 let uid = st.board[q][l][s].as_ref().unwrap().uid;
-                let to_pos = match to.as_str() {
-                    "left" => {
-                        if s > 0 {
-                            st.space_free(q, l, s - 1).then_some((l, s - 1))
-                        } else if l > 0 && st.space_free(q, l - 1, SPACES - 1) {
-                            Some((l - 1, SPACES - 1))
-                        } else {
-                            None
-                        }
-                    }
-                    "right" => {
-                        if s + 1 < SPACES {
-                            st.space_free(q, l, s + 1).then_some((l, s + 1))
-                        } else if l + 1 < LOCATIONS && st.space_free(q, l + 1, 0) {
-                            Some((l + 1, 0))
-                        } else {
-                            None
-                        }
-                    }
-                    "chosenSpace" | "anySpaceSwap" => dest,
-                    "randomSpaceHere" => {
-                        let here = ctx.loc.unwrap_or(l);
-                        let empty = st.empty_spaces(q, here);
-                        st.rng.pick(&empty).map(|e| (here, e))
-                    }
-                    "anotherLocation" => {
-                        let opts: Vec<(usize, usize)> = (0..LOCATIONS).filter(|&x| x != l).flat_map(|x| st.empty_spaces(q, x).into_iter().map(move |e| (x, e))).collect();
-                        st.rng.pick(&opts)
-                    }
-                    "randomSpace" => {
-                        let opts: Vec<(usize, usize)> = (0..LOCATIONS)
-                            .flat_map(|loc| st.empty_spaces(q, loc).into_iter().map(move |e| (loc, e)))
-                            .filter(|&pos| pos != (l, s))
-                            .collect();
-                        st.rng.pick(&opts)
-                    }
-                    "leftmostHere" => {
-                        let here = ctx.loc.unwrap_or(l);
-                        if here == l {
-                            None
-                        } else {
-                            st.empty_spaces(q, here).into_iter().next().map(|e| (here, e))
-                        }
-                    }
-                    _ => None,
-                };
+                let to_pos = move_dest(st, to, dest, ctx, q, l, s);
                 let moved = if let Some(t) = to_pos {
                     if to == "anySpaceSwap" {
                         swap_units(db, st, q, (l, s), t, ctx.depth)
@@ -4345,6 +4432,12 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         ctx.bind(b.clone(), Bound::Unit(uid));
                     }
                 }
+            }
+            // Jabberwock: also pull enemy face-down planned characters, in plan
+            // order, after already-revealed ones (A7). Not a `moved` event — a
+            // face-down card cannot be reacted to. [A38] [A52]
+            if *include_face_down {
+                pull_face_down_targets(db, st, target, to, dest, ctx);
             }
         }
         Effect::ReturnToHand { target, bind, keep_health, and_across } => {
@@ -4739,11 +4832,11 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
             _ => Vec::new(),
         }
     };
-    // `reveal: false` (tokens, GY/deck, Tweedledum, …): place one, `after_summon`,
-    // then the next — the order before copy-reveal. `reveal: true` (Cloning Lab /
-    // Reflecting Pool / Echo Cavern): place every copy first, then On Reveal
-    // left to right, then `after_summon`. Copies are summoned, not played:
-    // no `played` events, no `played_this_round`.
+    // `reveal: false` (tokens, GY/deck, Tweedledum, Echo Cavern, …): place one,
+    // `after_summon`, then the next. `reveal: true` (Cloning Lab / Reflecting
+    // Pool): place every copy first, then On Reveal left to right, then
+    // `after_summon`. Copies are summoned, not played: no `played` events, no
+    // `played_this_round`.
     let mut placed: Vec<(Uid, usize, usize)> = Vec::new();
     for l in locs {
         let spaces: Vec<usize> = match w.space.as_str() {

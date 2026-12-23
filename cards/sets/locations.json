@@ -643,7 +643,6 @@
             "copyOf": {
               "pick": "eventSubject"
             },
-            "reveal": true,
             "where": {
               "space": "random",
               "location": "anotherRandom",

@@ -118,17 +118,23 @@ fn jabberwock_pulls_two_enemies_played_this_round() {
     let a = into_hand(&mut st, 1, cid(&db, "roo"));
     let b = into_hand(&mut st, 1, cid(&db, "musketeer"));
     let j = into_hand(&mut st, 0, cid(&db, "jabberwock"));
-    resolve(
+    let (acc, steps) = game::resolve_round_steps(
         &db,
         &mut st,
-        &[play_unit(j, 0, 2)],
-        &[play_unit(a, 1, 0), play_unit(b, 1, 1)],
+        [&vec![play_unit(j, 0, 2)], &vec![play_unit(a, 1, 0), play_unit(b, 1, 1)]],
     );
-    assert_eq!(name_at(&db, &st, 0, 0, 2), "jabberwock");
-    let at_here: Vec<String> = (0..SPACES).map(|s| name_at(&db, &st, 1, 0, s)).collect();
+    assert_eq!(acc, [1, 2]);
+    let after = steps
+        .iter()
+        .find(|s| s.label.contains("Jabberwock"))
+        .expect("jabberwock step");
+    assert_eq!(name_at(&db, &after.state, 0, 0, 2), "jabberwock");
+    let at_here: Vec<String> = (0..SPACES)
+        .map(|s| name_at(&db, &after.state, 1, 0, s))
+        .collect();
     assert!(
         at_here.contains(&"roo".into()) && at_here.contains(&"musketeer".into()),
-        "both enemies pulled here: {at_here:?}"
+        "both enemies pulled here before combat: {at_here:?}"
     );
 }
 

@@ -119,7 +119,8 @@ fn after_last_play<'a>(steps: &'a [game::Step]) -> &'a State {
     let a = h(&db, &mut st, 0, "little-pig"); h(&db, &mut st, 0, "huck-finn"); h(&db, &mut st, 0, "thumbelina");
     go(&db, &mut st, vec![pu(a,0,0)], vec![]);
     let gy: Vec<_> = st.players[0].graveyard.iter().map(|c| db.card(*c).id.clone()).collect();
-    assert_eq!(gy, vec!["thumbelina"]); assert_eq!(st.players[0].hand.len(), 3, "huck + drawn + round draw");
+    assert_eq!(gy, vec!["huck-finn"], "oldest remaining card is rightmost and discarded");
+    assert_eq!(st.players[0].hand.len(), 3, "thumbelina + drawn + round draw");
 }
 #[test] fn l13_ballroom() {
     let db = load_sets(); let mut st = setup(&db, 0, "loc-ballroom");
@@ -395,12 +396,9 @@ fn first_only(loc: &str, f: fn(&kestrel_engine::card::Traits)->bool) {
     let db = load_sets(); let mut st = setup(&db, 0, "loc-wonderland"); put_named(&db,&mut st,0,0,0,"mouse"); assert!(traits(&db,&st,0,0,0).movable);
 }
 
-// Location copies currently skip On Reveal: `after_summon` (engine/src/game.rs)
-// fires `entersPlay` / `summoned` / `filled` only — it never calls
-// `run_own_trigger(..., Trigger::Reveal)`. A played unit's On Reveal is only
-// run from `resolve_play` (`Play::Unit`), after which `fire_played` trips
-// Cloning Lab / Reflecting Pool / Echo Cavern. Copies inherit stats but do
-// not reveal. Live client 0.9.1 (2026-12-22) contradicts that for those three.
+// Cloning Lab / Reflecting Pool copies trigger On Reveal (live client 2026-12-22).
+// Echo Cavern copies do not (live client 2026-12-23): `reveal` is unset on that
+// summon, so `after_summon` never calls `run_own_reveal`.
 
 #[test]
 fn reflecting_pool_lil_billy_copy_adds_second_billy() {
@@ -436,10 +434,10 @@ fn echo_cavern_lil_billy_copy_reveals_first_only() {
     go(&db, &mut st, vec![pu(a, 0, 0), pu(b, 0, 1)], vec![]);
     assert_eq!(
         hand_named(&db, &st, 0, "billy-goat-gruff"),
-        2,
-        "first play: original + copy On Reveal"
+        1,
+        "live client: Echo Cavern copy does not On Reveal; only the original adds a Billy"
     );
-    assert_eq!(count_named(&db, &st, 0, "lil-billy-goat-gruff"), 2, "second play makes no copy");
+    assert_eq!(count_named(&db, &st, 0, "lil-billy-goat-gruff"), 2, "original plus the copy on the board; second play makes no copy");
     assert_eq!(count_named(&db, &st, 0, "mouse"), 1);
 }
 

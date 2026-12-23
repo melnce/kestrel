@@ -588,7 +588,7 @@ fn walk_effect(v: &Value) -> Option<String> {
         "addToHand" => &["card", "random", "count", "costDelta", "traits", "fromGraveyard"],
         "draw" => &["player", "count", "from", "filter", "pick", "setCost"],
         "discard" => &["target", "player"],
-        "move" => &["target", "to"],
+        "move" => &["target", "to", "includeFaceDown"],
         "returnToHand" => &["target", "keepHealth", "andAcross"],
         "mana" => &["amount", "when", "player"],
         "choose" => &["options"],
@@ -703,7 +703,7 @@ fn walk_effect(v: &Value) -> Option<String> {
         }
     }
     if let Some(to) = obj.get("to").and_then(|t| t.as_str()) {
-        if !["chosenSpace", "randomSpaceHere", "anotherLocation", "left", "right", "anySpaceSwap", "randomSpace", "leftmostHere"].contains(&to) {
+        if !["chosenSpace", "randomSpaceHere", "anotherLocation", "left", "right", "anySpaceSwap", "randomSpace", "randomFreeHere"].contains(&to) {
             return Some(format!("move.to:{to}"));
         }
     }

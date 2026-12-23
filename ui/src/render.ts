@@ -551,6 +551,7 @@ export function renderHand(
   const pl = view.players[player];
   if (opts.hidden) {
     const n = handCount(pl.hand);
+    // Newest on the left: reverse display only. Storage index 0 stays oldest.
     const backs = Array.from({ length: n }, (_, i) => {
       return `<button type="button" class="card back" aria-label="${opts.ownerLabel} face-down card ${i + 1} of ${n}"></button>`;
     }).join("");
@@ -558,7 +559,8 @@ export function renderHand(
     return;
   }
   const cards = handCards(pl.hand);
-  el.innerHTML = `<div class="hand-inner">${cards
+  const display = cards.slice().reverse();
+  el.innerHTML = `<div class="hand-inner">${display
     .map((c) => {
       const used = opts.used.includes(c.uid ?? -1);
       const extra = `data-act="hand" data-uid="${c.uid ?? ""}" data-owner="${player}" ${used ? "disabled" : ""}`;
