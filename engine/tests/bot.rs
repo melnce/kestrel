@@ -2690,7 +2690,7 @@ fn layout4_refuses_value_for_candidates() {
         6,
     );
     // Default value_for_candidates is off, so attaching an L4 net is allowed.
-    assert!(built.is_ok(), "{built:?}");
+    assert!(built.is_ok(), "{}", built.err().unwrap_or_default());
     let spec_cands =
         kestrel_engine::bot::PolicySpec::parse("matrix-net:unused.json@value_cands=1").unwrap();
     let err =
