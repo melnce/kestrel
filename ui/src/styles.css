@@ -963,7 +963,22 @@ body.kestrel-anim-on .card.temp:not(.back) {
 #planManaRow { font-size: 0.95rem; }
 #planMana { color: var(--gold); }
 #planList { display: flex; flex-direction: column; gap: 0.25rem; width: 100%; flex: 1; }
-.plan-item { display: flex; gap: 0.4rem; align-items: center; justify-content: space-between; }
+.plan-item {
+  display: flex;
+  gap: 0.4rem;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.plan-item > span {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.25;
+}
+.plan-item > button {
+  flex: 0 0 auto;
+}
 .plan-actions {
   grid-row: 3;
   display: flex;

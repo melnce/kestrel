@@ -3,7 +3,7 @@ import { artImgHtml } from "./art.ts";
 import { esc, FIELD_EXTRA_ICONS, formatCardText, hasOngoingTrigger, KEYWORD_ICONS, keywordSlug } from "./cardText.ts";
 import type { CardView, Catalog, CatalogCard, GameView, LocView, Plan, Traits, UnitView } from "./types.ts";
 import { handCards, handCount, playHandUid, traitBadges } from "./types.ts";
-import { describePlay, type Highlight as HL } from "./plan.ts";
+import { describePlay, type DescribePlayOpts, type Highlight as HL } from "./plan.ts";
 
 export { esc };
 
@@ -607,7 +607,12 @@ export function renderLegendary(
     </button>`;
 }
 
-export function renderPlanList(el: HTMLElement, plan: Plan, nameOf: (uid: number) => string): void {
+export function renderPlanList(
+  el: HTMLElement,
+  plan: Plan,
+  nameOf: (uid: number) => string,
+  opts?: Omit<DescribePlayOpts, "prior">,
+): void {
   if (!plan.length) {
     el.innerHTML = `<span class="who">Plan is empty — Ready is legal.</span>`;
     return;
@@ -616,9 +621,10 @@ export function renderPlanList(el: HTMLElement, plan: Plan, nameOf: (uid: number
     .map((p, i) => {
       const hand = playHandUid(p);
       const handAttr = hand != null ? ` data-hand-uid="${hand}"` : "";
+      const text = describePlay(p, nameOf, { ...opts, prior: plan.slice(0, i) });
       return `<div class="plan-item"${handAttr}>
-          <span>${i + 1}. ${esc(describePlay(p, nameOf))}</span>
-          <button type="button" data-act="undo-item" data-i="${i}" aria-label="Undo ${esc(describePlay(p, nameOf))}">Undo</button>
+          <span>${i + 1}. ${esc(text)}</span>
+          <button type="button" data-act="undo-item" data-i="${i}" aria-label="Undo ${esc(text)}">Undo</button>
         </div>`;
     })
     .join("");
