@@ -2508,8 +2508,7 @@ fn matrix_options_mutate_parse_round_trip_from_spec() {
     assert_eq!(opts.mutate, 8);
     assert_eq!(opts.mutate_opp, None);
     assert!(opts.pruneq);
-    let spec0 =
-        kestrel_engine::bot::PolicySpec::parse("matrix@mutate=8,mutate_opp=0").unwrap();
+    let spec0 = kestrel_engine::bot::PolicySpec::parse("matrix@mutate=8,mutate_opp=0").unwrap();
     assert_eq!(spec0.to_string(), "matrix@mutate=8,mutate_opp=0");
     assert_eq!(spec0.matrix_options().unwrap().mutate_opp, Some(0));
     assert_eq!(MatrixOptions::parse("").unwrap(), MatrixOptions::default());
@@ -2552,4 +2551,178 @@ fn mutate_opp_zero_adds_no_columns() {
         with_opp.last_mutate_rows(),
         "skipping opponent mutate must not change our-row adds"
     );
+}
+
+fn fill_pat(rows: usize, cols: usize, salt: u32) -> Vec<Vec<f32>> {
+    (0..rows)
+        .map(|r| {
+            (0..cols)
+                .map(|c| {
+                    let v = r
+                        .wrapping_mul(17)
+                        .wrapping_add(c.wrapping_mul(13))
+                        .wrapping_add(salt as usize);
+                    (v % 21) as f32 * 0.03 - 0.3
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn fill_vec(n: usize, salt: u32) -> Vec<f32> {
+    (0..n)
+        .map(|i| {
+            let v = i.wrapping_mul(19).wrapping_add(salt as usize);
+            (v % 21) as f32 * 0.03 - 0.3
+        })
+        .collect()
+}
+
+/// Tiny layout-4 set net over the live db vocab so swapped cards are not all `<unknown>`.
+fn dummy_layout4_net(db: &CardDb) -> kestrel_engine::bot::net::ValueNet {
+    use kestrel_engine::bot::encode::{
+        layout_json_for, set_trunk_in_dim, Vocab, HAND_DENSE, LAYOUT_VERSION_V4, LOC_DENSE,
+        SLOT_DENSE,
+    };
+    let vocab = Vocab::from_db(db);
+    let vn = vocab.len();
+    let e = 4usize;
+    let u = 8usize;
+    let l = 8usize;
+    let h = 8usize;
+    let h1 = 16usize;
+    let inn = set_trunk_in_dim(e, l, h, LAYOUT_VERSION_V4);
+    let z = fill_pat(vn, e, 1);
+    let json = serde_json::json!({
+        "format_version": 1,
+        "encoding": layout_json_for(LAYOUT_VERSION_V4),
+        "vocab": vocab.strings,
+        "arch": {
+            "kind": "set",
+            "emb": e,
+            "hidden": [h1],
+            "set_unit": u,
+            "set_loc": l,
+            "set_hand": h
+        },
+        "weights": {
+            "emb_board": z.clone(),
+            "emb_loc": fill_pat(vn, e, 2),
+            "emb_hand": fill_pat(vn, e, 3),
+            "emb_deck": fill_pat(vn, e, 4),
+            "emb_opp_deck": fill_pat(vn, e, 25),
+            "emb_own_gy": fill_pat(vn, e, 5),
+            "emb_opp_gy": fill_pat(vn, e, 6),
+            "emb_leg": fill_pat(vn, e, 7),
+            "phi": [
+                { "w": fill_pat(u, e + SLOT_DENSE, 8), "b": fill_vec(u, 9) },
+                { "w": fill_pat(u, u, 10), "b": fill_vec(u, 11) },
+            ],
+            "psi": [{ "w": fill_pat(l, 2 * u + e + LOC_DENSE, 12), "b": fill_vec(l, 13) }],
+            "chi": [{ "w": fill_pat(h, e + HAND_DENSE, 14), "b": fill_vec(h, 15) }],
+            "layers": [
+                { "w": fill_pat(h1, inn, 18), "b": fill_vec(h1, 19) },
+                { "w": fill_pat(1, h1, 22), "b": [0.05] },
+            ]
+        },
+        "meta": { "test": true }
+    })
+    .to_string();
+    kestrel_engine::bot::net::ValueNet::from_json_with_db(&json, Some(db)).expect("layout-4 dummy")
+}
+
+fn swap_unknown_hand_and_reverse_deck(st: &mut State, opp: usize) -> bool {
+    let unknown: Vec<usize> = st.players[opp]
+        .hand
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| unknown_hand_card(st, opp, h))
+        .map(|(i, _)| i)
+        .collect();
+    if unknown.is_empty() || st.players[opp].deck.is_empty() {
+        return false;
+    }
+    let hi = unknown[0];
+    let old = st.players[opp].hand[hi].card;
+    let Some(di) = st.players[opp].deck.iter().position(|&c| c != old) else {
+        return false;
+    };
+    std::mem::swap(
+        &mut st.players[opp].hand[hi].card,
+        &mut st.players[opp].deck[di],
+    );
+    st.players[opp].deck.reverse();
+    st.players[opp].hand[hi].card != old
+}
+
+/// Layout-4 nets may only see sampled worlds. Changing an unknown opponent
+/// hand identity and the order of the remaining deck (keeping the Open pool
+/// multiset) must not change the bot's plan, mix, or value.
+#[test]
+fn layout4_net_does_not_see_real_hidden_cards() {
+    use std::sync::Arc;
+    let (db, decks, pool) = load();
+    let net = Arc::new(dummy_layout4_net(&db));
+    assert_eq!(net.layout_version, 4);
+    let me = 0;
+    let opp = 1;
+    let mut n = 0usize;
+    for &info in &[DeckInfo::Closed, DeckInfo::Open] {
+        for seed in 1u64..80 {
+            let st = opening(&db, decks.clone(), pool.clone(), seed);
+            let mut alt = st.clone();
+            if !swap_unknown_hand_and_reverse_deck(&mut alt, opp) {
+                continue;
+            }
+            let u0 = st.players[opp]
+                .hand
+                .iter()
+                .position(|h| unknown_hand_card(&st, opp, h))
+                .expect("unknown hand card");
+            assert_ne!(
+                st.players[opp].hand[u0].card, alt.players[opp].hand[u0].card,
+                "seed {seed}: expected a hand-card identity change"
+            );
+            assert_ne!(
+                st.players[opp].deck, alt.players[opp].deck,
+                "seed {seed}: expected a remaining-deck order change"
+            );
+            let mut a = test_matrix(2000 + seed);
+            a.deck_info = info;
+            a.value = Some(net.clone());
+            let mut b = test_matrix(2000 + seed);
+            b.deck_info = info;
+            b.value = Some(net.clone());
+            let pa = a.plan(&st, &db, me, &pool);
+            let pb = b.plan(&alt, &db, me, &pool);
+            assert_eq!(pa, pb, "seed {seed} {info:?}: plan leaked hidden cards");
+            let va = a.last_value().expect("value");
+            let vb = b.last_value().expect("value");
+            assert_eq!(
+                va.to_bits(),
+                vb.to_bits(),
+                "seed {seed} {info:?}: value leaked hidden cards {va} vs {vb}"
+            );
+            let ma = a.last_mix().expect("mix");
+            let mb = b.last_mix().expect("mix");
+            assert_eq!(ma.0, mb.0, "seed {seed} {info:?}: mix plans leaked");
+            assert_eq!(ma.1.len(), mb.1.len());
+            for (x, y) in ma.1.iter().zip(mb.1.iter()) {
+                assert_eq!(
+                    x.to_bits(),
+                    y.to_bits(),
+                    "seed {seed} {info:?}: mix weights leaked"
+                );
+            }
+            n += 1;
+            if n >= 8 {
+                break;
+            }
+        }
+        assert!(
+            n >= 4,
+            "{info:?}: need several states with an unknown opp hand card (got {n})"
+        );
+        n = 0;
+    }
 }

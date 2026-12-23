@@ -238,6 +238,12 @@ def test_build_train_cmd_arch_passthrough(tmp_path: Path):
     assert cmd[cmd.index("--set-hand") + 1] == "16"
 
 
+def test_build_train_cmd_full_view_passthrough(tmp_path: Path):
+    cmd, _ = build_train_cmd(**_train_kwargs(tmp_path, full_view=True, arch="set"))
+    assert "--full-view" in cmd
+    assert cmd[cmd.index("--arch") + 1] == "set"
+
+
 def test_build_train_cmd_set2_passthrough(tmp_path: Path):
     cmd, _ = build_train_cmd(
         **_train_kwargs(

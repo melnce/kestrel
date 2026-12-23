@@ -511,6 +511,7 @@ def build_train_cmd(
     set_loc: int | None = None,
     set_hand: int | None = None,
     set_pair: int | None = None,
+    full_view: bool = False,
 ) -> tuple[list[str], str]:
     """Assemble train_value.py argv and a one-line init summary (for logging)."""
     train_cmd = [
@@ -537,6 +538,8 @@ def build_train_cmd(
     ]
     if residual:
         train_cmd += ["--residual"]
+    if full_view:
+        train_cmd += ["--full-view"]
     if val_data:
         train_cmd += ["--val-data", *[str(d) for d in val_data]]
 
@@ -550,6 +553,11 @@ def build_train_cmd(
         prev_obj = json.loads(prev_net.read_text(encoding="utf-8"))
         prev_layout = int(prev_obj.get("encoding", {}).get("layout_version", 1))
         migrate_v2_to_v3 = prev_layout == 2 and layout == 3
+        if full_view and prev_layout != 4:
+            raise SystemExit(
+                f"--init {prev_net} is layout v{prev_layout} but --full-view trains layout 4; "
+                "retrain from scratch (no --init from another layout)"
+            )
         if prev_layout != layout and not migrate_v2_to_v3:
             raise SystemExit(
                 f"--init {prev_net} is layout v{prev_layout} but this run is layout v{layout}; "
@@ -917,6 +925,11 @@ def main() -> None:
         help="passed to train_value.py: residual on hand_eval",
     )
     ap.add_argument(
+        "--full-view",
+        action="store_true",
+        help="passed to train_value.py: join both seats into layout 4 (set arch only)",
+    )
+    ap.add_argument(
         "--no-init",
         action="store_true",
         help="train from scratch (no --init/--finetune-lr); skip layout/residual init checks",
@@ -1027,6 +1040,7 @@ def main() -> None:
         set_loc=args.set_loc,
         set_hand=args.set_hand,
         set_pair=args.set_pair,
+        full_view=args.full_view,
     )
     print(init_line, flush=True)
     run(train_cmd)

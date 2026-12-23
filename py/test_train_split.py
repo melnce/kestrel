@@ -61,6 +61,28 @@ def test_split_uses_mix64_formula():
     assert train_ids == expected_train
 
 
+def test_split_keeps_both_seats_of_a_game_together():
+    """Game-id hash split: two seats of the same game must not straddle train/val."""
+    gids = []
+    for g in range(200):
+        gids.extend([g, g])
+    data = {"game_id": [np.asarray(gids, dtype=np.uint64)]}
+    train, val = split_by_game(data, seed=3)
+    train_ids = _gids(data, train)
+    val_ids = _gids(data, val)
+    assert not (train_ids & val_ids)
+    for g in range(200):
+        in_train = g in train_ids
+        in_val = g in val_ids
+        assert in_train ^ in_val
+        rows_train = sum(1 for s, r in train if int(data["game_id"][int(s)][int(r)]) == g)
+        rows_val = sum(1 for s, r in val if int(data["game_id"][int(s)][int(r)]) == g)
+        if in_train:
+            assert rows_train == 2 and rows_val == 0
+        else:
+            assert rows_val == 2 and rows_train == 0
+
+
 def test_val_share_on_random_uint64_ids():
     rng = np.random.default_rng(0)
     gids = rng.integers(0, np.iinfo(np.uint64).max, size=20_000, dtype=np.uint64, endpoint=True)

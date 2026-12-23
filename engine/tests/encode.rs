@@ -3,18 +3,20 @@
 mod common;
 
 use kestrel_engine::bot::encode::{
-    encode, encode_layout, encode_v1, encode_v2, layout_json_for, set_trunk_in_dim, Obs, Vocab,
-    DENSE_GLOBAL, DENSE_GLOBAL_V2, DENSE_HAND, DENSE_LEN, DENSE_LEN_V1, DENSE_LEN_V2,
-    DENSE_OPP_HAND, HAND_DENSE, HAND_DENSE_V2, HAND_HEALTH_DELTA, HAND_POWER_DELTA, IDS_LEN,
-    IDS_LEN_V2, ID_HAND, ID_LOC, ID_OPP_HAND, LAYOUT_VERSION, LAYOUT_VERSION_V2, N_HAND, N_SLOTS,
-    N_SLOTS_V2, OPP_HAND_DENSE, OPP_HAND_HEALTH_DELTA, OPP_HAND_POWER_DELTA, OPP_HAND_PRESENT,
-    VOCAB_UNREVEALED,
+    encode, encode_layout, encode_v1, encode_v2, join_layout4, layout_json_for, set_trunk_in_dim,
+    Obs, Vocab, DENSE_GLOBAL, DENSE_GLOBAL_V2, DENSE_GLOBAL_V4, DENSE_HAND, DENSE_LEN,
+    DENSE_LEN_V1, DENSE_LEN_V2, DENSE_LEN_V4, DENSE_OPP_HAND, GLOBAL_DENSE_V4, HAND_DENSE,
+    HAND_DENSE_V2, HAND_HEALTH_DELTA, HAND_POWER_DELTA, IDS_LEN, IDS_LEN_V2, IDS_LEN_V4, ID_HAND,
+    ID_LOC, ID_OPP_DECK, ID_OPP_HAND, LAYOUT_VERSION, LAYOUT_VERSION_V2, LAYOUT_VERSION_V4,
+    N_BAGS_V4, N_HAND, N_SLOTS, N_SLOTS_V2, OPP_HAND_DENSE, OPP_HAND_HEALTH_DELTA,
+    OPP_HAND_POWER_DELTA, OPP_HAND_PRESENT, PRIVATE_SYNERGY_DENSE, VOCAB_UNREVEALED,
 };
 use kestrel_engine::bot::features::{N_ALIGN, N_BOARD_TRIG, N_ENABLER, N_TRIG, SYNERGY_DENSE};
 use kestrel_engine::bot::{known_hand, unknown_hand_card};
 use kestrel_engine::db::{CardDb, CardId, LocId};
 use kestrel_engine::game::{self, Setup};
 use kestrel_engine::rng::Rng;
+use kestrel_engine::sim::random_plan;
 use kestrel_engine::state::{HandCard, Phase, State, HAND_LIMIT};
 
 fn load() -> (CardDb, [Vec<CardId>; 2], Vec<LocId>) {
@@ -115,6 +117,16 @@ fn layout_lengths_are_fixed() {
     assert_eq!(DENSE_OPP_HAND, 408);
     // set trunk: 3*64 loc + 32*2 hand + 32*2 opp-hand + 4*8 bags + 72 globals
     assert_eq!(set_trunk_in_dim(8, 64, 32, LAYOUT_VERSION), 424);
+    assert_eq!(LAYOUT_VERSION_V4, 4);
+    assert_eq!(DENSE_LEN_V4, 578);
+    assert_eq!(IDS_LEN_V4, 183);
+    assert_eq!(GLOBAL_DENSE_V4, 110);
+    assert_eq!(PRIVATE_SYNERGY_DENSE, 38);
+    assert_eq!(DENSE_GLOBAL_V4, 468);
+    assert_eq!(ID_OPP_DECK, 71);
+    assert_eq!(N_BAGS_V4, 5);
+    // set trunk layout 4: 3*64 loc + 32*2 hand + 32*2 opp χ + 5*8 bags + 110 globals
+    assert_eq!(set_trunk_in_dim(8, 64, 32, LAYOUT_VERSION_V4), 470);
 }
 
 #[test]
@@ -385,7 +397,8 @@ fn v3_does_not_peek_morgan_cost_delta_spell() {
         card: freeze,
         cost_delta: -2,
         temporary: false,
-        discard_before_combat: None, muted: false,
+        discard_before_combat: None,
+        muted: false,
     }];
     st.known_hand[1].clear();
     st.hand_deltas.clear();
@@ -447,4 +460,111 @@ fn v3_encodes_known_opponent_hand_card() {
     encode_layout(&other, &db, 0, &vocab, &mut v2_other, LAYOUT_VERSION_V2);
     assert_eq!(bits(&v2, DENSE_LEN_V2), bits(&v2_other, DENSE_LEN_V2));
     assert_eq!(v2.ids, v2_other.ids);
+}
+
+#[test]
+fn layout4_is_join_of_two_layout3_rows() {
+    let (db, decks, pool) = load();
+    let vocab = Vocab::from_db(&db);
+    let mut n = 0usize;
+    let mut game_seed = 1u64;
+    while n < 500 {
+        let mut st = opening(&db, decks.clone(), pool.clone(), game_seed);
+        let mut rng = Rng::new(game_seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 11);
+        while st.phase == Phase::Plan && st.round <= 200 && n < 500 {
+            for me in 0..2 {
+                let mut me3 = Obs::default();
+                let mut opp3 = Obs::default();
+                let mut l4 = Obs::default();
+                let mut joined = Obs::default();
+                encode_layout(&st, &db, me, &vocab, &mut me3, LAYOUT_VERSION);
+                encode_layout(&st, &db, 1 - me, &vocab, &mut opp3, LAYOUT_VERSION);
+                encode_layout(&st, &db, me, &vocab, &mut l4, LAYOUT_VERSION_V4);
+                join_layout4(&me3, &opp3, &mut joined);
+                assert_eq!(
+                    l4, joined,
+                    "seed {game_seed} round {} seat {me}: layout-4 encode != join of two layout-3 rows",
+                    st.round
+                );
+                n += 1;
+                if n >= 500 {
+                    break;
+                }
+            }
+            if n >= 500 {
+                break;
+            }
+            let a = random_plan(&st, &db, 0, &mut rng);
+            let b = random_plan(&st, &db, 1, &mut rng);
+            game::resolve_round(&db, &mut st, [&a, &b]);
+        }
+        game_seed += 1;
+        if game_seed > 10_000 {
+            panic!("could not collect 500 Plan states (got {n})");
+        }
+    }
+    assert!(n >= 500, "need 500 states, got {n}");
+}
+
+#[test]
+fn join_layout4_sabotage_by_one_round_differs() {
+    let (db, decks, pool) = load();
+    let vocab = Vocab::from_db(&db);
+    let mut st = opening(&db, decks, pool, 3);
+    let mut rng = Rng::new(99);
+    let mut prev: Option<(Obs, Obs)> = None;
+    while st.phase == Phase::Plan && st.round <= 20 {
+        let mut me = Obs::default();
+        let mut opp = Obs::default();
+        encode_layout(&st, &db, 0, &vocab, &mut me, LAYOUT_VERSION);
+        encode_layout(&st, &db, 1, &vocab, &mut opp, LAYOUT_VERSION);
+        if let Some((prev_me, prev_opp)) = prev.as_ref() {
+            let mut good = Obs::default();
+            let mut sab = Obs::default();
+            join_layout4(&me, &opp, &mut good);
+            join_layout4(&me, prev_opp, &mut sab);
+            assert_ne!(
+                good, sab,
+                "joining with the other seat of the previous round must not match the true partner"
+            );
+            let mut good2 = Obs::default();
+            join_layout4(prev_me, prev_opp, &mut good2);
+            assert_ne!(good, good2);
+            break;
+        }
+        prev = Some((me, opp));
+        let a = random_plan(&st, &db, 0, &mut rng);
+        let b = random_plan(&st, &db, 1, &mut rng);
+        game::resolve_round(&db, &mut st, [&a, &b]);
+    }
+}
+
+#[test]
+fn layout4_fills_unknown_opponent_hand() {
+    let db = common::load_sets();
+    let vocab = Vocab::from_db(&db);
+    let musk = db.id("musketeer").unwrap();
+    let bear = db.id("baby-bear").unwrap();
+    let mut st = common::board(&db);
+    common::into_hand(&mut st, 1, musk);
+    common::into_hand(&mut st, 1, bear);
+    let mut l3 = Obs::default();
+    let mut l4 = Obs::default();
+    encode_layout(&st, &db, 0, &vocab, &mut l3, LAYOUT_VERSION);
+    encode_layout(&st, &db, 0, &vocab, &mut l4, LAYOUT_VERSION_V4);
+    assert!(l3.ids[ID_OPP_HAND..ID_OPP_HAND + N_HAND]
+        .iter()
+        .all(|&id| id == 0));
+    assert_eq!(l4.ids[ID_OPP_HAND], vocab.card(&db, musk));
+    assert_eq!(l4.ids[ID_OPP_HAND + 1], vocab.card(&db, bear));
+    assert_eq!(l4.dense[DENSE_OPP_HAND], 1.0);
+    assert_eq!(l4.dense[DENSE_OPP_HAND + HAND_DENSE], 1.0);
+    let meta = layout_json_for(LAYOUT_VERSION_V4);
+    assert_eq!(meta["layout_version"], 4);
+    assert_eq!(meta["dense_len"], 578);
+    assert_eq!(meta["ids_len"], 183);
+    assert_eq!(meta["n_bags"], 5);
+    assert_eq!(meta["opp_hand_dense"], 6);
+    assert_eq!(meta["global_dense"], 110);
+    let _ = (IDS_LEN_V4, DENSE_LEN_V4);
 }

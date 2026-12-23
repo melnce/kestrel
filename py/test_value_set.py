@@ -15,8 +15,11 @@ from value_arch import (
     ARCH_SET,
     ARCH_SET2,
     DENSE_LEN,
+    DENSE_LEN_V4,
     IDS_LEN,
+    IDS_LEN_V4,
     LAYOUT_VERSION,
+    LAYOUT_VERSION_V4,
     LOC_DENSE,
     N_BOARD,
     N_LOC,
@@ -341,3 +344,56 @@ def test_set2_psi_in_dim_and_defaults():
     assert model.rho[0].in_features == 2 * u
     assert model.rho[0].out_features == p
     assert n_parameters(model) > 0
+
+
+def test_layout4_set_chi_both_hands_no_omega():
+    model = SetValueNet(
+        8, 4, [8, 4], layout_version=LAYOUT_VERSION_V4, set_unit=8, set_loc=8, set_hand=8
+    )
+    assert model.omega is None
+    assert model.emb_opp_deck is not None
+    want = set_trunk_in_dim(4, 8, 8, LAYOUT_VERSION_V4)
+    assert model.layers[0].in_features == want
+    rng = np.random.RandomState(0)
+    dense = rng.randn(2, DENSE_LEN_V4).astype(np.float32)
+    ids = rng.randint(0, 8, size=(2, IDS_LEN_V4), dtype=np.int64)
+    model.eval()
+    with torch.no_grad():
+        p = model.predict_proba(torch.from_numpy(dense), torch.from_numpy(ids)).cpu().numpy()
+    assert p.shape == (2,)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "l4.json"
+        export_json(model, [str(i) for i in range(8)], {}, path)
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        assert obj["encoding"]["layout_version"] == 4
+        assert "omega" not in obj["weights"]
+        assert "emb_opp_deck" in obj["weights"]
+        loaded = load_init(
+            path,
+            8,
+            4,
+            [8, 4],
+            torch.device("cpu"),
+            LAYOUT_VERSION_V4,
+            kind=ARCH_SET,
+            set_unit=8,
+            set_loc=8,
+            set_hand=8,
+        )
+        loaded.eval()
+        with torch.no_grad():
+            p2 = loaded.predict_proba(torch.from_numpy(dense), torch.from_numpy(ids)).cpu().numpy()
+        assert np.max(np.abs(p - p2)) < 1e-6
+    with pytest.raises(ValueError, match="flat"):
+        ValueNet(8, 4, [8, 4], layout_version=LAYOUT_VERSION_V4)
+    with pytest.raises(ValueError, match="set2"):
+        SetValueNet2(
+            8,
+            4,
+            [8, 4],
+            layout_version=LAYOUT_VERSION_V4,
+            set_unit=8,
+            set_loc=8,
+            set_hand=8,
+            set_pair=8,
+        )

@@ -1088,7 +1088,7 @@ impl MatrixPolicy {
         clock.add(PHASE_FILL, t_fill);
 
         if mine.is_empty() {
-            let v = leaf_value(st, db, me, &self.weights, leaf_net).clamp(0.0, 1.0);
+            let v = empty_plan_value(st, worlds, db, me, &self.weights, leaf_net).clamp(0.0, 1.0);
             self.last_root_value = Some(v);
             self.last_root_mix = Some((vec![Vec::new()], vec![1.0]));
             self.record_cstats(&[CandSource::Empty], &[1.0]);
@@ -1240,7 +1240,7 @@ impl MatrixPolicy {
         }
         clock.add(PHASE_FILL, t_fill);
         if mine.is_empty() {
-            let v = leaf_value(st, db, me, &self.weights, leaf_net).clamp(0.0, 1.0);
+            let v = empty_plan_value(st, &worlds, db, me, &self.weights, leaf_net).clamp(0.0, 1.0);
             self.last_root_value = Some(v);
             self.last_root_mix = Some((vec![Vec::new()], vec![1.0]));
             self.record_cstats(&[CandSource::Empty], &[1.0]);
@@ -2279,6 +2279,28 @@ fn fill_payoffs_and_leaves(
         leaves.push(wleaf);
     }
     (payoffs, leaves)
+}
+
+/// Layout-4 nets must not see the real hidden state. Average the sampled worlds
+/// (already determinized) instead of scoring `st` directly. Layouts 1–3 keep
+/// the historical `leaf_value(st, …)` path so their plans stay bit-identical.
+fn empty_plan_value(
+    st: &State,
+    worlds: &[State],
+    db: &CardDb,
+    me: usize,
+    weights: &EvalWeights,
+    leaf_net: Option<&ValueNet>,
+) -> f32 {
+    if leaf_net.map(|n| n.layout_version >= 4).unwrap_or(false) && !worlds.is_empty() {
+        let mut s = 0.0f32;
+        for w in worlds {
+            s += leaf_value(w, db, me, weights, leaf_net);
+        }
+        s / worlds.len() as f32
+    } else {
+        leaf_value(st, db, me, weights, leaf_net)
+    }
 }
 
 fn plan_has_spell(plan: &Plan) -> bool {
