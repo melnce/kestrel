@@ -93,6 +93,7 @@
             "copyOf": {
               "pick": "eventSubject"
             },
+            "reveal": true,
             "where": {
               "space": "fill",
               "location": "here"
@@ -642,6 +643,7 @@
             "copyOf": {
               "pick": "eventSubject"
             },
+            "reveal": true,
             "where": {
               "space": "random",
               "location": "anotherRandom",
@@ -1238,6 +1240,7 @@
             "copyOf": {
               "pick": "eventSubject"
             },
+            "reveal": true,
             "where": {
               "space": "random",
               "location": "anotherRandom",

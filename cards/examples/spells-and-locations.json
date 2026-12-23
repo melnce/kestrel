@@ -36,7 +36,7 @@
     "do": [{"op": "move", "target": {"pick": "all", "side": "any", "of": "character", "scope": "here"}, "to": "right"}]}]},
  {"id": "loc-cloning-lab", "name": "Cloning Lab", "text": "After you play a character here, fill your spaces here with copies of it.", "rarity": "unknown",
   "abilities": [{"on": {"event": "played", "side": "any", "scope": "here", "filter": {"kind": "character"}}, "printed": "After you play a character here, fill your spaces here with copies of it.",
-    "do": [{"op": "summon", "copyOf": {"pick": "eventSubject"}, "where": {"space": "fill", "location": "here"}}]}]},
+    "do": [{"op": "summon", "copyOf": {"pick": "eventSubject"}, "reveal": true, "where": {"space": "fill", "location": "here"}}]}]},
  {"id": "loc-nostradamus-call", "name": "Nostradamus' Call", "text": "At the start of round 6, destroy both players' decks.", "rarity": "unknown",
   "abilities": [{"on": {"event": "atRound", "round": 6}, "printed": "At the start of round 6, destroy both players' decks.", "do": [{"op": "destroyDeck", "player": "both"}]}]},
  {"id": "loc-wall-of-dumpty", "name": "Wall of Dumpty", "text": "Destroy the first character you play here.", "rarity": "unknown",
