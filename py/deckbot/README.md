@@ -11,7 +11,7 @@ cargo build --release --bin deckduel
 python -m deckbot auto --run DIR --lists closed-decks.json --cards cards.json \
     --spec greedy --rounds 5 --games 400 --threads 8
 python -m deckbot final --run DIR --lists closed-decks.json --cards cards.json \
-    --spec greedy --games 200 --threads 8
+    --spec greedy --games 200 --threads 8 --per-legendary 1
 python -m deckbot report --run DIR --lists closed-decks.json --cards cards.json
 ```
 
@@ -30,6 +30,11 @@ event in the records counts 1. `Q3=1,Main=2` is the old Q3/Main mix. An
 event named there that is not in the records is an error. Human-correction
 intercepts use every event found in the records.
 
+`final` chooses candidates with half of the human correction (`HALF_CORR`).
+`--per-legendary N` (default 1) keeps that many new decks per Legendary, at
+least 3 cards apart, plus the best real list. `--decks FILE` adds extra
+`tag deck` lines. If `pairs.json` exists, the best pair from it is included.
+
 `--spec` is a kestrel policy (`greedy`, `matrix`, `matrix-net:PATH@…`).
 `--deck-info` is `open` (default) or `closed`. `play` / `auto` / `final` call
 `deckduel`, which appends `id scoreA rounds` per game and resumes by skipping
@@ -40,7 +45,7 @@ and write the next schedule), `play` (newest schedule), `pairs` (two decks
 with no shared card). `pairs` starts from disjoint pairs people brought when
 `--results` is set, otherwise a seeded random sample of disjoint real lists;
 `--starts N` (default 300, 0 = all) caps how many of those it optimises, and
-it prints progress. Kill `auto` at any point and rerun the same command.
+it prints progress. Ranking uses half of the human correction (`HALF_CORR`). Kill `auto` at any point and rerun the same command.
 
 Requires numpy and scipy (`pip install -r py/requirements.txt` plus scipy).
 No torch.

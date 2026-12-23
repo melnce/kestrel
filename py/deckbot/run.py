@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from deckbot.catalog import Catalog, Deck, format_deck, parse_deck
-from deckbot.hcorr import hcorr
+from deckbot.hcorr import HALF_CORR, hcorr
 from deckbot.model import feature_matrix, fit, load_games
 from deckbot.search import (
     climb,
@@ -304,19 +304,51 @@ def cmd_auto(
             cmd_round(cat, run, games, seed, field_events=field_events)
 
 
-def _finalists(cat: Catalog, coef: np.ndarray) -> list[tuple[Deck, str]]:
+def parse_tagged_decks(path: Path) -> list[tuple[Deck, str]]:
+    """One `tag deck` per line (`legendary:card1,...,card12`)."""
+    out: list[tuple[Deck, str]] = []
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            raise SystemExit(f"{path}:{n}: want `tag deck`")
+        tag, ds = parts
+        out.append((parse_deck(ds), tag))
+    return out
+
+
+def _finalists(
+    cat: Catalog,
+    coef: np.ndarray,
+    per_legendary: int = 1,
+    extra: list[tuple[Deck, str]] | None = None,
+    pairs_path: Path | None = None,
+) -> list[tuple[Deck, str]]:
     beta, _m, hc = hcorr(cat, coef)
-    bb = coef + hc / beta
+    bl = coef + HALF_CORR * hc / beta
     out: dict[Deck, str] = {}
+    n_keep = max(0, int(per_legendary))
     for li in range(cat.n_l):
-        st = starts(cat, bb, li, k=12)
-        opt = optimise(cat, li, bb, st)
-        if opt:
-            d = cat.deck_from_idx(li, opt[0][1])
-            out.setdefault(d, "new")
+        st = starts(cat, bl, li, k=max(12, n_keep * 6))
+        opt = optimise(cat, li, bl, st)
+        got: list[tuple[int, ...]] = []
+        for _v, c in opt:
+            if len(got) < n_keep and all(len(set(c) - set(g)) >= 3 for g in got):
+                got.append(c)
+                out.setdefault(cat.deck_from_idx(li, c), "new")
         if st:
-            d = cat.deck_from_idx(li, st[0])
-            out.setdefault(d, "real")
+            out.setdefault(cat.deck_from_idx(li, st[0]), "real")
+    if extra:
+        for d, tag in extra:
+            out.setdefault(d, tag)
+    if pairs_path is not None and pairs_path.exists():
+        keep = json.loads(pairs_path.read_text(encoding="utf-8"))
+        if keep:
+            a, bdeck = keep[0]
+            out.setdefault(parse_deck(a), "pair")
+            out.setdefault(parse_deck(bdeck), "pair")
     return list(out.items())
 
 
@@ -331,12 +363,25 @@ def cmd_final(
     duel: Path,
     sets: Path,
     field_events: dict[str, float] | None = None,
+    per_legendary: int = 1,
+    extra_decks: Path | None = None,
 ) -> Path:
     sched = run / FINAL_SCHED
     out_games = run / FINAL_GAMES
     if not sched.exists():
         _x, _y, coef = _fit_all(cat, run)
-        cands = _finalists(cat, coef)
+        extra = None
+        if extra_decks is not None:
+            if not extra_decks.is_file():
+                raise SystemExit(f"--decks not found: {extra_decks}")
+            extra = parse_tagged_decks(extra_decks)
+        cands = _finalists(
+            cat,
+            coef,
+            per_legendary=per_legendary,
+            extra=extra,
+            pairs_path=run / PAIRS,
+        )
         atomic_write(
             run / FINALISTS,
             json.dumps([[format_deck(d), t] for d, t in cands], indent=2) + "\n",
@@ -365,7 +410,7 @@ def cmd_pairs(cat: Catalog, run: Path, seed: int, max_starts: int = 300) -> Path
         return path
     _x, _y, coef = _fit_all(cat, run)
     beta, _m, hc = hcorr(cat, coef)
-    bl = coef + 0.5 * hc / beta
+    bl = coef + HALF_CORR * hc / beta
     ranked = pairs_search(
         cat, bl, max_starts=max_starts, rng=np.random.default_rng(seed)
     )

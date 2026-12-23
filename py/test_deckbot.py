@@ -8,8 +8,9 @@ import json
 import numpy as np
 import pytest
 
-from deckbot.catalog import Record, catalog_from_docs, load_records_json
-from deckbot.hcorr import record_events
+from deckbot.catalog import Record, catalog_from_docs, format_deck, load_records_json, parse_deck
+from deckbot.hcorr import HALF_CORR, record_events
+from deckbot.run import _finalists, parse_tagged_decks
 from deckbot.model import feature_matrix, fit
 from deckbot.search import (
     MAX_SPELLS,
@@ -380,3 +381,41 @@ def test_pair_starts_without_records_are_seeded_sample():
     for l1, c1, l2, c2 in a:
         assert l1 != l2
         assert not set(c1) & set(c2)
+
+
+def test_finalists_per_legendary_spacing_and_extras(tmp_path):
+    assert HALF_CORR == 0.5
+    cat = _synth_catalog(n_cards=24, n_legs=2, seed=2)
+    rng = np.random.default_rng(3)
+    b = rng.normal(0, 0.08, cat.n_f)
+    extra_d = (cat.legs[0], tuple(sorted(cat.cards[1:13])))
+    extra_path = tmp_path / "extra.txt"
+    extra_path.write_text(f"mine {format_deck(extra_d)}\n", encoding="utf-8")
+    pair_a = cat.pool[0]
+    pair_b = cat.pool[-1]
+    pairs_path = tmp_path / "pairs.json"
+    pairs_path.write_text(
+        json.dumps([[format_deck(pair_a), format_deck(pair_b)]]),
+        encoding="utf-8",
+    )
+    cands = _finalists(
+        cat,
+        b,
+        per_legendary=2,
+        extra=parse_tagged_decks(extra_path),
+        pairs_path=pairs_path,
+    )
+    tags = dict(cands)
+    by_leg: dict[str, list[tuple[str, ...]]] = {}
+    for d, t in cands:
+        if t == "new":
+            by_leg.setdefault(d[0], []).append(d[1])
+    for cards in by_leg.values():
+        assert len(cards) <= 2
+        for i, a in enumerate(cards):
+            for g in cards[:i]:
+                assert len(set(a) - set(g)) >= 3
+    assert extra_d in tags
+    assert pair_a in tags
+    assert pair_b in tags
+    assert parse_tagged_decks(extra_path) == [(extra_d, "mine")]

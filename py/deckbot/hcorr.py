@@ -11,6 +11,9 @@ import numpy as np
 from deckbot.catalog import Catalog
 from deckbot.model import SPELL_ST_ROW, feature_matrix
 
+# Fraction of the human correction used when choosing finalists and pairs.
+HALF_CORR = 0.5
+
 
 def record_events(cat: Catalog) -> list[str]:
     """Sorted unique event names from the records (used as intercepts)."""

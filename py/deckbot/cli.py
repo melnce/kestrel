@@ -78,6 +78,18 @@ def build_parser() -> argparse.ArgumentParser:
     _add_field(final)
     final.add_argument("--games", type=int, required=True)
     final.add_argument("--seed", type=int, default=1)
+    final.add_argument(
+        "--per-legendary",
+        type=int,
+        default=1,
+        help="new decks to keep per Legendary (3 cards apart)",
+    )
+    final.add_argument(
+        "--decks",
+        type=Path,
+        default=None,
+        help="extra finalists: one `tag deck` per line",
+    )
 
     pairs = sub.add_parser("pairs", help="two decks with no shared card")
     _add_data(pairs)
@@ -145,6 +157,8 @@ def main(argv: list[str] | None = None) -> int:
             args.games,
             args.seed,
             field_events=field_events,
+            per_legendary=args.per_legendary,
+            extra_decks=args.decks,
             **_play_bits(args, root),
         )
     elif args.cmd == "pairs":
