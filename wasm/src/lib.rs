@@ -25,9 +25,9 @@ const APPLY_INFO_MASK: bool = true;
 
 /// Matrix options for the sandbox "strongest" bot. `strongest_spec()` prefixes
 /// `matrix@` or `matrix-net:<bundled>@` depending on whether a net is loaded.
-const STRONGEST_OPTS: &str = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8";
+const STRONGEST_OPTS: &str = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256";
 /// Larger search (~4× pairs). Off in this PR unless `?bigsearch=1` forces it.
-const STRONGEST_OPTS_PAR: &str = "oracle=2,worlds=16,cands=64,anchors=32,mutate=8";
+const STRONGEST_OPTS_PAR: &str = "oracle=2,worlds=16,cands=64,anchors=32,mutate=8,mull=256";
 /// Flip to true (one line) after the large setting's strength test finishes.
 const PAR_USES_LARGE_OPTS: bool = false;
 /// Large options need this many live helpers (plus the coordinator) when
@@ -516,20 +516,26 @@ impl Inner {
                 let mut rng = Rng::new(seed);
                 sim::bot_mulligan(policy, &mut rng)
             }
-            "matrix" | "strongest" => {
+            "matrix" => {
                 let st = policy_state(&self.state, p, seed, self.deck_info);
                 let mut pol = MatrixPolicy::new(seed);
                 pol.deck_info = self.deck_info;
                 if self.deck_info == DeckInfo::Closed {
                     pol = pol.with_prior(sandbox_prior().clone());
                 }
-                Ok(pol.mulligan(&st, db(), p))
+                Ok(pol.mulligan(&st, db(), p, &self.loc_pool))
+            }
+            "strongest" => {
+                let st = policy_state(&self.state, p, seed, self.deck_info);
+                let mut pol =
+                    strongest_matrix(seed, self.deck_info, strongest_net(), strongest_pnet())?;
+                Ok(pol.mulligan(&st, db(), p, &self.loc_pool))
             }
             "greedy" => {
                 let st = policy_state(&self.state, p, seed, self.deck_info);
                 let mut pol = GreedyPolicy::new(seed);
                 pol.deck_info = self.deck_info;
-                Ok(pol.mulligan(&st, db(), p))
+                Ok(pol.mulligan(&st, db(), p, &self.loc_pool))
             }
             other => Err(format!("unknown policy {other}")),
         }
@@ -1531,6 +1537,7 @@ mod tests {
         assert_eq!(opts.cands, Some(32));
         assert_eq!(opts.anchors, 16);
         assert_eq!(opts.mutate, 8);
+        assert_eq!(opts.mull, 256);
         if strongest_net().is_some() {
             assert!(spec_s.starts_with("matrix-net:<bundled>@"), "{spec_s}");
         } else {
@@ -1558,6 +1565,7 @@ mod tests {
         assert_eq!(po.cands, Some(64));
         assert_eq!(po.anchors, 32);
         assert_eq!(po.mutate, 8);
+        assert_eq!(po.mull, 256);
         assert!(!PAR_USES_LARGE_OPTS, "large opts stay off in this PR");
         assert_eq!(MIN_HELPERS_LARGE, 4);
         assert_eq!(choose_strongest_opts(false, false, true, 8), STRONGEST_OPTS);
@@ -2594,6 +2602,50 @@ mod tests {
             seed += 1;
         }
         assert_eq!(n, 4, "only {n} fixture-pnet strongest samples");
+    }
+
+    #[test]
+    fn strongest_mulligan_matches_engine_policy() {
+        let net = strongest_net().expect("bundled net");
+        assert_eq!(
+            PolicySpec::parse(&format!("matrix@{STRONGEST_OPTS}"))
+                .unwrap()
+                .matrix_options()
+                .unwrap()
+                .mull,
+            256
+        );
+        let a = deck_json("three-pigs.json");
+        let b = deck_json("king-arthur.json");
+        for seed in [1u64, 7, 11, 42] {
+            let g = Inner::new(seed, &a, &b).unwrap();
+            let p = 0usize;
+            let pol_seed = 1_000 + seed;
+            let from_bot = g.bot_mulligan("strongest", p, pol_seed).unwrap();
+            let st = policy_state(&g.state, p, pol_seed, g.deck_info);
+            let mut pol =
+                strongest_matrix(pol_seed, g.deck_info, Some(net.clone()), strongest_pnet())
+                    .expect("strongest matrix");
+            let from_engine = pol.mulligan(&st, db(), p, &g.loc_pool);
+            assert_eq!(
+                from_bot, from_engine,
+                "strongest bot_mulligan vs engine policy seed {seed}"
+            );
+            let n = g.state.players[p].hand.len().min(8);
+            assert!(
+                from_bot < (1 << n),
+                "mask {from_bot} has bits beyond hand len {n} seed {seed}"
+            );
+        }
+        let g = Inner::new(3, &a, &b).unwrap();
+        let cost = kestrel_engine::bot::mulligan_cost_over(
+            &policy_state(&g.state, 0, 11, g.deck_info),
+            db(),
+            0,
+            4,
+        );
+        let matrix = g.bot_mulligan("matrix", 0, 11).unwrap();
+        assert_eq!(matrix, cost, "sandbox matrix stays on the cost rule");
     }
 
     #[test]

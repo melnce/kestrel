@@ -632,8 +632,8 @@ impl Policy for Timed<'_> {
         self.inner.cstats()
     }
 
-    fn mulligan(&mut self, st: &State, db: &CardDb, me: usize) -> u8 {
-        self.inner.mulligan(st, db, me)
+    fn mulligan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> u8 {
+        self.inner.mulligan(st, db, me, loc_pool)
     }
 
     fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Plan {
