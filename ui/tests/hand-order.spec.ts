@@ -45,7 +45,6 @@ test("hand displays newest on the left; rightmost on screen is oldest", async ({
     els.map((e) => Number((e as HTMLElement).dataset.uid)),
   );
   expect(displayed).toEqual([...stored].reverse());
-  await page.locator("#bottomHand").screenshot({ path: "/opt/cursor/artifacts/hand_newest_on_left.png" });
 
   await page.locator("#readyBtn").click();
   await passIfNeeded(page);
