@@ -109,6 +109,7 @@ test("save game, reload, scrub to round 2, play from here", async ({ page }) => 
   const file = await download.path();
   expect(file).toBeTruthy();
   await page.reload();
+  await expect(page.locator("#engineVersion")).not.toHaveText("…", { timeout: 30_000 });
   await expect(page.locator("#startScreen")).toBeVisible({ timeout: 30_000 });
   await page.locator("#loadInput").setInputFiles(file!);
   await expect(page.locator("#replayScreen")).toBeVisible();
