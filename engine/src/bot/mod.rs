@@ -15,6 +15,7 @@ pub mod par;
 pub mod pnet;
 pub mod review;
 pub mod score;
+pub mod siblings;
 pub mod wire;
 
 use std::cell::RefCell;
@@ -68,6 +69,7 @@ pub use score::{
     inline_scorer, payoff_me, score_jobs_inline, InlineScorer, PairScorer, ScoreCtx, ScoreJob,
     SwapScorer, ThreadScorer,
 };
+pub use siblings::{exact_leaf_value, parse_siblings_spec, SibRootRecord, SibSample};
 pub use wire::{
     decode_complete, decode_jobs, decode_worlds, encode_complete, encode_jobs, encode_worlds,
     JobsBlob, WorldsBlob,

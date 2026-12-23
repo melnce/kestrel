@@ -208,6 +208,41 @@ def join_layout4(
     return dense, ids
 
 
+def join_layout4_batch(
+    me_dense: np.ndarray,
+    me_ids: np.ndarray,
+    opp_dense: np.ndarray,
+    opp_ids: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Batched [`join_layout4`]. Inputs are (B, F)."""
+    me_dense = np.asarray(me_dense, dtype=np.float32)
+    me_ids = np.asarray(me_ids, dtype=np.int64)
+    opp_dense = np.asarray(opp_dense, dtype=np.float32)
+    opp_ids = np.asarray(opp_ids, dtype=np.int64)
+    b = int(me_dense.shape[0])
+    dense = np.zeros((b, DENSE_LEN_V4), dtype=np.float32)
+    ids = np.zeros((b, IDS_LEN_V4), dtype=np.int64)
+    dense[:, :DENSE_OPP_HAND] = me_dense[:, :DENSE_OPP_HAND]
+    ids[:, :ID_OPP_HAND] = me_ids[:, :ID_OPP_HAND]
+    ids[:, ID_OPP_HAND : ID_OPP_HAND + N_HAND] = opp_ids[:, ID_HAND : ID_HAND + N_HAND]
+    dense[:, DENSE_OPP_HAND : DENSE_OPP_HAND + N_HAND * HAND_DENSE] = opp_dense[
+        :, DENSE_HAND : DENSE_HAND + N_HAND * HAND_DENSE
+    ]
+    ids[:, ID_DECK : ID_DECK + N_DECK] = me_ids[:, ID_DECK : ID_DECK + N_DECK]
+    ids[:, ID_OPP_DECK : ID_OPP_DECK + N_DECK] = opp_ids[:, ID_DECK : ID_DECK + N_DECK]
+    ids[:, ID_OWN_GY_V4 : ID_OWN_GY_V4 + N_GY] = me_ids[:, ID_OWN_GY : ID_OWN_GY + N_GY]
+    ids[:, ID_OPP_GY_V4 : ID_OPP_GY_V4 + N_GY] = me_ids[:, ID_OPP_GY : ID_OPP_GY + N_GY]
+    ids[:, ID_LEG_V4 : ID_LEG_V4 + N_LEG] = me_ids[:, ID_LEG : ID_LEG + N_LEG]
+    dense[:, DENSE_GLOBAL_V4 : DENSE_GLOBAL_V4 + GLOBAL_DENSE] = me_dense[
+        :, DENSE_GLOBAL : DENSE_GLOBAL + GLOBAL_DENSE
+    ]
+    priv0 = DENSE_GLOBAL + GLOBAL_DENSE_V1 + SYNERGY_PUBLIC
+    dense[:, DENSE_GLOBAL_V4 + GLOBAL_DENSE : DENSE_LEN_V4] = opp_dense[
+        :, priv0 : priv0 + PRIVATE_SYNERGY_DENSE
+    ]
+    return dense, ids
+
+
 def uses_features(layout: int) -> bool:
     return layout >= LAYOUT_VERSION_V2
 

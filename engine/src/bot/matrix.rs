@@ -861,6 +861,11 @@ impl MatrixPolicy {
     pub fn rng_state(&self) -> u64 {
         self.rng.state()
     }
+
+    /// Restart the policy RNG so two leaves of one sibling grid share search noise.
+    pub fn reseed(&mut self, seed: u64) {
+        self.rng = Rng::new(seed);
+    }
 }
 
 /// Score unique opening-mulligan masks over `k` shared determinized worlds.

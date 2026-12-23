@@ -374,6 +374,84 @@ def test_policy_data_passthrough():
     assert cmd.count("--policy-data") == 1
 
 
+def test_datagen_siblings_omitted_by_default():
+    cmd = build_datagen_cmd(
+        games=10,
+        threads=2,
+        seed=1,
+        out="data/gen0",
+        a="matrix",
+        b="matrix",
+        worlds=8,
+        cands=12,
+        deck_mix="meta=0.5,themed=0.33,random=0.17",
+        deck_pool="decks/meta",
+        same_category=0.8,
+        min_card_count=500,
+        layout=2,
+    )
+    assert "--siblings" not in cmd
+    assert "--sib-prob" not in cmd
+    assert "--sib-search" not in cmd
+
+
+def test_datagen_siblings_passthrough():
+    cmd = build_datagen_cmd(
+        games=10,
+        threads=2,
+        seed=1,
+        out="data/gen0",
+        a="matrix",
+        b="matrix",
+        worlds=8,
+        cands=12,
+        deck_mix="meta=0.5,themed=0.33,random=0.17",
+        deck_pool="decks/meta",
+        same_category=0.8,
+        min_card_count=500,
+        layout=3,
+        siblings="3x3",
+        sib_prob=0.5,
+        sib_search="worlds=2,cands=8",
+    )
+    assert cmd[cmd.index("--siblings") + 1] == "3x3"
+    assert cmd[cmd.index("--sib-prob") + 1] == "0.5"
+    assert cmd[cmd.index("--sib-search") + 1] == "worlds=2,cands=8"
+
+
+def test_build_train_cmd_siblings_omitted_by_default(tmp_path: Path):
+    cmd, _ = build_train_cmd(**_train_kwargs(tmp_path))
+    assert "--siblings" not in cmd
+    assert "--sib-level" not in cmd
+    assert "--sib-rank" not in cmd
+
+
+def test_build_train_cmd_siblings_passthrough(tmp_path: Path):
+    cmd, _ = build_train_cmd(
+        **_train_kwargs(
+            tmp_path,
+            siblings=True,
+            sib_level=0.5,
+            sib_rank=1.0,
+            sib_ratio=2.0,
+            sib_data=["data/sib-only"],
+        )
+    )
+    assert "--siblings" in cmd
+    assert cmd[cmd.index("--sib-level") + 1] == "0.5"
+    assert cmd[cmd.index("--sib-rank") + 1] == "1.0"
+    assert cmd[cmd.index("--sib-ratio") + 1] == "2.0"
+    i = cmd.index("--sib-data")
+    assert cmd[i : i + 2] == ["--sib-data", "data/sib-only"]
+
+
+def test_build_train_cmd_sib_data_without_siblings_flag(tmp_path: Path):
+    cmd, _ = build_train_cmd(**_train_kwargs(tmp_path, sib_data=["data/extra-sib"]))
+    assert "--siblings" not in cmd
+    i = cmd.index("--sib-data")
+    assert cmd[i : i + 2] == ["--sib-data", "data/extra-sib"]
+
+
 def test_build_train_cmd_val_data_passthrough(tmp_path: Path):
     cmd, _ = build_train_cmd(
         **_train_kwargs(tmp_path, val_data=["data/holdout", "data/holdout2"])
