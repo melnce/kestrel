@@ -550,14 +550,10 @@ fn play_one(
     };
     let r1_priority = st.priority;
     let mut mulligans = [0u8; 2];
+    mulligans[0] = pa.mulligan(&st, db, 0, loc_pool);
+    mulligans[1] = pb.mulligan(&st, db, 1, loc_pool);
     for p in 0..2 {
-        let mask = if p == 0 {
-            pa.mulligan(&st, db, p)
-        } else {
-            pb.mulligan(&st, db, p)
-        };
-        mulligans[p] = mask;
-        crate::game::mulligan(db, &mut st, p, mask);
+        crate::game::mulligan(db, &mut st, p, mulligans[p]);
     }
     let mut samples_raw: Vec<(Obs, u16, u8, f32, u8, f32, u8)> = Vec::new();
     let mut rec_rounds: Vec<[crate::plan::Plan; 2]> = Vec::new();

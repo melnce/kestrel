@@ -20,6 +20,16 @@ declare module "../pkg/kestrel_wasm.js" {
     lastSearchDecision(): string;
     setDeckInfo(mode: "open" | "closed"): void;
     deckInfo(): "open" | "closed";
+    coachCandidates(p: number, seed: number | bigint | string): string;
+    coachSamples(
+      p: number,
+      plansJson: string,
+      seed: number | bigint | string,
+      first: number,
+      count: number,
+      horizon: number,
+      full: boolean,
+    ): string;
   }
   export function catalog(): string;
   export function version(): string;
