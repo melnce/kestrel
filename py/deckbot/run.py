@@ -15,6 +15,7 @@ from deckbot.catalog import Catalog, Deck, format_deck, parse_deck
 from deckbot.hcorr import HALF_CORR, hcorr
 from deckbot.model import feature_matrix, fit, load_games
 from deckbot.search import (
+    card_context_ratings,
     climb,
     field,
     gen,
@@ -531,10 +532,8 @@ def cmd_report(
             )
     best.sort(key=lambda r: -r["rate"])
     best_real.sort(key=lambda r: -r["rate"])
-    card_ratings = [
-        {"id": cat.cards[i], "rating": float(coef[cat.o_c + i])}
-        for i in np.argsort(-coef[cat.o_c : cat.o_c + cat.n_c])
-    ]
+    bl = coef + HALF_CORR * hc / beta
+    card_ratings = card_context_ratings(cat, bl)
     report = {
         "games": int(len(y)),
         "beta": beta,
@@ -580,7 +579,7 @@ def _format_report(r: dict) -> str:
             lines.append(
                 f"{row['mean']:.3f}  {lo:.3f}  {hi:.3f}  {row['n']:>4}  {row['tag']:<5} {row['deck']}"
             )
-    lines += ["", "Card ratings"]
-    for row in r["card_ratings"][:40]:
-        lines.append(f"{row['rating']:+.4f}  {row['id']}")
+    lines += ["", "Card ratings (context, half-corrected, ×25 pp)", f"{'rating':>8}  {'n':>4}  id"]
+    for row in r["card_ratings"]:
+        lines.append(f"{row['rating']:+8.4f}  {row['n_lists']:>4}  {row['id']}")
     return "\n".join(lines)

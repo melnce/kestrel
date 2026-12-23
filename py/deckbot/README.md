@@ -70,6 +70,14 @@ ridge correction fit on human records (`hcorr`).
 The nearest-list term is load-bearing: without it the search proposed piles
 of expensive good cards that were predicted at 74% and really scored 51%.
 
+Card ratings are not the bare card coefficient. On the half-corrected
+coefficients, for each of the 6 best optimised decks of the 4 strongest
+Legendaries the score is
+`card + legendary×card + (pair sum with the deck) × 11 / (12 − card is in the deck)`.
+The reported number is that mean minus the list-count-weighted mean over
+cards, times 25 (percentage points near a 50% win rate). The report prints
+every card and how many lists it is in.
+
 ## Limits
 
 - The score has no matchup term: it is the strength against the average of

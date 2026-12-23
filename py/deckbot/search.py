@@ -450,3 +450,80 @@ def pairs_search(
 def vs_field_rate(cat: Catalog, b: np.ndarray, deck: Deck, fd: list[Deck], fw: np.ndarray) -> float:
     z = float((feature_matrix(cat, [deck]) @ b)[0] - (feature_matrix(cat, fd) @ b) @ fw)
     return float(1 / (1 + np.exp(-z)))
+
+
+N_CONTEXT_LEGS = 4
+N_CONTEXT_DECKS = 6
+CARD_RATING_SCALE = 25
+
+
+def context_decks(
+    cat: Catalog,
+    b: np.ndarray,
+    n_legs: int = N_CONTEXT_LEGS,
+    n_decks: int = N_CONTEXT_DECKS,
+) -> list[tuple[int, tuple[int, ...]]]:
+    """`n_decks` best optimised lists of each of the `n_legs` strongest Legendaries."""
+    scored: list[tuple[float, int, list]] = []
+    for li in range(cat.n_l):
+        st = starts(cat, b, li, k=max(12, n_decks * 4))
+        opt = optimise(cat, li, b, st)
+        top = float(opt[0][0]) if opt else -1e18
+        scored.append((top, li, opt))
+    scored.sort(reverse=True)
+    out: list[tuple[int, tuple[int, ...]]] = []
+    for _v, li, opt in scored[:n_legs]:
+        for _vv, c in opt[:n_decks]:
+            out.append((li, c))
+    return out
+
+
+def _count_json(n: float):
+    r = round(float(n))
+    if abs(float(n) - r) < 1e-9:
+        return int(r)
+    return float(n)
+
+
+def card_context_ratings(
+    cat: Catalog,
+    b: np.ndarray,
+    decks: list[tuple[int, tuple[int, ...]]] | None = None,
+) -> list[dict]:
+    """Card ratings from how a card sits in good decks, not the bare coefficient.
+
+    For each of the 6 best optimised decks of the 4 strongest Legendaries:
+    `card + legendary×card + pair-sum(deck) * 11 / (12 - card in deck)`.
+    Subtract the list-count-weighted mean over cards, then ×25 (percentage
+    points near a 50% win rate). `b` should be half-corrected.
+    """
+    if decks is None:
+        decks = context_decks(cat, b)
+    _L, C, lc, p = parts(cat, b)
+    raw = np.zeros(cat.n_c)
+    for i in range(cat.n_c):
+        vals = []
+        for li, c in decks:
+            in_deck = int(i in c)
+            pair = float(p[i, list(c)].sum()) if c else 0.0
+            vals.append(C[i] + lc[li, i] + pair * 11 / (12 - in_deck))
+        raw[i] = float(np.mean(vals)) if vals else 0.0
+    n_lists = np.array(
+        [
+            sum(n for _leg, cs, n in cat.weighted if cat.cards[i] in cs)
+            for i in range(cat.n_c)
+        ],
+        float,
+    )
+    wsum = float(n_lists.sum())
+    center = float(np.dot(n_lists, raw) / wsum) if wsum else float(raw.mean())
+    rating = CARD_RATING_SCALE * (raw - center)
+    order = np.argsort(-rating)
+    return [
+        {
+            "id": cat.cards[int(i)],
+            "rating": float(rating[int(i)]),
+            "n_lists": _count_json(n_lists[int(i)]),
+        }
+        for i in order
+    ]

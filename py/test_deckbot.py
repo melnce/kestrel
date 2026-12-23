@@ -15,6 +15,7 @@ from deckbot.model import feature_matrix, fit
 from deckbot.search import (
     MAX_SPELLS,
     MIN_SPELLS,
+    card_context_ratings,
     climb,
     climb_value,
     field,
@@ -419,3 +420,66 @@ def test_finalists_per_legendary_spacing_and_extras(tmp_path):
     assert pair_a in tags
     assert pair_b in tags
     assert parse_tagged_decks(extra_path) == [(extra_d, "mine")]
+
+
+def test_card_context_ratings_tiny_model():
+    """Hand-made coefficients; expected ratings are the numbers below.
+
+    One context deck: legendary 0, cards 0..11 (c12 not in it).
+    C[0]=0.4, LC[0,0]=0.1, P[0,1]=P[1,0]=0.2, P[0,12]=P[12,0]=0.12.
+    Lists: {0..11}×1 and {1..12}×1, so n_lists is 1,2,2,…,2,1.
+
+    raw[0] = 0.4+0.1+0.2*11/11 = 0.7   (in deck)
+    raw[1] = 0.0+0.0+0.2*11/11 = 0.2
+    raw[2..11] = 0
+    raw[12] = 0.12*11/12 = 0.11         (not in deck)
+    center = (1*0.7 + 2*0.2 + 1*0.11) / 24 = 1.21/24
+    rating = 25 * (raw - center)
+    """
+    n_cards = 13
+    collect = []
+    for i in range(n_cards):
+        collect.append(
+            {
+                "id": f"c{i:02d}",
+                "type": "spell" if i < 3 else "unit",
+                "cost": 2,
+                "alignment": "neutral",
+                "legendary": False,
+            }
+        )
+    ids = [c["id"] for c in collect]
+    items = list(collect) + [
+        {
+            "id": "leg0",
+            "type": "unit",
+            "cost": 7,
+            "alignment": "neutral",
+            "legendary": True,
+        }
+    ]
+    lists = {"leg0": [[1.0] + list(range(12)), [1.0] + list(range(1, 13))]}
+    cat = catalog_from_docs(items, {"cards": ids, "lists": lists})
+    assert cat.cards == ids
+    assert cat.n_c == 13
+    b = np.zeros(cat.n_f)
+    b[cat.o_c + 0] = 0.4
+    b[cat.o_lc + 0] = 0.1
+    b[cat.o_p + 0 * cat.n_c + 1] = 0.2
+    b[cat.o_p + 0 * cat.n_c + 12] = 0.12
+    decks = [(0, tuple(range(12)))]
+    rows = card_context_ratings(cat, b, decks=decks)
+    got = {r["id"]: r for r in rows}
+    center = 1.21 / 24
+    assert got["c00"]["n_lists"] == 1
+    assert got["c01"]["n_lists"] == 2
+    assert got["c12"]["n_lists"] == 1
+    assert got["c00"]["rating"] == pytest.approx(25 * (0.7 - center))
+    assert got["c01"]["rating"] == pytest.approx(25 * (0.2 - center))
+    assert got["c02"]["rating"] == pytest.approx(25 * (0.0 - center))
+    assert got["c12"]["rating"] == pytest.approx(25 * (0.11 - center))
+    # 16.2396, 3.7396, -1.2604, 1.4896 (4 d.p.)
+    assert got["c00"]["rating"] == pytest.approx(16.239583333333332)
+    assert got["c01"]["rating"] == pytest.approx(3.739583333333333)
+    assert got["c02"]["rating"] == pytest.approx(-1.2604166666666667)
+    assert got["c12"]["rating"] == pytest.approx(1.4895833333333335)
