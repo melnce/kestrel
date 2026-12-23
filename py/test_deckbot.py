@@ -18,6 +18,7 @@ from deckbot.search import (
     climb_value,
     field,
     gen,
+    pair_starts,
     pairs_search,
     parse_field_events,
     parts,
@@ -288,11 +289,52 @@ def test_hcorr_uses_every_event_name():
     assert record_events(cat) == ["Cup", "Main", "Q1", "Q3"]
 
 
+def _disjoint_pair_catalog():
+    """Two legendaries on disjoint card halves so every cross pair shares no card."""
+    n_cards = 36
+    collect = []
+    for i in range(n_cards):
+        collect.append(
+            {
+                "id": f"c{i:02d}",
+                "type": "spell" if i % 18 < 6 else "unit",
+                "cost": int(i % 8) + 1,
+                "alignment": ["good", "evil", "neutral"][i % 3],
+                "legendary": False,
+            }
+        )
+    ids = [c["id"] for c in collect]
+    legs = ["leg0", "leg1"]
+    items = list(collect)
+    for leg in legs:
+        items.append(
+            {
+                "id": leg,
+                "type": "unit",
+                "cost": 7,
+                "alignment": "neutral",
+                "legendary": True,
+            }
+        )
+    lists = {"leg0": [], "leg1": []}
+    for side, leg in enumerate(legs):
+        base = side * 18
+        spells = list(range(base, base + 6))
+        units = list(range(base + 6, base + 18))
+        for j in range(6):
+            sp = spells[:3] if j % 2 == 0 else spells[3:]
+            un = units[j % 4 : j % 4 + 9]
+            if len(un) < 9:
+                un = units[-(9 - len(un)) :] + un
+            lists[leg].append([1.0] + [int(x) for x in sp + un])
+    return catalog_from_docs(items, {"cards": ids, "lists": lists})
+
+
 def test_pairs_never_share_a_card():
-    cat = _synth_catalog(n_cards=36, n_legs=2, seed=6)
+    cat = _disjoint_pair_catalog()
     rng = np.random.default_rng(7)
     b = rng.normal(0, 0.1, cat.n_f)
-    ranked = pairs_search(cat, b, max_starts=8)
+    ranked = pairs_search(cat, b, max_starts=8, rng=np.random.default_rng(7))
     assert ranked, "expected at least one disjoint pair"
     for _v, (l1, c1, l2, c2) in ranked:
         assert l1 != l2
@@ -301,3 +343,40 @@ def test_pairs_never_share_a_card():
         assert not set(c1) & set(c2)
         assert MIN_SPELLS <= int(cat.isp[list(c1)].sum()) <= MAX_SPELLS
         assert MIN_SPELLS <= int(cat.isp[list(c2)].sum()) <= MAX_SPELLS
+
+
+def test_pair_starts_from_records_are_disjoint_brought_pairs():
+    cat = _disjoint_pair_catalog()
+    d0 = next(d for d in cat.pool if d[0] == "leg0")
+    d1 = next(d for d in cat.pool if d[0] == "leg1")
+    d1b = next(d for d in cat.pool if d[0] == "leg1" and d != d1)
+    overlap = (
+        d0,
+        ("leg1", tuple(sorted(set(d0[1][:6] + d1[1][6:])))),
+    )
+    cat.records = [
+        Record("p", "Main", 1, 1, [d0, d1]),
+        Record("q", "Q3", 1, 1, list(overlap)),
+        Record("r", "Q1", 1, 1, [d0, d1b]),
+    ]
+    starts = pair_starts(cat, max_starts=0, rng=np.random.default_rng(0))
+    assert len(starts) == 2
+    for l1, c1, l2, c2 in starts:
+        assert l1 != l2
+        assert not set(c1) & set(c2)
+    capped = pair_starts(cat, max_starts=1, rng=np.random.default_rng(0))
+    assert len(capped) == 1
+    assert capped[0] in starts
+
+
+def test_pair_starts_without_records_are_seeded_sample():
+    cat = _disjoint_pair_catalog()
+    a = pair_starts(cat, max_starts=7, rng=np.random.default_rng(1))
+    b = pair_starts(cat, max_starts=7, rng=np.random.default_rng(1))
+    c = pair_starts(cat, max_starts=7, rng=np.random.default_rng(2))
+    assert len(a) == 7
+    assert a == b
+    assert a != c
+    for l1, c1, l2, c2 in a:
+        assert l1 != l2
+        assert not set(c1) & set(c2)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import collections
 import itertools
 import random
+import sys
 
 import numpy as np
 
@@ -331,53 +332,108 @@ def joint(cat: Catalog, l1, c1, l2, c2, s, m):
         c1, c2 = best[1]
 
 
-def pairs_search(
-    cat: Catalog, b: np.ndarray, max_starts: int = 20
-) -> list[tuple[float, tuple[int, tuple[int, ...], int, tuple[int, ...]]]]:
-    """Two decks, different legendaries, no shared card.
+def _pair_key(
+    cat: Catalog, d1: Deck, d2: Deck
+) -> tuple[int, tuple[int, ...], int, tuple[int, ...]] | None:
+    if d1[0] == d2[0]:
+        return None
+    if d1[0] not in cat.li or d2[0] not in cat.li:
+        return None
+    if set(d1[1]) & set(d2[1]):
+        return None
+    if not all(x in cat.ci for x in d1[1] + d2[1]):
+        return None
+    a = (cat.li[d1[0]], tuple(cat.ci[x] for x in d1[1]))
+    b = (cat.li[d2[0]], tuple(cat.ci[x] for x in d2[1]))
+    if a <= b:
+        return (a[0], a[1], b[0], b[1])
+    return (b[0], b[1], a[0], a[1])
 
-    Starts from real-list pairs that already have no overlap (and, when
-    records exist, from pairs people actually brought).
+
+def _take_starts(
+    keys: list[tuple[int, tuple[int, ...], int, tuple[int, ...]]],
+    max_starts: int,
+    rng: np.random.Generator,
+) -> list[tuple[int, tuple[int, ...], int, tuple[int, ...]]]:
+    if max_starts == 0 or len(keys) <= max_starts:
+        return keys
+    idx = rng.choice(len(keys), size=max_starts, replace=False)
+    return [keys[int(i)] for i in idx]
+
+
+def pair_starts(
+    cat: Catalog,
+    max_starts: int = 300,
+    rng: np.random.Generator | None = None,
+) -> list[tuple[int, tuple[int, ...], int, tuple[int, ...]]]:
+    """Start pairs for `pairs_search`. 0 = all; default 300.
+
+    With records: only disjoint pairs people brought. Without: a seeded
+    random sample of disjoint real-list pairs, never a full enumeration
+    unless max_starts is 0.
     """
-    s, m = _pair_score_fn(cat, b)
-    seeds: list[tuple[int, tuple[int, ...], int, tuple[int, ...]]] = []
-    seen: set[tuple] = set()
-
-    def add_seed(d1: Deck, d2: Deck) -> None:
-        if d1[0] == d2[0]:
-            return
-        if not all(x in cat.ci for x in d1[1] + d2[1]):
-            return
-        key = (
-            cat.li[d1[0]],
-            tuple(cat.ci[x] for x in d1[1]),
-            cat.li[d2[0]],
-            tuple(cat.ci[x] for x in d2[1]),
-        )
-        if key not in seen:
-            seeds.append(key)
-            seen.add(key)
-
+    rng = rng or np.random.default_rng(0)
     if cat.records:
+        keys: list[tuple[int, tuple[int, ...], int, tuple[int, ...]]] = []
+        seen: set[tuple] = set()
         for rec in cat.records:
             if len(rec.decks) != 2:
                 continue
-            add_seed(rec.decks[0], rec.decks[1])
-    # Disjoint real lists first, then overlapping (climb + ban separates them).
-    disjoint: list[tuple[Deck, Deck]] = []
-    overlap: list[tuple[Deck, Deck]] = []
-    for d1, d2 in itertools.combinations(cat.pool, 2):
-        if d1[0] == d2[0]:
+            k = _pair_key(cat, rec.decks[0], rec.decks[1])
+            if k is None or k in seen:
+                continue
+            seen.add(k)
+            keys.append(k)
+        return _take_starts(keys, max_starts, rng)
+
+    by_leg: dict[str, list[Deck]] = collections.defaultdict(list)
+    for d in cat.pool:
+        by_leg[d[0]].append(d)
+    legs = [lg for lg, ds in by_leg.items() if ds]
+    if len(legs) < 2:
+        return []
+
+    if max_starts == 0:
+        keys = []
+        seen = set()
+        for d1, d2 in itertools.combinations(cat.pool, 2):
+            k = _pair_key(cat, d1, d2)
+            if k is None or k in seen:
+                continue
+            seen.add(k)
+            keys.append(k)
+        return keys
+
+    keys = []
+    seen = set()
+    attempts = 0
+    cap = max(max_starts * 400, 10_000)
+    while len(keys) < max_starts and attempts < cap:
+        attempts += 1
+        i, j = (int(x) for x in rng.choice(len(legs), size=2, replace=False))
+        d1 = by_leg[legs[i]][int(rng.integers(len(by_leg[legs[i]])))]
+        d2 = by_leg[legs[j]][int(rng.integers(len(by_leg[legs[j]])))]
+        k = _pair_key(cat, d1, d2)
+        if k is None or k in seen:
             continue
-        if set(d1[1]) & set(d2[1]):
-            overlap.append((d1, d2))
-        else:
-            disjoint.append((d1, d2))
-    for d1, d2 in disjoint + overlap:
-        add_seed(d1, d2)
-    ranked = sorted(((s(a, b) + s(c, d), (a, b, c, d)) for a, b, c, d in seeds), reverse=True)
+        seen.add(k)
+        keys.append(k)
+    return keys
+
+
+def pairs_search(
+    cat: Catalog,
+    b: np.ndarray,
+    max_starts: int = 300,
+    rng: np.random.Generator | None = None,
+) -> list[tuple[float, tuple[int, tuple[int, ...], int, tuple[int, ...]]]]:
+    """Two decks, different legendaries, no shared card."""
+    s, m = _pair_score_fn(cat, b)
+    seeds = pair_starts(cat, max_starts=max_starts, rng=rng)
     out = {}
-    for _v, k in ranked[:max_starts]:
+    n = len(seeds)
+    for i, k in enumerate(seeds):
+        print(f"pairs start {i + 1}/{n}", file=sys.stderr, flush=True)
         w, c1, c2 = joint(cat, k[0], list(k[1]), k[2], list(k[3]), s, m)
         if set(c1) & set(c2) or k[0] == k[2]:
             continue

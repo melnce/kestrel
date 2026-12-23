@@ -359,14 +359,16 @@ def cmd_final(
     return out_games
 
 
-def cmd_pairs(cat: Catalog, run: Path, seed: int) -> Path:
+def cmd_pairs(cat: Catalog, run: Path, seed: int, max_starts: int = 300) -> Path:
     path = run / PAIRS
     if path.exists():
         return path
     _x, _y, coef = _fit_all(cat, run)
     beta, _m, hc = hcorr(cat, coef)
     bl = coef + 0.5 * hc / beta
-    ranked = pairs_search(cat, bl, max_starts=20)
+    ranked = pairs_search(
+        cat, bl, max_starts=max_starts, rng=np.random.default_rng(seed)
+    )
     keep = []
     seen: dict[tuple[int, int], int] = {}
     for _v, (l1, c1, l2, c2) in ranked:

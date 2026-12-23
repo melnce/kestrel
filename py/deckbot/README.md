@@ -37,7 +37,10 @@ ids already in `--out`.
 
 Other commands: `init` (round-1 mix of real and mutated lists), `round` (fit
 and write the next schedule), `play` (newest schedule), `pairs` (two decks
-with no shared card). Kill `auto` at any point and rerun the same command.
+with no shared card). `pairs` starts from disjoint pairs people brought when
+`--results` is set, otherwise a seeded random sample of disjoint real lists;
+`--starts N` (default 300, 0 = all) caps how many of those it optimises, and
+it prints progress. Kill `auto` at any point and rerun the same command.
 
 Requires numpy and scipy (`pip install -r py/requirements.txt` plus scipy).
 No torch.

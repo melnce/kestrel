@@ -82,6 +82,12 @@ def build_parser() -> argparse.ArgumentParser:
     pairs = sub.add_parser("pairs", help="two decks with no shared card")
     _add_data(pairs)
     pairs.add_argument("--seed", type=int, default=1)
+    pairs.add_argument(
+        "--starts",
+        type=int,
+        default=300,
+        help="how many start pairs to optimise (0 = all)",
+    )
 
     report = sub.add_parser("report", help="JSON + text table")
     _add_data(report)
@@ -142,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
             **_play_bits(args, root),
         )
     elif args.cmd == "pairs":
-        cmd_pairs(cat, run, args.seed)
+        cmd_pairs(cat, run, args.seed, max_starts=args.starts)
     elif args.cmd == "report":
         j, t = cmd_report(cat, run, field_events=field_events)
         print(t.read_text(encoding="utf-8"))
