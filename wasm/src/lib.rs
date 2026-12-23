@@ -14,6 +14,7 @@ use kestrel_engine::snapshot;
 use kestrel_engine::state::{Outcome, Phase, State, LOCATIONS, SPACES};
 use kestrel_engine::view;
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 
@@ -34,6 +35,29 @@ const PAR_USES_LARGE_OPTS: bool = false;
 const MIN_HELPERS_LARGE: u32 = 4;
 
 mod par;
+
+thread_local! {
+    /// Last matrix/strongest decision (plan, mix, probability bits, value bits).
+    /// Test-only: Playwright identity compares more than the sampled move.
+    static LAST_SEARCH: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+fn remember_search(pol: &MatrixPolicy, plan: &Plan) {
+    let payload = match (pol.last_mix(), pol.last_value()) {
+        (Some((mix, weights)), Some(v)) => json!({
+            "plan": plan,
+            "mix": mix,
+            "pBits": weights.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+            "vBits": v.to_bits(),
+        }),
+        _ => Value::Null,
+    };
+    LAST_SEARCH.with(|s| *s.borrow_mut() = Some(payload.to_string()));
+}
+
+fn clear_search() {
+    LAST_SEARCH.with(|s| *s.borrow_mut() = None);
+}
 
 #[cfg(kestrel_bundled_net)]
 const BUNDLED_NET_BYTES: Option<&[u8]> =
@@ -434,6 +458,7 @@ impl Inner {
         if p > 1 {
             return Err("player must be 0 or 1".into());
         }
+        clear_search();
         let plan = match policy {
             "random" | "eager" => {
                 let mut rng = Rng::new(seed);
@@ -449,7 +474,9 @@ impl Inner {
                             pol = pol.with_prior(sandbox_prior().clone());
                         }
                         pol.set_scorer(par::wasm_scorer());
-                        pol.plan(&st, db(), p, &self.loc_pool)
+                        let plan = pol.plan(&st, db(), p, &self.loc_pool);
+                        remember_search(&pol, &plan);
+                        plan
                     }
                     "greedy" => {
                         let mut pol = GreedyPolicy::new(seed);
@@ -475,7 +502,9 @@ impl Inner {
         let st = policy_state(&self.state, p, seed, self.deck_info);
         let mut pol = strongest_matrix(seed, self.deck_info, net, pnet)?;
         pol.set_scorer(par::wasm_scorer());
-        Ok(pol.plan(&st, db(), p, &self.loc_pool))
+        let plan = pol.plan(&st, db(), p, &self.loc_pool);
+        remember_search(&pol, &plan);
+        Ok(plan)
     }
 
     fn bot_mulligan(&self, policy: &str, p: usize, seed: u64) -> Result<u8, String> {
@@ -999,6 +1028,12 @@ impl Game {
         self.inner
             .bot_plan(policy, p as usize, seed)
             .map_err(JsValue::from)
+    }
+
+    /// Test-only: last `botPlan` mix / value bits (null JSON if that policy has none).
+    #[wasm_bindgen(js_name = lastSearchDecision)]
+    pub fn last_search_decision(&self) -> String {
+        LAST_SEARCH.with(|s| s.borrow().clone().unwrap_or_else(|| "null".into()))
     }
 
     #[wasm_bindgen(js_name = botMulligan)]

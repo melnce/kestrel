@@ -25,7 +25,7 @@ type BotRequest = {
 };
 
 type BotResponse =
-  | { id: number; ok: true; kind: "plan"; plan: string }
+  | { id: number; ok: true; kind: "plan"; plan: string; decision: string }
   | { id: number; ok: true; kind: "mulligan"; mask: number }
   | {
       id: number;
@@ -167,8 +167,8 @@ function installHooks(): void {
   hooksOn = true;
   setParHooks(
     (bytes: Uint8Array) => sendWorlds(bytes),
-    (jobs: Uint8Array, coordN: number, n: number) => {
-      lastWait = startBatch(jobs, Number(coordN), Number(n));
+    (jobs: Uint8Array, n: number) => {
+      lastWait = startBatch(jobs, Number(n));
       return true;
     },
     () => (lastWait ? lastWait() : null),
@@ -232,17 +232,17 @@ function sendWorlds(bytes: Uint8Array): boolean {
   return true;
 }
 
-function startBatch(jobs: Uint8Array, coordN: number, n: number): () => Float32Array | null {
+function startBatch(jobs: Uint8Array, n: number): () => Float32Array | null {
   const live = helpers.filter((h) => !h._dead);
-  if (live.length === 0 || n <= 0 || coordN >= n) {
+  if (live.length === 0 || n <= 0) {
     if (live.length === 0) {
       failPool("no helpers for jobs");
     }
     return () => null;
   }
   const { sab, ia, results, filled } = allocSab(n);
-  Atomics.store(ia, OFF.next, coordN);
-  Atomics.store(ia, OFF.jobStart, coordN);
+  Atomics.store(ia, OFF.next, 0);
+  Atomics.store(ia, OFF.jobStart, 0);
   Atomics.store(ia, OFF.jobEnd, n);
   Atomics.store(ia, OFF.remaining, live.length + 1);
   Atomics.store(ia, OFF.done, 0);
@@ -417,8 +417,9 @@ workerScope.onmessage = (ev: MessageEvent<BotRequest>) => {
           workerScope.postMessage({ id: req.id, ok: true, kind: "mulligan", mask });
         } else {
           const plan = game.botPlan(req.policy, req.player, req.seed);
+          const decision = game.lastSearchDecision();
           recordPlanStats();
-          workerScope.postMessage({ id: req.id, ok: true, kind: "plan", plan });
+          workerScope.postMessage({ id: req.id, ok: true, kind: "plan", plan, decision });
         }
       } finally {
         game.free();

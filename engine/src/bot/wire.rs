@@ -221,28 +221,11 @@ pub fn decode_worlds(bytes: &[u8]) -> Result<WorldsBlob, String> {
     })
 }
 
-/// Pointer-identity intern table for one decision. New plans are cloned once
-/// and JSON-encoded only when first seen.
-#[derive(Default)]
-pub struct PlanIntern {
-    ptrs: Vec<usize>,
-    owned: Vec<Plan>,
-}
-
-impl PlanIntern {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn intern(&mut self, p: &Plan) -> u16 {
-        intern_plan_ptr(&mut self.ptrs, &mut self.owned, p)
-    }
-
-    pub fn len(&self) -> usize {
-        self.owned.len()
-    }
-}
-
+/// Intern `p` by address into this batch's table.
+///
+/// An address identifies a plan only while the batch borrows it. Climb
+/// extensions and mutate neighbours are freed after the batch, so a table
+/// that outlives the batch can map a recycled address to the wrong plan.
 fn intern_plan_ptr(ptrs: &mut Vec<usize>, owned: &mut Vec<Plan>, p: &Plan) -> u16 {
     let ptr = p as *const Plan as usize;
     if let Some(i) = ptrs.iter().position(|&q| q == ptr) {
@@ -255,31 +238,23 @@ fn intern_plan_ptr(ptrs: &mut Vec<usize>, owned: &mut Vec<Plan>, p: &Plan) -> u1
     }
 }
 
-/// Intern plans by pointer identity, then emit (world, mine_idx, theirs_idx) jobs.
-pub fn encode_jobs(jobs: &[ScoreJob<'_>]) -> Vec<u8> {
-    encode_jobs_delta(&mut PlanIntern::default(), 0, jobs)
-}
-
-/// Encode `jobs` against a cumulative intern table. Only plans interned in this
-/// call are JSON-encoded; indices refer to the full table.
-pub fn encode_jobs_delta(
-    intern: &mut PlanIntern,
-    decision_id: u32,
-    jobs: &[ScoreJob<'_>],
-) -> Vec<u8> {
+/// Intern this batch's plans by pointer identity, then emit
+/// `(world, mine_idx, theirs_idx)` jobs. The intern table is thrown away
+/// with the call; the next batch builds a fresh one.
+pub fn encode_jobs(jobs: &[ScoreJob<'_>], decision_id: u32) -> Vec<u8> {
+    let mut ptrs = Vec::new();
+    let mut owned = Vec::new();
     let mut triples = Vec::with_capacity(jobs.len());
     for j in jobs {
-        let mi = intern.intern(j.mine);
-        let ti = intern.intern(j.theirs);
+        let mi = intern_plan_ptr(&mut ptrs, &mut owned, j.mine);
+        let ti = intern_plan_ptr(&mut ptrs, &mut owned, j.theirs);
         triples.push((j.world as u16, mi, ti));
     }
     let mut buf = Vec::new();
     buf.extend_from_slice(JOBS_MAGIC);
     put_u32(&mut buf, decision_id);
-    // Full intern table each batch (indices are cumulative). Helpers replace
-    // their table so a missed delta cannot score the wrong plans.
-    put_u32(&mut buf, intern.owned.len() as u32);
-    for p in intern.owned.iter() {
+    put_u32(&mut buf, owned.len() as u32);
+    for p in owned.iter() {
         let json = serde_json::to_vec(p).expect("plan json");
         put_u32(&mut buf, json.len() as u32);
         buf.extend_from_slice(&json);
@@ -293,11 +268,11 @@ pub fn encode_jobs_delta(
     buf
 }
 
-/// Owned jobs after decode. `new_plans` appends onto the helper table;
-/// `jobs` indices are into that table after the append.
+/// Owned jobs after decode. `plans` is this batch's intern table;
+/// `jobs` indices are into that table.
 pub struct JobsBlob {
     pub decision_id: u32,
-    pub new_plans: Vec<Plan>,
+    pub plans: Vec<Plan>,
     pub jobs: Vec<(usize, usize, usize)>,
 }
 
@@ -308,12 +283,12 @@ pub fn decode_jobs(bytes: &[u8]) -> Result<JobsBlob, String> {
     let mut i = 4;
     let decision_id = get_u32(bytes, &mut i)?;
     let n_plans = get_u32(bytes, &mut i)? as usize;
-    let mut new_plans = Vec::with_capacity(n_plans);
+    let mut plans = Vec::with_capacity(n_plans);
     for _ in 0..n_plans {
         let len = get_u32(bytes, &mut i)? as usize;
         let blob = get_slice(bytes, &mut i, len)?;
         let p: Plan = serde_json::from_slice(blob).map_err(|e| format!("plan: {e}"))?;
-        new_plans.push(p);
+        plans.push(p);
     }
     let n_jobs = get_u32(bytes, &mut i)? as usize;
     let mut jobs = Vec::with_capacity(n_jobs);
@@ -325,7 +300,7 @@ pub fn decode_jobs(bytes: &[u8]) -> Result<JobsBlob, String> {
     }
     Ok(JobsBlob {
         decision_id,
-        new_plans,
+        plans,
         jobs,
     })
 }

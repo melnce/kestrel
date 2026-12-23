@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use js_sys::{Float32Array, Function, Uint8Array};
 use kestrel_engine::bot::{
-    decode_jobs, decode_worlds, encode_jobs_delta, encode_worlds, payoff_me, score_jobs_inline,
-    EvalWeights, PairScorer, PlanIntern, ScoreCtx, ScoreJob, WorldsBlob,
+    decode_jobs, decode_worlds, encode_jobs, encode_worlds, payoff_me, score_jobs_inline,
+    EvalWeights, PairScorer, ScoreCtx, ScoreJob, WorldsBlob,
 };
 use kestrel_engine::plan::Plan;
 use kestrel_engine::state::State;
@@ -34,7 +34,6 @@ thread_local! {
     static WEIGHTS: RefCell<EvalWeights> = RefCell::new(EvalWeights::v2());
     static USE_NET: Cell<bool> = const { Cell::new(false) };
     static DECISION: Cell<u32> = const { Cell::new(0) };
-    static INTERN: RefCell<PlanIntern> = RefCell::new(PlanIntern::new());
     static PLAN_TABLE: RefCell<Vec<Plan>> = const { RefCell::new(Vec::new()) };
     static JOBS: RefCell<Option<Vec<(usize, usize, usize)>>> = const { RefCell::new(None) };
     static STAT_SIZES: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
@@ -64,7 +63,7 @@ pub fn set_search_par(helpers: u32, large: bool, enabled: bool) {
     ENABLED.with(|c| c.set(enabled && helpers > 0));
 }
 
-/// JS hooks: begin(worldsU8) -> bool, start(jobsU8, n) -> bool,
+/// JS hooks: begin(worldsU8) -> bool, start(jobsU8, nJobs) -> bool,
 /// wait() -> Float32Array | null, stealNext() -> i32, write(i, v).
 #[wasm_bindgen(js_name = setParHooks)]
 pub fn set_par_hooks(
@@ -106,7 +105,7 @@ pub fn par_load_jobs(bytes: &[u8]) -> Result<u32, JsValue> {
         return Err(JsValue::from_str("par: decision id"));
     }
     PLAN_TABLE.with(|t| {
-        *t.borrow_mut() = blob.new_plans;
+        *t.borrow_mut() = blob.plans;
     });
     let nplans = PLAN_TABLE.with(|t| t.borrow().len());
     for &(_, a, b) in &blob.jobs {
@@ -207,7 +206,6 @@ fn record_batch(n: usize) {
 
 fn reset_decision() {
     STAT_SIZES.with(|s| s.borrow_mut().clear());
-    INTERN.with(|i| *i.borrow_mut() = PlanIntern::new());
     PLAN_TABLE.with(|t| t.borrow_mut().clear());
     JOBS.with(|c| *c.borrow_mut() = None);
 }
@@ -279,25 +277,15 @@ impl PairScorer for WasmPairScorer {
             return score_jobs_inline(ctx, jobs);
         }
         let n = jobs.len();
-        let bytes = INTERN.with(|slot| {
-            let mut intern = slot.borrow_mut();
-            let id = DECISION.with(|c| c.get());
-            encode_jobs_delta(&mut intern, id, jobs)
-        });
-        let h = helpers() as usize;
-        let coord_n = ((n + h) / (h + 1)).clamp(1, n);
+        let id = DECISION.with(|c| c.get());
+        let bytes = encode_jobs(jobs, id);
         let started = START.with(|c| {
             let b = c.borrow();
             let Some(f) = b.as_ref() else {
                 return false;
             };
             let arr = Uint8Array::from(bytes.as_slice());
-            js_truthy(f.call3(
-                &JsValue::UNDEFINED,
-                &arr,
-                &JsValue::from(coord_n as u32),
-                &JsValue::from(n as u32),
-            ))
+            js_truthy(f.call2(&JsValue::UNDEFINED, &arr, &JsValue::from(n as u32)))
         });
         if !started {
             disable_par();
@@ -305,20 +293,6 @@ impl PairScorer for WasmPairScorer {
         }
         let mut out = vec![0.0f32; n];
         let mut mine = vec![false; n];
-        for (i, job) in jobs.iter().enumerate().take(coord_n) {
-            let v = payoff_me(
-                &ctx.worlds[job.world],
-                ctx.db,
-                ctx.me,
-                job.mine,
-                job.theirs,
-                ctx.weights,
-                ctx.net,
-            );
-            out[i] = v;
-            mine[i] = true;
-            write_result(i as u32, v);
-        }
         loop {
             let i = steal_next();
             if i < 0 {

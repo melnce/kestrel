@@ -2,7 +2,15 @@ import init, { Game, catalog as catalogFn, version as versionFn, botPolicies as 
 import { initAlignments, alignmentTitle, kindTitle, normalizeAlignment } from "./alignment.ts";
 import { formatCardText } from "./cardText.ts";
 import { artEnabled, artImgHtml, markArtFailed, setArtEnabled } from "./art.ts";
-import { shutdownBotWorkers, workerBot, workerKillHelper, workerParStatus, workerPlan, type Bot } from "./bot.ts";
+import {
+  shutdownBotWorkers,
+  workerBot,
+  workerKillHelper,
+  workerParStatus,
+  workerPlan,
+  workerPlanDecision,
+  type Bot,
+} from "./bot.ts";
 import {
   atHistoryEnd,
   atHistoryStart,
@@ -61,6 +69,7 @@ type KestrelWindow = Window & {
     plans: () => [Plan, Plan];
     setPlan: (p: 0 | 1, plan: Plan) => void;
     workerPlan: typeof workerPlan;
+    workerPlanDecision: typeof workerPlanDecision;
     workerParStatus: typeof workerParStatus;
     workerKillHelper: typeof workerKillHelper;
   };
@@ -218,6 +227,7 @@ function expose(): void {
       if (p === 0 || p === 1) plans[p] = plan;
     },
     workerPlan,
+    workerPlanDecision,
     workerParStatus,
     workerKillHelper,
   };

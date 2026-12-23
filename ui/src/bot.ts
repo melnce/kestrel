@@ -10,7 +10,7 @@ export interface Bot {
 }
 
 type WorkerOk =
-  | { id: number; ok: true; kind: "plan"; plan: string }
+  | { id: number; ok: true; kind: "plan"; plan: string; decision?: string }
   | { id: number; ok: true; kind: "mulligan"; mask: number }
   | {
       id: number;
@@ -163,6 +163,30 @@ export async function workerPlan(
   const msg = await callWorker({ kind: "plan", snapshot, policy, player, seed, deckInfo });
   if (msg.kind !== "plan") throw new Error("expected plan");
   return msg.plan;
+}
+
+export type SearchDecision = {
+  plan: unknown;
+  mix: unknown;
+  pBits: number[];
+  vBits: number;
+};
+
+/** Last strongest/matrix decision from the worker (plan, mix, probability and value bits). */
+export async function workerPlanDecision(
+  snapshot: string,
+  policy: string,
+  player: number,
+  seed: number,
+  deckInfo: "open" | "closed" = "closed",
+): Promise<SearchDecision> {
+  const msg = await callWorker({ kind: "plan", snapshot, policy, player, seed, deckInfo });
+  if (msg.kind !== "plan") throw new Error("expected plan");
+  const d = JSON.parse(msg.decision ?? "null") as SearchDecision | null;
+  if (!d || d.pBits == null || d.vBits == null) {
+    throw new Error("lastSearchDecision missing");
+  }
+  return d;
 }
 
 export async function workerParStatus(): Promise<{

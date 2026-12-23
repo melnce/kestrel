@@ -69,8 +69,8 @@ pub use score::{
     SwapScorer, ThreadScorer,
 };
 pub use wire::{
-    decode_complete, decode_jobs, decode_worlds, encode_complete, encode_jobs, encode_jobs_delta,
-    encode_worlds, JobsBlob, PlanIntern, WorldsBlob,
+    decode_complete, decode_jobs, decode_worlds, encode_complete, encode_jobs, encode_worlds,
+    JobsBlob, WorldsBlob,
 };
 
 /// A player: mulligan mask, then a plan each round, from `me`'s information.

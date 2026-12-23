@@ -13,6 +13,37 @@ type Kestrel = {
     seed: number,
     deckInfo: "open" | "closed",
   ) => Promise<string>;
+  workerPlanDecision: (
+    snapshot: string,
+    policy: string,
+    player: number,
+    seed: number,
+    deckInfo: "open" | "closed",
+  ) => Promise<{
+    plan: unknown;
+    mix: unknown;
+    pBits: number[];
+    vBits: number;
+  }>;
+  Game: {
+    new (
+      seed: string,
+      da: string,
+      db: string,
+    ): {
+      snapshot: () => string;
+      view: (v: number) => string;
+      mulligan: (p: number, mask: number) => void;
+      botMulligan: (policy: string, p: number, seed: number) => number;
+      botPlan: (policy: string, p: number, seed: number) => string;
+      resolve: (a: string, b: string) => string;
+      free: () => void;
+      setDeckInfo: (m: "open" | "closed") => void;
+    };
+  };
+  catalog: {
+    decks: { name: string; legendary: string; cards: string[] }[];
+  };
   workerParStatus: () => Promise<{
     isolated: boolean;
     helpers: number;
@@ -49,33 +80,89 @@ test("crossOriginIsolated is true with credentialless COEP", async ({ page }) =>
   expect(iso).toBe(true);
 });
 
-test("botPlan strongest is identical with 0, 2, and 6 helpers", async ({ page }) => {
-  test.setTimeout(180_000);
+type SearchDecision = {
+  plan: unknown;
+  mix: unknown;
+  pBits: number[];
+  vBits: number;
+};
+
+async function collectSnaps(
+  page: import("@playwright/test").Page,
+  want: number,
+): Promise<{ snap: string; seed: number }[]> {
+  return page.evaluate(async ({ want }) => {
+    const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
+    const cat = k.catalog;
+    const deckJson = (d: (typeof cat.decks)[0]) =>
+      JSON.stringify({ name: d.name, legendary: d.legendary, cards: d.cards });
+    const da = deckJson(cat.decks.find((d) => d.name.toLowerCase().includes("pigs")) ?? cat.decks[0]!);
+    const db = deckJson(
+      cat.decks.find((d) => d.name.toLowerCase().includes("arthur")) ?? cat.decks[1] ?? cat.decks[0]!,
+    );
+    const snaps: { snap: string; seed: number }[] = [];
+    let gameSeed = 5;
+    const newGame = (s: number) => {
+      const g = new k.Game(String(s), da, db);
+      g.setDeckInfo("closed");
+      for (let p = 0; p < 2; p++) {
+        try {
+          g.mulligan(p, g.botMulligan("greedy", p, s + p));
+        } catch {
+          g.mulligan(p, 0);
+        }
+      }
+      return g;
+    };
+    let g = newGame(gameSeed);
+    let rounds = 0;
+    while (snaps.length < want) {
+      const v = JSON.parse(g.view(0)) as { phase: string };
+      if (v.phase !== "Plan" || rounds >= 6) {
+        g.free();
+        gameSeed += 2;
+        rounds = 0;
+        g = newGame(gameSeed);
+        continue;
+      }
+      snaps.push({ snap: g.snapshot(), seed: gameSeed * 1000 + snaps.length });
+      const pa = g.botPlan("greedy", 0, gameSeed * 1000 + snaps.length);
+      const pb = g.botPlan("greedy", 1, gameSeed * 1000 + snaps.length + 9);
+      g.resolve(pa, pb);
+      rounds += 1;
+    }
+    g.free();
+    return snaps;
+  }, { want });
+}
+
+test("botPlan strongest mix/value is identical with 0, 2, 3, and 6 helpers", async ({ page }) => {
+  test.setTimeout(420_000);
   const logs: string[] = [];
   page.on("console", (msg) => logs.push(`${msg.type()}: ${msg.text()}`));
-  await startVsBot(page, "5");
-  const snap = await page.evaluate(() => {
-    const g = (window as unknown as { __kestrel: { game: { snapshot: () => string } } }).__kestrel
-      .game;
-    return g.snapshot();
-  });
-  const seeds = [4242, 4259, 4276];
-  const plans: Record<number, string[]> = { 0: [], 2: [], 6: [] };
+  await boot(page);
+  const want = 20;
+  const snaps = await collectSnaps(page, want);
+  expect(snaps.length).toBe(want);
+  const helpers = [0, 2, 3, 6];
+  const byH: Record<number, SearchDecision[]> = {};
   const statuses: Record<number, { helpers: number; mode: string }> = {};
-  for (const h of [0, 2, 6]) {
+  for (const h of helpers) {
     await page.evaluate((n) => {
       (window as unknown as { __kestrelHelpers?: number }).__kestrelHelpers = n;
     }, h);
-    for (const seed of seeds) {
-      const plan = await page.evaluate(
+    const decs: SearchDecision[] = [];
+    for (const s of snaps) {
+      const d = await page.evaluate(
         async ({ snap, seed }) => {
           const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
-          return k.workerPlan(snap, "strongest", 0, seed, "closed");
+          return k.workerPlanDecision(snap, "strongest", 0, seed, "closed");
         },
-        { snap, seed },
+        { snap: s.snap, seed: s.seed },
       );
-      plans[h]!.push(plan);
+      decs.push(d);
     }
+    byH[h] = decs;
     statuses[h] = await page.evaluate(async () => {
       const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
       const st = await k.workerParStatus();
@@ -84,9 +171,20 @@ test("botPlan strongest is identical with 0, 2, and 6 helpers", async ({ page })
   }
   expect(statuses[0], logs.join("\n")).toEqual({ helpers: 0, mode: "inline" });
   expect(statuses[2], logs.join("\n")).toEqual({ helpers: 2, mode: "par" });
+  expect(statuses[3], logs.join("\n")).toEqual({ helpers: 3, mode: "par" });
   expect(statuses[6], logs.join("\n")).toEqual({ helpers: 6, mode: "par" });
-  expect(plans[2]).toEqual(plans[0]);
-  expect(plans[6]).toEqual(plans[0]);
+  const inline = byH[0]!;
+  expect(inline.length).toBe(want);
+  for (const h of [2, 3, 6]) {
+    const got = byH[h]!;
+    expect(got.length, `helpers=${h}`).toBe(want);
+    for (let i = 0; i < want; i++) {
+      expect(got[i]!.plan, `helpers=${h} decision ${i} plan`).toEqual(inline[i]!.plan);
+      expect(got[i]!.mix, `helpers=${h} decision ${i} mix`).toEqual(inline[i]!.mix);
+      expect(got[i]!.pBits, `helpers=${h} decision ${i} pBits`).toEqual(inline[i]!.pBits);
+      expect(got[i]!.vBits, `helpers=${h} decision ${i} vBits`).toEqual(inline[i]!.vBits);
+    }
+  }
 });
 
 test("fallback when helpers are blocked still moves", async ({ page }) => {

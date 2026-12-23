@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use kestrel_engine::bot::{
-    decode_complete, decode_jobs, decode_worlds, encode_complete, encode_jobs, encode_jobs_delta,
-    encode_worlds, inline_scorer, play_game, DeckInfo, EvalWeights, MatrixOptions, MatrixPolicy,
-    PairScorer, PlanIntern, Policy, RandomPolicy, ScoreJob, SwapScorer, ThreadScorer, ValueNet,
+    decode_complete, decode_jobs, decode_worlds, encode_complete, encode_jobs, encode_worlds,
+    inline_scorer, play_game, DeckInfo, EvalWeights, MatrixOptions, MatrixPolicy, PairScorer,
+    Policy, RandomPolicy, ScoreJob, SwapScorer, ThreadScorer, ValueNet,
 };
 use kestrel_engine::db::{CardDb, CardId, LocId};
 use kestrel_engine::game::{self, Setup};
@@ -262,45 +262,11 @@ fn jobs_blob_round_trips_interned_plans() {
             theirs: &pass,
         },
     ];
-    let bytes = encode_jobs(&jobs);
+    let bytes = encode_jobs(&jobs, 0);
     let blob = decode_jobs(&bytes).expect("jobs");
     assert_eq!(blob.decision_id, 0);
-    assert_eq!(blob.new_plans.len(), 1, "interned by pointer");
+    assert_eq!(blob.plans.len(), 1, "interned by pointer");
     assert_eq!(blob.jobs, vec![(0, 0, 0), (1, 0, 0)]);
-}
-
-#[test]
-fn jobs_blob_delta_skips_already_interned_plans() {
-    let pass: Plan = Vec::new();
-    let extra: Plan = vec![];
-    let mut intern = PlanIntern::new();
-    let first = [ScoreJob {
-        world: 0,
-        mine: &pass,
-        theirs: &pass,
-    }];
-    let a = encode_jobs_delta(&mut intern, 7, &first);
-    let da = decode_jobs(&a).expect("jobs a");
-    assert_eq!(da.decision_id, 7);
-    assert_eq!(da.new_plans.len(), 1);
-    assert_eq!(intern.len(), 1);
-    let second = [
-        ScoreJob {
-            world: 1,
-            mine: &pass,
-            theirs: &pass,
-        },
-        ScoreJob {
-            world: 2,
-            mine: &extra,
-            theirs: &pass,
-        },
-    ];
-    let b = encode_jobs_delta(&mut intern, 7, &second);
-    let db = decode_jobs(&b).expect("jobs b");
-    assert_eq!(intern.len(), 2);
-    assert_eq!(db.new_plans.len(), 2, "full intern table each batch");
-    assert_eq!(db.jobs, vec![(1, 0, 0), (2, 1, 0)]);
 }
 
 /// Run alone: `KESTREL_MATRIX_LOG=1 cargo test --release -p kestrel-engine --test search_par -- --ignored --nocapture log_serial_share`
@@ -333,4 +299,52 @@ fn encode_worlds_preserves_me_and_net_flag() {
     assert!(blob.use_net);
     assert_eq!(blob.worlds.len(), 1);
     assert_eq!(blob.worlds[0], st);
+}
+
+/// What a browser helper does: encode the batch, decode it, score the decoded plans.
+struct WireScorer(std::sync::Mutex<(u32, usize)>);
+
+impl PairScorer for WireScorer {
+    fn score_pairs(
+        &self,
+        ctx: &kestrel_engine::bot::ScoreCtx<'_>,
+        jobs: &[ScoreJob<'_>],
+    ) -> Vec<f32> {
+        let mut g = self.0.lock().unwrap();
+        let blob = decode_jobs(&encode_jobs(jobs, 0)).unwrap();
+        for (j, &(_, a, b)) in jobs.iter().zip(&blob.jobs) {
+            g.0 += 1;
+            if blob.plans[a] != *j.mine || blob.plans[b] != *j.theirs {
+                g.1 += 1;
+            }
+        }
+        let owned: Vec<ScoreJob> = blob
+            .jobs
+            .iter()
+            .map(|&(world, a, b)| ScoreJob {
+                world,
+                mine: &blob.plans[a],
+                theirs: &blob.plans[b],
+            })
+            .collect();
+        kestrel_engine::bot::score_jobs_inline(ctx, &owned)
+    }
+}
+
+#[test]
+fn wire_round_trip_scores_the_same_plans() {
+    let (db, decks, pool) = load();
+    let net = bundled_net(&db);
+    let opts = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8";
+    let inline = collect(&db, decks.clone(), &pool, opts, net.clone(), None, 1, 20);
+    let wire = Arc::new(WireScorer(std::sync::Mutex::new((0, 0))));
+    let got = collect(&db, decks, &pool, opts, net, Some(wire.clone()), 1, 20);
+    let g = wire.0.lock().unwrap();
+    let diff = inline.iter().zip(&got).filter(|(a, b)| a != b).count();
+    eprintln!(
+        "jobs {} wrong plans {} decisions differing {}",
+        g.0, g.1, diff
+    );
+    assert_eq!(g.1, 0, "decoded plan differs from the live plan");
+    assert_same("wire", &inline, &got);
 }
