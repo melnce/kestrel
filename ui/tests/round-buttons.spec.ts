@@ -436,3 +436,65 @@ test("ArrowRight in planning does nothing", async ({ page }) => {
   await expect(page.locator("#roundNumber")).toHaveText("1");
   await expect(page.locator("#revealBar")).toBeHidden();
 });
+
+test("at 1024x768 Back label stays on one line without clipping", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#seedInput").fill("2");
+  await page.locator("#startBtn").click();
+  await keepAll(page);
+  await keepAll(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible();
+  const prev = page.locator("#revealPrev");
+  await expect(prev).toBeVisible();
+  const metrics = await prev.evaluate((el: HTMLElement) => {
+    let lines = 0;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      if (!node.textContent?.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      lines = Math.max(lines, range.getClientRects().length);
+    }
+    return { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, lines };
+  });
+  expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth);
+  expect(metrics.lines).toBe(1);
+});
+
+test("Back from planning scrolls the current step into the step list", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1024, height: 600 });
+  await boot(page);
+  await vsBotToReveal(page, "5");
+  await skipReveal(page);
+  await passIfNeeded(page);
+  await expect(page.locator("#readyBtn")).toBeVisible({ timeout: 15_000 });
+  await page.locator("#revealPrev").click();
+  await expect(page.locator("#historyRoundRow")).toBeVisible();
+  const list = page.locator("#stepList");
+  await expect.poll(async () => list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  const current = list.locator("button.current");
+  await expect(current).toBeVisible();
+  const listBox = await list.boundingBox();
+  const curBox = await current.boundingBox();
+  expect(listBox).toBeTruthy();
+  expect(curBox).toBeTruthy();
+  expect(curBox!.y).toBeGreaterThanOrEqual(listBox!.y - 1);
+  expect(curBox!.y + curBox!.height).toBeLessThanOrEqual(listBox!.y + listBox!.height + 1);
+});
+
+test("Skip from step 1 leaves no board animation fx", async ({ page }) => {
+  test.setTimeout(60_000);
+  await boot(page);
+  await vsBotToReveal(page, "5");
+  await expect(page.locator("#animToggleLive")).toBeChecked();
+  await expect(page.locator("#stepCounter")).toHaveText(/^1 \//);
+  await page.locator("#revealSkip").click();
+  await expect(page.locator("#readyBtn")).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(50);
+  expect(await page.locator(".anim-fx").count()).toBe(0);
+});

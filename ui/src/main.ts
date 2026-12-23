@@ -999,6 +999,19 @@ function fillStepList(
   el.innerHTML = bits.join("");
 }
 
+function scrollCurrentStepIntoList(): void {
+  const list = $("stepList");
+  const current = list.querySelector("button.current");
+  if (!(current instanceof HTMLElement)) return;
+  const listBox = list.getBoundingClientRect();
+  const btnBox = current.getBoundingClientRect();
+  if (btnBox.top < listBox.top) {
+    list.scrollTop -= listBox.top - btnBox.top;
+  } else if (btnBox.bottom > listBox.bottom) {
+    list.scrollTop += btnBox.bottom - listBox.bottom;
+  }
+}
+
 function syncHistoryBtn(): void {
   const disabled = gameHistory.length === 0;
   ($("historyBtn") as HTMLButtonElement).disabled = disabled;
@@ -1053,6 +1066,7 @@ function showHistoryStep(): void {
   });
   paintHands(view, { selectedUid: null, used: [] });
   fillStepList($("stepList"), steps, historyCursor.stepIndex, round.round, botMaskOwner());
+  scrollCurrentStepIntoList();
 }
 
 function openHistory(opts?: { at?: "start" | "end" }): void {
@@ -1191,12 +1205,14 @@ function showRevealStep(): void {
   });
   paintHands(view, { selectedUid: null, used: [] });
   fillStepList($("stepList"), steps, reveal.i, undefined, botMaskOwner());
+  scrollCurrentStepIntoList();
 }
 
 function finishReveal(): void {
   stopRevealAuto();
   const live = liveRevealSteps();
-  const from = reveal ? (live[reveal.i]?.view ?? live[live.length - 1]?.view ?? null) : null;
+  const onLast = Boolean(reveal && live.length && reveal.i >= live.length - 1);
+  const from = onLast && reveal ? (live[reveal.i]?.view ?? null) : null;
   reveal = null;
   syncAutoBtn();
   $("revealBar").hidden = true;
