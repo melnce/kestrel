@@ -283,7 +283,9 @@ mod tests {
             card: spell_id,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
+            paid_cost: 0,
         });
         let h = &st.players[0].hand[0];
         let v = hand_card(&db, &st, 0, spell_id, Some(uid), Some(h), 0, false, "");
@@ -303,7 +305,9 @@ mod tests {
             card: spell_id,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: Some(3), muted: false,
+            discard_before_combat: Some(3),
+            muted: false,
+            paid_cost: 0,
         });
         let h = &st.players[0].hand[0];
         let v = hand_card(&db, &st, 0, spell_id, Some(uid), Some(h), 0, false, "");
@@ -321,7 +325,9 @@ mod tests {
             card: id,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
+            paid_cost: 0,
         });
         st.hand_deltas.push((uid, 2, 2));
         let h = &st.players[0].hand[0];
@@ -343,7 +349,9 @@ mod tests {
             card: id,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
+            paid_cost: 0,
         });
         st.hand_deltas.push((uid, 4, 4));
         let h = &st.players[0].hand[0];
@@ -367,7 +375,9 @@ mod tests {
             card: id,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
+            paid_cost: 0,
         });
         st.hand_deltas.push((uid, 2, 3));
         let h = &st.players[0].hand[0];

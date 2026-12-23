@@ -115,7 +115,9 @@ fn hand_built_round_has_eight_steps() {
             card: v,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
+            paid_cost: 0,
         });
         uid
     };
@@ -128,7 +130,9 @@ fn hand_built_round_has_eight_steps() {
             card: v,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
+            paid_cost: 0,
         });
         uid
     };
@@ -139,7 +143,9 @@ fn hand_built_round_has_eight_steps() {
             card: v,
             cost_delta: 0,
             temporary: false,
-            discard_before_combat: None, muted: false,
+            discard_before_combat: None,
+            muted: false,
+            paid_cost: 0,
         });
         uid
     };
@@ -179,9 +185,18 @@ fn hand_built_round_has_eight_steps() {
     assert_eq!(steps[0].label, "A plays Vanilla at L0 S0");
     assert_eq!(steps[1].label, "A plays Vanilla at L0 S1");
     assert_eq!(steps[2].label, "B plays Vanilla at L1 S0");
-    assert_eq!(steps[3].label, "combat L0 S0: Vanilla (A) hits B's barrier for 1");
-    assert_eq!(steps[4].label, "combat L0 S1: Vanilla (A) hits B's barrier for 1");
-    assert_eq!(steps[5].label, "combat L1 S0: Vanilla (B) hits A's barrier for 1");
+    assert_eq!(
+        steps[3].label,
+        "combat L0 S0: Vanilla (A) hits B's barrier for 1"
+    );
+    assert_eq!(
+        steps[4].label,
+        "combat L0 S1: Vanilla (A) hits B's barrier for 1"
+    );
+    assert_eq!(
+        steps[5].label,
+        "combat L1 S0: Vanilla (B) hits A's barrier for 1"
+    );
     assert_eq!(steps[6].label, "combat");
     assert_eq!(steps[7].label, "round 2 begins");
 }
@@ -197,7 +212,9 @@ fn before_combat_discard_is_named_in_steps() {
         card: v,
         cost_delta: 0,
         temporary: false,
-        discard_before_combat: Some(st.round), muted: false,
+        discard_before_combat: Some(st.round),
+        muted: false,
+        paid_cost: 0,
     });
     let empty: Vec<Play> = vec![];
     let (_, steps) = game::resolve_round_steps(&db, &mut st, [&empty, &empty]);
@@ -234,7 +251,9 @@ fn put_named(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, id: &str
 fn live_blank_board(db: &CardDb) -> State {
     let leg = db.id("king-arthur").unwrap();
     let v = db.id("musketeer").unwrap();
-    let deck: Vec<u16> = std::iter::once(leg).chain(std::iter::repeat(v).take(24)).collect();
+    let deck: Vec<u16> = std::iter::once(leg)
+        .chain(std::iter::repeat(v).take(24))
+        .collect();
     let blank = db.loc_id("loc-the-well").unwrap();
     let mut st = game::new_game(
         db,
@@ -286,7 +305,9 @@ fn space_combat_labels(steps: &[game::Step], l: usize, s: usize) -> Vec<&str> {
         .iter()
         .map(|st| st.label.as_str())
         .filter(|lab| {
-            *lab == head || lab.starts_with(&format!("{head}:")) || lab.starts_with(&format!("{head} ("))
+            *lab == head
+                || lab.starts_with(&format!("{head}:"))
+                || lab.starts_with(&format!("{head} ("))
         })
         .collect()
 }
@@ -323,11 +344,21 @@ fn double_attack_vs_unit_is_two_combat_steps() {
         "{combat:?}"
     );
     let i = steps.iter().position(|s| s.label == combat[0]).unwrap();
-    assert_eq!(steps[i + 1].label, combat[1], "Double Attack step is consecutive");
+    assert_eq!(
+        steps[i + 1].label,
+        combat[1],
+        "Double Attack step is consecutive"
+    );
     assert_eq!(steps[i].state.board[1][0][0].as_ref().unwrap().damage, 2);
     assert_eq!(steps[i].state.board[0][0][0].as_ref().unwrap().damage, 2);
-    assert_eq!(steps[i + 1].state.board[1][0][0].as_ref().unwrap().damage, 4);
-    assert_eq!(steps[i + 1].state.board[0][0][0].as_ref().unwrap().damage, 2);
+    assert_eq!(
+        steps[i + 1].state.board[1][0][0].as_ref().unwrap().damage,
+        4
+    );
+    assert_eq!(
+        steps[i + 1].state.board[0][0][0].as_ref().unwrap().damage,
+        2
+    );
 }
 
 /// Double Attack into an empty space: two barrier hits of one attack each.

@@ -1,8 +1,8 @@
 //! Bit-identity gate for rules + matrix search.
 //!
-//! Golden hashes regenerated after Tigger keeps ❤️ buffs on return
-//! (live client 2026-12-23). 4 of 2000 identity games drifted; each had Tigger
-//! in a starting deck. `DECISIONS_HASH` unchanged. Method:
+//! Golden hashes regenerated after planned prices are fixed at planning
+//! (live client 2026-12-23). Tigger: 4/2000 games; this rule: 167/2000 games
+//! and `DECISIONS_HASH` also moved (search simulates prepaid reveal). Method:
 //!   cargo test --release -p kestrel-engine --test rulefast_identity -- --nocapture
 //! On mismatch this test writes `tests/rulefast_identity.expected` with the
 //! computed constants (same pattern as `statics_exactness`).
@@ -25,13 +25,13 @@ use kestrel_engine::rng::Rng;
 use kestrel_engine::state::{HandCard, Phase, State, Unit};
 
 /// FNV-1a of (a) post-round state + accepted counts + both plans, 2000 games.
-/// Regenerated after Tigger keeps ❤️ buffs on return (live client 2026-12-23).
+/// Regenerated after planned prices are fixed at planning (live client 2026-12-23).
 /// Method: `cargo test --release -p kestrel-engine --test rulefast_identity`.
-const GAMES_HASH: u64 = 0x4609cbb4a573c4eb;
+const GAMES_HASH: u64 = 0x69c55604b0dbe29b;
 /// Number of rounds mixed into `GAMES_HASH` (extra check).
-const GAMES_ROUNDS: u64 = 17434;
+const GAMES_ROUNDS: u64 = 17427;
 /// FNV-1a of (b) plan + mix index/weight bits + value bits, 200 decisions.
-const DECISIONS_HASH: u64 = 0xd119043ebd2d8b65;
+const DECISIONS_HASH: u64 = 0x8f73a4cd6e6b7ac6;
 const DECISIONS_N: usize = 200;
 
 const N_GAMES: u64 = 2000;
@@ -141,6 +141,8 @@ fn hash_hand(h: &mut u64, c: &HandCard) {
         None => fnv_u8(h, 0),
     }
     fnv_u8(h, c.muted as u8);
+    // paid_cost is 0 at rest (prepaid only while set aside). Hashing it would
+    // mix an extra zero into every hand and drift every identity game.
 }
 
 /// Canonical state hash: every rules-visible field plus `known_hand` /
@@ -381,7 +383,8 @@ fn write_expected(games: u64, rounds: u64, decisions: u64, n: usize) {
          const DECISIONS_HASH: u64 = 0x{decisions:016x};\n\
          const DECISIONS_N: usize = {n};\n"
     );
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rulefast_identity.expected");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rulefast_identity.expected");
     std::fs::write(&path, &body).unwrap();
     eprintln!("wrote {}", path.display());
 }
@@ -398,10 +401,7 @@ fn pair_decks(
         let b = &meta[(game as usize / n) % n];
         [a.cards.clone(), b.cards.clone()]
     } else {
-        [
-            random_legal_deck(db, rng),
-            random_legal_deck(db, rng),
-        ]
+        [random_legal_deck(db, rng), random_legal_deck(db, rng)]
     }
 }
 
@@ -479,13 +479,7 @@ fn decisions_hash(
             fn mulligan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> u8 {
                 self.inner.mulligan(st, db, me, loc_pool)
             }
-            fn plan(
-                &mut self,
-                st: &State,
-                db: &CardDb,
-                me: usize,
-                loc_pool: &[LocId],
-            ) -> Plan {
+            fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Plan {
                 let p = self.inner.plan(st, db, me, loc_pool);
                 if st.round >= 2 && *self.n < self.want {
                     let (mix, weights) = self.inner.last_mix().expect("mix");
@@ -516,14 +510,7 @@ fn decisions_hash(
             want: N_DECISIONS,
         };
         let mut rand = RandomPolicy::new(70_000 + game);
-        let _ = play_game(
-            db,
-            decks,
-            pool,
-            400 + game,
-            12,
-            [&mut rec, &mut rand],
-        );
+        let _ = play_game(db, decks, pool, 400 + game, 12, [&mut rec, &mut rand]);
         game += 1;
         if game > 400 {
             break;

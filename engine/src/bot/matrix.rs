@@ -3490,6 +3490,7 @@ mod tests {
             temporary: false,
             discard_before_combat: None,
             muted: false,
+            paid_cost: 0,
         });
         let wolf = db.id("big-bad-wolf").unwrap();
         let wolf_uid = st.alloc_uid();
@@ -3500,6 +3501,7 @@ mod tests {
             temporary: false,
             discard_before_combat: None,
             muted: false,
+            paid_cost: 0,
         });
         let shield = vec![Play::Spell {
             hand: dm_uid,

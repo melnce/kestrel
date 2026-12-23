@@ -211,6 +211,7 @@ fn complete_world_round_trips_skipped_serde_fields() {
         temporary: true,
         discard_before_combat: Some(2),
         muted: true,
+        paid_cost: 0,
     });
     st.occupy_face_down(1, 2, 1, aside_uid, 3);
     st.gy_muted[0] = vec![true];
@@ -249,8 +250,7 @@ fn complete_world_round_trips_skipped_serde_fields() {
     assert!(via_snap.revealing.is_none());
     assert!(via_snap.planned_aside.iter().all(|v| v.is_empty()));
     assert_eq!(
-        via_snap.face_down_hand,
-        [[[0; 3]; 3]; 2],
+        via_snap.face_down_hand, [[[0; 3]; 3]; 2],
         "snapshot serde must still skip face_down_hand"
     );
     assert_eq!(via_snap.face_down_seq, [[[0; 3]; 3]; 2]);

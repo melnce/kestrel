@@ -309,6 +309,7 @@ mod tests {
             temporary: false,
             discard_before_combat: None,
             muted: false,
+            paid_cost: 0,
         });
         uid
     }

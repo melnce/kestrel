@@ -100,6 +100,15 @@ pub struct HandCard {
     /// Permanent ability removal (Steam v0.9.1). Follows the card through zones.
     #[serde(default)]
     pub muted: bool,
+    /// Mana paid for this card at reveal start. 0 while it sits in hand.
+    /// Copy, so `State` clone grows by 4 bytes and no extra heap. Old saves
+    /// load as 0; snapshots omit a zero value.
+    #[serde(default, skip_serializing_if = "i32_is_zero")]
+    pub paid_cost: i32,
+}
+
+fn i32_is_zero(v: &i32) -> bool {
+    *v == 0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

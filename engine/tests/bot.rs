@@ -652,6 +652,7 @@ fn sample_keeps_public_hand_delta_card() {
             temporary: false,
             discard_before_combat: None,
             muted: false,
+            paid_cost: 0,
         },
         HandCard {
             uid: uid_a,
@@ -660,6 +661,7 @@ fn sample_keeps_public_hand_delta_card() {
             temporary: false,
             discard_before_combat: None,
             muted: false,
+            paid_cost: 0,
         },
         HandCard {
             uid: uid_b,
@@ -668,6 +670,7 @@ fn sample_keeps_public_hand_delta_card() {
             temporary: false,
             discard_before_combat: None,
             muted: false,
+            paid_cost: 0,
         },
     ];
     st.hand_deltas = vec![(uid_k, 2, 2)];
@@ -744,6 +747,7 @@ fn sample_pins_known_hand_and_deck() {
             temporary: false,
             discard_before_combat: None,
             muted: false,
+            paid_cost: 0,
         },
         HandCard {
             uid: uid_z,
@@ -752,6 +756,7 @@ fn sample_pins_known_hand_and_deck() {
             temporary: false,
             discard_before_combat: None,
             muted: false,
+            paid_cost: 0,
         },
         HandCard {
             uid: uid_u,
@@ -760,6 +765,7 @@ fn sample_pins_known_hand_and_deck() {
             temporary: false,
             discard_before_combat: None,
             muted: false,
+            paid_cost: 0,
         },
     ];
     st.known_hand[opp] = vec![(uid_b, musk), (uid_z, zombie)];
@@ -823,6 +829,7 @@ fn sample_does_not_pin_unknown_hand_cards() {
             temporary: false,
             discard_before_combat: None,
             muted: false,
+            paid_cost: 0,
         },
         HandCard {
             uid: uid_u,
@@ -831,6 +838,7 @@ fn sample_does_not_pin_unknown_hand_cards() {
             temporary: false,
             discard_before_combat: None,
             muted: false,
+            paid_cost: 0,
         },
     ];
     st.known_hand[opp] = vec![(uid_k, musk)];
@@ -916,6 +924,7 @@ fn sample_closed_does_not_peek_morgan_or_shahryar_cards() {
             temporary: false,
             discard_before_combat: None,
             muted: false,
+            paid_cost: 0,
         },
         HandCard {
             uid: uid_s,
@@ -924,6 +933,7 @@ fn sample_closed_does_not_peek_morgan_or_shahryar_cards() {
             temporary: false,
             discard_before_combat: Some(2),
             muted: false,
+            paid_cost: 0,
         },
     ];
     st.known_hand[opp].clear();
@@ -1010,6 +1020,7 @@ fn sample_opponent_cards_known_deck_is_submultiset() {
             temporary: false,
             discard_before_combat: None,
             muted: false,
+            paid_cost: 0,
         })
         .collect();
     st.players[opp].deck = rest[4..].to_vec();
@@ -1208,6 +1219,7 @@ fn arthur_state_one_seen(db: &CardDb, arthur: &[CardId], musk: CardId) -> State 
             temporary: false,
             discard_before_combat: None,
             muted: false,
+            paid_cost: 0,
         })
         .collect();
     st.players[opp].deck = rest[4..].to_vec();
@@ -1237,6 +1249,7 @@ fn arthur_state_seen_twice(db: &CardDb, arthur: &[CardId], musk: CardId) -> Stat
             temporary: false,
             discard_before_combat: None,
             muted: false,
+            paid_cost: 0,
         })
         .collect();
     st.players[opp].deck = rest[4..].to_vec();
@@ -1289,6 +1302,7 @@ fn closed_sampling_keeps_pair_of_seen_cards() {
                     temporary: false,
                     discard_before_combat: None,
                     muted: false,
+                    paid_cost: 0,
                 })
                 .collect();
             st.players[opp].deck = rest[4..].to_vec();
@@ -1617,6 +1631,7 @@ fn own_barrier_lightning(st: &mut State, db: &CardDb) -> plan::Plan {
         temporary: false,
         discard_before_combat: None,
         muted: false,
+        paid_cost: 0,
     });
     vec![Play::Spell {
         hand: uid,
@@ -1691,6 +1706,7 @@ fn prune_plan_keeps_helpful_own_side_spell() {
         temporary: false,
         discard_before_combat: None,
         muted: false,
+        paid_cost: 0,
     });
     let plan = vec![Play::Spell {
         hand: uid,
@@ -1770,6 +1786,7 @@ fn prophecy_then_lightning_kill_fixture(
         temporary: false,
         discard_before_combat: None,
         muted: false,
+        paid_cost: 0,
     });
     st.players[0].hand.push(HandCard {
         uid: ls_uid,
@@ -1778,6 +1795,7 @@ fn prophecy_then_lightning_kill_fixture(
         temporary: false,
         discard_before_combat: None,
         muted: false,
+        paid_cost: 0,
     });
     (db, st, vec![well; 3], prop_uid, ls_uid)
 }
@@ -2337,8 +2355,29 @@ fn defaults_match_origin_main_midgame() {
         a.len(),
         b.len()
     );
-    assert_eq!(a, want0, "oracle=0 drifted from origin/main");
-    assert_eq!(b, want2, "oracle=2 drifted from origin/main");
+    if a != want0 || b != want2 {
+        let mut out = String::from("# oracle=0\n");
+        for line in &a {
+            out.push_str(line);
+            out.push('\n');
+        }
+        out.push_str("# oracle=2\n");
+        for line in &b {
+            out.push_str(line);
+            out.push('\n');
+        }
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/matrix_defaults_main.txt");
+        std::fs::write(&path, &out).unwrap();
+        panic!(
+            "matrix defaults drifted; wrote {} (oracle0 {} vs {}, oracle2 {} vs {})",
+            path.display(),
+            a.len(),
+            want0.len(),
+            b.len(),
+            want2.len()
+        );
+    }
 }
 
 fn pig_vs_wolf_fixture() -> (CardDb, State, Vec<LocId>, Uid) {
@@ -2388,6 +2427,7 @@ fn pig_vs_wolf_fixture() -> (CardDb, State, Vec<LocId>, Uid) {
         temporary: false,
         discard_before_combat: None,
         muted: false,
+        paid_cost: 0,
     });
     let wolf = db.id("big-bad-wolf").unwrap();
     let wolf_uid = st.alloc_uid();
@@ -2398,6 +2438,7 @@ fn pig_vs_wolf_fixture() -> (CardDb, State, Vec<LocId>, Uid) {
         temporary: false,
         discard_before_combat: None,
         muted: false,
+        paid_cost: 0,
     });
     (db, st, vec![well; 3], pig_uid)
 }

@@ -61,3 +61,7 @@ Chris's answers, verbatim where short. Newest last. A ruling supersedes printed 
 ## 2026-12-23 (Genie / Captain Ahab vs already-played cards)
 
 - **Cards already played this round cannot be discarded by Genie or Captain Ahab (Chris, 2026-12-23):** a unit or spell that has already been played this round is not a legal discard for Genie or Captain Ahab. Matches A70: planned cards leave the hand at the start of reveal and cannot be discarded.
+
+## 2026-12-23 (planned card price is fixed)
+
+- **Costs are paid at planning and fixed there (live client 0.9.1, 2026-12-23):** round 3, both players 4 mana; the priority player reveals Bass Reeves ("Your opponent's spells cost 2 more to play"); the opponent's earlier planned Toto (1), Defense Matrix (0), and En Passant (3) all resolve at exactly those prices. Mana is spent during planning; nothing that happens during the reveal changes the price of a planned card. [A73]

@@ -316,6 +316,7 @@ fn sample_closed_weighted_does_not_peek_morgan_or_shahryar() {
             temporary: false,
             discard_before_combat: None,
             muted: false,
+            paid_cost: 0,
         },
         HandCard {
             uid: uid_s,
@@ -324,6 +325,7 @@ fn sample_closed_weighted_does_not_peek_morgan_or_shahryar() {
             temporary: false,
             discard_before_combat: Some(2),
             muted: false,
+            paid_cost: 0,
         },
     ];
     st.known_hand[opp].clear();

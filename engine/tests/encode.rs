@@ -399,6 +399,7 @@ fn v3_does_not_peek_morgan_cost_delta_spell() {
         temporary: false,
         discard_before_combat: None,
         muted: false,
+        paid_cost: 0,
     }];
     st.known_hand[1].clear();
     st.hand_deltas.clear();

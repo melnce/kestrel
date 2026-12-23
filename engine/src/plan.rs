@@ -180,6 +180,28 @@ pub fn hand_cost(state: &State, db: &CardDb, p: usize, uid: Uid) -> i32 {
         .unwrap_or(i32::MAX)
 }
 
+/// Price `legal_plays` would assign this hand card given the plan prefix in
+/// `ps` (own planned Moves applied; earlier card plays not on the board).
+pub(crate) fn plan_card_cost(
+    state: &State,
+    db: &CardDb,
+    p: usize,
+    ps: &PlanState,
+    uid: Uid,
+) -> i32 {
+    with_plan_view(state, p, ps, |st| {
+        st.players[p]
+            .hand
+            .iter()
+            .find(|h| h.uid == uid)
+            .map(|h| {
+                let snap = crate::game::statics_snap(db, st);
+                crate::game::card_cost_snap(st, db, p, h, &snap)
+            })
+            .unwrap_or(0)
+    })
+}
+
 /// One decision a play needs while planning.
 #[derive(Debug, Clone)]
 enum Slot<'a> {
@@ -374,9 +396,13 @@ fn candidates(
                                 continue;
                             }
                             let present = match &state.board[q][l as usize][s as usize] {
-                                Some(u) => {
-                                    crate::game::matches_filter(db, state, u, sel.filter.as_ref(), None)
-                                }
+                                Some(u) => crate::game::matches_filter(
+                                    db,
+                                    state,
+                                    u,
+                                    sel.filter.as_ref(),
+                                    None,
+                                ),
                                 None => q == p && ps.space_reserved(l, s),
                             };
                             if present {
