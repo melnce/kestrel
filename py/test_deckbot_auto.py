@@ -30,7 +30,7 @@ KA = [
     "boitata",
 ]
 PIGS = [
-    "bagheera",
+    "count-orlok",
     "rumple",
     "axe-throw",
     "mind-palace",
@@ -38,7 +38,7 @@ PIGS = [
     "big-bad-wolf",
     "wicked-witch-of-the-west",
     "en-passant",
-    "ali-baba",
+    "bridge-troll",
     "frog-prince",
     "impundulu",
     "ellen-trechend",
