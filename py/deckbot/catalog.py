@@ -149,8 +149,11 @@ def load_records_json(path: Path) -> list[Record]:
         decks_raw = p.get("decks") or []
         if len(decks_raw) != 2:
             continue
-        wins = p.get("wins", p.get("gw"))
-        losses = p.get("losses", p.get("gl"))
+        # Single games (`gw`/`gl`). `wins`/`losses` are matches (best of 3).
+        if p.get("gw") is not None and p.get("gl") is not None:
+            wins, losses = p["gw"], p["gl"]
+        else:
+            wins, losses = p.get("wins"), p.get("losses")
         if wins is None or losses is None:
             continue
         decks = []

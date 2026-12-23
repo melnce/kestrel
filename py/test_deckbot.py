@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 
-from deckbot.catalog import catalog_from_docs
+from deckbot.catalog import catalog_from_docs, load_records_json
 from deckbot.model import feature_matrix, fit
 from deckbot.search import (
     MAX_SPELLS,
@@ -162,6 +164,57 @@ def test_sabotage_drop_novelty_breaks_delta_equality():
     dropped = float(swap_delta(cat, 0, c, x, v, p, g, drop=("novelty",))[j])
     assert abs(full - true) < 1e-6, f"full delta {full} true {true}"
     assert abs(dropped - true) > 1e-4, f"sabotage should fail: dropped {dropped} true {true}"
+
+
+def test_records_prefer_gw_gl_over_match_wins(tmp_path):
+    path = tmp_path / "results.json"
+    path.write_text(
+        json.dumps(
+            [
+                {
+                    "player": "p1",
+                    "event": "Main",
+                    "wins": 5,
+                    "losses": 1,
+                    "gw": 12,
+                    "gl": 3,
+                    "decks": [
+                        {"legendary": "leg0", "cards": [f"c{i:02d}" for i in range(12)]},
+                        {"legendary": "leg1", "cards": [f"c{i:02d}" for i in range(12, 24)]},
+                    ],
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    recs = load_records_json(path)
+    assert len(recs) == 1
+    assert recs[0].wins == 12
+    assert recs[0].losses == 3
+
+
+def test_records_fall_back_to_wins_losses(tmp_path):
+    path = tmp_path / "results.json"
+    path.write_text(
+        json.dumps(
+            [
+                {
+                    "player": "p2",
+                    "event": "Q3",
+                    "wins": 4,
+                    "losses": 2,
+                    "decks": [
+                        {"legendary": "leg0", "cards": [f"c{i:02d}" for i in range(12)]},
+                        {"legendary": "leg1", "cards": [f"c{i:02d}" for i in range(12, 24)]},
+                    ],
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    recs = load_records_json(path)
+    assert recs[0].wins == 4
+    assert recs[0].losses == 2
 
 
 def test_pairs_never_share_a_card():
