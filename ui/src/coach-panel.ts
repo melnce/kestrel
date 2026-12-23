@@ -1,0 +1,476 @@
+import { Game } from "../pkg/kestrel_wasm.js";
+import { alignmentForId } from "./alignment.ts";
+import { artImgHtml } from "./art.ts";
+import { Coach, type CoachFinding, type CoachLimits, type CoachReport, type CoachTurn } from "./coach.ts";
+import { esc } from "./render.ts";
+import type { Catalog, CatalogCard, GameView, Mode, Plan, Play, Target, UnitView } from "./types.ts";
+import { handCards } from "./types.ts";
+
+export const COACH_STORAGE_KEY = "kestrel.coachAfterGame";
+export const COACH_MAX_FINDINGS = 5;
+const FOOTNOTE =
+  "Win chances come from the bot playing both sides from your position, using only what you could see. There may be better plays the bot didn't think of.";
+
+const WEBDRIVER_LIMITS: CoachLimits = {
+  candidateRuns: 1,
+  screenBatch: 4,
+  screenMax: 4,
+  confirmSamples: 4,
+  chunk: 4,
+  horizonScreen: 0,
+  horizonConfirm: 0,
+};
+
+type SnapUnit = { uid?: number; card?: number };
+type SnapHand = { uid?: number; card?: number };
+type Snap = {
+  cards?: string[];
+  state?: {
+    board?: ((SnapUnit | null)[] | null)[][] | null;
+    players?: { hand?: SnapHand[] }[];
+  };
+};
+
+export type CoachPanelHost = {
+  openHistory: (opts?: { at?: "start" | "end"; round?: number }) => void;
+  playFromRound: (round: number) => void;
+  catalog: () => Catalog;
+  humanSeat: () => 0 | 1 | null;
+};
+
+type CoachWindow = Window & {
+  __kestrelCoachLimits?: CoachLimits;
+  __kestrelCoachWorkers?: number;
+};
+
+let host: CoachPanelHost | null = null;
+let coach: Coach | null = null;
+let gen = 0;
+let seat: 0 | 1 = 0;
+let deckInfo: "open" | "closed" = "closed";
+let fedTurns: CoachTurn[] = [];
+let lastReport: CoachReport | null = null;
+let overlay: CoachReport | null = null;
+let finished = false;
+let enabledThisGame = false;
+let modeThisGame: Mode | null = null;
+const viewCache = new Map<string, GameView | null>();
+
+function $panel(): HTMLElement {
+  const el = document.getElementById("coachPanel");
+  if (!el) throw new Error("#coachPanel missing");
+  return el;
+}
+
+export function coachPref(): boolean {
+  try {
+    const v = localStorage.getItem(COACH_STORAGE_KEY);
+    if (v == null) return true;
+    return v !== "0" && v !== "false";
+  } catch {
+    return true;
+  }
+}
+
+export function setCoachPref(on: boolean): void {
+  try {
+    localStorage.setItem(COACH_STORAGE_KEY, on ? "1" : "0");
+  } catch {
+    /* quota / private mode */
+  }
+}
+
+export function syncCoachToggle(): void {
+  const el = document.getElementById("coachToggle") as HTMLInputElement | null;
+  if (el) el.checked = coachPref();
+}
+
+function hookLimits(): { limits?: CoachLimits; workers?: number } {
+  const w = window as CoachWindow;
+  const limits = w.__kestrelCoachLimits ?? (navigator.webdriver ? WEBDRIVER_LIMITS : undefined);
+  const workers = w.__kestrelCoachWorkers ?? (navigator.webdriver ? 2 : undefined);
+  return { limits, workers };
+}
+
+function sortFindings(findings: CoachFinding[]): CoachFinding[] {
+  return [...findings].sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind === "missed-win" ? -1 : 1;
+    const da = a.betterWin - a.playedWin;
+    const db = b.betterWin - b.playedWin;
+    if (db !== da) return db - da;
+    return a.round - b.round;
+  });
+}
+
+function displayedReport(): CoachReport | null {
+  if (overlay) {
+    const findings = sortFindings(overlay.findings);
+    return { ...overlay, findings };
+  }
+  return lastReport;
+}
+
+function attachCoach(c: Coach, myGen: number): void {
+  c.onUpdate = (r) => {
+    if (myGen !== gen) return;
+    lastReport = r;
+    if (overlay) return;
+    if (finished && panelShouldShow()) render(r);
+  };
+}
+
+function createCoach(): Coach {
+  const { limits, workers } = hookLimits();
+  const c = new Coach({ seat, deckInfo, workers, limits });
+  attachCoach(c, gen);
+  return c;
+}
+
+function killCoach(): void {
+  gen += 1;
+  if (coach) {
+    coach.onUpdate = null;
+    coach.dispose();
+  }
+  coach = null;
+  viewCache.clear();
+}
+
+function hidePanel(): void {
+  const el = $panel();
+  el.hidden = true;
+  el.innerHTML = "";
+}
+
+function panelShouldShow(): boolean {
+  const outcome = document.getElementById("outcomeScreen");
+  if (!outcome || outcome.hidden) return false;
+  if (modeThisGame !== "vs-bot") return false;
+  if (!enabledThisGame) return false;
+  return true;
+}
+
+function parseSnap(snapshot: string): Snap | null {
+  try {
+    return JSON.parse(snapshot) as Snap;
+  } catch {
+    return null;
+  }
+}
+
+function viewFromSnapshot(snapshot: string): GameView | null {
+  if (!snapshot) return null;
+  if (viewCache.has(snapshot)) return viewCache.get(snapshot) ?? null;
+  let view: GameView | null = null;
+  try {
+    const g = Game.fromSnapshot(snapshot);
+    try {
+      view = JSON.parse(g.view(-1)) as GameView;
+    } finally {
+      g.free();
+    }
+  } catch {
+    view = null;
+  }
+  viewCache.set(snapshot, view);
+  return view;
+}
+
+function catalogCard(id: string, cat: Catalog): CatalogCard | undefined {
+  return cat.cards.find((c) => c.id === id);
+}
+
+function idFromIndex(snap: Snap, index: number): string {
+  return snap.cards?.[index] ?? "";
+}
+
+function findUid(snap: Snap, uid: number, view: GameView | null): { id: string; name?: string; text?: string; kind?: string } | null {
+  if (view) {
+    for (const p of view.players) {
+      for (const c of handCards(p.hand)) {
+        if (c.uid === uid) return { id: c.id, name: c.name, text: c.text, kind: c.kind };
+      }
+    }
+    for (const side of view.board) {
+      for (const lane of side) {
+        for (const u of lane) {
+          if (u && u.uid === uid) return { id: u.id, name: u.name, text: u.text, kind: "unit" };
+        }
+      }
+    }
+  }
+  for (const p of snap.state?.players ?? []) {
+    for (const h of p.hand ?? []) {
+      if (h.uid === uid) return { id: idFromIndex(snap, h.card ?? -1) };
+    }
+  }
+  for (const side of snap.state?.board ?? []) {
+    for (const lane of side ?? []) {
+      for (const u of lane ?? []) {
+        if (u && u.uid === uid) return { id: idFromIndex(snap, u.card ?? -1) };
+      }
+    }
+  }
+  return null;
+}
+
+function unitAt(snap: Snap, view: GameView | null, p: number, l: number, s: number): { id: string; name?: string } | null {
+  const fromView: UnitView | null | undefined = view?.board[p]?.[l]?.[s];
+  if (fromView) return { id: fromView.id, name: fromView.name };
+  const u = snap.state?.board?.[p]?.[l]?.[s];
+  if (!u) return null;
+  return { id: idFromIndex(snap, u.card ?? -1) };
+}
+
+function cardName(id: string, cat: Catalog, fallback: string, explicit?: string): string {
+  if (explicit) return explicit;
+  if (!id) return fallback;
+  return catalogCard(id, cat)?.name ?? id;
+}
+
+function describeTarget(t: Target, snap: Snap, view: GameView | null, cat: Catalog, human: 0 | 1): string {
+  if (t.t === "space") return `lane ${t.l + 1}, space ${t.s + 1}`;
+  if (t.t === "barrier") {
+    const whose = t.p === human ? "your" : "the bot's";
+    return `on ${whose} lane ${t.l + 1} barrier`;
+  }
+  const u = unitAt(snap, view, t.p, t.l, t.s);
+  const name = u ? cardName(u.id, cat, "a character", u.name) : "a character";
+  return `on ${name}, lane ${t.l + 1}`;
+}
+
+function playDest(p: Play, snap: Snap, view: GameView | null, cat: Catalog, human: 0 | 1): string {
+  if (p.play === "unit" || p.play === "move") return `lane ${p.l + 1}, space ${p.s + 1}`;
+  if (!p.targets.length) return "";
+  return p.targets.map((t) => describeTarget(t, snap, view, cat, human)).join("; ");
+}
+
+function playUid(p: Play): number | null {
+  if (p.play === "unit" || p.play === "spell") return p.hand;
+  if (p.play === "move") return p.unit;
+  return null;
+}
+
+function playKey(p: Play): string {
+  return JSON.stringify(p);
+}
+
+function pct(n: number): number {
+  return Math.round(n * 100);
+}
+
+function miniCardHtml(
+  p: Play,
+  snap: Snap,
+  view: GameView | null,
+  cat: Catalog,
+  human: 0 | 1,
+  dimmed: boolean,
+): string {
+  const uid = playUid(p);
+  const found = uid != null ? findUid(snap, uid, view) : null;
+  const id = found?.id ?? "";
+  const card = id ? catalogCard(id, cat) : undefined;
+  const name = found?.name ?? card?.name ?? (id || (uid != null ? `#${uid}` : "card"));
+  const dest = playDest(p, snap, view, cat, human);
+  const art = artImgHtml(id, "coach-art");
+  const hasArt = art ? "has-art" : "";
+  const kind = found?.kind ?? card?.kind ?? "";
+  const align = alignmentForId(id, card?.alignment);
+  const text = found?.text ?? card?.text ?? "";
+  const tipStats = card ? `Cost ${card.cost}` : "";
+  return `<div class="coach-play ${dimmed ? "dimmed" : ""} ${hasArt}" data-card-name="${esc(name)}" data-card-id="${esc(id)}" data-kind="${esc(kind)}" data-alignment="${esc(align)}" data-text="${esc(text)}" data-tip-stats="${esc(tipStats)}">
+    <span class="coach-thumb">${art || `<span class="coach-thumb-fallback" aria-hidden="true"></span>`}</span>
+    <span class="coach-play-copy">
+      <span class="coach-play-name">${esc(name)}</span>
+      ${dest ? `<span class="coach-play-dest">${esc(dest)}</span>` : ""}
+    </span>
+  </div>`;
+}
+
+function planRowHtml(
+  label: string,
+  plan: Plan,
+  other: Plan,
+  snap: Snap,
+  view: GameView | null,
+  cat: Catalog,
+  human: 0 | 1,
+): string {
+  if (!plan.length) {
+    return `<div class="coach-plan"><span class="coach-plan-label">${esc(label)}</span> <span class="coach-nothing">nothing</span></div>`;
+  }
+  const otherKeys = new Set(other.map(playKey));
+  const cards = plan
+    .map((p) => miniCardHtml(p, snap, view, cat, human, otherKeys.has(playKey(p))))
+    .join("");
+  return `<div class="coach-plan"><span class="coach-plan-label">${esc(label)}</span><div class="coach-play-row">${cards}</div></div>`;
+}
+
+function findingHtml(f: CoachFinding, cat: Catalog, human: 0 | 1): string {
+  const snap = parseSnap(f.snapshot) ?? {};
+  const view = f.snapshot ? viewFromSnapshot(f.snapshot) : null;
+  const a = pct(f.playedWin);
+  const b = pct(f.betterWin);
+  const drop = a - b;
+  const title =
+    f.kind === "missed-win" ? `Round ${f.round}: you missed a win` : `Round ${f.round}: ${a}% → ${b}%`;
+  const meta =
+    f.kind === "missed-win"
+      ? ""
+      : `<span class="coach-win-label">win chance</span> <span class="coach-drop">${drop > 0 ? "+" : ""}${drop}</span>`;
+  return `<article class="coach-finding" data-round="${f.round}" data-kind="${f.kind}">
+    <header class="coach-finding-head">
+      <h3 class="coach-finding-title">${esc(title)}</h3>
+      ${meta}
+    </header>
+    ${planRowHtml("You played", f.played, f.better, snap, view, cat, human)}
+    ${planRowHtml("Better", f.better, f.played, snap, view, cat, human)}
+    <div class="coach-finding-actions">
+      <button type="button" class="coach-show-turn" data-round="${f.round}">Show turn</button>
+      <button type="button" class="coach-play-again" data-round="${f.round}">Play it again</button>
+    </div>
+  </article>`;
+}
+
+function render(report: CoachReport): void {
+  const el = $panel();
+  if (!panelShouldShow()) {
+    hidePanel();
+    return;
+  }
+  const cat = host?.catalog() ?? { cards: [], locations: [], decks: [], unsupported: [], version: "" };
+  const human = host?.humanSeat() ?? seat;
+  const findings = sortFindings(report.findings).slice(0, COACH_MAX_FINDINGS);
+  const progress = report.done
+    ? `<div class="coach-status"><span class="coach-count">Checked ${report.checked} of ${report.total}</span> <span class="coach-done">done</span></div>`
+    : `<div class="coach-status">
+        <div class="coach-progress-track" aria-hidden="true"><span class="coach-progress-fill" style="width:${report.total ? Math.round((100 * report.checked) / report.total) : 0}%"></span></div>
+        <span class="coach-count">Checking your turns: ${report.checked} of ${report.total}</span>
+      </div>`;
+  let body = "";
+  if (report.done && findings.length === 0) {
+    body = `<p class="coach-empty">No costly turns found in ${report.total} rounds.</p>`;
+  } else if (findings.length) {
+    body = `<div class="coach-findings">${findings.map((f) => findingHtml(f, cat, human ?? 0)).join("")}</div>`;
+  }
+  el.innerHTML = `<h2>Your costly turns</h2>${progress}${body}<p class="coach-footnote">${esc(FOOTNOTE)}</p>`;
+  el.hidden = false;
+  el.dataset.coachState = report.done ? "done" : "running";
+}
+
+export function initCoachPanel(h: CoachPanelHost): void {
+  host = h;
+  const toggle = document.getElementById("coachToggle") as HTMLInputElement | null;
+  if (toggle) {
+    toggle.checked = coachPref();
+    toggle.addEventListener("change", () => setCoachPref(toggle.checked));
+  }
+  $panel().addEventListener("click", (ev) => {
+    const t = (ev.target as HTMLElement).closest("button") as HTMLButtonElement | null;
+    if (!t) return;
+    const round = Number(t.dataset.round);
+    if (!Number.isFinite(round)) return;
+    if (t.classList.contains("coach-show-turn")) host?.openHistory({ round });
+    if (t.classList.contains("coach-play-again")) host?.playFromRound(round);
+  });
+}
+
+export function resetCoachForGame(opts: { mode: Mode; human: 0 | 1 | null; deckInfo: "open" | "closed" }): void {
+  killCoach();
+  fedTurns = [];
+  lastReport = null;
+  overlay = null;
+  finished = false;
+  modeThisGame = opts.mode;
+  enabledThisGame = opts.mode === "vs-bot" && opts.human != null && coachPref();
+  seat = opts.human ?? 0;
+  deckInfo = opts.deckInfo;
+  hidePanel();
+}
+
+export function disposeCoach(): void {
+  killCoach();
+  fedTurns = [];
+  lastReport = null;
+  overlay = null;
+  finished = false;
+  enabledThisGame = false;
+  modeThisGame = null;
+  hidePanel();
+}
+
+export function addCoachTurn(turn: CoachTurn): void {
+  if (!enabledThisGame || finished) return;
+  fedTurns.push(turn);
+  if (!coach) coach = createCoach();
+  coach.addTurn(turn);
+}
+
+export function undoCoachRound(round: number): void {
+  fedTurns = fedTurns.filter((t) => t.round < round);
+  overlay = null;
+  finished = false;
+  hidePanel();
+  if (!enabledThisGame) return;
+  killCoach();
+  lastReport = null;
+  if (!fedTurns.length) {
+    coach = null;
+    return;
+  }
+  coach = createCoach();
+  for (const t of fedTurns) coach.addTurn(t);
+}
+
+export function setCoachPaused(on: boolean): void {
+  coach?.setPaused(on);
+}
+
+export function finishCoach(): void {
+  if (!enabledThisGame) {
+    hidePanel();
+    return;
+  }
+  finished = true;
+  if (!coach) {
+    lastReport = { findings: [], turns: [], checked: 0, total: 0, done: true };
+  } else {
+    coach.finish();
+    lastReport = overlay ?? coach.report();
+  }
+  const r = displayedReport();
+  if (r) render(r);
+}
+
+export function showCoachPanel(): void {
+  if (!panelShouldShow()) {
+    hidePanel();
+    return;
+  }
+  const r = displayedReport() ?? lastReport ?? coach?.report();
+  if (r) render(r);
+}
+
+export function showCoachReport(report: CoachReport): void {
+  enabledThisGame = true;
+  modeThisGame = "vs-bot";
+  finished = true;
+  overlay = { ...report, findings: sortFindings(report.findings) };
+  lastReport = overlay;
+  const outcome = document.getElementById("outcomeScreen");
+  const table = document.getElementById("table");
+  if (outcome) outcome.hidden = false;
+  if (table) table.hidden = true;
+  for (const id of ["startScreen", "replayScreen", "mulliganBar", "watchBar", "passCover"]) {
+    const el = document.getElementById(id);
+    if (el) el.hidden = true;
+  }
+  const sandbox = document.getElementById("sandboxBar");
+  if (sandbox) sandbox.hidden = false;
+  render(overlay);
+}
+
+export function currentCoach(): Coach | null {
+  return coach;
+}
