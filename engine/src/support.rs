@@ -589,7 +589,7 @@ fn walk_effect(v: &Value) -> Option<String> {
         "draw" => &["player", "count", "from", "filter", "pick", "setCost"],
         "discard" => &["target", "player"],
         "move" => &["target", "to", "includeFaceDown"],
-        "returnToHand" => &["target", "keepHealth", "andAcross"],
+        "returnToHand" => &["target", "andAcross"],
         "mana" => &["amount", "when", "player"],
         "choose" => &["options"],
         "if" => &["cond", "then", "else"],

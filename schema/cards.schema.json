@@ -1036,9 +1036,6 @@
       "target": {
        "$ref": "#/$defs/Selector"
       },
-      "keepHealth": {
-       "type": "boolean"
-      },
       "andAcross": {
        "type": "boolean"
       },

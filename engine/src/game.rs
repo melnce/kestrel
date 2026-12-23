@@ -4440,7 +4440,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 pull_face_down_targets(db, st, target, to, dest, ctx);
             }
         }
-        Effect::ReturnToHand { target, bind, keep_health, and_across } => {
+        Effect::ReturnToHand { target, bind, and_across } => {
             let mut refs = select(db, st, target, ctx);
             if and_across == &Some(true) {
                 let mut extra = Vec::new();
@@ -4463,7 +4463,6 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     }
                 }
             }
-            let keep_h = keep_health.unwrap_or(true);
             for r in refs {
                 match r {
                     Ref::Unit(q, l, s) => {
@@ -4471,7 +4470,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         let Some(u) = st.board[q][l][s].take() else { continue };
                         st.returned_to_hand_this_game = st.returned_to_hand_this_game.saturating_add(1);
                         let pd = u.power - db.card(u.card).power;
-                        let hd = if keep_h { u.health - db.card(u.card).health } else { 0 };
+                        let hd = u.health - db.card(u.card).health;
                         let subject = u.uid;
                         let card = u.card;
                         let muted = u.muted;

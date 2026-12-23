@@ -292,8 +292,6 @@ pub enum Effect {
         target: Selector,
         #[serde(rename = "as")]
         bind: Option<String>,
-        #[serde(rename = "keepHealth")]
-        keep_health: Option<bool>,
         #[serde(rename = "andAcross")]
         and_across: Option<bool>,
     },

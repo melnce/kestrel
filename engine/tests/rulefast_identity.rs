@@ -1,7 +1,8 @@
 //! Bit-identity gate for rules + matrix search.
 //!
-//! Golden hashes regenerated after live-client 0.9.1 vod-rules.
-//! Method:
+//! Golden hashes regenerated after Tigger keeps ❤️ buffs on return
+//! (live client 2026-12-23). 4 of 2000 identity games drifted; each had Tigger
+//! in a starting deck. `DECISIONS_HASH` unchanged. Method:
 //!   cargo test --release -p kestrel-engine --test rulefast_identity -- --nocapture
 //! On mismatch this test writes `tests/rulefast_identity.expected` with the
 //! computed constants (same pattern as `statics_exactness`).
@@ -24,11 +25,11 @@ use kestrel_engine::rng::Rng;
 use kestrel_engine::state::{HandCard, Phase, State, Unit};
 
 /// FNV-1a of (a) post-round state + accepted counts + both plans, 2000 games.
-/// Regenerated after live-client 0.9.1 vod-rules. Method:
-/// `cargo test --release -p kestrel-engine --test rulefast_identity`.
-const GAMES_HASH: u64 = 0x2e8f1175724d6566;
+/// Regenerated after Tigger keeps ❤️ buffs on return (live client 2026-12-23).
+/// Method: `cargo test --release -p kestrel-engine --test rulefast_identity`.
+const GAMES_HASH: u64 = 0x4609cbb4a573c4eb;
 /// Number of rounds mixed into `GAMES_HASH` (extra check).
-const GAMES_ROUNDS: u64 = 17436;
+const GAMES_ROUNDS: u64 = 17434;
 /// FNV-1a of (b) plan + mix index/weight bits + value bits, 200 decisions.
 const DECISIONS_HASH: u64 = 0xd119043ebd2d8b65;
 const DECISIONS_N: usize = 200;

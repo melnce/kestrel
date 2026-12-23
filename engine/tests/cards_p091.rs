@@ -44,6 +44,13 @@ fn hand_power(db: &CardDb, st: &State, p: usize, card: kestrel_engine::db::CardI
     printed + d
 }
 
+fn hand_health(db: &CardDb, st: &State, p: usize, card: kestrel_engine::db::CardId) -> i32 {
+    let h = st.players[p].hand.iter().find(|h| h.card == card).expect("hand card");
+    let printed = db.card(h.card).health;
+    let d = st.hand_deltas.iter().find(|(u, _, _)| *u == h.uid).map(|(_, _, h)| *h).unwrap_or(0);
+    printed + d
+}
+
 fn name_at(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> String {
     st.board[p][l][s].as_ref().map(|u| db.card(u.card).id.clone()).unwrap_or_else(|| "-".into())
 }
@@ -245,6 +252,97 @@ fn tigger_returns_with_2_then_4() {
     let t2 = st.players[0].hand.iter().find(|h| h.card == cid(&db, "tigger")).unwrap().uid;
     resolve(&db, &mut st, &[play_unit(t2, 0, 0)], &[]);
     assert_eq!(hand_power(&db, &st, 0, cid(&db, "tigger")), 4);
+}
+
+/// Live client 0.9.1 (2026-12-23): Fairy Godmother +3/+3 on Tigger, return,
+/// replay as 8/6, return, replay as 16/6. Health buffs stick; only ⚔️ doubles.
+#[test]
+fn tigger_buffed_returns_as_8_6_then_16_6() {
+    let db = load_sets();
+    assert_supported(&db, "tigger");
+    assert_supported(&db, "fairy-godmother");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let t = into_hand(&mut st, 0, cid(&db, "tigger"));
+    let fg = into_hand(&mut st, 0, cid(&db, "fairy-godmother"));
+    resolve(
+        &db,
+        &mut st,
+        &[
+            play_unit(t, 0, 0),
+            play_unit_t(fg, 0, 1, vec![Target::Char { p: 0, l: 0, s: 0 }]),
+        ],
+        &[],
+    );
+    assert!(st.board[0][0][0].is_none());
+    assert!(hand_has(&st, 0, cid(&db, "tigger")));
+    assert_eq!(hand_power(&db, &st, 0, cid(&db, "tigger")), 8);
+    assert_eq!(hand_health(&db, &st, 0, cid(&db, "tigger")), 6);
+
+    st.players[0].mana = 10;
+    let t2 = st.players[0].hand.iter().find(|h| h.card == cid(&db, "tigger")).unwrap().uid;
+    let (_, steps) = game::resolve_round_steps(
+        &db,
+        &mut st,
+        [&vec![play_unit(t2, 0, 0)], &vec![]],
+    );
+    let after_play = steps.iter().find(|s| s.label.contains("Tigger")).expect("tigger play");
+    assert_eq!(power(&db, &after_play.state, 0, 0, 0), 8, "replayed unit is 8/6");
+    assert_eq!(health(&db, &after_play.state, 0, 0, 0), 6);
+    assert_eq!(hand_power(&db, &st, 0, cid(&db, "tigger")), 16);
+    assert_eq!(hand_health(&db, &st, 0, cid(&db, "tigger")), 6);
+
+    st.players[0].mana = 10;
+    let t3 = st.players[0].hand.iter().find(|h| h.card == cid(&db, "tigger")).unwrap().uid;
+    let (_, steps) = game::resolve_round_steps(
+        &db,
+        &mut st,
+        [&vec![play_unit(t3, 0, 0)], &vec![]],
+    );
+    let after_play = steps.iter().find(|s| s.label.contains("Tigger")).expect("tigger play");
+    assert_eq!(power(&db, &after_play.state, 0, 0, 0), 16, "next round 16/6");
+    assert_eq!(health(&db, &after_play.state, 0, 0, 0), 6);
+}
+
+/// Buffed Tigger that takes damage and lives returns with the ❤️ buff intact
+/// and no leftover damage on the replayed unit.
+#[test]
+fn tigger_buffed_and_damaged_replays_full_health_no_damage() {
+    let db = load_sets();
+    assert_supported(&db, "tigger");
+    assert_supported(&db, "fairy-godmother");
+    assert_supported(&db, "musketeer");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    st.players[1].mana = 10;
+    let t = into_hand(&mut st, 0, cid(&db, "tigger"));
+    let fg = into_hand(&mut st, 0, cid(&db, "fairy-godmother"));
+    let musk = into_hand(&mut st, 1, cid(&db, "musketeer"));
+    resolve(
+        &db,
+        &mut st,
+        &[
+            play_unit(t, 0, 0),
+            play_unit_t(fg, 0, 1, vec![Target::Char { p: 0, l: 0, s: 0 }]),
+        ],
+        &[play_unit(musk, 0, 0)],
+    );
+    assert!(st.board[0][0][0].is_none(), "Tigger returned after surviving combat");
+    assert!(hand_has(&st, 0, cid(&db, "tigger")));
+    assert_eq!(hand_power(&db, &st, 0, cid(&db, "tigger")), 8);
+    assert_eq!(hand_health(&db, &st, 0, cid(&db, "tigger")), 6);
+
+    st.players[0].mana = 10;
+    let t2 = st.players[0].hand.iter().find(|h| h.card == cid(&db, "tigger")).unwrap().uid;
+    let (_, steps) = game::resolve_round_steps(
+        &db,
+        &mut st,
+        [&vec![play_unit(t2, 0, 0)], &vec![]],
+    );
+    let after_play = steps.iter().find(|s| s.label.contains("Tigger")).expect("tigger play");
+    assert_eq!(power(&db, &after_play.state, 0, 0, 0), 8);
+    assert_eq!(health(&db, &after_play.state, 0, 0, 0), 6, "full buffed health");
+    assert_eq!(unit(&after_play.state, 0, 0, 0).damage, 0, "damage cleared");
 }
 
 #[test]

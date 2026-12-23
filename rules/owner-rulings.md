@@ -57,3 +57,7 @@ Chris's answers, verbatim where short. Newest last. A ruling supersedes printed 
 ## 2026-12-22 (Ballroom / token return to hand)
 
 - **Tokens returned to hand (Chris, 2026-12-22):** on Ballroom ("After combat, return a random character here to it's owner's hand for both players."): "didnt put it into our hands. it destroyed them". A token character returned from play to a hand goes to its owner's hand like any other character. Dying or discarded tokens still leave no graveyard card. No official text found. [A71]
+
+## 2026-12-23 (Genie / Captain Ahab vs already-played cards)
+
+- **Cards already played this round cannot be discarded by Genie or Captain Ahab (Chris, 2026-12-23):** a unit or spell that has already been played this round is not a legal discard for Genie or Captain Ahab. Matches A70: planned cards leave the hand at the start of reveal and cannot be discarded.
