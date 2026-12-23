@@ -284,7 +284,7 @@ test.describe("coach panel", () => {
     await expect(page.locator("#coachPanel")).toContainText(`Round ${round}:`);
   });
 
-  test("Play it again starts at that round with the same sides", async ({ page }) => {
+  test("Try again starts at that round with the same sides", async ({ page }) => {
     await installCoachHook(page);
     await boot(page);
     await startVsBot(page, { seed: "3", side: "b", policy: "eager", deckInfo: "open" });
