@@ -58,6 +58,10 @@ Chris's answers, verbatim where short. Newest last. A ruling supersedes printed 
 
 - **Tokens returned to hand (Chris, 2026-12-22):** on Ballroom ("After combat, return a random character here to it's owner's hand for both players."): "didnt put it into our hands. it destroyed them". A token character returned from play to a hand goes to its owner's hand like any other character. Dying or discarded tokens still leave no graveyard card. No official text found. [A71]
 
+## 2026-12-23 (buffs on return to hand)
+
+- **Every card keeps its ⚔️ and ❤️ buffs when it returns to hand (Chris, 2026-12-23):** whatever returns it (Stroke of Midnight, Glass Slipper, White Queen, Barry, Butch Cassidy, Midnight Belltower, Tigger, a graveyard return such as Dracula, …). Shield and Double Attack grants still do not persist. [A11] [A60]
+
 ## 2026-12-23 (Genie / Captain Ahab vs already-played cards)
 
 - **Cards already played this round cannot be discarded by Genie or Captain Ahab (Chris, 2026-12-23):** a unit or spell that has already been played this round is not a legal discard for Genie or Captain Ahab. Matches A70: planned cards leave the hand at the start of reveal and cannot be discarded.
