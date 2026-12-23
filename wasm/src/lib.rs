@@ -2,7 +2,7 @@
 
 use kestrel_engine::bot::{
     known_deck_present, sample_opponent_cards, unknown_hand_card, DeckInfo, GreedyPolicy,
-    MatrixPolicy, OppPrior, Policy, PolicyNet, PolicySpec, ValueNet,
+    MatrixPolicy, OppPrior, Policy, PolicyNet, PolicySpec, ValueNet, WeightedLists,
 };
 use kestrel_engine::db::{CardDb, CardId, Deck, LocId};
 use kestrel_engine::game::{self, Setup};
@@ -33,6 +33,11 @@ const PAR_USES_LARGE_OPTS: bool = false;
 /// Large options need this many live helpers (plus the coordinator) when
 /// [`PAR_USES_LARGE_OPTS`] is on. `?bigsearch=1` bypasses the gate.
 const MIN_HELPERS_LARGE: u32 = 4;
+/// Flip after a paired test of the weighted closed-deck prior vs today's
+/// known-deck / uniform sampler. Helpers receive already-determinized worlds
+/// (`encode_worlds` → `parSetWorlds`); they do not re-sample, so they see the
+/// same worlds as the coordinator regardless of this flag.
+const USE_WEIGHTED_PRIOR: bool = false;
 
 mod coach;
 mod par;
@@ -634,6 +639,11 @@ pub(crate) fn sandbox_prior() -> &'static OppPrior {
             .filter(|d| !d.clash)
             .filter_map(|d| b.db.deck(&d.deck).ok())
             .collect();
+        if USE_WEIGHTED_PRIOR {
+            let w = WeightedLists::from_json(crate::bundle::CLOSED_DECKS_JSON, &b.db)
+                .unwrap_or_else(|e| panic!("sandbox weighted prior: {e}"));
+            prior.weighted = Some(Arc::new(w));
+        }
         prior
     })
 }
@@ -1173,6 +1183,22 @@ mod tests {
                 d.path
             );
         }
+        assert!(
+            sandbox_prior().weighted.is_none(),
+            "USE_WEIGHTED_PRIOR is false; leave known_decks-only until the paired test"
+        );
+    }
+
+    #[test]
+    fn shipped_closed_decks_skips_none() {
+        let w = WeightedLists::from_json(crate::bundle::CLOSED_DECKS_JSON, &bundle().db)
+            .expect("parse priors/closed-decks.json");
+        assert_eq!(
+            w.skipped, 0,
+            "shipped prior skipped {} lists (unknown/unsupported cards)",
+            w.skipped
+        );
+        assert_eq!(w.kept, 1646, "expected 1,646 kept lists");
     }
 
     #[test]

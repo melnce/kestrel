@@ -292,6 +292,46 @@ def test_datagen_explore_omitted_by_default():
     assert "--explore" not in cmd
 
 
+def test_datagen_prior_file_omitted_by_default():
+    cmd = build_datagen_cmd(
+        games=10,
+        threads=2,
+        seed=1,
+        out="data/gen0",
+        a="matrix",
+        b="matrix",
+        worlds=8,
+        cands=12,
+        deck_mix="meta=0.5,themed=0.33,random=0.17",
+        deck_pool="decks/meta",
+        same_category=0.8,
+        min_card_count=500,
+        layout=2,
+    )
+    assert "--prior-file" not in cmd
+
+
+def test_datagen_prior_file_passthrough():
+    cmd = build_datagen_cmd(
+        games=10,
+        threads=2,
+        seed=1,
+        out="data/gen0",
+        a="matrix",
+        b="matrix",
+        worlds=8,
+        cands=12,
+        deck_mix="meta=0.5,themed=0.33,random=0.17",
+        deck_pool="decks/meta",
+        same_category=0.8,
+        min_card_count=500,
+        layout=2,
+        prior_file="priors/closed-decks.json",
+    )
+    i = cmd.index("--prior-file")
+    assert cmd[i : i + 2] == ["--prior-file", "priors/closed-decks.json"]
+
+
 def test_datagen_explore_passthrough():
     cmd = build_datagen_cmd(
         games=10,

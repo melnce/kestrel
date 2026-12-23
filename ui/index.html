@@ -136,19 +136,6 @@
 
       <div id="playLayout">
         <div id="table" hidden>
-          <div id="revealBar" hidden>
-            <div class="reveal-copy">
-              <div id="revealBanner" class="reveal-banner"></div>
-              <div id="stepLabel"></div>
-              <span id="stepCounter" class="step-counter"></span>
-              <span id="droppedNote" class="dropped" hidden></span>
-            </div>
-            <div id="historyRoundRow" class="history-rounds" hidden>
-              <label for="historyRoundSelect">Round</label>
-              <select id="historyRoundSelect"></select>
-            </div>
-            <ol id="stepList" class="step-list"></ol>
-          </div>
           <div class="hand-strip">
             <span id="topRevealOrder" class="reveal-order-badge"></span>
             <span id="topPlayerMana" class="player-mana-badge" hidden></span>
@@ -172,29 +159,39 @@
           </div>
         </div>
         <aside id="planPanel" hidden>
+          <div id="playbackBar">
+            <div class="playback-row playback-row-main">
+              <button type="button" id="revealPrev">◀ Back</button>
+              <button type="button" id="revealNext">Next ▶</button>
+            </div>
+            <div class="playback-row playback-row-aux">
+              <button type="button" id="revealAuto">Auto</button>
+              <button type="button" id="revealSkip">Skip</button>
+              <button type="button" id="historyBackBtn" hidden>Back to game</button>
+            </div>
+          </div>
           <div id="planBody">
             <span id="planHint">Click a card, then a highlighted space or target.</span>
             <div id="planManaRow">Mana left <strong id="planMana">—</strong></div>
             <div id="choiceRow"></div>
             <div id="planList"></div>
           </div>
+          <div id="revealBar" hidden>
+            <div class="reveal-copy">
+              <div id="revealBanner" class="reveal-banner"></div>
+              <div id="stepLabel"></div>
+              <span id="stepCounter" class="step-counter"></span>
+              <span id="droppedNote" class="dropped" hidden></span>
+            </div>
+            <div id="historyRoundRow" class="history-rounds" hidden>
+              <label for="historyRoundSelect">Round</label>
+              <select id="historyRoundSelect"></select>
+            </div>
+            <ol id="stepList" class="step-list"></ol>
+          </div>
           <div class="plan-actions">
-            <div class="action-slot">
-              <button type="button" id="clearPlanBtn">Clear</button>
-              <button type="button" id="revealPrev" hidden>Prev</button>
-            </div>
-            <div class="action-slot">
-              <button type="button" class="primary" id="readyBtn">Ready</button>
-              <button type="button" class="primary" id="revealNext" hidden>Next</button>
-            </div>
-            <div class="action-slot">
-              <button type="button" id="revealAuto" hidden>Auto</button>
-              <button type="button" id="lastRoundBtn" hidden>◀ Last round</button>
-            </div>
-            <div class="action-slot">
-              <button type="button" id="revealSkip" hidden>Skip</button>
-              <button type="button" id="historyBackBtn" hidden>Back to game</button>
-            </div>
+            <button type="button" class="primary" id="readyBtn">Reveal</button>
+            <button type="button" id="clearPlanBtn">Clear</button>
           </div>
         </aside>
       </div>

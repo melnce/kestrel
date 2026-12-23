@@ -86,6 +86,7 @@ export async function readyEmpty(page: Page): Promise<void> {
 export async function skipReveal(page: Page): Promise<void> {
   const skip = page.locator("#revealSkip");
   await expect(skip).toBeVisible({ timeout: 10_000 });
+  await expect(skip).toBeEnabled({ timeout: 10_000 });
   await skip.click();
 }
 

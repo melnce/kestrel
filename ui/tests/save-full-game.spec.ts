@@ -362,7 +362,7 @@ test("watch: save after two rounds keeps full record", async ({ page }) => {
           await stepBtn.click();
         } else {
           const skip = page.locator("#revealSkip");
-          if (await skip.isVisible()) await skip.click();
+          if (await skip.isEnabled()) await skip.click();
         }
         return false;
       },
