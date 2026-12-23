@@ -2,7 +2,15 @@ import init, { Game, catalog as catalogFn, version as versionFn, botPolicies as 
 import { initAlignments, alignmentTitle, kindTitle, normalizeAlignment } from "./alignment.ts";
 import { formatCardText } from "./cardText.ts";
 import { artEnabled, artImgHtml, markArtFailed, setArtEnabled } from "./art.ts";
-import { workerBot, type Bot } from "./bot.ts";
+import {
+  shutdownBotWorkers,
+  workerBot,
+  workerKillHelper,
+  workerParStatus,
+  workerPlan,
+  workerPlanDecision,
+  type Bot,
+} from "./bot.ts";
 import {
   atHistoryEnd,
   atHistoryStart,
@@ -60,7 +68,15 @@ type KestrelWindow = Window & {
     Game: typeof Game;
     plans: () => [Plan, Plan];
     setPlan: (p: 0 | 1, plan: Plan) => void;
+    workerPlan: typeof workerPlan;
+    workerPlanDecision: typeof workerPlanDecision;
+    workerParStatus: typeof workerParStatus;
+    workerKillHelper: typeof workerKillHelper;
   };
+  __kestrelBlockHelpers?: boolean;
+  __kestrelHelpers?: number;
+  __kestrelHangWorlds?: boolean;
+  __kestrelFailWorlds?: boolean;
 };
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -210,6 +226,10 @@ function expose(): void {
     setPlan: (p, plan) => {
       if (p === 0 || p === 1) plans[p] = plan;
     },
+    workerPlan,
+    workerPlanDecision,
+    workerParStatus,
+    workerKillHelper,
   };
 }
 
@@ -1754,8 +1774,11 @@ function bind(): void {
   $("animToggle").addEventListener("change", onAnimToggle);
   $("animToggleLive").addEventListener("change", onAnimToggle);
   syncAnimToggles();
-  window.addEventListener("pagehide", () => {
+  window.addEventListener("pagehide", (ev) => {
     maybeAbandon({ keepalive: true });
+    // bfcache (`persisted`) freezes workers in place; killing them here
+    // leaves a thinking bot hung when the page is restored.
+    if (!ev.persisted) shutdownBotWorkers();
   });
   document.body.appendChild($("cardTip"));
   document.addEventListener(

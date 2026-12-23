@@ -2,5 +2,14 @@
   "framework": null,
   "installCommand": "npm ci --no-audit --no-fund && npm ci --prefix ui --no-audit --no-fund",
   "buildCommand": "bash scripts/vercel-build.sh",
-  "outputDirectory": "ui/dist"
+  "outputDirectory": "ui/dist",
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "Cross-Origin-Opener-Policy", "value": "same-origin" },
+        { "key": "Cross-Origin-Embedder-Policy", "value": "credentialless" }
+      ]
+    }
+  ]
 }

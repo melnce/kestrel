@@ -14,6 +14,7 @@ use kestrel_engine::snapshot;
 use kestrel_engine::state::{Outcome, Phase, State, LOCATIONS, SPACES};
 use kestrel_engine::view;
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 
@@ -25,6 +26,38 @@ const APPLY_INFO_MASK: bool = true;
 /// Matrix options for the sandbox "strongest" bot. `strongest_spec()` prefixes
 /// `matrix@` or `matrix-net:<bundled>@` depending on whether a net is loaded.
 const STRONGEST_OPTS: &str = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8";
+/// Larger search (~4× pairs). Off in this PR unless `?bigsearch=1` forces it.
+const STRONGEST_OPTS_PAR: &str = "oracle=2,worlds=16,cands=64,anchors=32,mutate=8";
+/// Flip to true (one line) after the large setting's strength test finishes.
+const PAR_USES_LARGE_OPTS: bool = false;
+/// Large options need this many live helpers (plus the coordinator) when
+/// [`PAR_USES_LARGE_OPTS`] is on. `?bigsearch=1` bypasses the gate.
+const MIN_HELPERS_LARGE: u32 = 4;
+
+mod par;
+
+thread_local! {
+    /// Last matrix/strongest decision (plan, mix, probability bits, value bits).
+    /// Test-only: Playwright identity compares more than the sampled move.
+    static LAST_SEARCH: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+fn remember_search(pol: &MatrixPolicy, plan: &Plan) {
+    let payload = match (pol.last_mix(), pol.last_value()) {
+        (Some((mix, weights)), Some(v)) => json!({
+            "plan": plan,
+            "mix": mix,
+            "pBits": weights.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+            "vBits": v.to_bits(),
+        }),
+        _ => Value::Null,
+    };
+    LAST_SEARCH.with(|s| *s.borrow_mut() = Some(payload.to_string()));
+}
+
+fn clear_search() {
+    LAST_SEARCH.with(|s| *s.borrow_mut() = None);
+}
 
 #[cfg(kestrel_bundled_net)]
 const BUNDLED_NET_BYTES: Option<&[u8]> =
@@ -425,6 +458,7 @@ impl Inner {
         if p > 1 {
             return Err("player must be 0 or 1".into());
         }
+        clear_search();
         let plan = match policy {
             "random" | "eager" => {
                 let mut rng = Rng::new(seed);
@@ -439,7 +473,10 @@ impl Inner {
                         if self.deck_info == DeckInfo::Closed {
                             pol = pol.with_prior(sandbox_prior().clone());
                         }
-                        pol.plan(&st, db(), p, &self.loc_pool)
+                        pol.set_scorer(par::wasm_scorer());
+                        let plan = pol.plan(&st, db(), p, &self.loc_pool);
+                        remember_search(&pol, &plan);
+                        plan
                     }
                     "greedy" => {
                         let mut pol = GreedyPolicy::new(seed);
@@ -464,7 +501,10 @@ impl Inner {
     ) -> Result<Plan, String> {
         let st = policy_state(&self.state, p, seed, self.deck_info);
         let mut pol = strongest_matrix(seed, self.deck_info, net, pnet)?;
-        Ok(pol.plan(&st, db(), p, &self.loc_pool))
+        pol.set_scorer(par::wasm_scorer());
+        let plan = pol.plan(&st, db(), p, &self.loc_pool);
+        remember_search(&pol, &plan);
+        Ok(plan)
     }
 
     fn bot_mulligan(&self, policy: &str, p: usize, seed: u64) -> Result<u8, String> {
@@ -532,12 +572,46 @@ fn strongest_matrix(
     Ok(pol)
 }
 
-fn strongest_spec_for(has_net: bool) -> String {
-    if has_net {
-        format!("matrix-net:<bundled>@{STRONGEST_OPTS}")
-    } else {
-        format!("matrix@{STRONGEST_OPTS}")
+/// Choose today's vs large options from the flag, the test force, and the live pool.
+/// Pure so flipping [`MIN_HELPERS_LARGE`] / [`PAR_USES_LARGE_OPTS`] stays testable.
+fn choose_strongest_opts(
+    par_uses_large: bool,
+    forced: bool,
+    par_active: bool,
+    helpers: u32,
+) -> &'static str {
+    if forced {
+        return STRONGEST_OPTS_PAR;
     }
+    if par_uses_large && par_active && helpers >= MIN_HELPERS_LARGE {
+        STRONGEST_OPTS_PAR
+    } else {
+        STRONGEST_OPTS
+    }
+}
+
+fn strongest_opts() -> &'static str {
+    choose_strongest_opts(
+        PAR_USES_LARGE_OPTS,
+        par::large_requested(),
+        par::par_active(),
+        par::helpers(),
+    )
+}
+
+fn strongest_spec_for(has_net: bool) -> String {
+    let opts = strongest_opts();
+    if has_net {
+        format!("matrix-net:<bundled>@{opts}")
+    } else {
+        format!("matrix@{opts}")
+    }
+}
+
+/// Options string the sandbox strongest bot will use (for the worker log line).
+#[wasm_bindgen(js_name = strongestOpts)]
+pub fn strongest_opts_js() -> String {
+    strongest_opts().to_string()
 }
 
 fn policy_state(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> State {
@@ -956,6 +1030,12 @@ impl Game {
             .map_err(JsValue::from)
     }
 
+    /// Test-only: last `botPlan` mix / value bits (null JSON if that policy has none).
+    #[wasm_bindgen(js_name = lastSearchDecision)]
+    pub fn last_search_decision(&self) -> String {
+        LAST_SEARCH.with(|s| s.borrow().clone().unwrap_or_else(|| "null".into()))
+    }
+
     #[wasm_bindgen(js_name = botMulligan)]
     pub fn bot_mulligan(&self, policy: &str, p: i32, seed: JsValue) -> Result<u8, JsValue> {
         if p < 0 {
@@ -1026,11 +1106,7 @@ mod tests {
             );
             assert!(!d.meta, "{} must not be meta", d.path);
         }
-        let neither: Vec<_> = b
-            .decks
-            .iter()
-            .filter(|d| !d.clash && !d.meta)
-            .collect();
+        let neither: Vec<_> = b.decks.iter().filter(|d| !d.clash && !d.meta).collect();
         assert_eq!(neither.len(), 2, "starter decks only");
         let non_clash = b.decks.iter().filter(|d| !d.clash).count();
         let prior = sandbox_prior();
@@ -1476,6 +1552,37 @@ mod tests {
             strongest_spec_for(true),
             format!("matrix-net:<bundled>@{STRONGEST_OPTS}")
         );
+        let par = PolicySpec::parse(&format!("matrix@{STRONGEST_OPTS_PAR}")).unwrap();
+        let po = par.matrix_options().unwrap();
+        assert_eq!(po.worlds, Some(16));
+        assert_eq!(po.cands, Some(64));
+        assert_eq!(po.anchors, 32);
+        assert_eq!(po.mutate, 8);
+        assert!(!PAR_USES_LARGE_OPTS, "large opts stay off in this PR");
+        assert_eq!(MIN_HELPERS_LARGE, 4);
+        assert_eq!(choose_strongest_opts(false, false, true, 8), STRONGEST_OPTS);
+        assert_eq!(
+            choose_strongest_opts(true, false, false, 0),
+            STRONGEST_OPTS,
+            "large flag without helpers stays on today's options"
+        );
+        assert_eq!(
+            choose_strongest_opts(true, false, true, MIN_HELPERS_LARGE - 1),
+            STRONGEST_OPTS
+        );
+        assert_eq!(
+            choose_strongest_opts(true, false, true, MIN_HELPERS_LARGE),
+            STRONGEST_OPTS_PAR
+        );
+        assert_eq!(
+            choose_strongest_opts(false, true, false, 0),
+            STRONGEST_OPTS_PAR,
+            "?bigsearch=1 forces large even with no helpers"
+        );
+        assert_eq!(
+            choose_strongest_opts(true, true, false, 0),
+            STRONGEST_OPTS_PAR
+        );
     }
 
     /// Sandbox ships `wasm/nets/strongest.json` at build time; a parse failure
@@ -1520,23 +1627,18 @@ mod tests {
         const BOT: usize = 1;
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
         let db = CardDb::load_dir(&dir).unwrap();
-        let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/g437027280.json");
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/g437027280.json");
         let rec: Record = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
         let st = record::replay(&db, &rec, FIXTURE_ROUNDS).unwrap();
         let pool = db.supported_locations();
-        let net = strongest_net()
-            .expect("bundled net required for sandbox strongest obliterate gate");
+        let net =
+            strongest_net().expect("bundled net required for sandbox strongest obliterate gate");
         let obl = db.id("obliterate").unwrap();
         let mut hits = 0usize;
         for seed in 0..16u64 {
-            let mut bot = strongest_matrix(
-                seed,
-                DeckInfo::Closed,
-                Some(net.clone()),
-                strongest_pnet(),
-            )
-            .expect("strongest matrix");
+            let mut bot =
+                strongest_matrix(seed, DeckInfo::Closed, Some(net.clone()), strongest_pnet())
+                    .expect("strongest matrix");
             bot.deterministic = true;
             let plan = bot.plan(&st, &db, BOT, &pool);
             let has = plan.iter().any(|play| match play {
@@ -1778,8 +1880,12 @@ mod tests {
         let true_pool = multiset_sorted(&[pig, wolf, pig, wolf, musk, musk]);
         for seed in 1u64..=40 {
             let (hand, deck) = open_mask_opponent_cards(&g.state, 0, seed);
-            let masked_pool = multiset_sorted(&hand.iter().chain(deck.iter()).copied().collect::<Vec<_>>());
-            assert_eq!(masked_pool, true_pool, "seed {seed}: Open mask must keep the true remaining multiset");
+            let masked_pool =
+                multiset_sorted(&hand.iter().chain(deck.iter()).copied().collect::<Vec<_>>());
+            assert_eq!(
+                masked_pool, true_pool,
+                "seed {seed}: Open mask must keep the true remaining multiset"
+            );
         }
 
         let mut alt = g.state.clone();
@@ -1788,7 +1894,10 @@ mod tests {
         for seed in 1u64..=40 {
             let a_m = open_mask_opponent_cards(&g.state, 0, seed);
             let b_m = open_mask_opponent_cards(&alt, 0, seed);
-            assert_eq!(a_m, b_m, "seed {seed}: partition of the same multiset must not change Open mask");
+            assert_eq!(
+                a_m, b_m,
+                "seed {seed}: partition of the same multiset must not change Open mask"
+            );
         }
     }
 

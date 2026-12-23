@@ -3,7 +3,7 @@
 //! cargo run --release --bin matchup -- --a matrix --b greedy --games 400 --seed 1
 //!     [--cards DIR] [--decks A.json,B.json] [--deck-pool DIR]
 //!     [--deck-info open|closed] [--known-decks on|off]
-//!     [--threads N] [--a matrix-net:PATH]
+//!     [--threads N] [--search-threads N] [--a matrix-net:PATH]
 //!     [--pairing on|off] [--sprt ELO0,ELO1] [--alpha A] [--beta B]
 //!     [--max-games N] [--chunk PAIRS] [--results-csv PATH]
 //!     [--vs-deck PATH] [--vs-pool DIR] [--card-stats on|off]
@@ -44,6 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut deck_info = DeckInfo::Closed;
     let mut known_decks = true;
     let mut threads = default_threads();
+    let mut search_threads = 1usize;
     let mut pairing = true;
     let mut sprt: Option<(f64, f64)> = None;
     let mut alpha = 0.05f64;
@@ -85,6 +86,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             "--threads" => threads = v.parse::<usize>()?.max(1),
+            "--search-threads" => search_threads = v.parse::<usize>()?.max(1),
             "--pairing" => {
                 pairing = match v.as_str() {
                     "on" => true,
@@ -219,6 +221,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         card_stats,
         prophecy: db.id("merlins-prophecy").ok(),
         piggy: db.id("piggy-bank").ok(),
+        search_threads,
     };
 
     let mut sprt_verdict: Option<SprtVerdict> = None;
@@ -305,6 +308,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     print_cstats("A", &a_name, &results, true);
     print_cstats("B", &b_name, &results, false);
     println!("threads {threads}");
+    println!("search-threads {search_threads}");
     println!("pairing {}", if pairing { "on" } else { "off" });
     if let Some(v) = sprt_verdict {
         println!("SPRT {}", v.as_str());
@@ -356,6 +360,7 @@ struct GameCtx {
     card_stats: bool,
     prophecy: Option<u16>,
     piggy: Option<u16>,
+    search_threads: usize,
 }
 
 fn play_games(ctx: &GameCtx, start: usize, n: usize, threads: usize) -> Vec<GameOut> {
@@ -377,6 +382,7 @@ fn play_games(ctx: &GameCtx, start: usize, n: usize, threads: usize) -> Vec<Game
     let card_stats = ctx.card_stats;
     let prophecy = ctx.prophecy;
     let piggy = ctx.piggy;
+    let search_threads = ctx.search_threads;
     parallel_map(n, threads, move |i| {
         let g = (start + i) as u64;
         let (d0, d1) = if let Some(pool) = pool_decks.as_ref() {
@@ -410,6 +416,7 @@ fn play_games(ctx: &GameCtx, start: usize, n: usize, threads: usize) -> Vec<Game
             card_stats,
             prophecy,
             piggy,
+            search_threads,
         )
     })
 }
@@ -500,6 +507,7 @@ fn run_one(
     card_stats: bool,
     prophecy: Option<u16>,
     piggy: Option<u16>,
+    search_threads: usize,
 ) -> GameOut {
     let mut pa = build_policy(
         a_spec,
@@ -511,6 +519,7 @@ fn run_one(
         12,
     )
     .expect("policy A");
+    pa.set_search_threads(search_threads);
     let mut pb = build_policy(
         b_spec,
         seed.wrapping_mul(0x7F4A_7C15) ^ (g.wrapping_mul(2).wrapping_add(1)),
@@ -521,6 +530,7 @@ fn run_one(
         12,
     )
     .expect("policy B");
+    pb.set_search_threads(search_threads);
     let mut times_a = Vec::new();
     let mut times_b = Vec::new();
     let mut stats_a = SeatCardStats::default();

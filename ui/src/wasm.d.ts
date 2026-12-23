@@ -17,10 +17,24 @@ declare module "../pkg/kestrel_wasm.js" {
     resolve(planAJson: string, planBJson: string): string;
     botPlan(policy: string, p: number, seed: number | bigint | string): string;
     botMulligan(policy: string, p: number, seed: number | bigint | string): number;
+    lastSearchDecision(): string;
     setDeckInfo(mode: "open" | "closed"): void;
     deckInfo(): "open" | "closed";
   }
   export function catalog(): string;
   export function version(): string;
   export function botPolicies(): string;
+  export function strongestOpts(): string;
+  export function setSearchPar(helpers: number, large: boolean, enabled: boolean): void;
+  export function setParHooks(
+    begin: Function,
+    start: Function,
+    wait: Function,
+    stealNext: Function,
+    writeResult: Function,
+  ): void;
+  export function parSetWorlds(bytes: Uint8Array): void;
+  export function parLoadJobs(bytes: Uint8Array): number;
+  export function parScoreRange(start: number, end: number): Float32Array;
+  export function parTakeBatchStats(): string;
 }
