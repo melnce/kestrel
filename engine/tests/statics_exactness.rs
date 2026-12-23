@@ -2,20 +2,21 @@
 //! every supported location. On mismatch, writes `tests/statics_exactness.expected`
 //! with a replacement `EXPECTED` table (the regeneration method).
 
-use kestrel_engine::card::Kind;
+use kestrel_engine::card::{Ability, Effect, Kind, Trigger};
 use kestrel_engine::db::{CardDb, CardId, LocId};
 use kestrel_engine::game;
 use kestrel_engine::game::Setup;
+use kestrel_engine::plan::Play;
 use kestrel_engine::rng::Rng;
 use kestrel_engine::sim::{random_game, random_plan};
 use kestrel_engine::snapshot;
 use kestrel_engine::state::{Phase, State};
 
 /// FNV-1a of `snapshot::save` for each seed `0..300`.
-/// Regenerated after planned prices are fixed at planning (live client
-/// 2026-12-23). Dump: `tests/statics_exactness.expected`. Drift vs Tigger:
-/// 18 of 300 seeds; each has a mid-reveal cost change or leftover-mana
-/// (see `planned_cost_hash_drift_seeds_have_cost_change`).
+/// Regenerated after a destroyed cost dies before the rest of its list
+/// (live client 2026-12-23). Dump: `tests/statics_exactness.expected`.
+/// Per-rule drift: Tigger 0/300; planned-cost (A73) 18/300; this rule (A74)
+/// 47/300 (see `destroy_then_hash_drift_seeds_have_post_destroy_effect`).
 const EXPECTED: [u64; 300] = [
     0x49746641aaa27aca,
     0x05fcb90da8f5fc95,
@@ -24,13 +25,13 @@ const EXPECTED: [u64; 300] = [
     0x09d977506171ff65,
     0xa8491e70f738218e,
     0x4c4f7574f23b386e,
-    0x1ab096df9f377892,
+    0xa0c52b6c94ba7d06,
     0xce358da13052a76f,
     0x90e11b049efb915d,
     0xd8f719b61088f4c2,
     0x23c7108060caf1ab,
     0x65a9cd0c5965a074,
-    0xa3ca31172205f59a,
+    0x9c40b311671a32d4,
     0x33334b3dec1968e2,
     0x58e95894af3628f1,
     0x073459636f7d45a1,
@@ -38,13 +39,13 @@ const EXPECTED: [u64; 300] = [
     0x9f263bc48db15672,
     0xcdd09eb2ac6430a1,
     0x175f60ee869fec01,
-    0x9e83b960645bfc76,
+    0x9e9caf7a2628d6ac,
     0x141eaca7b6bb990f,
     0x8bd6d526bde6b027,
     0x05b0b6258609e213,
     0xb899112ac39c3a5b,
     0xb6740523ac3b151d,
-    0x8f30c4894a9ef614,
+    0x64b28cd28e7bc2a2,
     0x8b52428f8134ead7,
     0x19921e2b912630e7,
     0x85f1644b4c3ef8ec,
@@ -62,10 +63,10 @@ const EXPECTED: [u64; 300] = [
     0x1d709408f8303648,
     0x9cbe936e63207de4,
     0xa05aa056aa7f106b,
-    0xe5a6479b98e31b7f,
+    0xa1718dc32a7db4bd,
     0xe8ae6a0c6ed828ba,
     0x1e4a014aa48c35ef,
-    0x0dc5ab7e0e8bcdf9,
+    0xeb984cbec4dc61bd,
     0xd365468caef1c53b,
     0xb1120bcda0d75db8,
     0xfc2d8e7a7797d01d,
@@ -74,7 +75,7 @@ const EXPECTED: [u64; 300] = [
     0xaebfbc486c4741be,
     0xca30b1e0eb66e3e9,
     0x12af69378a441afc,
-    0x0d0e3eba239c6c8f,
+    0x82ba043ed61c86bd,
     0xe865f38f7ffdf161,
     0x36bfc6fbd2d0a800,
     0x1c090952c805925e,
@@ -85,14 +86,14 @@ const EXPECTED: [u64; 300] = [
     0x1acb38d9580e1582,
     0x2014f7a459c913b4,
     0x277f6696ea7d536d,
-    0xfe35dd92a9347017,
+    0x0e02d989d6cefb39,
     0x6a4ecc471d669d47,
     0x59642c341efb07e2,
     0x0db7c103b7c808f1,
     0x212b1f20e15f9116,
     0xf3e9b6431ded7807,
-    0xc7b99249c1a1bbe8,
-    0x2abd072c1397a218,
+    0x9700c48eb0bba526,
+    0x0b4ad062666d90b8,
     0x52cad4ba05179630,
     0xe512c97afac97ced,
     0x02543cbac3300b82,
@@ -114,13 +115,13 @@ const EXPECTED: [u64; 300] = [
     0x650d2757108e4542,
     0x00ab437ffaae7553,
     0x627b60e4a0216ca6,
-    0xb822b5dd35b7f682,
+    0xc02b448ccfc36092,
     0x263ba7b4ea9ed8c9,
     0x2b1110b6849c587b,
-    0xc2eda99cc50e3ebc,
+    0xbce78c81f843898a,
     0x97eead0f352019a6,
-    0xe11b205d9b912da3,
-    0x98312145b0e0d162,
+    0x085dd4437f5bbd6d,
+    0x6be925d6bffdec18,
     0x3e12369f204180a3,
     0xe5c89a1ac9593321,
     0x422e5674c3e85687,
@@ -140,11 +141,11 @@ const EXPECTED: [u64; 300] = [
     0x3f379959338eae6b,
     0xace3a325cfdb81cc,
     0x7d5e1d32e8a5e1a2,
-    0x0fd9254e222fcc40,
+    0xc1b163d2a93f6b0c,
     0x57255b5628f6b1cb,
-    0x748cca75f9fb52f4,
+    0xfb71f309f63990d2,
     0xd53ca7462b904a76,
-    0x9f7552f46c20e0bf,
+    0xe580894bfbd37139,
     0x2d48d74032c4b7e6,
     0xeb045978174e102f,
     0xc672b4e12d19aab5,
@@ -156,7 +157,7 @@ const EXPECTED: [u64; 300] = [
     0x469ef5d86cd5c7ca,
     0xa89ef468c1e74b72,
     0x328eef4937f7553b,
-    0x29453ed49287c9ef,
+    0x2ede03b53e4848ec,
     0x7f2af5c6e68bbdc9,
     0xa6127bb4908b9c51,
     0x8fc760bd8ba7dee1,
@@ -168,13 +169,13 @@ const EXPECTED: [u64; 300] = [
     0xbe4f5f0a03ecfe30,
     0xb9e38ea67466131a,
     0xf709b461520a006b,
-    0x52f34eb9d3774788,
+    0x96db66b67fcb304e,
     0xf10a2ef0525e2269,
     0x4ae86a011a8a0dc0,
-    0xdd5ffcd9e6b36929,
+    0xcb6b124f3d663179,
     0xb17b123d7965d797,
-    0x23d3198440693f83,
-    0x27fe51b2f2bb084f,
+    0x0f007452cf02271f,
+    0x2d962d6867f9b863,
     0x6c7127587880f9da,
     0x8ee305080af23e97,
     0x323c2e8bf61b39d5,
@@ -186,21 +187,21 @@ const EXPECTED: [u64; 300] = [
     0xcd7368286a56d977,
     0x6438934192e6e1fe,
     0x1d2af44509d4add3,
-    0x6a7c079290c25838,
+    0x6b327b26b0fd684e,
     0xd50602a460affac9,
-    0x59af5240ad9b818f,
+    0x7cc026eada3a1c51,
     0xa591495dd673ab26,
-    0xd66884fad006ab4b,
+    0x1f37fcfd2ba42093,
     0x885dac183a43f493,
     0x8f2feabe8f476368,
     0x390663f9aaaf9d67,
-    0xebce3abc2a8e1720,
+    0xa17e2acbb9e59656,
     0xda75bd022cd1e204,
     0xee58b71986b70cec,
     0xb98508d28a6a7416,
-    0x64f310eb9f68b124,
-    0x6c36c599dfe6c159,
-    0x0cbb5b7d5fc07138,
+    0xdac0f1900e38cce2,
+    0xae6ecab7c81dd291,
+    0x71ca5a9a11fe6be4,
     0x1b6189c65fbb4e2a,
     0xb5813990eee2936d,
     0x3fa6a580c29c95f9,
@@ -216,11 +217,11 @@ const EXPECTED: [u64; 300] = [
     0xc09147366e8eca3b,
     0x4b577454b91fbf50,
     0x16820593b82f7489,
-    0x416a9556212aa002,
-    0x40b1cb52e65d4a24,
+    0xb379ff7db4ee4fee,
+    0x6a864a3bf6bd1264,
     0x796db9d6c9d14cfa,
     0x397f9477f24a4162,
-    0xf53ce528d0117f6c,
+    0x6880db291250f250,
     0x82ae4c0d6fe087da,
     0x94711d2031dcbc57,
     0xdecc1eaa0b8e4457,
@@ -254,13 +255,13 @@ const EXPECTED: [u64; 300] = [
     0x72ef37753fe3121a,
     0x121989893fd82e36,
     0xde4c5bb91d99edb4,
-    0xf683840e57eb8ee3,
+    0xee4cbb8860f6616d,
     0x2e9fe6db8c45c07a,
     0x10ca05673d22f05a,
     0x5d994b787b53f84c,
-    0x65264667163eaac1,
+    0xf85f09492e370597,
     0xeaf378b7970b7cc6,
-    0x91aba1a5107bc3fc,
+    0x6ebfbb0581152ff6,
     0xc037fca4b4300f13,
     0xbc2dc261ae23f339,
     0x863d882209fabe59,
@@ -276,19 +277,19 @@ const EXPECTED: [u64; 300] = [
     0xb3258ddbcaf1fe9f,
     0x91f6d2dd7736ec0b,
     0xb0b863ebfcd6cdda,
-    0xc29d2b70740b7a4c,
-    0x54adf576b0bb8b70,
+    0x6619dc9596d3993c,
+    0xcfbdf595d65f359c,
     0x327754b6fa5fe541,
     0x9f22380c6bdae425,
     0x2ad61382ce3645fe,
     0xec0202340e46674a,
     0xe1cbadf8ad4b92aa,
     0xd1fffafee5b32af0,
-    0xb056cc193fa59868,
+    0x82a9d385b578fd7e,
     0x4a4deedc2ee9fb77,
-    0x50a9ec61dc33401c,
+    0x52bd64600451b19c,
     0x5d7cd12421fb9edd,
-    0xb2e86ba0bff95c3b,
+    0xd417f7e0e483dc2f,
     0x221e9b27cd12d8c3,
     0xdfdb48cef33a9d5e,
     0x634bb7e009837a0e,
@@ -299,20 +300,20 @@ const EXPECTED: [u64; 300] = [
     0xd6a02fe3cb309dc7,
     0x6d9f58f740727487,
     0x0e3b1e96efbb0d31,
-    0x8112986bb7c0afa6,
+    0x6c70325e732c0dd4,
     0x75d37ec17d5e6d90,
     0xf80b62b8702b5894,
     0xfd2f6e91aee27942,
-    0x366722b56a6ea190,
+    0x42e34ab9a6081214,
     0x10e46cf4187a5eba,
     0xc0b83e9afa847a84,
-    0x25b3c3aa837c157a,
-    0x6afb34c42b792d6d,
-    0x1ecf08b87cb880d1,
+    0xcd94b2e9624ff136,
+    0xaa966a112fc424a5,
+    0xdc6b1c4b1e381629,
     0xa52eec44b3e34192,
-    0x9833f4c90028d37d,
+    0x58f1657aec9fa9bf,
     0x73674bd19a2eb8d8,
-    0x63203458e9206612,
+    0x5f3bb2f17c369b66,
     0x325d057d23992569,
     0xd2d9079550888721,
     0x0c421973920460b4,
@@ -602,6 +603,140 @@ fn planned_cost_hash_drift_seeds_have_cost_change() {
     );
 }
 
+/// Seeds whose hash drifted because a destroyed cost now dies before later
+/// effects of the same list (A74).
+const DESTROY_THEN_DRIFT_SEEDS: [u64; 47] = [
+    7, 13, 21, 27, 45, 48, 57, 68, 74, 75, 97, 100, 102, 103, 123, 125, 127, 139, 151, 154, 156,
+    157, 169, 171, 173, 177, 181, 182, 183, 199, 200, 203, 237, 241, 243, 259, 260, 267, 269, 271,
+    282, 286, 289, 290, 291, 293, 295,
+];
+
+fn effects_destroy_then_more(db: &CardDb, effects: &[Effect]) -> bool {
+    effects.iter().enumerate().any(|(i, e)| match e {
+        Effect::Destroy { .. } => i + 1 < effects.len(),
+        Effect::Choose { options } => options.iter().any(|o| effects_destroy_then_more(db, o)),
+        Effect::If {
+            then, otherwise, ..
+        } => {
+            effects_destroy_then_more(db, then)
+                || otherwise
+                    .as_ref()
+                    .is_some_and(|o| effects_destroy_then_more(db, o))
+        }
+        Effect::Chance { effects, .. } | Effect::Delayed { effects, .. } => {
+            effects_destroy_then_more(db, effects)
+        }
+        Effect::Cast { card } => db
+            .id(card)
+            .ok()
+            .is_some_and(|cid| card_play_destroy_then_more(db, cid)),
+        _ => false,
+    })
+}
+
+fn card_play_destroy_then_more(db: &CardDb, cid: CardId) -> bool {
+    let c = db.card(cid);
+    if let Some(sp) = &c.spell {
+        if effects_destroy_then_more(db, &sp.effects) {
+            return true;
+        }
+    }
+    for ab in &c.abilities {
+        if let Ability::Triggered {
+            on: Trigger::Reveal,
+            effects,
+            ..
+        } = ab
+        {
+            if effects_destroy_then_more(db, effects) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn plan_play_names_destroy_then_more(
+    db: &CardDb,
+    st: &State,
+    p: usize,
+    plan: &[Play],
+) -> Vec<String> {
+    let mut names = Vec::new();
+    for play in plan {
+        let uid = match play {
+            Play::Unit { hand, .. } | Play::Spell { hand, .. } => *hand,
+            Play::Move { .. } => continue,
+        };
+        let Some(h) = st.players[p].hand.iter().find(|h| h.uid == uid) else {
+            continue;
+        };
+        if card_play_destroy_then_more(db, h.card) {
+            names.push(db.card(h.card).id.clone());
+        }
+    }
+    names
+}
+
+fn destroy_then_drift_causes(db: &CardDb, seed: u64) -> Vec<String> {
+    let deck = all_collectible_deck(db);
+    let pool: Vec<LocId> = db.supported_locations();
+    let mut st = game::new_game(
+        db,
+        &Setup {
+            decks: [deck.clone(), deck],
+            location_pool: pool,
+            seed,
+        },
+    );
+    let mut rng = Rng::new(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 1);
+    for p in 0..2 {
+        let mask = rng.below(16) as u8;
+        game::mulligan(db, &mut st, p, mask);
+    }
+    let mut causes = Vec::new();
+    while st.phase == Phase::Plan && st.round <= 200 {
+        let a = random_plan(&st, db, 0, &mut rng);
+        let b = random_plan(&st, db, 1, &mut rng);
+        for (p, plan) in [(0, &a), (1, &b)] {
+            for name in plan_play_names_destroy_then_more(db, &st, p, plan) {
+                causes.push(format!("r{} p{p} {name}", st.round));
+            }
+        }
+        let _ = game::resolve_round(db, &mut st, [&a, &b]);
+    }
+    causes.sort();
+    causes.dedup();
+    causes
+}
+
+#[test]
+fn destroy_then_hash_drift_seeds_have_post_destroy_effect() {
+    let db = load_sets();
+    let mut empty = Vec::new();
+    for seed in DESTROY_THEN_DRIFT_SEEDS {
+        let causes = destroy_then_drift_causes(&db, seed);
+        if causes.is_empty() {
+            eprintln!("EMPTY seed {seed}");
+            empty.push(seed);
+        } else {
+            eprintln!(
+                "seed {seed}: {}",
+                causes
+                    .iter()
+                    .take(6)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            );
+        }
+    }
+    assert!(
+        empty.is_empty(),
+        "A74 drift seeds with no play whose list has an effect after destroy: {empty:?}"
+    );
+}
+
 #[test]
 fn full_pool_games_match_origin_main_hashes() {
     let db = load_sets();
@@ -644,6 +779,8 @@ fn full_pool_games_match_origin_main_hashes() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/statics_exactness.expected");
         std::fs::write(&path, &out).unwrap();
+        let seeds: Vec<u64> = mismatches.iter().map(|(s, _, _)| *s).collect();
+        eprintln!("drift seeds ({}) {seeds:?}", seeds.len());
         panic!(
             "{} seed(s) drifted from origin/main, first: {:?}; wrote {}",
             mismatches.len(),

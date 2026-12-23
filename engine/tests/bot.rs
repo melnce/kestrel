@@ -2233,8 +2233,9 @@ fn deep_keeps_exact_terminal_leaf() {
 
 /// Replay the same mid-game recorder that produced
 /// `engine/tests/fixtures/matrix_defaults_main.txt`. Regenerated after
-/// live-client 0.9.1 vod-rules. Closed search samples Jabberwock / Morgan
-/// from the card prior even when the pigs/arthur lists omit them, so mix
+/// a destroyed cost dies before the rest of its list (live client 2026-12-23).
+/// Closed search samples Jabberwock / Morgan from the card prior even when
+/// the pigs/arthur lists omit them, so mix
 /// bits move in games whose three locations are not Echo Cavern / Ashen
 /// Grove. Defaults (`mutate=0`, `mutate_opp` unset, `pruneq=0`) must stay
 /// bit-identical: plan, mix, and `last_value` bits. Captured with
