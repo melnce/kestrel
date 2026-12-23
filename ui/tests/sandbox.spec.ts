@@ -255,7 +255,7 @@ test("play vs bot defaults to strongest and completes two rounds", async ({ page
     }
     await page.locator("#readyBtn").click();
     await expect(thinking).toBeHidden({ timeout: 90_000 });
-    await expect(page.locator("#revealSkip")).toBeVisible({ timeout: 60_000 });
+    await expect(page.locator("#revealSkip")).toBeEnabled({ timeout: 60_000 });
     await skipReveal(page);
   }
   await expect(page.locator("#roundNumber")).toHaveText("3");
