@@ -69,6 +69,14 @@ _MIX64_MUL1 = 0xBF58476D1CE4E5B9
 _MIX64_MUL2 = 0x94D049BB133111EB
 
 
+def u64_to_i64(x: int) -> int:
+    """Bit-cast a uint64 into a Python int that fits in torch.int64."""
+    x = int(x) & MASK64
+    if x >= 1 << 63:
+        return x - (1 << 64)
+    return x
+
+
 def mix64(z: int) -> int:
     """SplitMix64 finalizer; arithmetic mod 2^64."""
     z &= MASK64
@@ -315,6 +323,326 @@ def make_rowset(data: dict, pairs: np.ndarray, partners: list[np.ndarray] | None
     if partners is None:
         return RowSet(data, pairs)
     return FullViewRowSet(data, pairs, partners)
+
+
+SIB_FILES = (
+    "sib_dense.npy",
+    "sib_ids.npy",
+    "sib_target.npy",
+    "sib_value.npy",
+    "sib_value_opp.npy",
+    "sib_game_id.npy",
+    "sib_round.npy",
+    "sib_seat.npy",
+    "sib_root.npy",
+    "sib_own_plan.npy",
+    "sib_opp_plan.npy",
+    "sib_terminal.npy",
+)
+
+
+def find_sib_shards(dirs: list[Path]) -> list[Path]:
+    out: list[Path] = []
+    for d in dirs:
+        if not d.is_dir():
+            raise SystemExit(f"data dir missing: {d}")
+        shards = sorted(p for p in d.iterdir() if p.is_dir() and (p / "sib_dense.npy").is_file())
+        out.extend(shards)
+    return out
+
+
+def load_sib_shards(paths: list[Path]) -> dict:
+    """Memory-map sibling npy files. Layout 3 only; no materialised copies."""
+    if not paths:
+        raise SystemExit("--siblings: no shards with sib_dense.npy in --data")
+    dense, ids, target, value, value_opp = [], [], [], [], []
+    gid, rnd, seat, root, own, opp, term, hand = [], [], [], [], [], [], [], []
+    for p in paths:
+        missing = [f for f in SIB_FILES if not (p / f).is_file()]
+        if missing:
+            raise SystemExit(f"{p}: sibling shard missing {missing}")
+        dense.append(np.load(p / "sib_dense.npy", mmap_mode="r"))
+        ids.append(np.load(p / "sib_ids.npy", mmap_mode="r"))
+        target.append(np.load(p / "sib_target.npy", mmap_mode="r"))
+        value.append(np.load(p / "sib_value.npy", mmap_mode="r"))
+        value_opp.append(np.load(p / "sib_value_opp.npy", mmap_mode="r"))
+        gid.append(np.load(p / "sib_game_id.npy", mmap_mode="r"))
+        rnd.append(np.load(p / "sib_round.npy", mmap_mode="r"))
+        seat.append(np.load(p / "sib_seat.npy", mmap_mode="r"))
+        root.append(np.load(p / "sib_root.npy", mmap_mode="r"))
+        own.append(np.load(p / "sib_own_plan.npy", mmap_mode="r"))
+        opp.append(np.load(p / "sib_opp_plan.npy", mmap_mode="r"))
+        term.append(np.load(p / "sib_terminal.npy", mmap_mode="r"))
+        hp = p / "sib_hand_eval.npy"
+        if hp.is_file():
+            hand.append(np.load(hp, mmap_mode="r"))
+        else:
+            hand.append(np.full((dense[-1].shape[0],), 0.5, dtype=np.float32))
+        if dense[-1].ndim != 2 or dense[-1].shape[1] != DENSE_LEN:
+            raise SystemExit(
+                f"{p}: sib_dense shape {dense[-1].shape} want [N, {DENSE_LEN}] (layout 3)"
+            )
+        if ids[-1].ndim != 2 or ids[-1].shape[1] != IDS_LEN:
+            raise SystemExit(f"{p}: sib_ids shape {ids[-1].shape} want [N, {IDS_LEN}]")
+    n = int(sum(a.shape[0] for a in dense))
+    return {
+        "dense": dense,
+        "ids": ids,
+        "target": target,
+        "value": value,
+        "value_opp": value_opp,
+        "game_id": gid,
+        "round": rnd,
+        "seat": seat,
+        "root": root,
+        "own_plan": own,
+        "opp_plan": opp,
+        "terminal": term,
+        "hand_eval": hand,
+        "n": n,
+        "n_shards": len(paths),
+        "layout_version": LAYOUT_VERSION,
+    }
+
+
+def sib_nonterminal_pairs(data: dict) -> np.ndarray:
+    chunks: list[np.ndarray] = []
+    for s, arr in enumerate(data["terminal"]):
+        t = np.asarray(arr)
+        rows = np.nonzero(t == 0)[0]
+        if rows.size == 0:
+            continue
+        shard = np.full(rows.shape[0], s, dtype=np.int64)
+        chunks.append(np.stack([shard, rows.astype(np.int64, copy=False)], axis=1))
+    if not chunks:
+        return np.zeros((0, 2), dtype=np.int64)
+    return np.concatenate(chunks, axis=0)
+
+
+def split_pairs_by_game(data: dict, pairs: np.ndarray, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """Same mix64(gid ^ mix64(seed)) % 10 == 0 val split, applied to a subset of rows."""
+    if pairs.size == 0:
+        empty = np.zeros((0, 2), dtype=np.int64)
+        return empty, empty
+    gids = np.array(
+        [int(np.asarray(data["game_id"][int(s)])[int(r)]) & MASK64 for s, r in pairs],
+        dtype=np.uint64,
+    )
+    mixed = _mix64_u64(gids ^ np.uint64(mix64(int(seed) & MASK64)))
+    val_m = (mixed % np.uint64(10)) == np.uint64(0)
+    train_m = ~val_m
+    if not train_m.any():
+        train_m[:] = True
+        val_m[:] = False
+        val_m[0] = True
+        train_m[0] = False
+    elif not val_m.any():
+        val_m[0] = True
+        train_m[0] = False
+    return pairs[train_m], pairs[val_m]
+
+
+def build_sib_partner_index(data: dict) -> tuple[list[np.ndarray], int]:
+    """Other seat of the same leaf: (root, own, opp, seat) ↔ (root, opp, own, 1-seat)."""
+    partners: list[np.ndarray] = []
+    n_drop = 0
+    for s, root_arr in enumerate(data["root"]):
+        root = np.asarray(root_arr)
+        own = np.asarray(data["own_plan"][s])
+        opp = np.asarray(data["opp_plan"][s])
+        seat = np.asarray(data["seat"][s])
+        n = int(root.shape[0])
+        key_to_row: dict[tuple[int, int, int, int], int] = {}
+        for r in range(n):
+            key_to_row[(int(root[r]), int(own[r]), int(opp[r]), int(seat[r]))] = r
+        p = np.full(n, -1, dtype=np.int64)
+        for r in range(n):
+            hit = key_to_row.get(
+                (int(root[r]), int(opp[r]), int(own[r]), 1 - int(seat[r]))
+            )
+            if hit is None:
+                n_drop += 1
+            else:
+                p[r] = hit
+        partners.append(p)
+    return partners, n_drop
+
+
+def group_sib_pairs(data: dict, pairs: np.ndarray) -> list[np.ndarray]:
+    """Groups of (shard, row) sharing (root, seat, opp_plan). Size-1 groups dropped."""
+    buckets: dict[tuple[int, int, int, int], list[tuple[int, int]]] = {}
+    for s, r in pairs:
+        s, r = int(s), int(r)
+        key = (
+            int(np.asarray(data["root"][s])[r]),
+            int(np.asarray(data["seat"][s])[r]),
+            int(np.asarray(data["opp_plan"][s])[r]),
+            s,
+        )
+        buckets.setdefault(key, []).append((s, r))
+    groups = [np.asarray(v, dtype=np.int64) for v in buckets.values() if len(v) >= 2]
+    return groups
+
+
+class SibRowSet(Dataset):
+    def __init__(self, data: dict, pairs: np.ndarray, partners: list[np.ndarray] | None = None):
+        self.data = data
+        self.pairs = pairs
+        self.partners = partners
+
+    def __len__(self) -> int:
+        return int(self.pairs.shape[0])
+
+    def __getitem__(self, i: int):
+        s, r = int(self.pairs[i, 0]), int(self.pairs[i, 1])
+        if self.partners is None:
+            dense = np.array(self.data["dense"][s][r], dtype=np.float32, copy=True)
+            ids = np.array(self.data["ids"][s][r], dtype=np.int64, copy=True)
+        else:
+            pr = int(self.partners[s][r])
+            dense, ids = join_layout4(
+                self.data["dense"][s][r],
+                self.data["ids"][s][r],
+                self.data["dense"][s][pr],
+                self.data["ids"][s][pr],
+            )
+            dense = np.asarray(dense, dtype=np.float32)
+            ids = np.asarray(ids, dtype=np.int64)
+        y = float(self.data["target"][s][r])
+        hand = float(self.data["hand_eval"][s][r])
+        # root_id is u64; torch.int64 needs a two's-complement bit-cast.
+        key = (
+            u64_to_i64(int(np.asarray(self.data["root"][s])[r])),
+            int(np.asarray(self.data["seat"][s])[r]),
+            int(np.asarray(self.data["opp_plan"][s])[r]),
+        )
+        return (
+            torch.from_numpy(np.ascontiguousarray(dense)),
+            torch.from_numpy(np.ascontiguousarray(ids)),
+            torch.tensor(y, dtype=torch.float32),
+            torch.tensor(hand, dtype=torch.float32),
+            torch.tensor(key[0], dtype=torch.int64),
+            torch.tensor(key[1], dtype=torch.int64),
+            torch.tensor(key[2], dtype=torch.int64),
+        )
+
+
+class GroupBatchSampler:
+    """Yield concatenations of whole groups; never splits a group across batches."""
+
+    def __init__(self, groups: list[np.ndarray], batch_size: int, shuffle: bool, seed: int = 0):
+        self.groups = groups
+        self.batch_size = max(int(batch_size), 1)
+        self.shuffle = shuffle
+        self.seed = int(seed)
+        self._epoch = 0
+
+    def __iter__(self):
+        order = list(range(len(self.groups)))
+        if self.shuffle:
+            rng = np.random.default_rng(self.seed + self._epoch)
+            rng.shuffle(order)
+        self._epoch += 1
+        batch: list[int] = []
+        n = 0
+        for gi in order:
+            g = self.groups[gi]
+            # Map (shard,row) to dataset index happens outside; groups here are
+            # already dataset indices (1-d).
+            idxs = g.reshape(-1).tolist()
+            if n + len(idxs) > self.batch_size and n > 0:
+                yield batch
+                batch = []
+                n = 0
+            batch.extend(idxs)
+            n += len(idxs)
+        if batch:
+            yield batch
+
+    def __len__(self) -> int:
+        if not self.groups:
+            return 0
+        n = sum(int(g.size) for g in self.groups)
+        return max(1, (n + self.batch_size - 1) // self.batch_size)
+
+
+def rank_loss(pred: torch.Tensor, target: torch.Tensor, group_ids: torch.Tensor) -> torch.Tensor:
+    """Per-group centred MSE, averaged over groups of size >= 2.
+
+    Independent of group size: each group contributes its mean squared error
+    of (pred - mean_pred) vs (target - mean_target), then those are averaged.
+    """
+    pred = pred.reshape(-1)
+    target = target.reshape(-1)
+    group_ids = group_ids.reshape(-1)
+    if pred.numel() == 0:
+        return pred.sum() * 0.0
+    n_g = int(group_ids.max().item()) + 1 if group_ids.numel() else 0
+    if n_g == 0:
+        return pred.sum() * 0.0
+    ones = torch.ones_like(pred)
+    counts = torch.zeros(n_g, device=pred.device, dtype=pred.dtype)
+    counts.scatter_add_(0, group_ids, ones)
+    sum_p = torch.zeros(n_g, device=pred.device, dtype=pred.dtype)
+    sum_t = torch.zeros(n_g, device=pred.device, dtype=pred.dtype)
+    sum_p.scatter_add_(0, group_ids, pred)
+    sum_t.scatter_add_(0, group_ids, target)
+    safe = counts.clamp_min(1.0)
+    mean_p = sum_p / safe
+    mean_t = sum_t / safe
+    pc = pred - mean_p[group_ids]
+    tc = target - mean_t[group_ids]
+    sq = (pc - tc) ** 2
+    sum_sq = torch.zeros(n_g, device=pred.device, dtype=pred.dtype)
+    sum_sq.scatter_add_(0, group_ids, sq)
+    g_mse = sum_sq / safe
+    mask = counts >= 2
+    if not mask.any():
+        return pred.sum() * 0.0
+    return g_mse[mask].mean()
+
+
+def within_root_corr(pred: np.ndarray, target: np.ndarray, groups: list[np.ndarray]) -> float:
+    """Pooled within-group correlation: mean cov / sqrt(mean var_p × mean var_t)."""
+    cov_s = var_p = var_t = 0.0
+    n = 0
+    for g in groups:
+        if len(g) < 2:
+            continue
+        p = np.asarray(pred[g], dtype=np.float64)
+        t = np.asarray(target[g], dtype=np.float64)
+        p = p - p.mean()
+        t = t - t.mean()
+        k = p.size - 1
+        if k < 1:
+            continue
+        cov_s += float((p * t).sum() / k)
+        var_p += float((p * p).sum() / k)
+        var_t += float((t * t).sum() / k)
+        n += 1
+    if n == 0 or var_p <= 0.0 or var_t <= 0.0:
+        return float("nan")
+    return (cov_s / n) / ((var_p / n) * (var_t / n)) ** 0.5
+
+
+def groups_as_dataset_indices(pairs: np.ndarray, groups: list[np.ndarray]) -> list[np.ndarray]:
+    loc = {(int(s), int(r)): i for i, (s, r) in enumerate(pairs)}
+    out: list[np.ndarray] = []
+    for g in groups:
+        idxs = [loc[(int(s), int(r))] for s, r in g]
+        out.append(np.asarray(idxs, dtype=np.int64))
+    return out
+
+
+def remap_group_ids(roots, seats, opps) -> torch.Tensor:
+    keys = list(zip(roots.tolist(), seats.tolist(), opps.tolist()))
+    uniq: dict[tuple, int] = {}
+    ids = []
+    for k in keys:
+        if k not in uniq:
+            uniq[k] = len(uniq)
+        ids.append(uniq[k])
+    return torch.tensor(ids, dtype=torch.long, device=roots.device)
 
 
 def split_by_game(data: dict, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
@@ -1516,6 +1844,34 @@ def origin_reports(data: dict, pairs: np.ndarray, y: np.ndarray, p: np.ndarray) 
     return {"by_origin": by_own, "by_matchup": by_pair, "themed_package": themed}
 
 
+def apply_init_arch_defaults(args) -> None:
+    """Copy arch / emb / hidden / set_* from --init so a set residual net loads without extra flags."""
+    if not args.init:
+        return
+    path = Path(args.init)
+    obj = json.loads(path.read_text(encoding="utf-8"))
+    arch = obj.get("arch") or {}
+    args.arch = parse_arch_kind(arch)
+    args.emb = int(arch["emb"])
+    args.hidden = ",".join(str(int(x)) for x in arch["hidden"])
+    if "set_unit" in arch:
+        args.set_unit = int(arch["set_unit"])
+    if "set_loc" in arch:
+        args.set_loc = int(arch["set_loc"])
+    if "set_hand" in arch:
+        args.set_hand = int(arch["set_hand"])
+    if "set_pair" in arch:
+        args.set_pair = int(arch["set_pair"])
+    print(
+        f"init {path}: arch {args.arch} emb {args.emb} hidden {args.hidden}"
+        + (
+            f" set_unit={args.set_unit} set_loc={args.set_loc} set_hand={args.set_hand}"
+            if is_set_kind(args.arch)
+            else ""
+        )
+    )
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--selftest", action="store_true", help="prove parity ok/fail branches without cargo")
@@ -1611,7 +1967,27 @@ def main() -> None:
         action="store_true",
         help="join each layout-3 row with the other seat of the same game/round into layout 4 (set arch only)",
     )
+    ap.add_argument(
+        "--siblings",
+        action="store_true",
+        help="train on sib_*.npy next to the shards (level + rank losses)",
+    )
+    ap.add_argument(
+        "--sib-level",
+        type=float,
+        default=0.5,
+        metavar="W1",
+        help="weight on sibling BCE vs search target (default 0.5; only with --siblings)",
+    )
+    ap.add_argument(
+        "--sib-rank",
+        type=float,
+        default=1.0,
+        metavar="W2",
+        help="weight on sibling within-root rank MSE (default 1.0; only with --siblings)",
+    )
     args = ap.parse_args()
+    apply_init_arch_defaults(args)
     if args.selftest:
         try:
             selftest()
@@ -1709,6 +2085,11 @@ def main() -> None:
             else ""
         )
         + ("  full-view" if full_view else "")
+        + (
+            f"  siblings level={args.sib_level} rank={args.sib_rank}"
+            if args.siblings
+            else ""
+        )
     )
 
     init_residual = False
@@ -1779,7 +2160,85 @@ def main() -> None:
         shuffle=False,
         num_workers=0,
     )
+    sib = None
+    sib_train_loader = None
+    sib_val_loader = None
+    sib_w1 = float(args.sib_level)
+    sib_w2 = float(args.sib_rank)
+    if args.siblings:
+        if shard_layout != LAYOUT_VERSION:
+            raise SystemExit(
+                f"--siblings needs layout-3 shards (got layout {shard_layout}; "
+                "sib_*.npy are always layout 3)"
+            )
+        sib_paths = find_sib_shards(data_dirs)
+        sib = load_sib_shards(sib_paths)
+        sib_partners = None
+        if full_view:
+            sib_partners, sib_unpaired = build_sib_partner_index(sib)
+            print(f"sibling full-view join: dropped {sib_unpaired} unpaired leaf rows")
+        nt = sib_nonterminal_pairs(sib)
+        if sib_partners is not None:
+            nt = paired_pairs(nt, sib_partners)
+        sib_train_pairs, sib_val_pairs = split_pairs_by_game(sib, nt, seed=args.seed)
+        if args.val_data:
+            held = game_id_set(val_fixed) if val_fixed is not None else set()
+            sib_train_pairs, n_s_ex = exclude_game_ids(sib, sib_train_pairs, held)
+            if n_s_ex:
+                print(f"excluded {n_s_ex} sibling train rows overlapping --val-data")
+        if len(sib_train_pairs) == 0:
+            raise SystemExit("--siblings: no non-terminal train rows after split")
+        sib_train_groups = groups_as_dataset_indices(
+            sib_train_pairs, group_sib_pairs(sib, sib_train_pairs)
+        )
+        sib_val_groups = groups_as_dataset_indices(
+            sib_val_pairs, group_sib_pairs(sib, sib_val_pairs)
+        )
+        if sib_train_groups:
+            sib_train_loader = DataLoader(
+                SibRowSet(sib, sib_train_pairs, sib_partners),
+                batch_sampler=GroupBatchSampler(
+                    sib_train_groups, args.batch, shuffle=True, seed=args.seed
+                ),
+                num_workers=0,
+            )
+        else:
+            # No n≥2 rank groups: still train the level loss on shuffled rows.
+            sib_train_loader = DataLoader(
+                SibRowSet(sib, sib_train_pairs, sib_partners),
+                batch_size=args.batch,
+                shuffle=True,
+                num_workers=0,
+            )
+        if len(sib_val_pairs) and sib_val_groups:
+            sib_val_loader = DataLoader(
+                SibRowSet(sib, sib_val_pairs, sib_partners),
+                batch_sampler=GroupBatchSampler(
+                    sib_val_groups, args.batch, shuffle=False, seed=0
+                ),
+                num_workers=0,
+            )
+        print(
+            f"siblings  rows {sib['n']}  nonterm train {len(sib_train_pairs)}  "
+            f"val {len(sib_val_pairs)}  rank-groups train {len(sib_train_groups)}  "
+            f"val {len(sib_val_groups)}"
+        )
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=args.weight_decay)
+
+    def _sib_losses(batch):
+        s_dense, s_ids, s_y, s_hand, s_root, s_seat, s_opp = batch
+        s_dense = s_dense.to(device)
+        s_ids = s_ids.to(device)
+        s_y = s_y.to(device)
+        s_hand = s_hand.to(device)
+        logit = model(s_dense, s_ids, id_dropout=id_dropout)
+        if residual:
+            logit = logit + logit_prob_t(s_hand)
+        level = torch.nn.functional.binary_cross_entropy_with_logits(logit, s_y)
+        pred = torch.sigmoid(logit)
+        gids = remap_group_ids(s_root.to(device), s_seat.to(device), s_opp.to(device))
+        rank = rank_loss(pred, s_y, gids)
+        return level, rank
 
     best_state = None
     best_loss = float("inf")
@@ -1789,7 +2248,11 @@ def main() -> None:
         model.train()
         total = 0.0
         n = 0
+        sib_level_acc = 0.0
+        sib_rank_acc = 0.0
+        sib_n = 0
         t_epoch = time.perf_counter()
+        sib_iter = iter(sib_train_loader) if sib_train_loader is not None else None
         for dense, ids, y, hand in train_loader:
             dense = dense.to(device)
             ids = ids.to(device)
@@ -1800,6 +2263,22 @@ def main() -> None:
             if residual:
                 logit = logit + logit_prob_t(hand)
             loss = torch.nn.functional.binary_cross_entropy_with_logits(logit, y)
+            if sib_iter is not None and (sib_w1 != 0.0 or sib_w2 != 0.0):
+                try:
+                    sb = next(sib_iter)
+                except StopIteration:
+                    sib_iter = iter(sib_train_loader)
+                    try:
+                        sb = next(sib_iter)
+                    except StopIteration:
+                        sib_iter = None
+                        sb = None
+                if sb is not None:
+                    level, rank = _sib_losses(sb)
+                    loss = loss + sib_w1 * level + sib_w2 * rank
+                    sib_level_acc += float(level.item()) * sb[2].numel()
+                    sib_rank_acc += float(rank.item())
+                    sib_n += sb[2].numel()
             loss.backward()
             opt.step()
             total += float(loss.item()) * y.numel()
@@ -1811,10 +2290,16 @@ def main() -> None:
             vl = log_loss(y_val[clean], val_p[clean])
         else:
             vl = float("inf")
+        extra = ""
+        if sib_n:
+            extra = (
+                f"  sib_level {sib_level_acc / max(sib_n, 1):.4f}  "
+                f"sib_rank {sib_rank_acc / max(len(train_loader), 1):.4f}"
+            )
         print(
             f"epoch {epoch:02d}  train_bce {total / max(n, 1):.4f}  val_logloss {vl:.4f}  "
             f"epoch_s {time.perf_counter() - t_epoch:.2f}"
-            f"{rss_suffix()}"
+            f"{extra}{rss_suffix()}"
         )
         if vl < best_loss - 1e-6:
             best_loss = vl
@@ -1855,6 +2340,45 @@ def main() -> None:
         hand_m = metrics(y_m, hand_m_arr)
     print("val net       " + fmt_row("", net_m).strip())
     print("val hand_eval " + fmt_row("", hand_m).strip())
+    sib_val_rank = None
+    sib_val_corr = None
+    if sib_val_loader is not None:
+        model.eval()
+        ps, ys, keys = [], [], []
+        with torch.no_grad():
+            for s_dense, s_ids, s_y, s_hand, s_root, s_seat, s_opp in sib_val_loader:
+                s_dense = s_dense.to(device)
+                s_ids = s_ids.to(device)
+                s_hand = s_hand.to(device)
+                logit = model(s_dense, s_ids, id_dropout=0.0)
+                if residual:
+                    logit = logit + logit_prob_t(s_hand)
+                ps.append(torch.sigmoid(logit).detach().cpu().numpy())
+                ys.append(s_y.numpy())
+                for a, b, c in zip(s_root.tolist(), s_seat.tolist(), s_opp.tolist()):
+                    keys.append((int(a), int(b), int(c)))
+        pred_v = np.concatenate(ps, axis=0)
+        y_v = np.concatenate(ys, axis=0)
+        uniq: dict[tuple, list[int]] = {}
+        for i, k in enumerate(keys):
+            uniq.setdefault(k, []).append(i)
+        groups_idx = [np.asarray(v, dtype=np.int64) for v in uniq.values() if len(v) >= 2]
+        if groups_idx:
+            gid_t = torch.zeros(len(keys), dtype=torch.long)
+            for gi, idxs in enumerate(groups_idx):
+                gid_t[torch.as_tensor(idxs, dtype=torch.long)] = gi
+            sib_val_rank = float(
+                rank_loss(
+                    torch.from_numpy(pred_v.astype(np.float32)),
+                    torch.from_numpy(y_v.astype(np.float32)),
+                    gid_t,
+                ).item()
+            )
+            sib_val_corr = within_root_corr(pred_v, y_v, groups_idx)
+        print(
+            f"val sib rank {sib_val_rank if sib_val_rank is not None else float('nan'):.4f}  "
+            f"within-root corr {sib_val_corr if sib_val_corr is not None else float('nan'):.4f}"
+        )
     print(fmt_row("net", net_m))
     print(fmt_row("hand_eval", hand_m))
     cal = calibration(y_m, p_m)
@@ -1920,6 +2444,11 @@ def main() -> None:
         "residual_base": model.residual_base if residual else None,
         "init": str(args.init) if args.init else None,
         "finetune_lr": args.finetune_lr,
+        "siblings": bool(args.siblings),
+        "sib_level": sib_w1 if args.siblings else None,
+        "sib_rank": sib_w2 if args.siblings else None,
+        "sib_val_rank": sib_val_rank,
+        "sib_val_corr": sib_val_corr,
         "val": {"net": net_m, "hand_eval": hand_m},
         "calibration": cal,
         "by_round": rnd,

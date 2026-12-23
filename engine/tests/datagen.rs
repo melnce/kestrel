@@ -106,6 +106,9 @@ fn datagen_npy_byte_identical_across_thread_counts() {
         policy_data: false,
         explore: 0.0,
         prior_file: None,
+        siblings: None,
+        sib_prob: 1.0,
+        sib_search: kestrel_engine::bot::siblings::default_sib_search(),
     };
     datagen::run(&mk(d1.clone(), 1)).unwrap();
     datagen::run(&mk(d4.clone(), 2)).unwrap();
@@ -166,6 +169,9 @@ fn datagen_npy_byte_identical_across_batch_sizes() {
         policy_data: false,
         explore: 0.0,
         prior_file: None,
+        siblings: None,
+        sib_prob: 1.0,
+        sib_search: kestrel_engine::bot::siblings::default_sib_search(),
     };
     datagen::run(&mk(d_big.clone(), GAME_BATCH)).unwrap();
     datagen::run(&mk(d_one.clone(), 1)).unwrap();
@@ -239,6 +245,9 @@ fn cfg(out: PathBuf, threads: usize, games: u64, records: u64) -> DatagenConfig 
         policy_data: false,
         explore: 0.0,
         prior_file: None,
+        siblings: None,
+        sib_prob: 1.0,
+        sib_search: kestrel_engine::bot::siblings::default_sib_search(),
     }
 }
 
@@ -788,5 +797,169 @@ fn datagen_explore_npy_identical_across_thread_counts() {
         let b = std::fs::read(d2.join("000000").join(name)).unwrap();
         assert_eq!(a, b, "{name} differs across thread counts with --explore 1");
     }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+fn sib_names(dir: &std::path::Path) -> Vec<String> {
+    let shard = dir.join("000000");
+    let mut names: Vec<String> = std::fs::read_dir(&shard)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("sib_"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn datagen_siblings_off_writes_no_sib_files_and_matches_on_normal_npy() {
+    let tmp = std::env::temp_dir().join(format!("kestrel-sib-ident-{}", std::process::id()));
+    let off = tmp.join("off");
+    let on = tmp.join("on");
+    let _ = std::fs::remove_dir_all(&tmp);
+    datagen::run(&cfg(off.clone(), 2, 3, 0)).unwrap();
+    let mut c = cfg(on.clone(), 2, 3, 0);
+    c.siblings = Some((2, 2));
+    c.sib_prob = 1.0;
+    datagen::run(&c).unwrap();
+    assert!(
+        sib_names(&off).is_empty(),
+        "without --siblings: {:?}",
+        sib_names(&off)
+    );
+    for name in NPY {
+        let a = std::fs::read(off.join("000000").join(name)).unwrap();
+        let b = std::fs::read(on.join("000000").join(name)).unwrap();
+        assert_eq!(a, b, "{name} differs with --siblings on random policies");
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn datagen_sibling_targets_sum_to_one_and_leaf_matches_reresolve() {
+    let tmp = std::env::temp_dir().join(format!("kestrel-sib-leaf-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let mut c = cfg(tmp.clone(), 1, 2, 2);
+    c.a = PolicySpec::parse("matrix").unwrap();
+    c.b = PolicySpec::parse("matrix").unwrap();
+    c.worlds = 2;
+    c.cands = 6;
+    c.layout = 3;
+    c.siblings = Some((2, 2));
+    c.sib_prob = 1.0;
+    datagen::run(&c).unwrap();
+    let shard = tmp.join("000000");
+    assert!(shard.join("sib_dense.npy").is_file());
+    assert!(shard.join("sib_roots.json").is_file());
+    let (n, cols, dense) = npy::read_f32_2d(shard.join("sib_dense.npy")).unwrap();
+    assert_eq!(cols, 510);
+    let (n2, icols, ids) = npy::read_u16_2d(shard.join("sib_ids.npy")).unwrap();
+    assert_eq!(n2, n);
+    assert_eq!(icols, 153);
+    let target = npy::read_f32_1d(shard.join("sib_target.npy")).unwrap();
+    let seat = npy::read_u8_1d(shard.join("sib_seat.npy")).unwrap();
+    let root = npy::read_u64_1d(shard.join("sib_root.npy")).unwrap();
+    let own = npy::read_u8_1d(shard.join("sib_own_plan.npy")).unwrap();
+    let opp = npy::read_u8_1d(shard.join("sib_opp_plan.npy")).unwrap();
+    let chance = npy::read_u64_1d(shard.join("sib_chance.npy")).unwrap();
+    let gid = npy::read_u64_1d(shard.join("sib_game_id.npy")).unwrap();
+    let round = npy::read_u16_1d(shard.join("sib_round.npy")).unwrap();
+    assert!(n > 0, "expected sibling rows from matrix self-play");
+    let mut paired = 0usize;
+    for i in 0..n {
+        if seat[i] != 0 {
+            continue;
+        }
+        let j = (0..n).find(|&j| {
+            seat[j] == 1
+                && root[j] == root[i]
+                && own[j] == opp[i]
+                && opp[j] == own[i]
+                && gid[j] == gid[i]
+                && round[j] == round[i]
+        });
+        let j = j.expect("missing other seat of a leaf");
+        let s = target[i] + target[j];
+        assert!(
+            (s - 1.0).abs() < 1e-5,
+            "targets {}+{}={s} want 1",
+            target[i],
+            target[j]
+        );
+        paired += 1;
+    }
+    assert!(paired > 0);
+
+    let db = CardDb::load_dir(&cards_dir()).unwrap();
+    let vocab = kestrel_engine::bot::encode::Vocab::from_db(&db);
+    let roots: Vec<kestrel_engine::bot::SibRootRecord> =
+        serde_json::from_str(&std::fs::read_to_string(shard.join("sib_roots.json")).unwrap())
+            .unwrap();
+    let by_root: std::collections::HashMap<u64, &kestrel_engine::bot::SibRootRecord> =
+        roots.iter().map(|r| (r.root_id, r)).collect();
+
+    let take = n.min(200);
+    let mut ok = 0usize;
+    for i in 0..take {
+        let rec_meta = by_root
+            .get(&root[i])
+            .expect("root missing from sib_roots.json");
+        let rec_path = tmp
+            .join("records")
+            .join(format!("game_{}.json", rec_meta.game_index));
+        let rec: record::Record =
+            serde_json::from_str(&std::fs::read_to_string(&rec_path).unwrap()).unwrap();
+        let upto = (round[i] as usize).saturating_sub(1);
+        let mut st = record::replay(&db, &rec, upto).unwrap();
+        assert_eq!(st.phase, Phase::Plan, "root round {}", round[i]);
+        st.rng = kestrel_engine::rng::Rng::new(chance[i]);
+        let (p0, p1) = if seat[i] == 0 {
+            (&rec_meta.p0[own[i] as usize], &rec_meta.p1[opp[i] as usize])
+        } else {
+            (&rec_meta.p0[opp[i] as usize], &rec_meta.p1[own[i] as usize])
+        };
+        kestrel_engine::game::resolve_round(&db, &mut st, [p0, p1]);
+        let mut obs = kestrel_engine::bot::encode::Obs::default();
+        kestrel_engine::bot::encode::encode_layout(&st, &db, seat[i] as usize, &vocab, &mut obs, 3);
+        let got_d = &dense[i * 510..(i + 1) * 510];
+        let got_i = &ids[i * 153..(i + 1) * 153];
+        assert_eq!(&obs.ids[..153], got_i, "leaf {i} ids mismatch");
+        for (a, b) in obs.dense[..510].iter().zip(got_d.iter()) {
+            assert_eq!(a.to_bits(), b.to_bits(), "leaf {i} dense mismatch");
+        }
+        ok += 1;
+    }
+    assert_eq!(ok, take);
+
+    let mut failed = 0usize;
+    for i in 0..take.saturating_sub(1) {
+        let rec_meta = by_root[&root[i]];
+        let rec_path = tmp
+            .join("records")
+            .join(format!("game_{}.json", rec_meta.game_index));
+        let rec: record::Record =
+            serde_json::from_str(&std::fs::read_to_string(&rec_path).unwrap()).unwrap();
+        let upto = (round[i] as usize).saturating_sub(1);
+        let mut st = record::replay(&db, &rec, upto).unwrap();
+        st.rng = kestrel_engine::rng::Rng::new(chance[i]);
+        let (p0, p1) = if seat[i] == 0 {
+            (&rec_meta.p0[own[i] as usize], &rec_meta.p1[opp[i] as usize])
+        } else {
+            (&rec_meta.p0[opp[i] as usize], &rec_meta.p1[own[i] as usize])
+        };
+        kestrel_engine::game::resolve_round(&db, &mut st, [p0, p1]);
+        let mut obs = kestrel_engine::bot::encode::Obs::default();
+        kestrel_engine::bot::encode::encode_layout(&st, &db, seat[i] as usize, &vocab, &mut obs, 3);
+        let j = i + 1;
+        let got_i = &ids[j * 153..(j + 1) * 153];
+        if obs.ids[..153] != got_i[..] {
+            failed += 1;
+        }
+    }
+    assert!(
+        failed > 0,
+        "shifting labels by one leaf did not fail: the identity check is vacuous"
+    );
     let _ = std::fs::remove_dir_all(&tmp);
 }

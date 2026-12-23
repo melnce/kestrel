@@ -192,6 +192,9 @@ def build_datagen_cmd(
     policy_data: bool = False,
     explore: float = 0.0,
     prior_file: str | None = None,
+    siblings: str | None = None,
+    sib_prob: float | None = None,
+    sib_search: str | None = None,
 ) -> list[str]:
     cmd = [
         "cargo",
@@ -235,6 +238,12 @@ def build_datagen_cmd(
         cmd += ["--explore", str(explore)]
     if prior_file:
         cmd += ["--prior-file", prior_file]
+    if siblings:
+        cmd += ["--siblings", siblings]
+    if sib_prob is not None:
+        cmd += ["--sib-prob", str(sib_prob)]
+    if sib_search:
+        cmd += ["--sib-search", sib_search]
     return cmd
 
 
@@ -515,6 +524,9 @@ def build_train_cmd(
     set_hand: int | None = None,
     set_pair: int | None = None,
     full_view: bool = False,
+    siblings: bool = False,
+    sib_level: float | None = None,
+    sib_rank: float | None = None,
 ) -> tuple[list[str], str]:
     """Assemble train_value.py argv and a one-line init summary (for logging)."""
     train_cmd = [
@@ -619,6 +631,12 @@ def build_train_cmd(
         train_cmd += ["--set-hand", str(set_hand)]
     if set_pair is not None:
         train_cmd += ["--set-pair", str(set_pair)]
+    if siblings:
+        train_cmd += ["--siblings"]
+        if sib_level is not None:
+            train_cmd += ["--sib-level", str(sib_level)]
+        if sib_rank is not None:
+            train_cmd += ["--sib-rank", str(sib_rank)]
     return train_cmd, init_line
 
 
@@ -942,6 +960,44 @@ def main() -> None:
         action="store_true",
         help="train from scratch (no --init/--finetune-lr); skip layout/residual init checks",
     )
+    ap.add_argument(
+        "--datagen-siblings",
+        default=None,
+        metavar="GxG",
+        help="pass --siblings GxG to datagen (default off)",
+    )
+    ap.add_argument(
+        "--sib-prob",
+        type=float,
+        default=None,
+        metavar="P",
+        help="pass --sib-prob P to datagen (only useful with --datagen-siblings)",
+    )
+    ap.add_argument(
+        "--sib-search",
+        default=None,
+        metavar="OPTS",
+        help="pass --sib-search OPTS to datagen (default worlds=2,cands=8 there)",
+    )
+    ap.add_argument(
+        "--siblings",
+        action="store_true",
+        help="pass --siblings to train_value.py (train on sib_*.npy; default off)",
+    )
+    ap.add_argument(
+        "--sib-level",
+        type=float,
+        default=None,
+        metavar="W1",
+        help="pass --sib-level W1 to train_value.py",
+    )
+    ap.add_argument(
+        "--sib-rank",
+        type=float,
+        default=None,
+        metavar="W2",
+        help="pass --sib-rank W2 to train_value.py",
+    )
     args = ap.parse_args()
     validate_policy_val_data_dirs(args.policy_val_data)
     if not 0.0 <= args.datagen_explore <= 1.0:
@@ -990,6 +1046,9 @@ def main() -> None:
         policy_data=args.policy_data,
         explore=args.datagen_explore,
         prior_file=args.datagen_prior_file,
+        siblings=args.datagen_siblings,
+        sib_prob=args.sib_prob,
+        sib_search=args.sib_search,
     )
     if args.print_datagen_cmd:
         print(f"datagen seat A: {a}", flush=True)
@@ -1050,6 +1109,9 @@ def main() -> None:
         set_hand=args.set_hand,
         set_pair=args.set_pair,
         full_view=args.full_view,
+        siblings=args.siblings,
+        sib_level=args.sib_level,
+        sib_rank=args.sib_rank,
     )
     print(init_line, flush=True)
     run(train_cmd)

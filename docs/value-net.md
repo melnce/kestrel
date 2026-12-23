@@ -219,6 +219,30 @@ cargo run --release --bin matchup -- --a matrix-net:nets/smoke.json --b matrix -
 
 `--policy-data` (default off) writes the policy-play files above (including `policy_svp.npy`). `py/loop.py --policy-data` passes it through. `--train-policy` / `--policy-net` are also default off. The datagen summary line is unchanged unless `--policy-data` is on, in which case it appends `, N policy rows`.
 
+### Sibling ranking (`--siblings`)
+
+Search picks a move by **ordering the leaves of one root**, not by knowing who is ahead in unrelated games. Datagen can emit that ranking signal without changing the game or the normal shards.
+
+`datagen --siblings GxG` (for example `3x3`; default **off**). After both plans are chosen and before the round resolves, with probability `--sib-prob P` (default 1.0) it takes up to G own plans per seat (the plan played, plus G−1 distinct rows drawn uniformly from that seat’s final `last_mix`) and resolves every pair from the true state with one shared chance seed. Skip the root if a seat has only one distinct candidate. Each non-terminal leaf is labelled by one cheap search per seat (`--sib-search`, default `worlds=2,cands=8`, the self-play net, the same deck info as the game): target for seat p is `(value_p + 1 - value_opp) / 2`. Terminal leaves get 1 / 0 / 0.5 and a flag; they are stored with features so identity tests can re-resolve them, but training skips them. Rows are always layout 3, both seats. Written next to the normal shard as `sib_*.npy` (`sib_dense`, `sib_ids`, `sib_target`, `sib_value`, `sib_value_opp`, `sib_game_id`, `sib_round`, `sib_seat`, `sib_root`, `sib_own_plan`, `sib_opp_plan`, `sib_terminal`, plus `sib_hand_eval`, `sib_chance`, `sib_roots.json`). The sibling RNG is a dedicated stream; **normal shards stay byte-identical** with and without `--siblings`. The summary line adds sibling rows, time share, and leaves/s.
+
+`train_value.py --siblings` trains on those files (mmap; groups stay together in a batch):
+
+- **Level** (`--sib-level W1`, default 0.5): BCE vs the search target.
+- **Rank** (`--sib-rank W2`, default 1.0): per `(root, seat, opponent-plan)` group, MSE of centred predicted probabilities vs centred targets, averaged over groups of size ≥ 2 so the scale does not grow with group size.
+
+The game-level train/val split (hash of `game_id`) applies to sibling rows too. Validation prints rank error and within-root correlation with the target. Works with `--arch set`, layout 3, `--full-view` (partner = the other seat of the same leaf), `--residual`, from scratch and with `--init` (init json supplies arch / emb / hidden / set_*). `--siblings` is refused on non-layout-3 shards.
+
+Yardstick (`engine/src/bin/sibeval.rs`):
+
+```
+cargo run --release --bin sibeval -- gen --roots N --plans 5 --playouts K --out DIR
+cargo run --release --bin sibeval -- score --data DIR --nets a.json,b.json
+```
+
+`gen` self-plays to a random round 2–7 (open lists, `worlds=4,cands=12`), picks one seat, 5 own plans (the two largest mix weights plus three random candidates of a `worlds=4,cands=24,anchors=12` search) against the other seat’s chosen plan, resolves, then K play-outs per leaf (`worlds=2,cands=8` both seats). Play-out k shares chance seed, policy seeds, and shuffle draws across siblings of a root; decks are reshuffled and unrevealed locations redrawn per play-out. Stores both seats’ layout-3 rows and the K results. `score` reports the noise-corrected within-root correlation, slope, prediction sd, RMSE of the root mean, and 95% bootstrap intervals over roots, including the difference vs the first net. Layout 3 and layout 4 nets both score from the stored rows (layout 4 via `join_layout4`). True variance of a root = sample variance of sibling play-out means minus two-way (no interaction) residual variance / K. Pooled correlation = mean covariance / sqrt(mean prediction variance × true variance).
+
+`py/loop.py` pass-through, default off: `--datagen-siblings`, `--sib-prob`, `--sib-search`, `--siblings`, `--sib-level`, `--sib-rank`.
+
 `--decks mix` is still 50% both-starter / 50% both-random (legacy, byte-identical `.npy` with `--layout 1`). `--deck-mix` is the training mix: community lists, themed random, and fully random. Per game the first seat is drawn from the mix weights; with probability `--same-category` the second seat uses the same category.
 
 `matchup --deck-pool DIR` deals both seats independently from that pool; seat-swapped pairs share the two lists (`g` and `g^1`). Closed `OppPrior.known_decks` is then the pool plus the two starter decks.
@@ -278,6 +302,32 @@ Windows PowerShell: see `py/README.md`.
 The smoke net is a plumbing check. It is **not** a strength claim. `train_value.py` runs a Rust/Python parity check (max abs diff `1e-4`; lengths must match) and perturbs the **output bias** so the fail-path does not depend on a live ReLU. `python py/train_value.py --selftest` proves both branches without cargo, for **flat, set, and set2** archs, plus `--init` mixing refusal.
 
 Datagen plays games in batches of 2,000 (RAM-bounded), writes shards as they fill, and prints per-batch progress. `.npy` output is independent of `--threads` and batch size for a given seed.
+
+## Sibling ranking smoke (this PR)
+
+`--init wasm/nets/strongest.json` refused: net vocab 261 vs current db/shards 262 (a new card). Trained **from scratch** with the same arch (set, emb 8, hidden 128,64, residual). Not a strength claim.
+
+| check | result |
+|---|---|
+| `cargo test --release --workspace` | 0 failed; `rulefast_identity` unchanged |
+| `cd py && python -m pytest -q` | 109 passed (then +1 for `u64_to_i64`) |
+| `python py/train_value.py --selftest` | ok |
+| `cargo check -p kestrel-wasm --target wasm32-unknown-unknown` | ok |
+| `sibeval gen` 150 roots, 24 play-outs, 2 threads | **150 roots, 745 leaves**, 3059 s |
+| `sibeval score` `wasm/nets/strongest.json` | corr **0.690** 95% [0.577, 0.780] (brief expected ~0.66 ± 0.06) |
+| datagen 1500 games, `--siblings 3x3`, `worlds=2,cands=8`, layout 3, seed 99 | **27820** samples, **233084** sib rows, **116542** leaves, 0.46 games/s, 20.0 leaves/s, 3262 s |
+
+Four from-scratch nets, 8 epochs, CPU, same split. Yardstick = the 150-root sibeval set (noise-corrected within-root corr). Δ vs (a) is a 1000-bootstrap over roots.
+
+| net | val logloss | val sib rank / corr | sibeval corr | 95% | Δ vs (a) |
+|---|---:|---:|---:|---|---|
+| strongest.json (live) | — | — | **0.690** | [0.577, 0.780] | — |
+| (a) normal rows only | 0.5969 | — | 0.601 | [0.457, 0.725] | — |
+| (b) + level 0.5 | 0.5972 | 0.0067 / 0.6055 | 0.583 | [0.438, 0.700] | −0.019 [−0.073, +0.031] |
+| (c) + rank 1.0 | 0.6010 | 0.0068 / 0.6038 | 0.604 | [0.464, 0.720] | +0.003 [−0.047, +0.050] |
+| (d) level 0.5 + rank 1.0 | **0.5820** | 0.0065 / 0.6186 | **0.616** | [0.479, 0.723] | +0.014 [−0.033, +0.066] |
+
+(b)–(d) did **not** beat (a) outside noise: (d) is a small point-estimate win, CIs cover 0. 300 paired games, `(d)` vs `strongest.json`, `worlds=4,cands=24,anchors=12`, `--deck-pool decks/meta`, seed 11: A 109 / B 191, pair score **0.3633** [0.3162, 0.4105], Elo **−97** [−134, −63]. Expected: 8-epoch scratch net vs the live net.
 
 ## Measured in this PR (smoke only)
 

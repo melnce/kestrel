@@ -86,6 +86,16 @@ pub struct DatagenConfig {
     pub explore: f64,
     /// Weighted closed-deck prior file. `None` keeps today's known-deck path.
     pub prior_file: Option<PathBuf>,
+    /// `Some((G0, G1))` emits a sibling grid each round with probability
+    /// [`Self::sib_prob`]. `None` (default) is off: no `sib_*.npy`, same RNG
+    /// streams as today, byte-identical normal shards.
+    pub siblings: Option<(usize, usize)>,
+    /// Per-round probability of emitting a sibling grid. Default 1.0. Only
+    /// draws from the sibling RNG stream, so `0` with `siblings: Some` still
+    /// leaves normal shards byte-identical to `siblings: None`.
+    pub sib_prob: f64,
+    /// Leaf-search options for sibling targets. Default `worlds=2,cands=8`.
+    pub sib_search: crate::bot::matrix::MatrixOptions,
 }
 
 pub use crate::bot::pnet::{
@@ -136,6 +146,12 @@ pub struct DatagenStats {
     pub policy_rows: usize,
     /// Seat-rounds where this seat actually played a mix plan other than the search choice.
     pub explored: u64,
+    /// Sibling seat-rows written (`2 ×` leaves, both seats, including terminals).
+    pub sib_rows: usize,
+    /// G×G cells labelled (terminals included).
+    pub sib_leaves: usize,
+    /// Wall time spent inside sibling resolve + leaf search, summed over games.
+    pub sib_secs: f64,
 }
 
 struct Sample {
@@ -173,6 +189,10 @@ struct GameOut {
     review: GameReview,
     record: Option<Record>,
     policy: Vec<PolicySample>,
+    siblings: Vec<crate::bot::siblings::SibSample>,
+    sib_roots: Vec<crate::bot::siblings::SibRootRecord>,
+    sib_secs: f64,
+    sib_leaves: usize,
 }
 
 struct GameMeta {
@@ -187,6 +207,8 @@ struct ShardBuf {
     games: Vec<GameMeta>,
     policy: Vec<PolicySample>,
     next_decision: i64,
+    siblings: Vec<crate::bot::siblings::SibSample>,
+    sib_roots: Vec<crate::bot::siblings::SibRootRecord>,
 }
 
 /// Deterministic id unique for `(seed, game_index)`.
@@ -210,6 +232,9 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
     }
     if !(0.0..=1.0).contains(&cfg.explore) {
         return Err(format!("--explore {}: want a probability in [0, 1]", cfg.explore).into());
+    }
+    if !(0.0..=1.0).contains(&cfg.sib_prob) {
+        return Err(format!("--sib-prob {}: want a probability in [0, 1]", cfg.sib_prob).into());
     }
     let db = CardDb::load_dir(&cfg.cards)?;
     let vocab = Vocab::from_db(&db);
@@ -288,11 +313,16 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
         games: Vec::new(),
         policy: Vec::new(),
         next_decision: 0,
+        siblings: Vec::new(),
+        sib_roots: Vec::new(),
     };
     let mut shard_idx = 0usize;
     let mut total_samples = 0usize;
     let mut total_policy_rows = 0usize;
     let mut total_explored = 0u64;
+    let mut total_sib_rows = 0usize;
+    let mut total_sib_leaves = 0usize;
+    let mut total_sib_secs = 0.0f64;
     let mut truncated = 0u64;
     let mut budget_hits = 0u64;
     let mut max_triggers_per_round = 0u32;
@@ -355,6 +385,8 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
                     &buf.samples,
                     &buf.games,
                     &buf.policy,
+                    &buf.siblings,
+                    &buf.sib_roots,
                     &vocab,
                     cfg,
                     &db,
@@ -366,6 +398,8 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
                 buf.games.clear();
                 buf.policy.clear();
                 buf.next_decision = 0;
+                buf.siblings.clear();
+                buf.sib_roots.clear();
             }
             total_samples += g.samples.len();
             total_explored += g.samples.iter().filter(|s| s.explored & 1 != 0).count() as u64;
@@ -391,6 +425,11 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
                 themes: g.review.themes.clone(),
             });
             buf.samples.extend(g.samples);
+            total_sib_rows += g.siblings.len();
+            total_sib_leaves += g.sib_leaves;
+            total_sib_secs += g.sib_secs;
+            buf.siblings.extend(g.siblings);
+            buf.sib_roots.extend(g.sib_roots);
             if let Some(rec) = g.record {
                 let path = cfg.out.join("records").join(format!("game_{idx}.json"));
                 std::fs::write(path, serde_json::to_string_pretty(&rec)?)?;
@@ -414,6 +453,8 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
             &buf.samples,
             &buf.games,
             &buf.policy,
+            &buf.siblings,
+            &buf.sib_roots,
             &vocab,
             cfg,
             &db,
@@ -451,6 +492,9 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
         shards: written,
         policy_rows: total_policy_rows,
         explored: total_explored,
+        sib_rows: total_sib_rows,
+        sib_leaves: total_sib_leaves,
+        sib_secs: total_sib_secs,
     };
     Ok(stats)
 }
@@ -568,6 +612,15 @@ fn play_one(
     } else {
         None
     };
+    // Independent of game / policy / explore streams. Constructed only when
+    // `--siblings` is on, so the off path is byte-identical to today.
+    let mut sib_rng = cfg
+        .siblings
+        .map(|_| Rng::new(gid ^ crate::bot::siblings::SIB_STREAM));
+    let mut siblings: Vec<crate::bot::siblings::SibSample> = Vec::new();
+    let mut sib_roots: Vec<crate::bot::siblings::SibRootRecord> = Vec::new();
+    let mut sib_secs = 0.0f64;
+    let mut sib_leaves = 0usize;
     while st.phase == Phase::Plan && st.round <= cfg.max_rounds {
         count_positions(db, &st, &mut positions);
         // Both seats are encoded from this same `st` before either `plan()`, so
@@ -628,6 +681,49 @@ fn play_one(
             }
         }
         rec_rounds.push([played[0].clone(), played[1].clone()]);
+        if let (Some((g0, g1)), Some(rng)) = (cfg.siblings, sib_rng.as_mut()) {
+            if bernoulli(rng, cfg.sib_prob) {
+                if let (Some((mix0, _)), Some((mix1, _))) = (mixes[0].as_ref(), mixes[1].as_ref()) {
+                    let p0 = crate::bot::siblings::pick_sibling_plans(&played[0], mix0, g0, rng);
+                    let p1 = crate::bot::siblings::pick_sibling_plans(&played[1], mix1, g1, rng);
+                    if let (Some(p0), Some(p1)) = (p0, p1) {
+                        let chance_seed = rng.next_u64();
+                        let search_seed = crate::bot::siblings::search_seeds(rng);
+                        let root_id = crate::bot::siblings::sibling_root_id(gid, st.round as u16);
+                        let t_sib = Instant::now();
+                        let rows = crate::bot::siblings::generate_sibling_grid(
+                            &st,
+                            db,
+                            vocab,
+                            loc_pool,
+                            [&p0, &p1],
+                            chance_seed,
+                            search_seed,
+                            cfg.deck_info,
+                            prior,
+                            [net_a.cloned(), net_b.cloned()],
+                            &cfg.sib_search,
+                            cfg.hand_eval,
+                            gid,
+                            st.round as u16,
+                            root_id,
+                        );
+                        sib_secs += t_sib.elapsed().as_secs_f64();
+                        sib_leaves += p0.len() * p1.len();
+                        sib_roots.push(crate::bot::siblings::SibRootRecord {
+                            root_id,
+                            game_id: gid,
+                            game_index: g,
+                            round: st.round as u16,
+                            chance_seed,
+                            p0,
+                            p1,
+                        });
+                        siblings.extend(rows);
+                    }
+                }
+            }
+        }
         let pre_mana = [st.players[0].mana, st.players[1].mana];
         let mut round_plays = [
             played[0]
@@ -727,6 +823,10 @@ fn play_one(
         review,
         record,
         policy,
+        siblings,
+        sib_roots,
+        sib_secs,
+        sib_leaves,
     })
 }
 
@@ -984,6 +1084,8 @@ fn write_shard(
     samples: &[Sample],
     games: &[GameMeta],
     policy: &[PolicySample],
+    siblings: &[crate::bot::siblings::SibSample],
+    sib_roots: &[crate::bot::siblings::SibRootRecord],
     vocab: &Vocab,
     cfg: &DatagenConfig,
     db: &CardDb,
@@ -1141,9 +1243,78 @@ fn write_shard(
             "svp": "policy_svp.npy",
         });
     }
+    if cfg.siblings.is_some() {
+        write_sib_files(&shard, siblings, sib_roots, cfg)?;
+        meta["siblings"] = json!({
+            "grid": format!("{}x{}", cfg.siblings.unwrap().0, cfg.siblings.unwrap().1),
+            "prob": cfg.sib_prob,
+            "search": cfg.sib_search.to_string(),
+            "rows": siblings.len(),
+            "roots": sib_roots.len(),
+            "layout": LAYOUT_VERSION,
+        });
+    }
     std::fs::write(
         shard.join("shard.json"),
         serde_json::to_string_pretty(&meta)?,
+    )?;
+    Ok(())
+}
+
+fn write_sib_files(
+    shard: &Path,
+    siblings: &[crate::bot::siblings::SibSample],
+    sib_roots: &[crate::bot::siblings::SibRootRecord],
+    _cfg: &DatagenConfig,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let n = siblings.len();
+    let mut dense = Vec::with_capacity(n * DENSE_LEN);
+    let mut ids = Vec::with_capacity(n * IDS_LEN);
+    let mut target = Vec::with_capacity(n);
+    let mut value = Vec::with_capacity(n);
+    let mut value_opp = Vec::with_capacity(n);
+    let mut game_id = Vec::with_capacity(n);
+    let mut round = Vec::with_capacity(n);
+    let mut seat = Vec::with_capacity(n);
+    let mut root = Vec::with_capacity(n);
+    let mut own_plan = Vec::with_capacity(n);
+    let mut opp_plan = Vec::with_capacity(n);
+    let mut terminal = Vec::with_capacity(n);
+    let mut hand_eval = Vec::with_capacity(n);
+    let mut chance = Vec::with_capacity(n);
+    for s in siblings {
+        dense.extend_from_slice(&s.dense);
+        ids.extend_from_slice(&s.ids);
+        target.push(s.target);
+        value.push(s.value);
+        value_opp.push(s.value_opp);
+        game_id.push(s.game_id);
+        round.push(s.round);
+        seat.push(s.seat);
+        root.push(s.root_id);
+        own_plan.push(s.own_plan);
+        opp_plan.push(s.opp_plan);
+        terminal.push(s.terminal);
+        hand_eval.push(s.hand_eval);
+        chance.push(s.chance_seed);
+    }
+    npy::write_f32_2d(shard.join("sib_dense.npy"), n, DENSE_LEN, &dense)?;
+    npy::write_u16_2d(shard.join("sib_ids.npy"), n, IDS_LEN, &ids)?;
+    npy::write_f32_1d(shard.join("sib_target.npy"), &target)?;
+    npy::write_f32_1d(shard.join("sib_value.npy"), &value)?;
+    npy::write_f32_1d(shard.join("sib_value_opp.npy"), &value_opp)?;
+    npy::write_u64_1d(shard.join("sib_game_id.npy"), &game_id)?;
+    npy::write_u16_1d(shard.join("sib_round.npy"), &round)?;
+    npy::write_u8_1d(shard.join("sib_seat.npy"), &seat)?;
+    npy::write_u64_1d(shard.join("sib_root.npy"), &root)?;
+    npy::write_u8_1d(shard.join("sib_own_plan.npy"), &own_plan)?;
+    npy::write_u8_1d(shard.join("sib_opp_plan.npy"), &opp_plan)?;
+    npy::write_u8_1d(shard.join("sib_terminal.npy"), &terminal)?;
+    npy::write_f32_1d(shard.join("sib_hand_eval.npy"), &hand_eval)?;
+    npy::write_u64_1d(shard.join("sib_chance.npy"), &chance)?;
+    std::fs::write(
+        shard.join("sib_roots.json"),
+        serde_json::to_string(&sib_roots)?,
     )?;
     Ok(())
 }

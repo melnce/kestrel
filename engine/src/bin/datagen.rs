@@ -7,12 +7,14 @@
 //!    [--deck-info closed|open] [--max-rounds R] [--layout 1|2|3]
 //!    [--hand-eval v1|v2] [--only-game I] [--records K] [--print-tags]
 //!    [--policy-data] [--explore P] [--prior-file FILE]
+//!    [--siblings GxG] [--sib-prob P] [--sib-search worlds=2,cands=8]
 
 use std::path::PathBuf;
 use std::time::Instant;
 
 use kestrel_engine::bot::datagen::{self, DatagenConfig, DeckMode, GAME_BATCH, SHARD_ROWS};
 use kestrel_engine::bot::decks::{print_tag_table, resolve_pool_dir, DeckMix};
+use kestrel_engine::bot::siblings::{default_sib_search, parse_sib_search, parse_siblings_spec};
 use kestrel_engine::bot::{DeckInfo, EvalVersion, PolicySpec};
 use kestrel_engine::db::CardDb;
 
@@ -44,6 +46,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut policy_data = false;
     let mut explore = 0.0f64;
     let mut prior_file: Option<PathBuf> = None;
+    let mut siblings: Option<(usize, usize)> = None;
+    let mut sib_prob = 1.0f64;
+    let mut sib_search = default_sib_search();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < args.len() {
@@ -105,6 +110,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     "--prior-file" => prior_file = Some(PathBuf::from(&v)),
+                    "--siblings" => siblings = Some(parse_siblings_spec(&v)?),
+                    "--sib-prob" => {
+                        sib_prob = v.parse()?;
+                        if !(0.0..=1.0).contains(&sib_prob) {
+                            return Err(format!(
+                                "--sib-prob {sib_prob}: want a probability in [0, 1]"
+                            )
+                            .into());
+                        }
+                    }
+                    "--sib-search" => sib_search = parse_sib_search(&v)?,
                     other => return Err(format!("unknown argument {other}").into()),
                 }
                 i += 2;
@@ -143,6 +159,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         policy_data,
         explore,
         prior_file,
+        siblings,
+        sib_prob,
+        sib_search,
     };
     let decks_s = match cfg.deck_mix {
         Some(m) => m.as_arg(),
@@ -160,12 +179,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             out.display()
         ),
     }
+    if let Some((g0, g1)) = cfg.siblings {
+        eprintln!(
+            "siblings {g0}x{g1}  sib-prob={sib_prob}  sib-search={}",
+            cfg.sib_search
+        );
+    }
     let t = Instant::now();
     let stats = datagen::run(&cfg)?;
     let secs = t.elapsed().as_secs_f64();
+    let sib_suffix = if cfg.siblings.is_some() {
+        let share = if secs > 0.0 {
+            100.0 * stats.sib_secs / secs
+        } else {
+            0.0
+        };
+        let lps = if stats.sib_secs > 0.0 {
+            stats.sib_leaves as f64 / stats.sib_secs
+        } else {
+            0.0
+        };
+        format!(
+            ", {} sib rows, {} sib leaves, {share:.1}% sib time, {lps:.1} leaves/s",
+            stats.sib_rows, stats.sib_leaves
+        )
+    } else {
+        String::new()
+    };
     if cfg.policy_data {
         println!(
-            "{} games, {} samples, {} truncated, {} budget_hits, max_triggers {} in {} shards, {secs:.2}s ({:.2} games/s, {:.1} samples/s), {} policy rows, {} explored",
+            "{} games, {} samples, {} truncated, {} budget_hits, max_triggers {} in {} shards, {secs:.2}s ({:.2} games/s, {:.1} samples/s), {} policy rows, {} explored{sib_suffix}",
             stats.games,
             stats.samples,
             stats.truncated,
@@ -179,7 +222,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     } else {
         println!(
-            "{} games, {} samples, {} truncated, {} budget_hits, max_triggers {} in {} shards, {secs:.2}s ({:.2} games/s, {:.1} samples/s), {} explored",
+            "{} games, {} samples, {} truncated, {} budget_hits, max_triggers {} in {} shards, {secs:.2}s ({:.2} games/s, {:.1} samples/s), {} explored{sib_suffix}",
             stats.games,
             stats.samples,
             stats.truncated,
