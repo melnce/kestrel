@@ -16,7 +16,9 @@ use crate::bot::mutate::mutate_neighbour_pool;
 use crate::bot::net::ValueNet;
 use crate::bot::pnet::PolicyNet;
 use crate::bot::score::payoff_me;
-use crate::bot::score::{inline_scorer, PairScorer, ScoreCtx, ScoreJob, ThreadScorer};
+use crate::bot::score::{
+    inline_scorer, LeafSearchCtx, LeafSearchJob, PairScorer, ScoreCtx, ScoreJob, ThreadScorer,
+};
 use crate::bot::{
     argmax, leaf_value, mulligan_cost_over, resolve_leaf, sample_discrete, unique_mulligan_masks,
     Policy,
@@ -25,7 +27,7 @@ use crate::db::{CardDb, CardId, LocId};
 use crate::game;
 use crate::plan::{hand_cost, validate, Plan, Play};
 use crate::rng::Rng;
-use crate::state::{State, BARRIERS_TO_LOSE};
+use crate::state::{Phase, State, BARRIERS_TO_LOSE};
 
 const PHASE_DET: usize = 0;
 const PHASE_OURS: usize = 1;
@@ -128,6 +130,39 @@ pub(crate) fn bump_resolve() {
     });
 }
 
+/// Fresh next-round matrix search from `seat` at an already-resolved leaf.
+///
+/// Matches the prototype: `MatrixPolicy::new(1)`, apply `worlds`/`cands` only,
+/// copy `deck_info` / `value` / `prior`, then `reseed(seed)`. Eval weights stay
+/// `Default` (the prototype does not copy them).
+pub fn leaf_subsearch_value(
+    st: &State,
+    db: &CardDb,
+    seat: usize,
+    loc_pool: &[LocId],
+    seed: u64,
+    deck_info: DeckInfo,
+    prior: Option<&OppPrior>,
+    net: Option<Arc<ValueNet>>,
+    sub_worlds: usize,
+    sub_cands: usize,
+) -> f32 {
+    let mut m = MatrixPolicy::new(1);
+    m.apply_options(&MatrixOptions {
+        worlds: Some(sub_worlds),
+        cands: Some(sub_cands),
+        ..Default::default()
+    });
+    m.deck_info = deck_info;
+    m.value = net;
+    if let Some(p) = prior {
+        m.prior = Some(p.clone());
+    }
+    m.reseed(seed);
+    let _ = m.plan(st, db, seat, loc_pool);
+    m.last_root_value.unwrap_or(0.5)
+}
+
 /// How the payoff tensor is turned into a matrix game.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Solve {
@@ -183,6 +218,18 @@ pub struct MatrixOptions {
     pub deep_iters: usize,
     /// Blend `A ← (1−a)·A + a·v₂`. Default `1.0` (replace).
     pub deep_mix: f32,
+    /// After the round-1 solve, re-score the top-K own × top-K opponent mix
+    /// cells with a small next-round search in the first W worlds. `0` is off.
+    /// Only `solve=pooled`; incompatible with `deep>0`.
+    pub top2: usize,
+    /// Root worlds used for the next-round refine. Default 3.
+    pub top2w: usize,
+    /// Candidates per seat in each next-round sub-search. Default 8.
+    pub top2c: usize,
+    /// Worlds inside each next-round sub-search. Default 2.
+    pub top2sw: usize,
+    /// Blend `A ← A + mix·(v₂−A)` on the refined cells. Default `1.0`.
+    pub top2mix: f32,
     /// After the oracle rounds, search the neighbourhood of the solved mix
     /// and add up to this many improving rows (and columns). `0` is off.
     /// Only `solve=pooled`.
@@ -234,6 +281,11 @@ impl Default for MatrixOptions {
             deep_cands: 4,
             deep_iters: 300,
             deep_mix: 1.0,
+            top2: 0,
+            top2w: 3,
+            top2c: 8,
+            top2sw: 2,
+            top2mix: 1.0,
             mutate: 0,
             mutate_support: 4,
             mutate_cap: 128,
@@ -299,6 +351,11 @@ impl MatrixOptions {
                 "deep_cands" => opts.deep_cands = parse_usize(k, v)?.max(1),
                 "deep_iters" => opts.deep_iters = parse_usize(k, v)?,
                 "deep_mix" => opts.deep_mix = parse_f32(k, v)?,
+                "top2" => opts.top2 = parse_usize(k, v)?,
+                "top2w" => opts.top2w = parse_usize(k, v)?,
+                "top2c" => opts.top2c = parse_usize(k, v)?,
+                "top2sw" => opts.top2sw = parse_usize(k, v)?,
+                "top2mix" => opts.top2mix = parse_f32(k, v)?,
                 "mutate" => opts.mutate = parse_usize(k, v)?,
                 "mutate_support" => opts.mutate_support = parse_usize(k, v)?.max(1),
                 "mutate_cap" => opts.mutate_cap = parse_usize(k, v)?,
@@ -334,6 +391,19 @@ impl MatrixOptions {
             return Err(format!(
                 "matrix option mutate={}: only supported with deep=0 (got deep={})",
                 opts.mutate, opts.deep
+            ));
+        }
+        if opts.top2 > 0 && opts.solve != Solve::Pooled {
+            return Err(format!(
+                "matrix option top2={}: only supported with solve=pooled (got solve={})",
+                opts.top2,
+                solve_name(opts.solve)
+            ));
+        }
+        if opts.top2 > 0 && opts.deep > 0 {
+            return Err(format!(
+                "matrix option top2={}: only supported with deep=0 (got deep={})",
+                opts.top2, opts.deep
             ));
         }
         Ok(opts)
@@ -383,6 +453,21 @@ impl fmt::Display for MatrixOptions {
         }
         if self.deep_mix != 1.0 {
             parts.push(format!("deep_mix={}", self.deep_mix));
+        }
+        if self.top2 != 0 {
+            parts.push(format!("top2={}", self.top2));
+        }
+        if self.top2w != 3 {
+            parts.push(format!("top2w={}", self.top2w));
+        }
+        if self.top2c != 8 {
+            parts.push(format!("top2c={}", self.top2c));
+        }
+        if self.top2sw != 2 {
+            parts.push(format!("top2sw={}", self.top2sw));
+        }
+        if self.top2mix != 1.0 {
+            parts.push(format!("top2mix={}", self.top2mix));
         }
         if self.mutate != 0 {
             parts.push(format!("mutate={}", self.mutate));
@@ -592,6 +677,14 @@ pub struct MatrixPolicy {
     pub deep_cands: usize,
     pub deep_iters: usize,
     pub deep_mix: f32,
+    /// Re-score top-K mix cells with a next-round search. `0` = off.
+    pub top2: usize,
+    pub top2w: usize,
+    pub top2c: usize,
+    pub top2sw: usize,
+    pub top2mix: f32,
+    /// Location pool captured on the first `plan` when `top2>0` (prototype).
+    t2_pool: Vec<LocId>,
     /// Neighbourhood search of the solved mix. `0` = off.
     pub mutate: usize,
     pub mutate_support: usize,
@@ -664,6 +757,12 @@ impl MatrixPolicy {
             deep_cands: 4,
             deep_iters: 300,
             deep_mix: 1.0,
+            top2: 0,
+            top2w: 3,
+            top2c: 8,
+            top2sw: 2,
+            top2mix: 1.0,
+            t2_pool: Vec::new(),
             mutate: 0,
             mutate_support: 4,
             mutate_cap: 128,
@@ -763,6 +862,11 @@ impl MatrixPolicy {
         self.deep_cands = opts.deep_cands.max(1);
         self.deep_iters = opts.deep_iters;
         self.deep_mix = opts.deep_mix;
+        self.top2 = opts.top2;
+        self.top2w = opts.top2w;
+        self.top2c = opts.top2c;
+        self.top2sw = opts.top2sw;
+        self.top2mix = opts.top2mix;
         self.mutate = opts.mutate;
         self.mutate_support = opts.mutate_support.max(1);
         self.mutate_cap = opts.mutate_cap;
@@ -796,7 +900,7 @@ impl MatrixPolicy {
     }
 
     fn use_legacy_matrix(&self) -> bool {
-        self.solve == Solve::Pooled && self.oracle_iters == 0 && self.mutate == 0
+        self.solve == Solve::Pooled && self.oracle_iters == 0 && self.mutate == 0 && self.top2 == 0
     }
 
     /// Rows added by the last `mutate` pass. `0` when `mutate=0`.
@@ -998,6 +1102,9 @@ impl Policy for MatrixPolicy {
     }
 
     fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Plan {
+        if self.top2 > 0 && self.t2_pool.is_empty() {
+            self.t2_pool = loc_pool.to_vec();
+        }
         if let Some(msg) = layout4_value_for_candidates_error(
             self.value_for_candidates,
             self.value.as_ref().map(|n| n.layout_version),
@@ -1025,6 +1132,19 @@ impl Policy for MatrixPolicy {
             panic!(
                 "matrix option deep={}: only supported with solve=pooled and oracle=0",
                 self.deep
+            );
+        }
+        if self.top2 > 0 && self.solve != Solve::Pooled {
+            panic!(
+                "matrix option top2={}: only supported with solve=pooled (got solve={})",
+                self.top2,
+                solve_name(self.solve)
+            );
+        }
+        if self.top2 > 0 && self.deep > 0 {
+            panic!(
+                "matrix option top2={}: only supported with deep=0 (got deep={})",
+                self.top2, self.deep
             );
         }
         self.ensure_prior(db);
@@ -1535,6 +1655,18 @@ impl MatrixPolicy {
             self.last_mutate_delta = Some(solved.value - v_before_mu);
             self.last_mutate_mix = mutate_mix_mass(&sources, &solved.p);
         }
+        if self.top2 > 0 {
+            self.top2_resolve(
+                db,
+                me,
+                worlds,
+                &mine,
+                &theirs,
+                &payoffs,
+                &mut solved,
+                scorer,
+            );
+        }
         let value_after = solved.value.clamp(0.0, 1.0);
         self.last_root_value = Some(value_after);
         self.last_root_mix = Some((mine.clone(), solved.p.clone()));
@@ -1581,6 +1713,129 @@ impl MatrixPolicy {
             clock,
         );
         pruned
+    }
+
+    fn top2_resolve(
+        &mut self,
+        db: &CardDb,
+        me: usize,
+        worlds: &[State],
+        mine: &[Plan],
+        theirs: &[Vec<Plan>],
+        payoffs: &[Vec<Vec<f32>>],
+        solved: &mut Solved,
+        scorer: &dyn PairScorer,
+    ) {
+        let k = self.top2;
+        let wn = self.top2w;
+        let c = self.top2c;
+        let sw = self.top2sw;
+        let mix = self.top2mix;
+        let a = pool_payoffs(payoffs);
+        let (p, q) = (solved.p.clone(), solved.q[0].clone());
+        let row_ev: Vec<f32> = a
+            .iter()
+            .map(|r| r.iter().zip(&q).map(|(x, y)| x * y).sum())
+            .collect();
+        let col_ev: Vec<f32> = (0..q.len())
+            .map(|j| (0..p.len()).map(|i| p[i] * a[i][j]).sum())
+            .collect();
+        let pick = |w: &[f32], ev: &dyn Fn(usize) -> f32| {
+            let mut ix: Vec<usize> = (0..w.len()).collect();
+            ix.sort_by(|&x, &y| {
+                let (kx, ky) = (
+                    if w[x] > 0.02 { w[x] } else { 0.0 },
+                    if w[y] > 0.02 { w[y] } else { 0.0 },
+                );
+                ky.partial_cmp(&kx)
+                    .unwrap()
+                    .then(ev(y).partial_cmp(&ev(x)).unwrap())
+                    .then(x.cmp(&y))
+            });
+            ix.truncate(k);
+            ix
+        };
+        let rows = pick(&p, &|i| row_ev[i]);
+        let cols = pick(&q, &|j| -col_ev[j]);
+        if rows.len() < 2 {
+            return;
+        }
+        let wn = wn.min(worlds.len()).max(1);
+        let pool = self.t2_pool.clone();
+        let mut sub = vec![vec![0.0f32; cols.len()]; rows.len()];
+        let base = self.rng.next_u64();
+        let empty: Plan = Vec::new();
+        let mut jobs: Vec<LeafSearchJob<'_>> = Vec::new();
+        let mut cells: Vec<(usize, usize, f32, bool)> = Vec::new();
+        for w in 0..wn {
+            for (ri, &i) in rows.iter().enumerate() {
+                for (cj, &j) in cols.iter().enumerate() {
+                    let tj = theirs[w].len().saturating_sub(1).min(j);
+                    let old = payoffs[w][i][tj];
+                    let tp = theirs[w].get(tj).unwrap_or(&empty);
+                    let leaf =
+                        crate::bot::score::resolve_leaf_state(&worlds[w], db, me, &mine[i], tp);
+                    let terminal = leaf.phase != Phase::Plan;
+                    cells.push((ri, cj, old, terminal));
+                    if terminal {
+                        continue;
+                    }
+                    for seat in 0..2 {
+                        jobs.push(LeafSearchJob {
+                            world: w,
+                            mine: &mine[i],
+                            theirs: tp,
+                            seat,
+                            seed: base ^ ((w as u64) << 8 | seat as u64),
+                        });
+                    }
+                }
+            }
+        }
+        let vals = if jobs.is_empty() {
+            Vec::new()
+        } else {
+            let lctx = LeafSearchCtx {
+                worlds,
+                db,
+                me,
+                loc_pool: &pool,
+                weights: &self.weights,
+                net: self.value.clone(),
+                deck_info: self.deck_info,
+                prior: self.prior.as_ref(),
+                sub_worlds: sw,
+                sub_cands: c,
+            };
+            scorer.score_leaves(&lctx, &jobs)
+        };
+        let mut ji = 0usize;
+        for (ri, cj, old, terminal) in cells {
+            let v2 = if terminal {
+                old
+            } else {
+                let v = [vals[ji], vals[ji + 1]];
+                ji += 2;
+                0.5 * (v[me] + 1.0 - v[1 - me])
+            };
+            sub[ri][cj] += mix * (v2 - old) / wn as f32;
+        }
+        for (ri, &i) in rows.iter().enumerate() {
+            for (cj, &j) in cols.iter().enumerate() {
+                sub[ri][cj] += a[i][j];
+            }
+        }
+        let (sp, sq) = regret_matching(&sub, self.iters);
+        solved.value = mix_value(&sub, &sp, &sq);
+        solved.p = vec![0.0; p.len()];
+        for (ri, &i) in rows.iter().enumerate() {
+            solved.p[i] = sp[ri];
+        }
+        let mut nq = vec![0.0; q.len()];
+        for (cj, &j) in cols.iter().enumerate() {
+            nq[j] = sq[cj];
+        }
+        solved.q[0] = nq;
     }
 
     fn oracle_round(
@@ -3253,6 +3508,10 @@ mod tests {
             "deep=6,deep_cands=8",
             "deep=6,deep_cands=8,deep_iters=100,deep_mix=0.5",
             "worlds=4,cands=24,deep=6",
+            "top2=5",
+            "top2=5,top2w=4",
+            "top2=5,top2w=4,top2c=6,top2sw=3,top2mix=0.5",
+            "oracle=2,worlds=8,cands=32,mull=256,top2=5,mutate=8,anchors=16",
             "mutate=8",
             "mutate=8,mutate_support=2,mutate_cap=10",
             "mutate=8,mutate_opp=0",
@@ -3304,6 +3563,22 @@ mod tests {
         assert!(e.contains("solve=world"), "{e}");
         let e = MatrixOptions::parse("deep=6,mutate=4").unwrap_err();
         assert!(e.contains("deep=0") && e.contains("mutate=4"), "{e}");
+        let t = MatrixOptions::parse("top2=5").unwrap();
+        assert_eq!(t.top2, 5);
+        assert_eq!(t.top2w, 3);
+        assert_eq!(t.top2c, 8);
+        assert_eq!(t.top2sw, 2);
+        assert_eq!(t.top2mix, 1.0);
+        assert_eq!(t.to_string(), "top2=5");
+        let tw = MatrixOptions::parse("top2=5,top2w=4").unwrap();
+        assert_eq!(tw.top2w, 4);
+        assert_eq!(tw.to_string(), "top2=5,top2w=4");
+        let e = MatrixOptions::parse("solve=hand,top2=5").unwrap_err();
+        assert!(e.contains("solve=pooled") && e.contains("top2=5"), "{e}");
+        let e = MatrixOptions::parse("solve=world,top2=1").unwrap_err();
+        assert!(e.contains("solve=world"), "{e}");
+        let e = MatrixOptions::parse("deep=6,top2=5").unwrap_err();
+        assert!(e.contains("deep=0") && e.contains("top2=5"), "{e}");
         let m = MatrixOptions::parse("mutate=8").unwrap();
         assert_eq!(m.mutate, 8);
         assert_eq!(m.mutate_support, 4);

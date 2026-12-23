@@ -1,10 +1,15 @@
 /** SharedArrayBuffer protocol for helper pair-scoring. Coordinator only. */
 
 export const CHUNK = 8;
+/** Leaf searches steal one unique (world, plan, plan) at a time. */
+export const LEAF_CHUNK = 1;
 /** Cap for one batch. Large 4-helper decisions were ~2.0s median on 4 cores; a
  * single fused neighbour/climb batch is well under that. 2500ms sits in the
  * 2–3s band the review asked for. */
 export const BATCH_TIMEOUT_MS = 2_500;
+/** Next-round leaf jobs are 10–50 ms each; a 5×5×3 batch is hundreds of
+ * searches. 20s sits above a one-core worst case without hanging forever. */
+export const LEAF_BATCH_TIMEOUT_MS = 20_000;
 
 export const OFF = {
   wake: 0,
@@ -31,6 +36,7 @@ export function helperCount(hw = navigator.hardwareConcurrency || 1, override?: 
 export function parseParFlags(search: string): {
   helpers?: number;
   large: boolean;
+  top2: boolean;
   forceOff: boolean;
   blockHelpers: boolean;
 } {
@@ -40,6 +46,7 @@ export function parseParFlags(search: string): {
   return {
     helpers: helpers != null && Number.isFinite(helpers) ? helpers : undefined,
     large: q.get("bigsearch") === "1" || q.get("bigsearch") === "true",
+    top2: q.get("top2") === "1" || q.get("top2") === "true",
     forceOff: q.get("par") === "0" || q.get("par") === "off",
     blockHelpers: q.get("par") === "block",
   };
@@ -88,6 +95,29 @@ export function stealLoop(
     const vals = score(i, s);
     for (let k = 0; k < s - i; k++) {
       write(i + k, Number(vals[k]));
+    }
+  }
+  if (Atomics.sub(ia, OFF.remaining, 1) === 1) {
+    Atomics.store(ia, OFF.done, 1);
+    Atomics.notify(ia, OFF.done);
+  }
+}
+
+/** Steal one unique leaf at a time. `scoreLeaf(i)` returns packed
+ * `[nSeats, out0, v0, out1, v1, …]`. */
+export function stealLoopLeaves(
+  ia: Int32Array,
+  scoreLeaf: (i: number) => Float32Array | number[],
+  write: (i: number, v: number) => void,
+): void {
+  const end = Atomics.load(ia, OFF.jobEnd);
+  while (Atomics.load(ia, OFF.die) === 0) {
+    const i = Atomics.add(ia, OFF.next, 1);
+    if (i >= end) break;
+    const packed = scoreLeaf(i);
+    const n = Number(packed[0]) | 0;
+    for (let k = 0; k < n; k++) {
+      write(Number(packed[1 + 2 * k]), Number(packed[2 + 2 * k]));
     }
   }
   if (Atomics.sub(ia, OFF.remaining, 1) === 1) {
