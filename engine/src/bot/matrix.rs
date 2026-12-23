@@ -183,6 +183,11 @@ pub struct MatrixOptions {
     pub deep_iters: usize,
     /// Blend `A ← (1−a)·A + a·v₂`. Default `1.0` (replace).
     pub deep_mix: f32,
+    pub top2: usize,
+    pub top2w: usize,
+    pub top2c: usize,
+    pub top2sw: usize,
+    pub top2mix: f32,
     /// After the oracle rounds, search the neighbourhood of the solved mix
     /// and add up to this many improving rows (and columns). `0` is off.
     /// Only `solve=pooled`.
@@ -233,6 +238,11 @@ impl Default for MatrixOptions {
             deep: 0,
             deep_cands: 4,
             deep_iters: 300,
+            top2: 0,
+            top2w: 4,
+            top2c: 8,
+            top2sw: 2,
+            top2mix: 1.0,
             deep_mix: 1.0,
             mutate: 0,
             mutate_support: 4,
@@ -299,6 +309,11 @@ impl MatrixOptions {
                 "deep_cands" => opts.deep_cands = parse_usize(k, v)?.max(1),
                 "deep_iters" => opts.deep_iters = parse_usize(k, v)?,
                 "deep_mix" => opts.deep_mix = parse_f32(k, v)?,
+                "top2" => opts.top2 = parse_usize(k, v)?,
+                "top2w" => opts.top2w = parse_usize(k, v)?,
+                "top2c" => opts.top2c = parse_usize(k, v)?,
+                "top2sw" => opts.top2sw = parse_usize(k, v)?,
+                "top2mix" => opts.top2mix = parse_f32(k, v)?,
                 "mutate" => opts.mutate = parse_usize(k, v)?,
                 "mutate_support" => opts.mutate_support = parse_usize(k, v)?.max(1),
                 "mutate_cap" => opts.mutate_cap = parse_usize(k, v)?,
@@ -555,6 +570,8 @@ impl Cstats {
 /// db on the first `plan`/`mulligan` if unset. `OppPrior` is only used in Closed.
 #[derive(Clone)]
 pub struct MatrixPolicy {
+    t2: (usize, usize, usize, usize, f32),
+    t2_pool: Vec<LocId>,
     pub worlds: usize,
     pub cands: usize,
     pub iters: usize,
@@ -633,6 +650,8 @@ pub struct MatrixPolicy {
 impl MatrixPolicy {
     pub fn new(seed: u64) -> Self {
         MatrixPolicy {
+            t2: (0, 0, 0, 0, 0.0),
+            t2_pool: Vec::new(),
             worlds: 8,
             cands: 12,
             iters: 2000,
@@ -763,6 +782,7 @@ impl MatrixPolicy {
         self.deep_cands = opts.deep_cands.max(1);
         self.deep_iters = opts.deep_iters;
         self.deep_mix = opts.deep_mix;
+        self.t2 = (opts.top2, opts.top2w, opts.top2c, opts.top2sw, opts.top2mix);
         self.mutate = opts.mutate;
         self.mutate_support = opts.mutate_support.max(1);
         self.mutate_cap = opts.mutate_cap;
@@ -796,7 +816,7 @@ impl MatrixPolicy {
     }
 
     fn use_legacy_matrix(&self) -> bool {
-        self.solve == Solve::Pooled && self.oracle_iters == 0 && self.mutate == 0
+        self.solve == Solve::Pooled && self.oracle_iters == 0 && self.mutate == 0 && self.t2.0 == 0
     }
 
     /// Rows added by the last `mutate` pass. `0` when `mutate=0`.
@@ -998,6 +1018,9 @@ impl Policy for MatrixPolicy {
     }
 
     fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Plan {
+        if self.t2.0 > 0 && self.t2_pool.is_empty() {
+            self.t2_pool = loc_pool.to_vec();
+        }
         if let Some(msg) = layout4_value_for_candidates_error(
             self.value_for_candidates,
             self.value.as_ref().map(|n| n.layout_version),
@@ -1535,6 +1558,9 @@ impl MatrixPolicy {
             self.last_mutate_delta = Some(solved.value - v_before_mu);
             self.last_mutate_mix = mutate_mix_mass(&sources, &solved.p);
         }
+        if self.t2.0 > 0 {
+            self.top2_resolve(db, me, worlds, &mine, &theirs, &payoffs, &mut solved);
+        }
         let value_after = solved.value.clamp(0.0, 1.0);
         self.last_root_value = Some(value_after);
         self.last_root_mix = Some((mine.clone(), solved.p.clone()));
@@ -1581,6 +1607,93 @@ impl MatrixPolicy {
             clock,
         );
         pruned
+    }
+
+    fn top2_resolve(
+        &mut self,
+        db: &CardDb,
+        me: usize,
+        worlds: &[State],
+        mine: &[Plan],
+        theirs: &[Vec<Plan>],
+        payoffs: &[Vec<Vec<f32>>],
+        solved: &mut Solved,
+    ) {
+        let (k, wn, c, sw, mix) = self.t2;
+        let a = pool_payoffs(payoffs);
+        let (p, q) = (solved.p.clone(), solved.q[0].clone());
+        let row_ev: Vec<f32> = a.iter().map(|r| r.iter().zip(&q).map(|(x, y)| x * y).sum()).collect();
+        let col_ev: Vec<f32> = (0..q.len()).map(|j| (0..p.len()).map(|i| p[i] * a[i][j]).sum()).collect();
+        let pick = |w: &[f32], ev: &dyn Fn(usize) -> f32| {
+            let mut ix: Vec<usize> = (0..w.len()).collect();
+            ix.sort_by(|&x, &y| {
+                let (kx, ky) = (if w[x] > 0.02 { w[x] } else { 0.0 }, if w[y] > 0.02 { w[y] } else { 0.0 });
+                ky.partial_cmp(&kx).unwrap().then(ev(y).partial_cmp(&ev(x)).unwrap()).then(x.cmp(&y))
+            });
+            ix.truncate(k);
+            ix
+        };
+        let rows = pick(&p, &|i| row_ev[i]);
+        let cols = pick(&q, &|j| -col_ev[j]);
+        if rows.len() < 2 {
+            return;
+        }
+        let wn = wn.min(worlds.len()).max(1);
+        let pool = self.t2_pool.clone();
+        let mut sub = vec![vec![0.0f32; cols.len()]; rows.len()];
+        let base = self.rng.next_u64();
+        let mut subs: Vec<MatrixPolicy> = (0..2)
+            .map(|_| {
+                let mut m = MatrixPolicy::new(1);
+                m.apply_options(&MatrixOptions { worlds: Some(sw), cands: Some(c), ..Default::default() });
+                m.deck_info = self.deck_info;
+                m.value = self.value.clone();
+                m.prior = self.prior.clone();
+                m
+            })
+            .collect();
+        for w in 0..wn {
+            for (ri, &i) in rows.iter().enumerate() {
+                for (cj, &j) in cols.iter().enumerate() {
+                    let tj = theirs[w].len().saturating_sub(1).min(j);
+                    let old = payoffs[w][i][tj];
+                    let empty: Plan = Vec::new();
+                    let tp = theirs[w].get(tj).unwrap_or(&empty);
+                    let mut s = worlds[w].clone();
+                    let mut pp = [&mine[i], &mine[i]];
+                    pp[1 - me] = tp;
+                    crate::game::resolve_round(db, &mut s, pp);
+                    let v2 = if s.phase != crate::state::Phase::Plan {
+                        old
+                    } else {
+                        let mut v = [0.0f32; 2];
+                        for seat in 0..2 {
+                            subs[seat].reseed(base ^ ((w as u64) << 8 | seat as u64));
+                            subs[seat].plan(&s, db, seat, &pool);
+                            v[seat] = subs[seat].last_value().unwrap_or(0.5);
+                        }
+                        0.5 * (v[me] + 1.0 - v[1 - me])
+                    };
+                    sub[ri][cj] += mix * (v2 - old) / wn as f32;
+                }
+            }
+        }
+        for (ri, &i) in rows.iter().enumerate() {
+            for (cj, &j) in cols.iter().enumerate() {
+                sub[ri][cj] += a[i][j];
+            }
+        }
+        let (sp, sq) = regret_matching(&sub, self.iters);
+        solved.value = mix_value(&sub, &sp, &sq);
+        solved.p = vec![0.0; p.len()];
+        for (ri, &i) in rows.iter().enumerate() {
+            solved.p[i] = sp[ri];
+        }
+        let mut nq = vec![0.0; q.len()];
+        for (cj, &j) in cols.iter().enumerate() {
+            nq[j] = sq[cj];
+        }
+        solved.q[0] = nq;
     }
 
     fn oracle_round(
