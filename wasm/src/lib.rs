@@ -34,6 +34,7 @@ const PAR_USES_LARGE_OPTS: bool = false;
 /// [`PAR_USES_LARGE_OPTS`] is on. `?bigsearch=1` bypasses the gate.
 const MIN_HELPERS_LARGE: u32 = 4;
 
+mod coach;
 mod par;
 
 thread_local! {
@@ -119,7 +120,7 @@ fn try_load_net(bytes: &[u8], db: &CardDb) -> Option<Arc<ValueNet>> {
 }
 
 /// Parsed bundled net, or `None` if missing / unloadable. Parsed once.
-fn strongest_net() -> Option<Arc<ValueNet>> {
+pub(crate) fn strongest_net() -> Option<Arc<ValueNet>> {
     static NET: std::sync::OnceLock<Option<Arc<ValueNet>>> = std::sync::OnceLock::new();
     NET.get_or_init(|| {
         let bytes = match bundled_net_bytes() {
@@ -150,7 +151,7 @@ fn try_load_pnet(bytes: &[u8], db: &CardDb) -> Option<Arc<PolicyNet>> {
 }
 
 /// Parsed bundled policy net, or `None` if missing / unloadable. Parsed once.
-fn strongest_pnet() -> Option<Arc<PolicyNet>> {
+pub(crate) fn strongest_pnet() -> Option<Arc<PolicyNet>> {
     static NET: std::sync::OnceLock<Option<Arc<PolicyNet>>> = std::sync::OnceLock::new();
     NET.get_or_init(|| {
         let bytes = match bundled_pnet_bytes() {
@@ -255,12 +256,12 @@ pub(crate) fn db() -> &'static CardDb {
     &bundle().db
 }
 
-struct Inner {
-    state: State,
+pub(crate) struct Inner {
+    pub(crate) state: State,
     rec: Record,
-    loc_pool: Vec<LocId>,
+    pub(crate) loc_pool: Vec<LocId>,
     /// Bot information: Closed (ladder default) or Open (known remaining list).
-    deck_info: DeckInfo,
+    pub(crate) deck_info: DeckInfo,
 }
 
 impl Clone for Inner {
@@ -275,7 +276,7 @@ impl Clone for Inner {
 }
 
 impl Inner {
-    fn new(seed: u64, deck_a: &str, deck_b: &str) -> Result<Self, String> {
+    pub(crate) fn new(seed: u64, deck_a: &str, deck_b: &str) -> Result<Self, String> {
         let db = db();
         let a = parse_deck(deck_a)?;
         let b = parse_deck(deck_b)?;
@@ -355,7 +356,7 @@ impl Inner {
         view_json(db(), &self.state, viewer)
     }
 
-    fn mulligan(&mut self, p: usize, mask: u8) -> Result<(), String> {
+    pub(crate) fn mulligan(&mut self, p: usize, mask: u8) -> Result<(), String> {
         if p > 1 {
             return Err("player must be 0 or 1".into());
         }
@@ -536,7 +537,7 @@ impl Inner {
     }
 }
 
-fn strongest_matrix(
+pub(crate) fn strongest_matrix(
     seed: u64,
     deck_info: DeckInfo,
     net: Option<Arc<ValueNet>>,
@@ -614,7 +615,7 @@ pub fn strongest_opts_js() -> String {
     strongest_opts().to_string()
 }
 
-fn policy_state(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> State {
+pub(crate) fn policy_state(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> State {
     if APPLY_INFO_MASK {
         mask_hidden_with(st, p, seed, deck_info)
     } else {
@@ -622,7 +623,7 @@ fn policy_state(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> State {
     }
 }
 
-fn sandbox_prior() -> &'static OppPrior {
+pub(crate) fn sandbox_prior() -> &'static OppPrior {
     static P: std::sync::OnceLock<OppPrior> = std::sync::OnceLock::new();
     P.get_or_init(|| {
         let b = bundle();
@@ -1045,6 +1046,55 @@ impl Game {
         self.inner
             .bot_mulligan(policy, p as usize, seed)
             .map_err(JsValue::from)
+    }
+
+    /// Strongest mix rows (`mix > 0`) from `p`'s masked view. Inline scorer.
+    #[wasm_bindgen(js_name = coachCandidates)]
+    pub fn coach_candidates(&self, p: i32, seed: JsValue) -> Result<String, JsValue> {
+        if p < 0 {
+            return Err(JsValue::from_str("player must be 0 or 1"));
+        }
+        let seed = seed_from_js(&seed)?;
+        crate::coach::candidates_json(
+            &self.inner.state,
+            &self.inner.loc_pool,
+            self.inner.deck_info,
+            p as usize,
+            seed,
+        )
+        .map_err(JsValue::from)
+    }
+
+    /// Paired play-out samples `first..first+count` for `plansJson`.
+    /// Sample `g` depends only on (state, p, plans, seed, g, options).
+    #[wasm_bindgen(js_name = coachSamples)]
+    pub fn coach_samples(
+        &self,
+        p: i32,
+        plans_json: &str,
+        seed: JsValue,
+        first: u32,
+        count: u32,
+        horizon: u32,
+        full: bool,
+    ) -> Result<String, JsValue> {
+        if p < 0 {
+            return Err(JsValue::from_str("player must be 0 or 1"));
+        }
+        let seed = seed_from_js(&seed)?;
+        crate::coach::samples_json(
+            &self.inner.state,
+            &self.inner.loc_pool,
+            self.inner.deck_info,
+            p as usize,
+            plans_json,
+            seed,
+            first,
+            count,
+            horizon,
+            full,
+        )
+        .map_err(JsValue::from)
     }
 }
 
