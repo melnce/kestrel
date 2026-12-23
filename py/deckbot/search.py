@@ -188,11 +188,46 @@ def climb(
     return c, climb_value(cat, leg_i, c, L, C, lc, p, g)
 
 
-def field(cat: Catalog) -> tuple[list[Deck], np.ndarray]:
-    """Opponent mix: 75% tournament frequency (Q3/Main) + 25% sqrt list weights.
+def parse_field_events(spec: str | None) -> dict[str, float] | None:
+    """Parse `--field-events Event=weight,...`. None/empty → all events count 1."""
+    if spec is None or not str(spec).strip():
+        return None
+    out: dict[str, float] = {}
+    for part in str(spec).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "=" not in part:
+            raise ValueError(f"--field-events: want Event=weight, got {part!r}")
+        name, raw = part.split("=", 1)
+        name = name.strip()
+        if not name:
+            raise ValueError(f"--field-events: empty event name in {part!r}")
+        out[name] = float(raw)
+    return out or None
 
-    Without records the mix is the sqrt-weighted lists alone.
+
+def field(
+    cat: Catalog, field_events: dict[str, float] | None = None
+) -> tuple[list[Deck], np.ndarray]:
+    """Opponent mix: 75% tournament frequency + 25% sqrt list weights.
+
+    `--field-events Event=weight` is the weight per deck for that event.
+    Without it every event in the records counts 1. An event named in the
+    argument that does not appear in the records is an error.
+    `Q3=1,Main=2` matches the old hardcoded mix.
     """
+    rec_events = {r.event for r in cat.records}
+    if field_events:
+        missing = [e for e in field_events if e not in rec_events]
+        if missing:
+            raise ValueError(
+                "--field-events: not in records: " + ", ".join(missing)
+            )
+        event_w = field_events
+    else:
+        event_w = {e: 1.0 for e in rec_events}
+
     t_lists = sum(n**0.5 for *_, n in cat.weighted)
     w: dict[Deck, float] = {}
     list_frac = 0.25 if cat.records else 1.0
@@ -202,10 +237,12 @@ def field(cat: Catalog) -> tuple[list[Deck], np.ndarray]:
     if cat.records:
         c: collections.Counter[Deck] = collections.Counter()
         for rec in cat.records:
-            if rec.event in ("Q3", "Main"):
-                for d in rec.decks:
-                    if d in cat.pool_set:
-                        c[d] += 2 if rec.event == "Main" else 1
+            ew = event_w.get(rec.event)
+            if not ew:
+                continue
+            for d in rec.decks:
+                if d in cat.pool_set:
+                    c[d] += ew
         tot = sum(c.values())
         if tot:
             for d, n in c.items():

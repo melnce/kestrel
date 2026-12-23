@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import collections
 import json
 
 import numpy as np
+import pytest
 
-from deckbot.catalog import catalog_from_docs, load_records_json
+from deckbot.catalog import Record, catalog_from_docs, load_records_json
+from deckbot.hcorr import record_events
 from deckbot.model import feature_matrix, fit
 from deckbot.search import (
     MAX_SPELLS,
     MIN_SPELLS,
     climb,
     climb_value,
+    field,
     gen,
     pairs_search,
+    parse_field_events,
     parts,
     swap_delta,
 )
@@ -215,6 +220,72 @@ def test_records_fall_back_to_wins_losses(tmp_path):
     recs = load_records_json(path)
     assert recs[0].wins == 4
     assert recs[0].losses == 2
+
+
+def _catalog_with_events():
+    cat = _synth_catalog(n_cards=24, n_legs=2, seed=8)
+    d_main, d_q3, d_q1, d_cup, d_pair = cat.pool[0], cat.pool[1], cat.pool[2], cat.pool[3], cat.pool[4]
+    cat.records = [
+        Record("a", "Main", 10, 2, [d_main, d_pair]),
+        Record("b", "Q3", 6, 4, [d_q3, d_pair]),
+        Record("c", "Q1", 8, 1, [d_q1, d_pair]),
+        Record("d", "Cup", 3, 3, [d_cup, d_pair]),
+    ]
+    return cat, d_main, d_q3, d_q1, d_cup, d_pair
+
+
+def _legacy_q3_main_field(cat):
+    """Hard-coded Q3=1, Main=2 mix (what field() did before --field-events)."""
+    t_lists = sum(n**0.5 for *_, n in cat.weighted)
+    w = {}
+    list_frac = 0.25 if cat.records else 1.0
+    if t_lists > 0:
+        for leg, cs, n in cat.weighted:
+            w[(leg, cs)] = w.get((leg, cs), 0.0) + list_frac * n**0.5 / t_lists
+    c: collections.Counter = collections.Counter()
+    for rec in cat.records:
+        if rec.event in ("Q3", "Main"):
+            for d in rec.decks:
+                if d in cat.pool_set:
+                    c[d] += 2 if rec.event == "Main" else 1
+    tot = sum(c.values())
+    if tot:
+        for d, n in c.items():
+            w[d] = w.get(d, 0.0) + 0.75 * n / tot
+    keys = list(w)
+    vals = np.array([w[k] for k in keys], float)
+    return {k: float(v / vals.sum()) for k, v in zip(keys, vals)}
+
+
+def test_field_events_q3_main_matches_legacy():
+    cat, *_ = _catalog_with_events()
+    keys, vals = field(cat, parse_field_events("Q3=1,Main=2"))
+    got = {k: float(v) for k, v in zip(keys, vals)}
+    want = _legacy_q3_main_field(cat)
+    assert got.keys() == want.keys()
+    for k in want:
+        assert abs(got[k] - want[k]) < 1e-12, k
+
+
+def test_field_events_unknown_is_error():
+    cat, *_ = _catalog_with_events()
+    with pytest.raises(ValueError, match="not in records"):
+        field(cat, {"Swiss": 1.0})
+
+
+def test_field_default_uses_every_event():
+    cat, d_main, d_q3, d_q1, d_cup, d_pair = _catalog_with_events()
+    all_map = {k: float(v) for k, v in zip(*field(cat))}
+    q3_main = {k: float(v) for k, v in zip(*field(cat, {"Q3": 1, "Main": 2}))}
+    assert all_map[d_q1] > q3_main.get(d_q1, 0.0)
+    assert all_map[d_cup] > q3_main.get(d_cup, 0.0)
+    assert q3_main[d_main] > all_map[d_main]
+    assert d_pair in all_map and d_q3 in all_map
+
+
+def test_hcorr_uses_every_event_name():
+    cat, *_ = _catalog_with_events()
+    assert record_events(cat) == ["Cup", "Main", "Q1", "Q3"]
 
 
 def test_pairs_never_share_a_card():

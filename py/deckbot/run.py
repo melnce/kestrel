@@ -143,7 +143,13 @@ def _fit_all(cat: Catalog, run: Path):
     return x, y, coef
 
 
-def cmd_round(cat: Catalog, run: Path, games: int, seed: int) -> Path:
+def cmd_round(
+    cat: Catalog,
+    run: Path,
+    games: int,
+    seed: int,
+    field_events: dict[str, float] | None = None,
+) -> Path:
     n = newest_round(run)
     if n is None:
         raise SystemExit(f"no schedule in {run}; run init first")
@@ -154,7 +160,10 @@ def cmd_round(cat: Catalog, run: Path, games: int, seed: int) -> Path:
     r = n + 1
     pyr = random.Random(seed + 100 + r)
     npr = np.random.default_rng(seed + 100 + r)
-    fd, fw = field(cat)
+    try:
+        fd, fw = field(cat, field_events)
+    except ValueError as e:
+        raise SystemExit(str(e)) from e
     beta, _m, hc = hcorr(cat, coef)
     props: list[Deck] = []
     for di, bdraw in enumerate(posterior(cat, x, y, npr, 6)):
@@ -277,6 +286,7 @@ def cmd_auto(
     deck_info: str,
     duel: Path,
     sets: Path,
+    field_events: dict[str, float] | None = None,
 ) -> None:
     cmd_init(cat, run, games, seed)
     for r in range(1, rounds + 1):
@@ -291,7 +301,7 @@ def cmd_auto(
             games=games_path(run, r),
         )
         if r < rounds:
-            cmd_round(cat, run, games, seed)
+            cmd_round(cat, run, games, seed, field_events=field_events)
 
 
 def _finalists(cat: Catalog, coef: np.ndarray) -> list[tuple[Deck, str]]:
@@ -320,6 +330,7 @@ def cmd_final(
     deck_info: str,
     duel: Path,
     sets: Path,
+    field_events: dict[str, float] | None = None,
 ) -> Path:
     sched = run / FINAL_SCHED
     out_games = run / FINAL_GAMES
@@ -330,7 +341,10 @@ def cmd_final(
             run / FINALISTS,
             json.dumps([[format_deck(d), t] for d, t in cands], indent=2) + "\n",
         )
-        fd, fw = field(cat)
+        try:
+            fd, fw = field(cat, field_events)
+        except ValueError as e:
+            raise SystemExit(str(e)) from e
         rng = np.random.default_rng(seed + 999)
         rr = random.Random(seed + 999)
         opp = [fd[i] for i in rng.choice(len(fd), games, p=fw)]
@@ -428,11 +442,16 @@ def _final_scores(run: Path) -> list[dict]:
     return out
 
 
-def cmd_report(cat: Catalog, run: Path) -> tuple[Path, Path]:
+def cmd_report(
+    cat: Catalog, run: Path, field_events: dict[str, float] | None = None
+) -> tuple[Path, Path]:
     x, y, coef = _fit_all(cat, run)
     beta, _m, hc = hcorr(cat, coef)
     bb = coef + hc / beta
-    fd, fw = field(cat)
+    try:
+        fd, fw = field(cat, field_events)
+    except ValueError as e:
+        raise SystemExit(str(e)) from e
     best = []
     best_real = []
     for li in range(cat.n_l):

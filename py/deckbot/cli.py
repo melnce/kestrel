@@ -18,6 +18,7 @@ from deckbot.run import (
     find_deckduel,
     repo_root,
 )
+from deckbot.search import parse_field_events
 
 
 def _add_data(p: argparse.ArgumentParser, results: bool = True) -> None:
@@ -26,6 +27,14 @@ def _add_data(p: argparse.ArgumentParser, results: bool = True) -> None:
     p.add_argument("--cards", required=True, type=Path, help="cards json (id, type, cost, alignment)")
     if results:
         p.add_argument("--results", type=Path, default=None, help="optional tournament records")
+
+
+def _add_field(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--field-events",
+        default=None,
+        help='event=weight per deck, e.g. "Q3=1,Main=2"; default all events weight 1',
+    )
 
 
 def _add_play(p: argparse.ArgumentParser) -> None:
@@ -47,6 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     rnd = sub.add_parser("round", help="fit and write the next schedule")
     _add_data(rnd)
+    _add_field(rnd)
     rnd.add_argument("--games", type=int, default=400)
     rnd.add_argument("--seed", type=int, default=1)
 
@@ -57,6 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
     auto = sub.add_parser("auto", help="init/play/round loop, resumable")
     _add_data(auto)
     _add_play(auto)
+    _add_field(auto)
     auto.add_argument("--rounds", type=int, required=True)
     auto.add_argument("--games", type=int, required=True)
     auto.add_argument("--seed", type=int, default=1)
@@ -64,6 +75,7 @@ def build_parser() -> argparse.ArgumentParser:
     final = sub.add_parser("final", help="paired finalist test")
     _add_data(final)
     _add_play(final)
+    _add_field(final)
     final.add_argument("--games", type=int, required=True)
     final.add_argument("--seed", type=int, default=1)
 
@@ -73,6 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     report = sub.add_parser("report", help="JSON + text table")
     _add_data(report)
+    _add_field(report)
     return p
 
 
@@ -101,18 +114,37 @@ def main(argv: list[str] | None = None) -> int:
         cmd_play(run, **_play_bits(args, root))
         return 0
     cat = _load(args)
+    try:
+        field_events = parse_field_events(getattr(args, "field_events", None))
+    except ValueError as e:
+        raise SystemExit(str(e)) from e
     if args.cmd == "init":
         cmd_init(cat, run, args.games, args.seed)
     elif args.cmd == "round":
-        cmd_round(cat, run, args.games, args.seed)
+        cmd_round(cat, run, args.games, args.seed, field_events=field_events)
     elif args.cmd == "auto":
-        cmd_auto(cat, run, args.rounds, args.games, args.seed, **_play_bits(args, root))
+        cmd_auto(
+            cat,
+            run,
+            args.rounds,
+            args.games,
+            args.seed,
+            field_events=field_events,
+            **_play_bits(args, root),
+        )
     elif args.cmd == "final":
-        cmd_final(cat, run, args.games, args.seed, **_play_bits(args, root))
+        cmd_final(
+            cat,
+            run,
+            args.games,
+            args.seed,
+            field_events=field_events,
+            **_play_bits(args, root),
+        )
     elif args.cmd == "pairs":
         cmd_pairs(cat, run, args.seed)
     elif args.cmd == "report":
-        j, t = cmd_report(cat, run)
+        j, t = cmd_report(cat, run, field_events=field_events)
         print(t.read_text(encoding="utf-8"))
         print(f"wrote {j}")
     else:

@@ -22,7 +22,13 @@ On Windows the same commands work; use `--threads` around your core count and
 (Legendary → rows `[weight, 12 indexes]`). `--cards` is a JSON list (or
 `{"cards": [...]}`) of objects with `id`, `type`, `cost`, `alignment`,
 `legendary`. `--results` is optional tournament records (player, event,
-wins/losses, two decks). None of those files belong in this repo.
+game wins/losses, two decks). None of those files belong in this repo.
+
+`--field-events Event=weight,...` (on `round` / `auto` / `final` / `report`)
+is the weight per deck for that event in the opponent mix. Default: every
+event in the records counts 1. `Q3=1,Main=2` is the old Q3/Main mix. An
+event named there that is not in the records is an error. Human-correction
+intercepts use every event found in the records.
 
 `--spec` is a kestrel policy (`greedy`, `matrix`, `matrix-net:PATH@…`).
 `--deck-info` is `open` (default) or `closed`. `play` / `auto` / `final` call

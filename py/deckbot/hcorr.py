@@ -12,6 +12,11 @@ from deckbot.catalog import Catalog
 from deckbot.model import SPELL_ST_ROW, feature_matrix
 
 
+def record_events(cat: Catalog) -> list[str]:
+    """Sorted unique event names from the records (used as intercepts)."""
+    return sorted({p.event for p in cat.records})
+
+
 def hcorr(cat: Catalog, b: np.ndarray, verbose: int = 0):
     """Return (beta, mean_bot_score, correction in feature space)."""
     players = [
@@ -23,6 +28,7 @@ def hcorr(cat: Catalog, b: np.ndarray, verbose: int = 0):
     ]
     if not players:
         return 1.0, 0.0, np.zeros(cat.n_f)
+    events = record_events(cat)
 
     s0 = np.array([feature_matrix(cat, p.decks[0:1]) @ b for p in players])[:, 0]
     s1 = np.array([feature_matrix(cat, p.decks[1:2]) @ b for p in players])[:, 0]
@@ -57,12 +63,14 @@ def hcorr(cat: Catalog, b: np.ndarray, verbose: int = 0):
                 mat[i, cat.n_l + cat.ci[x]] += 0.5
     z = np.zeros((n, len(pl)))
     z[np.arange(n), k_pl] = 1
-    ev = np.array(
-        [[p.event == e for e in ("Q1", "Q2", "Q3", "Main")] for p in players], float
-    )
-    x = np.c_[ev, s, sp / 0.45, mat, z]
+    n_ev = len(events)
+    ev = np.array([[p.event == e for e in events] for p in players], float)
+    if n_ev == 0:
+        x = np.c_[s, sp / 0.45, mat, z]
+    else:
+        x = np.c_[ev, s, sp / 0.45, mat, z]
     lam = np.r_[
-        np.full(5, 1e-2),
+        np.full(n_ev + 1, 1e-2),
         np.full(4, 1 / 0.03),
         np.full(cat.n_l, 1 / 0.02),
         np.full(cat.n_c, 1 / 0.003),
@@ -73,13 +81,16 @@ def hcorr(cat: Catalog, b: np.ndarray, verbose: int = 0):
         q = 1 / (1 + np.exp(-x @ q_))
         h = x.T @ (x * (nobs * q * (1 - q))[:, None]) + np.diag(lam)
         q_ = q_ + np.linalg.solve(h, x.T @ (w - nobs * q) - lam * q_)
+    i_s = n_ev
+    i_sp = n_ev + 1
+    i_leg = n_ev + 5
     out = np.zeros(cat.n_f)
-    out[: cat.n_l] = q_[9 : 9 + cat.n_l]
-    out[cat.o_c : cat.o_c + cat.n_c] = q_[9 + cat.n_l : 9 + cat.n_l + cat.n_c]
+    out[: cat.n_l] = q_[i_leg : i_leg + cat.n_l]
+    out[cat.o_c : cat.o_c + cat.n_c] = q_[i_leg + cat.n_l : i_leg + cat.n_l + cat.n_c]
     row = SPELL_ST_ROW
     out[cat.o_t + 13 * row : cat.o_t + 13 * row + 13] = [
-        q_[5 + clamp_spells(j) - 1] for j in range(13)
+        q_[i_sp + clamp_spells(j) - 1] for j in range(13)
     ]
     if verbose:
-        print("beta", np.round(q_[4], 3), "spells", np.round(q_[5:9], 3))
-    return max(0.2, float(q_[4])), m, out
+        print("beta", np.round(q_[i_s], 3), "spells", np.round(q_[i_sp : i_sp + 4], 3))
+    return max(0.2, float(q_[i_s])), m, out
