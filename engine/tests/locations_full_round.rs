@@ -26,6 +26,28 @@ fn name(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> String {
 }
 fn names_at(db: &CardDb, st: &State, p: usize, l: usize) -> Vec<String> { (0..SPACES).map(|s| name(db, st, p, l, s)).collect() }
 fn count_all(st: &State, p: usize) -> usize { (0..LOCATIONS).flat_map(|l| (0..SPACES).map(move |s| (l, s))).filter(|&(l, s)| st.board[p][l][s].is_some()).count() }
+fn hand_named(db: &CardDb, st: &State, p: usize, id: &str) -> usize {
+    let cid = db.id(id).expect(id);
+    st.players[p].hand.iter().filter(|h| h.card == cid).count()
+}
+fn fill_lane(db: &CardDb, st: &mut State, p: usize, l: usize) {
+    for s in 0..SPACES {
+        if st.board[p][l][s].is_none() {
+            put_named(db, st, p, l, s, "mouse");
+        }
+    }
+}
+fn pu_t(hand: Uid, l: u8, s: u8, targets: Vec<Target>) -> Play {
+    Play::Unit { hand, l, s, targets, choices: vec![] }
+}
+fn after_last_play<'a>(steps: &'a [game::Step]) -> &'a State {
+    steps
+        .iter()
+        .rev()
+        .find(|s| !s.label.starts_with("combat") && !s.label.starts_with("round") && s.label != "game over")
+        .map(|s| &s.state)
+        .expect("a play step")
+}
 
 #[test] fn l01_amphitheatre() {
     let db = load_sets(); let mut st = setup(&db, 0, "loc-amplifying-amphitheatre");
@@ -371,4 +393,228 @@ fn first_only(loc: &str, f: fn(&kestrel_engine::card::Traits)->bool) {
 }
 #[test] fn l65_wonderland() {
     let db = load_sets(); let mut st = setup(&db, 0, "loc-wonderland"); put_named(&db,&mut st,0,0,0,"mouse"); assert!(traits(&db,&st,0,0,0).movable);
+}
+
+// Location copies currently skip On Reveal: `after_summon` (engine/src/game.rs)
+// fires `entersPlay` / `summoned` / `filled` only — it never calls
+// `run_own_trigger(..., Trigger::Reveal)`. A played unit's On Reveal is only
+// run from `resolve_play` (`Play::Unit`), after which `fire_played` trips
+// Cloning Lab / Reflecting Pool / Echo Cavern. Copies inherit stats but do
+// not reveal. Live client 0.9.1 (2026-12-22) contradicts that for those three.
+
+#[test]
+fn reflecting_pool_lil_billy_copy_adds_second_billy() {
+    let db = load_sets();
+    let mut st = setup(&db, 0, "loc-reflecting-pool");
+    let a = h(&db, &mut st, 0, "lil-billy-goat-gruff");
+    go(&db, &mut st, vec![pu(a, 0, 0)], vec![]);
+    assert_eq!(
+        hand_named(&db, &st, 0, "billy-goat-gruff"),
+        2,
+        "original On Reveal plus the copy's own On Reveal"
+    );
+}
+
+#[test]
+fn cloning_lab_el_charro_permanent_mana_plus_six() {
+    let db = load_sets();
+    let mut st = setup(&db, 0, "loc-cloning-lab");
+    let a = h(&db, &mut st, 0, "el-charro-negro");
+    go(&db, &mut st, vec![pu(a, 0, 0)], vec![]);
+    assert_eq!(
+        st.players[0].mana_perm, 6,
+        "original +2 and each of two copies +2"
+    );
+}
+
+#[test]
+fn echo_cavern_lil_billy_copy_reveals_first_only() {
+    let db = load_sets();
+    let mut st = setup(&db, 0, "loc-echo-cavern");
+    let a = h(&db, &mut st, 0, "lil-billy-goat-gruff");
+    let b = h(&db, &mut st, 0, "mouse");
+    go(&db, &mut st, vec![pu(a, 0, 0), pu(b, 0, 1)], vec![]);
+    assert_eq!(
+        hand_named(&db, &st, 0, "billy-goat-gruff"),
+        2,
+        "first play: original + copy On Reveal"
+    );
+    assert_eq!(count_named(&db, &st, 0, "lil-billy-goat-gruff"), 2, "second play makes no copy");
+    assert_eq!(count_named(&db, &st, 0, "mouse"), 1);
+}
+
+#[test]
+fn cloning_lab_bagheera_middle_all_three_3_3() {
+    // Already true before copy-reveal: copies stamp the source's current 3/3.
+    // Must stay true once copies also On Reveal (side copies are not on middle).
+    let db = load_sets();
+    let mut st = setup(&db, 0, "loc-cloning-lab");
+    let a = h(&db, &mut st, 0, "bagheera");
+    go(&db, &mut st, vec![pu(a, 0, 1)], vec![]);
+    for s in 0..SPACES {
+        assert_eq!(power(&db, &st, 0, 0, s), 3, "middle bagheera copy space {s}");
+        assert_eq!(health(&db, &st, 0, 0, s), 3, "middle bagheera copy space {s}");
+    }
+}
+
+#[test]
+fn cloning_lab_bagheera_side_only_middle_copy_buffs() {
+    let db = load_sets();
+    let mut st = setup(&db, 0, "loc-cloning-lab");
+    let a = h(&db, &mut st, 0, "bagheera");
+    go(&db, &mut st, vec![pu(a, 0, 0)], vec![]);
+    assert_eq!(power(&db, &st, 0, 0, 0), 1, "original stayed off-middle");
+    assert_eq!(health(&db, &st, 0, 0, 0), 1);
+    assert_eq!(power(&db, &st, 0, 0, 1), 3, "middle copy's own On Reveal");
+    assert_eq!(health(&db, &st, 0, 0, 1), 3);
+    assert_eq!(power(&db, &st, 0, 0, 2), 1, "other copy stayed off-middle");
+    assert_eq!(health(&db, &st, 0, 0, 2), 1);
+}
+
+#[test]
+fn reflecting_pool_copy_reveal_suppressed_by_morgiana() {
+    let db = load_sets();
+    let mut st = setup(&db, 0, "loc-reflecting-pool");
+    put_named(&db, &mut st, 0, 1, 0, "morgiana");
+    fill_lane(&db, &mut st, 0, 2);
+    let a = h(&db, &mut st, 0, "lil-billy-goat-gruff");
+    go(&db, &mut st, vec![pu(a, 0, 0)], vec![]);
+    assert_eq!(
+        hand_named(&db, &st, 0, "billy-goat-gruff"),
+        1,
+        "copy landed next to Morgiana; its On Reveal is suppressed"
+    );
+}
+
+#[test]
+fn reflecting_pool_copy_at_mirror_dimension_reveals_twice() {
+    let db = load_sets();
+    let mut st = setup(&db, 0, "loc-reflecting-pool");
+    st.locations[1].id = db.loc_id("loc-mirror-dimension").expect("loc-mirror-dimension");
+    st.locations[1].revealed = true;
+    fill_lane(&db, &mut st, 0, 2);
+    let a = h(&db, &mut st, 0, "lil-billy-goat-gruff");
+    go(&db, &mut st, vec![pu(a, 0, 0)], vec![]);
+    assert_eq!(
+        hand_named(&db, &st, 0, "billy-goat-gruff"),
+        3,
+        "original once + copy at Mirror Dimension twice"
+    );
+}
+
+#[test]
+fn reflecting_pool_sherlock_copy_keeps_buffs_draws_only_if_enemy_at_copy() {
+    let db = load_sets();
+    // Enemy played at the original location: original draws, copy keeps 4/4, copy does not draw.
+    let mut st = setup(&db, 0, "loc-reflecting-pool");
+    fill_lane(&db, &mut st, 0, 2);
+    st.players[1].mana = 10;
+    let sh = h(&db, &mut st, 0, "sherlock");
+    let en = h(&db, &mut st, 1, "musketeer");
+    let (acc, steps) = game::resolve_round_steps(&db, &mut st, [&vec![pu(sh, 0, 0)], &vec![pu(en, 0, 1)]]);
+    assert_eq!(acc, [1, 1]);
+    let after = after_last_play(&steps);
+    assert_eq!(after.players[0].hand.len(), 2, "original drew 2; copy did not");
+    let copy_l = (1..LOCATIONS).find(|&l| after.board[0][l].iter().any(|u| u.is_some())).expect("copy");
+    assert_eq!(power(&db, after, 0, 0, 0), 4);
+    assert_eq!(health(&db, after, 0, 0, 0), 4);
+    let cs = after.board[0][copy_l].iter().position(|u| u.is_some()).unwrap();
+    assert_eq!(power(&db, after, 0, copy_l, cs), 4, "copy stamped the original's buffs");
+    assert_eq!(health(&db, after, 0, copy_l, cs), 4);
+
+    // Enemy played only at the copy's location: copy draws, original does not.
+    let mut st = setup(&db, 0, "loc-reflecting-pool");
+    fill_lane(&db, &mut st, 0, 2);
+    st.players[1].mana = 10;
+    let sh = h(&db, &mut st, 0, "sherlock");
+    let en = h(&db, &mut st, 1, "musketeer");
+    let (acc, steps) = game::resolve_round_steps(&db, &mut st, [&vec![pu(sh, 0, 0)], &vec![pu(en, 1, 1)]]);
+    assert_eq!(acc, [1, 1]);
+    let after = after_last_play(&steps);
+    assert_eq!(after.players[0].hand.len(), 2, "copy drew 2 at its own location");
+    assert_eq!(count_named(&db, after, 0, "sherlock"), 2);
+}
+
+#[test]
+fn cloning_lab_flying_monkey_copy_has_no_chosen_target() {
+    let db = load_sets();
+    let mut st = setup(&db, 0, "loc-cloning-lab");
+    put_named(&db, &mut st, 1, 1, 0, "roo");
+    put_named(&db, &mut st, 1, 2, 0, "paul-bunyan");
+    st.players[0].mana = 10;
+    let monkey = h(&db, &mut st, 0, "flying-monkey");
+    let axe = h(&db, &mut st, 0, "axe-throw");
+    let a = vec![
+        pu_t(monkey, 0, 0, vec![Target::Char { p: 1, l: 1, s: 0 }]),
+        ps(axe, vec![Target::Char { p: 1, l: 2, s: 0 }]),
+    ];
+    let (acc, steps) = game::resolve_round_steps(&db, &mut st, [&a, &vec![]]);
+    assert_eq!(acc, [2, 0], "no panic; both plays accepted");
+    let after = after_last_play(&steps);
+    assert!(after.board[1][1][0].is_none(), "original Flying Monkey moved Roo once");
+    assert_eq!(
+        count_named(&db, after, 1, "roo"),
+        1,
+        "copies had no chosen target, so they did not move anyone else"
+    );
+    assert_eq!(
+        after.board[1][2][0].as_ref().map(|u| u.damage),
+        Some(4),
+        "later Axe Throw still used its own target"
+    );
+}
+
+/// Three Not So Little Pigs summons a token at each other location (`eachOther` +
+/// `random`, `reveal` false). The Gallows' `entersPlay` destroy consumes RNG.
+/// Interleaved place/`after_summon` uses that RNG before the next location's
+/// space pick; batched place-all-then-after_summon does not. So the loc-2 pig
+/// lands on a different space when Gallows has an enemy to destroy.
+fn not_so_little_pig_space_at_loc2(gallows_enemy: bool) -> usize {
+    let db = load_sets();
+    let mut st = setup(&db, 0, "loc-the-well");
+    st.locations[1].id = db.loc_id("loc-the-gallows").expect("loc-the-gallows");
+    st.locations[1].revealed = true;
+    if gallows_enemy {
+        put_named(&db, &mut st, 1, 1, 0, "roo");
+        put_named(&db, &mut st, 1, 1, 1, "mouse");
+    }
+    let a = h(&db, &mut st, 0, "three-not-so-little-pigs");
+    go(&db, &mut st, vec![pu(a, 0, 0)], vec![]);
+    assert_eq!(count_named(&db, &st, 0, "not-so-little-pig"), 2);
+    if gallows_enemy {
+        assert_eq!(
+            count_all(&st, 1),
+            1,
+            "Gallows destroyed one of the two enemies when the loc-1 pig entered"
+        );
+    }
+    (0..SPACES)
+        .find(|&s| st.board[0][2][s].is_some())
+        .expect("pig at loc 2")
+}
+
+#[test]
+fn multi_unit_non_reveal_summon_interleaves_after_summon() {
+    let with_enemy = not_so_little_pig_space_at_loc2(true);
+    let without = not_so_little_pig_space_at_loc2(false);
+    assert_ne!(
+        with_enemy, without,
+        "Gallows after_summon RNG must run before the next location's random space \
+         (interleaved place/after_summon, not place-all-then-after_summon); \
+         loc2 space with enemy={with_enemy} without={without}"
+    );
+}
+
+#[test]
+fn dr_frank_graveyard_el_charro_does_not_reveal() {
+    let db = load_sets();
+    let mut st = setup(&db, 0, "loc-the-well");
+    put_named(&db, &mut st, 0, 0, 0, "dr-frank");
+    let charro = db.id("el-charro-negro").expect("el-charro-negro");
+    st.players[0].graveyard.push(charro);
+    st.gy_delta[0].push((0, 0));
+    st.gy_muted[0].push(false);
+    fight(&db, &mut st);
+    assert_eq!(count_named(&db, &st, 0, "el-charro-negro"), 1, "summoned from GY");
+    assert_eq!(st.players[0].mana_perm, 0, "graveyard summon still skips On Reveal");
 }

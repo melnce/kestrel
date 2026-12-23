@@ -848,6 +848,9 @@
       "base": {
        "type": "boolean"
       },
+      "reveal": {
+       "type": "boolean"
+      },
       "printed": {
        "type": "string",
        "minLength": 1
