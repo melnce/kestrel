@@ -37,6 +37,7 @@ declare module "../pkg/kestrel_wasm.js" {
   export function strongestOpts(): string;
   export function setSearchPar(helpers: number, large: boolean, enabled: boolean): void;
   export function setSearchTop2(top2: boolean): void;
+  export function setSearchSkipTop2(skip: boolean): void;
   export function setParHooks(
     begin: Function,
     start: Function,

@@ -33,13 +33,16 @@ const STRONGEST_OPTS_TOP2: &str =
     "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=3";
 /// Flip to true (one line) after the large setting's strength test finishes.
 const PAR_USES_LARGE_OPTS: bool = false;
-/// Flip to true after a paired test of `top2=5,top2w=3` vs today's options.
-const PAR_USES_TOP2: bool = false;
+/// On after a paired test of `top2=5,top2w=3` vs today's options (538–461 /
+/// 1,000 games, ~+27 Elo). Needs [`MIN_HELPERS_TOP2`] live helpers. The bot
+/// worker may skip top2 for a few plans if a decision is too slow.
+const PAR_USES_TOP2: bool = true;
 /// Large options need this many live helpers (plus the coordinator) when
 /// [`PAR_USES_LARGE_OPTS`] is on. `?bigsearch=1` bypasses the gate.
 const MIN_HELPERS_LARGE: u32 = 4;
 /// Top2 options need this many live helpers when [`PAR_USES_TOP2`] is on.
-/// `?top2=1` bypasses the gate (any helper count, including 0).
+/// `?top2=1` bypasses the gate (any helper count, including 0) and the
+/// slow-computer guard. `?top2=0` turns top2 off completely.
 const MIN_HELPERS_TOP2: u32 = 4;
 /// Flip after a paired test of the weighted closed-deck prior vs today's
 /// known-deck / uniform sampler. Helpers receive already-determinized worlds
@@ -629,7 +632,8 @@ pub(crate) fn strongest_matrix_opts(
 
 /// Choose today's vs large vs top2 options from the flags, test forces, and the live pool.
 /// Pure so flipping the constants stays testable. Coach and mulligan always use
-/// [`STRONGEST_OPTS`].
+/// [`STRONGEST_OPTS`]. `skip_top2` is the slow-computer guard / `?top2=0`;
+/// `forced_top2` (`?top2=1`) still wins.
 fn choose_strongest_opts(
     par_uses_large: bool,
     forced_large: bool,
@@ -637,6 +641,7 @@ fn choose_strongest_opts(
     forced_top2: bool,
     par_active: bool,
     helpers: u32,
+    skip_top2: bool,
 ) -> &'static str {
     if forced_large {
         return STRONGEST_OPTS_PAR;
@@ -646,6 +651,9 @@ fn choose_strongest_opts(
     }
     if par_uses_large && par_active && helpers >= MIN_HELPERS_LARGE {
         return STRONGEST_OPTS_PAR;
+    }
+    if skip_top2 {
+        return STRONGEST_OPTS;
     }
     if par_uses_top2 && par_active && helpers >= MIN_HELPERS_TOP2 {
         return STRONGEST_OPTS_TOP2;
@@ -661,6 +669,7 @@ fn strongest_opts() -> &'static str {
         par::top2_requested(),
         par::par_active(),
         par::helpers(),
+        par::skip_top2(),
     )
 }
 
@@ -1696,48 +1705,58 @@ mod tests {
         assert_eq!(po.mutate, 8);
         assert_eq!(po.mull, 256);
         assert!(!PAR_USES_LARGE_OPTS, "large opts stay off in this PR");
-        assert!(!PAR_USES_TOP2, "top2 opts stay off in this PR");
+        assert!(PAR_USES_TOP2, "top2 opts are on with enough helpers");
         assert_eq!(MIN_HELPERS_LARGE, 4);
         assert_eq!(MIN_HELPERS_TOP2, 4);
         assert_eq!(
-            choose_strongest_opts(false, false, false, false, true, 8),
+            choose_strongest_opts(false, false, false, false, true, 8, false),
             STRONGEST_OPTS
         );
         assert_eq!(
-            choose_strongest_opts(true, false, false, false, false, 0),
+            choose_strongest_opts(true, false, false, false, false, 0, false),
             STRONGEST_OPTS,
             "large flag without helpers stays on today's options"
         );
         assert_eq!(
-            choose_strongest_opts(true, false, false, false, true, MIN_HELPERS_LARGE - 1),
+            choose_strongest_opts(true, false, false, false, true, MIN_HELPERS_LARGE - 1, false),
             STRONGEST_OPTS
         );
         assert_eq!(
-            choose_strongest_opts(true, false, false, false, true, MIN_HELPERS_LARGE),
+            choose_strongest_opts(true, false, false, false, true, MIN_HELPERS_LARGE, false),
             STRONGEST_OPTS_PAR
         );
         assert_eq!(
-            choose_strongest_opts(false, true, false, false, false, 0),
+            choose_strongest_opts(false, true, false, false, false, 0, false),
             STRONGEST_OPTS_PAR,
             "?bigsearch=1 forces large even with no helpers"
         );
         assert_eq!(
-            choose_strongest_opts(true, true, false, false, false, 0),
+            choose_strongest_opts(true, true, false, false, false, 0, false),
             STRONGEST_OPTS_PAR
         );
         assert_eq!(
-            choose_strongest_opts(false, false, true, false, true, MIN_HELPERS_TOP2 - 1),
+            choose_strongest_opts(false, false, true, false, true, MIN_HELPERS_TOP2 - 1, false),
             STRONGEST_OPTS,
             "top2 flag without enough helpers stays on today's options"
         );
         assert_eq!(
-            choose_strongest_opts(false, false, true, false, true, MIN_HELPERS_TOP2),
+            choose_strongest_opts(false, false, true, false, true, MIN_HELPERS_TOP2, false),
             STRONGEST_OPTS_TOP2
         );
         assert_eq!(
-            choose_strongest_opts(false, false, false, true, false, 0),
+            choose_strongest_opts(false, false, false, true, false, 0, false),
             STRONGEST_OPTS_TOP2,
             "?top2=1 forces top2 even with no helpers"
+        );
+        assert_eq!(
+            choose_strongest_opts(false, false, true, false, true, MIN_HELPERS_TOP2, true),
+            STRONGEST_OPTS,
+            "skip_top2 (guard / ?top2=0) stays on today's options"
+        );
+        assert_eq!(
+            choose_strongest_opts(false, false, true, true, false, 0, true),
+            STRONGEST_OPTS_TOP2,
+            "?top2=1 ignores skip_top2"
         );
         let t2 = PolicySpec::parse(&format!("matrix@{STRONGEST_OPTS_TOP2}")).unwrap();
         let t2o = t2.matrix_options().unwrap();

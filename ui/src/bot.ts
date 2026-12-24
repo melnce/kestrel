@@ -28,7 +28,9 @@ type WorkerOk =
       leafJobs: number;
       leafMedian: number;
     }
-  | { id: number; ok: true; kind: "killed" };
+  | { id: number; ok: true; kind: "killed" }
+  | { id: number; ok: true; kind: "injected" }
+  | { id: number; ok: true; kind: "reset" };
 type WorkerErr = { id: number; ok: false; error: string };
 type WorkerMsg = WorkerOk | WorkerErr;
 
@@ -60,6 +62,7 @@ function parFields(): {
   helpers?: number;
   large: boolean;
   top2: boolean;
+  top2Off: boolean;
   forceOff: boolean;
   blockHelpers: boolean;
   hangWorlds: boolean;
@@ -73,10 +76,12 @@ function parFields(): {
     __kestrelFailWorlds?: boolean;
     __kestrelTop2?: boolean;
   };
+  const top2 = flags.top2 || !!w.__kestrelTop2;
   return {
     helpers: w.__kestrelHelpers ?? flags.helpers,
     large: flags.large,
-    top2: flags.top2 || !!w.__kestrelTop2,
+    top2,
+    top2Off: flags.top2Off && !top2,
     forceOff: flags.forceOff,
     blockHelpers: flags.blockHelpers || !!w.__kestrelBlockHelpers,
     hangWorlds: !!w.__kestrelHangWorlds,
@@ -214,6 +219,18 @@ export async function workerParStatus(): Promise<{
 
 export async function workerKillHelper(): Promise<void> {
   await callWorker({ kind: "kill-helper" });
+}
+
+/** Test hook: pretend a strongest+top2 plan took `ms` (does not wait). */
+export async function workerInjectTop2Timing(ms: number): Promise<void> {
+  const msg = await callWorker({ kind: "top2-guard-inject", ms });
+  if (msg.kind !== "injected") throw new Error("expected injected");
+}
+
+/** Test hook: clear the in-memory slow-computer guard. */
+export async function workerResetTop2Guard(): Promise<void> {
+  const msg = await callWorker({ kind: "top2-guard-reset" });
+  if (msg.kind !== "reset") throw new Error("expected reset");
 }
 
 export function shutdownBotWorkers(): void {

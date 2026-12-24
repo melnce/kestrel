@@ -8,8 +8,83 @@ export const LEAF_CHUNK = 1;
  * 2–3s band the review asked for. */
 export const BATCH_TIMEOUT_MS = 2_500;
 /** Next-round leaf jobs are 10–50 ms each; a 5×5×3 batch is hundreds of
- * searches. 20s sits above a one-core worst case without hanging forever. */
-export const LEAF_BATCH_TIMEOUT_MS = 20_000;
+ * searches. 12s is above a healthy 4-helper batch and below a hung worker.
+ * This is the owner; the rust leaf spec omits `timeout` so the values cannot
+ * drift. */
+export const LEAF_BATCH_TIMEOUT_MS = 12_000;
+
+/** Wall time of one strongest+top2 plan that trips the slow-computer guard. */
+export const TOP2_SLOW_ONE_MS = 10_000;
+/** Consecutive strongest+top2 plans above this also trip the guard. */
+export const TOP2_SLOW_STREAK_MS = 6_000;
+/** Strongest plans to run without top2 after the guard trips. */
+export const TOP2_GUARD_COOLDOWN = 10;
+
+export const TOP2_GUARD_OFF_LOG = "kestrel search: top2 off (slow)";
+export const TOP2_GUARD_RETRY_LOG = "kestrel search: retrying top2";
+
+export type Top2GuardState = {
+  cooldown: number;
+  streak: number;
+};
+
+export type Top2GuardResult = {
+  state: Top2GuardState;
+  useTop2: boolean;
+  event: "off" | "retry" | null;
+};
+
+export function top2GuardState(): Top2GuardState {
+  return { cooldown: 0, streak: 0 };
+}
+
+/**
+ * Slow-computer guard for strongest+top2. Pure: tests feed timings; the worker
+ * records wall time after each strongest plan that actually used top2.
+ *
+ * One plan > 10s, or two in a row > 6s, turns top2 off for the next 10
+ * strongest plans, then we try again. Fast plans break the 6s streak.
+ */
+export function top2Guard(
+  state: Top2GuardState,
+  observation?: { usedTop2: boolean; ms: number },
+): Top2GuardResult {
+  if (observation == null) {
+    return { state, useTop2: state.cooldown <= 0, event: null };
+  }
+
+  if (state.cooldown > 0) {
+    const cooldown = state.cooldown - 1;
+    const event = cooldown === 0 ? "retry" : null;
+    return { state: { cooldown, streak: 0 }, useTop2: cooldown <= 0, event };
+  }
+
+  if (!observation.usedTop2) {
+    return { state: { cooldown: 0, streak: 0 }, useTop2: true, event: null };
+  }
+
+  if (observation.ms > TOP2_SLOW_ONE_MS) {
+    return {
+      state: { cooldown: TOP2_GUARD_COOLDOWN, streak: 0 },
+      useTop2: false,
+      event: "off",
+    };
+  }
+
+  if (observation.ms > TOP2_SLOW_STREAK_MS) {
+    const streak = state.streak + 1;
+    if (streak >= 2) {
+      return {
+        state: { cooldown: TOP2_GUARD_COOLDOWN, streak: 0 },
+        useTop2: false,
+        event: "off",
+      };
+    }
+    return { state: { cooldown: 0, streak }, useTop2: true, event: null };
+  }
+
+  return { state: { cooldown: 0, streak: 0 }, useTop2: true, event: null };
+}
 
 export const OFF = {
   wake: 0,
@@ -37,16 +112,19 @@ export function parseParFlags(search: string): {
   helpers?: number;
   large: boolean;
   top2: boolean;
+  top2Off: boolean;
   forceOff: boolean;
   blockHelpers: boolean;
 } {
   const q = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   const helpersRaw = q.get("helpers");
   const helpers = helpersRaw != null ? Number(helpersRaw) : undefined;
+  const top2Raw = q.get("top2");
   return {
     helpers: helpers != null && Number.isFinite(helpers) ? helpers : undefined,
     large: q.get("bigsearch") === "1" || q.get("bigsearch") === "true",
-    top2: q.get("top2") === "1" || q.get("top2") === "true",
+    top2: top2Raw === "1" || top2Raw === "true",
+    top2Off: top2Raw === "0" || top2Raw === "false",
     forceOff: q.get("par") === "0" || q.get("par") === "off",
     blockHelpers: q.get("par") === "block",
   };

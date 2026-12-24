@@ -1,4 +1,11 @@
 import { expect, test } from "@playwright/test";
+import {
+  TOP2_GUARD_COOLDOWN,
+  TOP2_SLOW_ONE_MS,
+  TOP2_SLOW_STREAK_MS,
+  top2Guard,
+  top2GuardState,
+} from "../src/par.ts";
 import { boot, keepAll } from "./helpers.ts";
 
 type Kestrel = {
@@ -56,6 +63,8 @@ type Kestrel = {
     decisions: number;
   }>;
   workerKillHelper: () => Promise<void>;
+  workerInjectTop2Timing: (ms: number) => Promise<void>;
+  workerResetTop2Guard: () => Promise<void>;
 };
 
 type SearchDecision = {
@@ -224,4 +233,125 @@ test("?top2=1 killing a helper mid-decision still yields a legal move", async ({
   );
   expect(JSON.parse(plan)).toEqual(expect.any(Array));
   expect(legal).toBe(-1);
+});
+
+test("top2 guard: fast plans never trigger", () => {
+  let s = top2GuardState();
+  for (const ms of [1, 100, 5_999, TOP2_SLOW_STREAK_MS]) {
+    const r = top2Guard(s, { usedTop2: true, ms });
+    expect(r.useTop2, `ms=${ms}`).toBe(true);
+    expect(r.event).toBeNull();
+    s = r.state;
+  }
+  expect(top2Guard(s).useTop2).toBe(true);
+});
+
+test("top2 guard: one plan over 10 s triggers", () => {
+  const r = top2Guard(top2GuardState(), { usedTop2: true, ms: TOP2_SLOW_ONE_MS + 1 });
+  expect(r.useTop2).toBe(false);
+  expect(r.event).toBe("off");
+  expect(r.state.cooldown).toBe(TOP2_GUARD_COOLDOWN);
+});
+
+test("top2 guard: two in a row over 6 s trigger", () => {
+  const first = top2Guard(top2GuardState(), { usedTop2: true, ms: TOP2_SLOW_STREAK_MS + 1 });
+  expect(first.useTop2).toBe(true);
+  expect(first.event).toBeNull();
+  const second = top2Guard(first.state, { usedTop2: true, ms: TOP2_SLOW_STREAK_MS + 1 });
+  expect(second.useTop2).toBe(false);
+  expect(second.event).toBe("off");
+});
+
+test("top2 guard: slow, fast, slow does not trigger", () => {
+  let r = top2Guard(top2GuardState(), { usedTop2: true, ms: TOP2_SLOW_STREAK_MS + 1 });
+  r = top2Guard(r.state, { usedTop2: true, ms: 1_000 });
+  r = top2Guard(r.state, { usedTop2: true, ms: TOP2_SLOW_STREAK_MS + 1 });
+  expect(r.useTop2).toBe(true);
+  expect(r.event).toBeNull();
+});
+
+test("top2 guard: after 10 plans it tries again", () => {
+  let r = top2Guard(top2GuardState(), { usedTop2: true, ms: TOP2_SLOW_ONE_MS + 1 });
+  expect(r.useTop2).toBe(false);
+  for (let i = 0; i < TOP2_GUARD_COOLDOWN; i++) {
+    expect(top2Guard(r.state).useTop2).toBe(false);
+    r = top2Guard(r.state, { usedTop2: false, ms: 100 });
+    if (i < TOP2_GUARD_COOLDOWN - 1) {
+      expect(r.useTop2).toBe(false);
+      expect(r.event).toBeNull();
+    }
+  }
+  expect(r.useTop2).toBe(true);
+  expect(r.event).toBe("retry");
+  expect(top2Guard(r.state).useTop2).toBe(true);
+});
+
+async function setHelpers(page: import("@playwright/test").Page, n: number): Promise<void> {
+  await page.evaluate((h) => {
+    (window as unknown as { __kestrelHelpers?: number }).__kestrelHelpers = h;
+  }, n);
+}
+
+async function planAndStatus(
+  page: import("@playwright/test").Page,
+  snap: string,
+  seed: number,
+): Promise<{ opts: string; helpers: number; mode: string }> {
+  return page.evaluate(
+    async ({ snap, seed }) => {
+      const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
+      await k.workerPlan(snap, "strongest", 0, seed, "closed");
+      const st = await k.workerParStatus();
+      return { opts: st.opts, helpers: st.helpers, mode: st.mode };
+    },
+    { snap, seed },
+  );
+}
+
+test("default top2 with 4 helpers, off with 2, never with ?top2=0, guard skips after inject", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const logs: string[] = [];
+  page.on("console", (msg) => logs.push(`${msg.type()}: ${msg.text()}`));
+  await boot(page);
+  const snaps = await collectSnaps(page, 1);
+  const snap = snaps[0]!.snap;
+  const seed = snaps[0]!.seed;
+
+  await setHelpers(page, 4);
+  const four = await planAndStatus(page, snap, seed);
+  expect(four, logs.join("\n")).toMatchObject({ helpers: 4, mode: "par" });
+  expect(four.opts, "4 helpers default").toContain("top2=5");
+
+  await setHelpers(page, 2);
+  const two = await planAndStatus(page, snap, seed + 1);
+  expect(two.helpers).toBe(2);
+  expect(two.opts, "2 helpers default").not.toContain("top2=");
+
+  await page.evaluate(() => {
+    const u = new URL(location.href);
+    u.searchParams.set("top2", "0");
+    history.replaceState(null, "", u);
+  });
+  await setHelpers(page, 4);
+  const off = await planAndStatus(page, snap, seed + 2);
+  expect(off.helpers).toBe(4);
+  expect(off.opts, "?top2=0").not.toContain("top2=");
+
+  await page.evaluate(() => {
+    const u = new URL(location.href);
+    u.searchParams.delete("top2");
+    history.replaceState(null, "", u);
+  });
+  await setHelpers(page, 4);
+  await page.evaluate(async () => {
+    const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
+    await k.workerResetTop2Guard();
+    await k.workerInjectTop2Timing(10_001);
+  });
+  expect(logs.some((l) => l.includes("top2 off (slow)")), logs.join("\n")).toBe(true);
+  const guarded = await planAndStatus(page, snap, seed + 3);
+  expect(guarded.helpers).toBe(4);
+  expect(guarded.opts, "guard skipped top2").not.toContain("top2=");
 });

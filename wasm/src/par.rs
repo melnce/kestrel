@@ -26,6 +26,7 @@ thread_local! {
     static HELPERS: Cell<u32> = const { Cell::new(0) };
     static LARGE: Cell<bool> = const { Cell::new(false) };
     static TOP2: Cell<bool> = const { Cell::new(false) };
+    static SKIP_TOP2: Cell<bool> = const { Cell::new(false) };
     static ENABLED: Cell<bool> = const { Cell::new(false) };
     static BEGIN: RefCell<Option<Function>> = const { RefCell::new(None) };
     static START: RefCell<Option<Function>> = const { RefCell::new(None) };
@@ -56,6 +57,10 @@ pub fn top2_requested() -> bool {
     TOP2.with(|c| c.get())
 }
 
+pub fn skip_top2() -> bool {
+    SKIP_TOP2.with(|c| c.get())
+}
+
 pub fn par_active() -> bool {
     ENABLED.with(|c| c.get()) && helpers() > 0
 }
@@ -75,6 +80,13 @@ pub fn set_search_par(helpers: u32, large: bool, enabled: bool) {
 #[wasm_bindgen(js_name = setSearchTop2)]
 pub fn set_search_top2(top2: bool) {
     TOP2.with(|c| c.set(top2));
+}
+
+/// Skip top2 even when `PAR_USES_TOP2` would turn it on (`?top2=0` or the
+/// slow-computer guard). `?top2=1` still wins in `choose_strongest_opts`.
+#[wasm_bindgen(js_name = setSearchSkipTop2)]
+pub fn set_search_skip_top2(skip: bool) {
+    SKIP_TOP2.with(|c| c.set(skip));
 }
 
 /// JS hooks: begin(worldsU8) -> bool, start(jobsU8, nJobs) -> bool,
@@ -472,9 +484,9 @@ impl PairScorer for WasmPairScorer {
         let n_unique = groups.len();
         let id = DECISION.with(|c| c.get());
         let bytes = encode_leaf_jobs(jobs, ctx, id);
-        let spec = format!(
-            "{{\"kind\":\"leaf\",\"n\":{n},\"steal\":{n_unique},\"chunk\":1,\"timeout\":20000}}"
-        );
+        // Timeout is owned by `LEAF_BATCH_TIMEOUT_MS` in `ui/src/par.ts`; omit
+        // it here so the two cannot drift.
+        let spec = format!("{{\"kind\":\"leaf\",\"n\":{n},\"steal\":{n_unique},\"chunk\":1}}");
         let started = START.with(|c| {
             let b = c.borrow();
             let Some(f) = b.as_ref() else {

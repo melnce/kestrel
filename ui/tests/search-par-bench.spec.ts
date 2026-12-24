@@ -40,12 +40,13 @@ type Kestrel = {
   }>;
 };
 
-function stats(ms: number[]): { n: number; median: number; mean: number; max: number } {
+function stats(ms: number[]): { n: number; median: number; mean: number; p95: number; max: number } {
   const xs = [...ms].sort((a, b) => a - b);
   const n = xs.length;
   const median = n % 2 ? xs[(n - 1) / 2]! : (xs[n / 2 - 1]! + xs[n / 2]!) / 2;
   const mean = xs.reduce((a, b) => a + b, 0) / n;
-  return { n, median, mean, max: xs[n - 1]! };
+  const p95 = xs[Math.min(n - 1, Math.ceil(0.95 * n) - 1)]!;
+  return { n, median, mean, p95, max: xs[n - 1]! };
 }
 
 test("measure botPlan strongest helper scaling", async ({ page }) => {
@@ -53,13 +54,17 @@ test("measure botPlan strongest helper scaling", async ({ page }) => {
   test.setTimeout(900_000);
   await boot(page);
   const cores = await page.evaluate(() => navigator.hardwareConcurrency || 0);
-  const helperSets = [0, 2, 4].filter((h) => h === 0 || h <= cores);
+  const helperSets = (process.env.MEASURE_HELPERS
+    ? process.env.MEASURE_HELPERS.split(",").map(Number)
+    : [0, 2, 4]
+  ).filter((h) => h === 0 || h <= cores);
+  const top2Modes = process.env.MEASURE_TOP2_ONLY === "1" ? [true] : [false, true];
   const out: Record<string, unknown> = {
     cores,
     isolated: await page.evaluate(() => window.crossOriginIsolated),
-    note: "30 strongest decisions walking real games (p0 strongest, p1 greedy); today vs ?top2=1",
+    note: "30 strongest decisions walking real games (p0 strongest, p1 greedy); ?top2=0 vs default/?top2=1",
   };
-  for (const top2 of [false, true]) {
+  for (const top2 of top2Modes) {
     const label = top2 ? "top2" : "today";
     out[label] = {};
     for (const h of helperSets) {
@@ -71,7 +76,7 @@ test("measure botPlan strongest helper scaling", async ({ page }) => {
           const u = new URL(location.href);
           u.searchParams.delete("bigsearch");
           if (top2) u.searchParams.set("top2", "1");
-          else u.searchParams.delete("top2");
+          else u.searchParams.set("top2", "0");
           history.replaceState(null, "", u);
         },
         { h, top2 },
