@@ -10,10 +10,9 @@ import { formatCardText } from "./cardText.ts";
 import { artEnabled, artImgHtml, markArtFailed, setArtEnabled } from "./art.ts";
 import {
   shutdownBotWorkers,
+  takeLastSearchPlan,
   workerBot,
-  workerInjectTop2Timing,
   workerKillHelper,
-  workerResetTop2Guard,
   workerParStatus,
   workerPlan,
   workerPlanDecision,
@@ -98,11 +97,13 @@ import type { BotPolicyInfo, Catalog, CatalogDeck, GameView, Mode, Plan, Play, P
 import { handCards, isRecordJson, isSnapshotJson, playHandUid } from "./types.ts";
 import {
   backfillRecentGames,
+  formatUploadOk,
   newGameId,
   retryQueuedUploads,
   uploadEnvelope,
   type ReplayResult,
   type SandboxMeta,
+  type SearchReport,
 } from "./upload.ts";
 
 type KestrelWindow = Window & {
@@ -117,8 +118,6 @@ type KestrelWindow = Window & {
     workerPlanDecision: typeof workerPlanDecision;
     workerParStatus: typeof workerParStatus;
     workerKillHelper: typeof workerKillHelper;
-    workerInjectTop2Timing: typeof workerInjectTop2Timing;
-    workerResetTop2Guard: typeof workerResetTop2Guard;
     coachReview: typeof coachReview;
     Coach: typeof Coach;
     coach: Coach | null;
@@ -130,6 +129,7 @@ type KestrelWindow = Window & {
   __kestrelHelpers?: number;
   __kestrelHangWorlds?: boolean;
   __kestrelFailWorlds?: boolean;
+  __kestrelHangMs?: number;
 };
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -183,6 +183,7 @@ type VsBotSession = {
   seed: number;
   uploadedFinished: boolean;
   abandonedSent: boolean;
+  search: SearchReport;
 };
 
 let vsBot: VsBotSession | null = null;
@@ -338,8 +339,6 @@ function expose(): void {
     workerPlanDecision,
     workerParStatus,
     workerKillHelper,
-    workerInjectTop2Timing,
-    workerResetTop2Guard,
     coachReview,
     Coach,
     get coach() {
@@ -805,12 +804,14 @@ function persistFinished(opts?: { keepalive?: boolean }): void {
     vsBot.uploadedFinished = true;
     vsBot.abandonedSent = true;
     $("uploadStatus").textContent = "Uploading…";
+    const search = vsBot.search.plans.length ? vsBot.search : undefined;
     uploadEnvelope(
-      { ...sandboxMetaFor("finished"), record: currentRecord() },
+      { ...sandboxMetaFor("finished"), record: currentRecord(), ...(search ? { search } : {}) },
       {
         keepalive: opts?.keepalive,
         onStatus: (s) => {
-          $("uploadStatus").textContent = s === "ok" ? "Game uploaded" : "Upload failed, will retry";
+          $("uploadStatus").textContent =
+            s === "ok" ? formatUploadOk(search) : "Upload failed, will retry";
         },
       },
     );
@@ -832,8 +833,9 @@ function maybeAbandon(opts?: { keepalive?: boolean }): void {
   }
   if (currentRecord().rounds.length < 1) return;
   vsBot.abandonedSent = true;
+  const search = vsBot.search.plans.length ? vsBot.search : undefined;
   uploadEnvelope(
-    { ...sandboxMetaFor("abandoned"), record: currentRecord() },
+    { ...sandboxMetaFor("abandoned"), record: currentRecord(), ...(search ? { search } : {}) },
     { keepalive: opts?.keepalive },
   );
 }
@@ -977,6 +979,10 @@ function startBotPlan(p: 0 | 1): Promise<void> {
     .then((plan) => {
       if (gen !== planGen) return;
       plans[p] = plan;
+      if (mode === "vs-bot" && vsBot && vsBot.botPolicy === "strongest") {
+        const entry = takeLastSearchPlan();
+        if (entry) vsBot.search.plans.push(entry);
+      }
       setBotThinking(false);
     })
     .catch((e) => {
@@ -1791,6 +1797,11 @@ function bootGame(
         seed,
         uploadedFinished: false,
         abandonedSent: false,
+        search: {
+          cores: navigator.hardwareConcurrency || 1,
+          isolated: !!window.crossOriginIsolated,
+          plans: [],
+        },
       };
     }
   } else {
@@ -2248,6 +2259,7 @@ function bind(): void {
     } catch {
       over = false;
     }
+    const undoneRound = gameHistory[gameHistory.length - 1]?.round;
     if (vsBot) {
       vsBot.undoCount += 1;
       if (over) {
@@ -2256,11 +2268,18 @@ function bind(): void {
           id: newGameId(),
           uploadedFinished: false,
           abandonedSent: false,
+          search: {
+            cores: vsBot.search.cores,
+            isolated: vsBot.search.isolated,
+            plans: [],
+          },
         };
         outcomeSaved = false;
+      } else {
+        const last = vsBot.search.plans[vsBot.search.plans.length - 1];
+        if (last && last.round === undoneRound) vsBot.search.plans.pop();
       }
     }
-    const undoneRound = gameHistory[gameHistory.length - 1]?.round;
     gameHistory = popLastRound(gameHistory);
     if (reviewHold && undoneRound != null && undoneRound === retryGradeRound) {
       cancelRetryGrade();

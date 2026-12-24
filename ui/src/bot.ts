@@ -2,6 +2,7 @@ import BotWorker from "./bot-worker.ts?worker";
 import { parseParFlags } from "./par.ts";
 import type { Game } from "../pkg/kestrel_wasm.js";
 import type { GameView, Plan } from "./types.ts";
+import type { SearchPlan } from "./upload.ts";
 
 /** Plug-in bot: later an out-of-process bot can implement this without touching the rest. */
 export interface Bot {
@@ -10,7 +11,7 @@ export interface Bot {
 }
 
 type WorkerOk =
-  | { id: number; ok: true; kind: "plan"; plan: string; decision?: string }
+  | { id: number; ok: true; kind: "plan"; plan: string; decision?: string; search?: SearchPlan }
   | { id: number; ok: true; kind: "mulligan"; mask: number }
   | {
       id: number;
@@ -28,15 +29,14 @@ type WorkerOk =
       leafJobs: number;
       leafMedian: number;
     }
-  | { id: number; ok: true; kind: "killed" }
-  | { id: number; ok: true; kind: "injected" }
-  | { id: number; ok: true; kind: "reset" };
+  | { id: number; ok: true; kind: "killed" };
 type WorkerErr = { id: number; ok: false; error: string };
 type WorkerMsg = WorkerOk | WorkerErr;
 
 let shared: Worker | null = null;
 let nextId = 1;
 const pending = new Map<number, { resolve: (v: WorkerOk) => void; reject: (e: Error) => void }>();
+let lastSearchPlan: SearchPlan | null = null;
 
 function botWorker(): Worker {
   if (!shared) {
@@ -67,6 +67,7 @@ function parFields(): {
   blockHelpers: boolean;
   hangWorlds: boolean;
   failWorlds: boolean;
+  hangMs?: number;
 } {
   const flags = parseParFlags(typeof location !== "undefined" ? location.search : "");
   const w = globalThis as {
@@ -75,8 +76,10 @@ function parFields(): {
     __kestrelHangWorlds?: boolean;
     __kestrelFailWorlds?: boolean;
     __kestrelTop2?: boolean;
+    __kestrelHangMs?: number;
   };
   const top2 = flags.top2 || !!w.__kestrelTop2;
+  const hangMs = w.__kestrelHangMs;
   return {
     helpers: w.__kestrelHelpers ?? flags.helpers,
     large: flags.large,
@@ -86,6 +89,7 @@ function parFields(): {
     blockHelpers: flags.blockHelpers || !!w.__kestrelBlockHelpers,
     hangWorlds: !!w.__kestrelHangWorlds,
     failWorlds: !!w.__kestrelFailWorlds,
+    hangMs: typeof hangMs === "number" && Number.isFinite(hangMs) ? hangMs : undefined,
   };
 }
 
@@ -157,6 +161,7 @@ export function workerBot(
         deckInfo,
       });
       if (msg.kind !== "plan") throw new Error("expected plan");
+      lastSearchPlan = msg.search ?? null;
       return JSON.parse(msg.plan) as Plan;
     },
   };
@@ -172,6 +177,7 @@ export async function workerPlan(
 ): Promise<string> {
   const msg = await callWorker({ kind: "plan", snapshot, policy, player, seed, deckInfo });
   if (msg.kind !== "plan") throw new Error("expected plan");
+  lastSearchPlan = msg.search ?? null;
   return msg.plan;
 }
 
@@ -192,11 +198,18 @@ export async function workerPlanDecision(
 ): Promise<SearchDecision> {
   const msg = await callWorker({ kind: "plan", snapshot, policy, player, seed, deckInfo });
   if (msg.kind !== "plan") throw new Error("expected plan");
+  lastSearchPlan = msg.search ?? null;
   const d = JSON.parse(msg.decision ?? "null") as SearchDecision | null;
   if (!d || d.pBits == null || d.vBits == null) {
     throw new Error("lastSearchDecision missing");
   }
   return d;
+}
+
+export function takeLastSearchPlan(): SearchPlan | null {
+  const x = lastSearchPlan;
+  lastSearchPlan = null;
+  return x;
 }
 
 export async function workerParStatus(): Promise<{
@@ -219,18 +232,6 @@ export async function workerParStatus(): Promise<{
 
 export async function workerKillHelper(): Promise<void> {
   await callWorker({ kind: "kill-helper" });
-}
-
-/** Test hook: pretend a strongest+top2 plan took `ms` (does not wait). */
-export async function workerInjectTop2Timing(ms: number): Promise<void> {
-  const msg = await callWorker({ kind: "top2-guard-inject", ms });
-  if (msg.kind !== "injected") throw new Error("expected injected");
-}
-
-/** Test hook: clear the in-memory slow-computer guard. */
-export async function workerResetTop2Guard(): Promise<void> {
-  const msg = await callWorker({ kind: "top2-guard-reset" });
-  if (msg.kind !== "reset") throw new Error("expected reset");
 }
 
 export function shutdownBotWorkers(): void {

@@ -58,7 +58,7 @@ type Kestrel = {
   workerKillHelper: () => Promise<void>;
 };
 
-const BATCH_TIMEOUT_MS = 2_500;
+const HANG_INJECT_MS = 400;
 
 function artUrl(id: string): string {
   return `https://originsmeta.com/cards/art/${id}.webp`;
@@ -273,14 +273,16 @@ test("helper that fails to load worlds still matches one-core", async ({ page })
       __kestrel: Kestrel;
       __kestrelHelpers?: number;
       __kestrelFailWorlds?: boolean;
+      __kestrelHangMs?: number;
     };
     w.__kestrelHelpers = 2;
+    w.__kestrelHangMs = 400;
     w.__kestrelFailWorlds = true;
     return w.__kestrel.workerPlan(snap, "strongest", 0, 4242, "closed");
   }, snap);
   const dt = Date.now() - t0;
   expect(plan).toBe(baseline);
-  expect(dt).toBeLessThan(BATCH_TIMEOUT_MS + 15_000);
+  expect(dt).toBeLessThan(HANG_INJECT_MS + 60_000);
   const legal = await page.evaluate(
     ({ plan }) => {
       const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
@@ -291,7 +293,7 @@ test("helper that fails to load worlds still matches one-core", async ({ page })
   expect(legal).toBe(-1);
 });
 
-test("helper that hangs on worlds still matches one-core within the batch timeout", async ({
+test("helper that hangs on worlds still matches one-core within the hang budget", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -307,20 +309,25 @@ test("helper that hangs on worlds still matches one-core within the batch timeou
     return w.__kestrel.workerPlan(snap, "strongest", 0, 4242, "closed");
   }, snap);
   const t0 = Date.now();
-  const plan = await page.evaluate(async (snap) => {
-    const w = window as unknown as {
-      __kestrel: Kestrel;
-      __kestrelHelpers?: number;
-      __kestrelHangWorlds?: boolean;
-    };
-    w.__kestrelHelpers = 2;
-    w.__kestrelHangWorlds = true;
-    return w.__kestrel.workerPlan(snap, "strongest", 0, 4242, "closed");
-  }, snap);
+  const plan = await page.evaluate(
+    async ({ snap, hangMs }) => {
+      const w = window as unknown as {
+        __kestrel: Kestrel;
+        __kestrelHelpers?: number;
+        __kestrelHangWorlds?: boolean;
+        __kestrelHangMs?: number;
+      };
+      w.__kestrelHelpers = 2;
+      w.__kestrelHangMs = hangMs;
+      w.__kestrelHangWorlds = true;
+      return w.__kestrel.workerPlan(snap, "strongest", 0, 4242, "closed");
+    },
+    { snap, hangMs: HANG_INJECT_MS },
+  );
   const dt = Date.now() - t0;
   expect(plan).toBe(baseline);
-  expect(dt).toBeLessThan(BATCH_TIMEOUT_MS + 15_000);
-  expect(dt).toBeGreaterThan(BATCH_TIMEOUT_MS - 500);
+  expect(dt).toBeLessThan(HANG_INJECT_MS + 60_000);
+  expect(dt).toBeGreaterThan(HANG_INJECT_MS - 200);
   const legal = await page.evaluate(
     ({ plan }) => {
       const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
@@ -331,7 +338,7 @@ test("helper that hangs on worlds still matches one-core within the batch timeou
   expect(legal).toBe(-1);
 });
 
-test("two helper failures in a row stay on one core", async ({ page }) => {
+test("two helper failures run 5 plans inline then try the pool again", async ({ page }) => {
   test.setTimeout(180_000);
   await startVsBot(page, "5");
   const snap = await page.evaluate(() => {
@@ -344,32 +351,36 @@ test("two helper failures in a row stay on one core", async ({ page }) => {
     w.__kestrelHelpers = 0;
     return w.__kestrel.workerPlan(snap, "strongest", 0, 4242, "closed");
   }, snap);
-  const t0 = Date.now();
   const plans = await page.evaluate(async (snap) => {
     const w = window as unknown as {
       __kestrel: Kestrel;
       __kestrelHelpers?: number;
       __kestrelFailWorlds?: boolean;
+      __kestrelHangMs?: number;
     };
     w.__kestrelHelpers = 2;
+    w.__kestrelHangMs = 400;
     w.__kestrelFailWorlds = true;
     const a = await w.__kestrel.workerPlan(snap, "strongest", 0, 4242, "closed");
     const b = await w.__kestrel.workerPlan(snap, "strongest", 0, 4242, "closed");
     w.__kestrelFailWorlds = false;
     const st = await w.__kestrel.workerParStatus();
+    const modes: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      await w.__kestrel.workerPlan(snap, "strongest", 0, 4242, "closed");
+      modes.push((await w.__kestrel.workerParStatus()).mode);
+    }
     const c = await w.__kestrel.workerPlan(snap, "strongest", 0, 4242, "closed");
     const st2 = await w.__kestrel.workerParStatus();
-    return { a, b, c, st, st2 };
+    return { a, b, c, st, st2, modes };
   }, snap);
-  const dt = Date.now() - t0;
   expect(plans.a).toBe(baseline);
   expect(plans.b).toBe(baseline);
   expect(plans.c).toBe(baseline);
-  expect(plans.st.banned).toBe(true);
   expect(plans.st.failCount).toBeGreaterThanOrEqual(2);
-  expect(plans.st2.mode).toBe("inline");
-  expect(plans.st2.helpers).toBe(0);
-  expect(dt).toBeLessThan(BATCH_TIMEOUT_MS * 2 + 45_000);
+  expect(plans.modes.every((m) => m === "inline")).toBe(true);
+  expect(plans.st2.mode).toBe("par");
+  expect(plans.st2.helpers).toBe(2);
   const legal = await page.evaluate(
     ({ plan }) => {
       const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;

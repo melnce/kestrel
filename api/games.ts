@@ -30,6 +30,18 @@ type Envelope = {
   showBotHandUsed: boolean | null;
   engineVersion: string;
   record: Record<string, unknown>;
+  search?: {
+    cores: number;
+    isolated: boolean;
+    plans: {
+      round: number;
+      ms: number;
+      mode: "par" | "inline";
+      helpers: number;
+      top2: boolean;
+      failCount: number;
+    }[];
+  };
   receivedAt?: string;
 };
 
@@ -63,6 +75,25 @@ function isOutcome(v: unknown): v is Envelope["outcome"] {
   return isObj(v) && (v.win === 0 || v.win === 1);
 }
 
+function isSearchPlan(v: unknown): v is NonNullable<Envelope["search"]>["plans"][number] {
+  if (!isObj(v)) return false;
+  if (typeof v.round !== "number" || !Number.isFinite(v.round)) return false;
+  if (typeof v.ms !== "number" || !Number.isFinite(v.ms) || v.ms < 0) return false;
+  if (v.mode !== "par" && v.mode !== "inline") return false;
+  if (typeof v.helpers !== "number" || !Number.isFinite(v.helpers) || v.helpers < 0) return false;
+  if (typeof v.top2 !== "boolean") return false;
+  if (typeof v.failCount !== "number" || !Number.isFinite(v.failCount) || v.failCount < 0) return false;
+  return true;
+}
+
+function isSearch(v: unknown): v is NonNullable<Envelope["search"]> {
+  if (!isObj(v)) return false;
+  if (typeof v.cores !== "number" || !Number.isFinite(v.cores) || v.cores < 0) return false;
+  if (typeof v.isolated !== "boolean") return false;
+  if (!Array.isArray(v.plans) || !v.plans.every(isSearchPlan)) return false;
+  return true;
+}
+
 function validateEnvelope(v: unknown): Envelope | null {
   if (!isObj(v)) return null;
   if (v.v !== 1) return null;
@@ -94,7 +125,8 @@ function validateEnvelope(v: unknown): Envelope | null {
   if (!(v.showBotHandUsed === null || typeof v.showBotHandUsed === "boolean")) return null;
   if (typeof v.engineVersion !== "string") return null;
   if (!isObj(v.record)) return null;
-  return {
+  if (v.search !== undefined && !isSearch(v.search)) return null;
+  const env: Envelope = {
     v: 1,
     id: v.id,
     startedAt: v.startedAt,
@@ -114,6 +146,8 @@ function validateEnvelope(v: unknown): Envelope | null {
     engineVersion: v.engineVersion,
     record: v.record,
   };
+  if (v.search !== undefined) env.search = v.search as Envelope["search"];
+  return env;
 }
 
 async function readStream(stream: ReadableStream<Uint8Array>): Promise<string> {
