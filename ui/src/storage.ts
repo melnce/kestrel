@@ -1,13 +1,23 @@
-import type { RecordJson } from "./types.ts";
+import type { GameView, RecordJson } from "./types.ts";
 
 const KEY = "kestrel.recentGames";
 const MAX = 20;
+
+/** What the start screen shows about a finished game. Missing on older saves. */
+export type RecentInfo = {
+  mode: string;
+  round: number;
+  legendaries: [string, string];
+  outcome: GameView["outcome"];
+  human: number | null;
+};
 
 export type RecentGame = {
   id: string;
   at: number;
   title: string;
   record: RecordJson;
+  info?: RecentInfo;
 };
 
 export function loadRecent(): RecentGame[] {
@@ -21,13 +31,14 @@ export function loadRecent(): RecentGame[] {
   }
 }
 
-export function saveRecent(rec: RecordJson, title: string): void {
+export function saveRecent(rec: RecordJson, title: string, info?: RecentInfo): void {
   const list = loadRecent();
   list.unshift({
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     at: Date.now(),
     title,
     record: rec,
+    info,
   });
   try {
     localStorage.setItem(KEY, JSON.stringify(list.slice(0, MAX)));
