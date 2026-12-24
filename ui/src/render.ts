@@ -1,5 +1,6 @@
 import { alignmentFaceChip, alignmentForId, alignmentTitle } from "./alignment.ts";
 import { artImgHtml } from "./art.ts";
+import { HEART_ICON, SWORD_ICON } from "./icons.ts";
 import { esc, FIELD_EXTRA_ICONS, formatCardText, hasOngoingTrigger, KEYWORD_ICONS, keywordSlug } from "./cardText.ts";
 import type { CardView, Catalog, CatalogCard, GameView, LocView, Plan, Traits, UnitView } from "./types.ts";
 import { handCards, handCount, playHandUid, traitBadges } from "./types.ts";
@@ -317,18 +318,19 @@ function unitHtml(
   const align = alignmentForId(u.id);
   const art = artImgHtml(u.id);
   const hasArt = art ? "has-art" : "";
+  const notes = kwAria.length ? `Now: ${kwAria.join(", ")}` : "";
   const silencedAttr = u.silenced ? ` data-silenced="true"` : "";
   return `<button type="button" class="space unit ${ownerClass} ${hasArt} ${field.classes} ${extraClass}" ${extraAttr}
       data-card-name="${esc(u.name)}" data-unit-name="${esc(u.name)}" data-uid="${u.uid}" data-card-id="${esc(u.id)}"
       data-kind="unit" data-alignment="${esc(align)}"${silencedAttr}
-      data-text="${esc(u.text)}" data-tip-stats="${esc(tipStats)}"
+      data-text="${esc(u.text)}" data-tip-stats="${esc(tipStats)}" data-tip-notes="${esc(notes)}"
       aria-label="${who} (${side}) ${esc(u.name)}, ${esc(alignmentTitle(align))}, ${powLabel} ${u.power}, ${hpLabel} ${hpVal}${kwBit}">
       ${art}
       <span class="align-face">${alignmentFaceChip(align)}</span>
       <span class="owner-tag" aria-hidden="true">${side}</span>
       <span class="who">${who} · ${side}</span>
       <span class="card-name">${esc(u.name)}</span>
-      <span class="stats"><span class="${powClass}" title="${esc(powLabel)}">⚔ ${u.power}${powerMarker(u, catalogPower)}</span> <span class="${hpClass}" title="${esc(hpLabel)}">❤ ${hpVal}</span></span>
+      <span class="stats"><span class="${powClass}" title="${esc(powLabel)}">${SWORD_ICON}${u.power}${powerMarker(u, catalogPower)}</span> <span class="${hpClass}" title="${esc(hpLabel)}">${HEART_ICON}${hpVal}</span></span>
       ${field.html}
     </button>`;
 }
@@ -352,13 +354,21 @@ function barrierHtml(
     : "";
   const shieldAria = b.shield ? ", Shield" : "";
   const pct = b.max > 0 ? Math.max(0, Math.min(100, (100 * b.hp) / b.max)) : 0;
-  const hpLabel = b.respawned ? `${b.hp}/${b.max}` : `${b.hp}/${b.max}`;
+  const hpLabel = `<b class="hp-now">${b.hp}</b><span class="hp-max">/${b.max}</span>`;
+  const barrierNotes = [
+    b.shield ? "Shield: absorbs the next damage." : "",
+    b.respawned ? "Destroyed once already and came back." : "",
+  ].filter(Boolean);
+  const barrierTip = barrierNotes.length
+    ? ` data-card-name="${who} barrier" data-text="${esc(barrierNotes.join("\n"))}"`
+    : "";
+  const hpBand = pct <= 25 ? "hp-low" : pct <= 50 ? "hp-mid" : "";
   return `<button type="button" class="barrier ${hl ? "highlight" : ""} ${ch ? "changed" : ""} ${b.respawned ? "respawned" : ""} ${b.shield ? "shielded" : ""} ${p === 0 ? "owner-a" : "owner-b"}"
-        data-act="barrier" data-p="${p}" data-l="${l}"
+        data-act="barrier" data-p="${p}" data-l="${l}"${barrierTip}
         aria-label="${who} (${side}) barrier at L${l}: ${b.hp} of ${b.max} HP, ${resp}${shieldAria}${hl ? ". Legal barrier target" : ""}">
         <span class="owner-tag" aria-hidden="true">${side}</span>
         <span class="hp-readout">${hpLabel}${b.respawned ? " <span class=\"respawn-mark\" title=\"respawned\">↺</span>" : ""}${shieldMark}</span>
-        <span class="hp-track" aria-hidden="true"><span class="hp-fill" style="width:${pct}%"></span></span>
+        <span class="hp-track" aria-hidden="true"><span class="hp-fill ${hpBand}" style="width:${pct}%"></span></span>
       </button>`;
 }
 
@@ -382,8 +392,8 @@ export function renderBoard(
     const loc = view.locations[l]!;
     const used = locUsedMarkup(loc);
     const locBody = loc.revealed
-      ? `<span class="loc-heading"><span class="card-name">${esc(loc.name ?? "Location")}</span>${used.tags}</span><span class="loc-text">${formatCardText(loc.text ?? "", { selfName: loc.name, cardNames })}</span>`
-      : `<span class="card-name">Unrevealed (reveals round ${l + 1})</span>`;
+      ? `<span class="loc-heading"><span class="loc-tag" aria-hidden="true">L${l}</span><span class="card-name">${esc(loc.name ?? "Location")}</span>${used.tags}</span><span class="loc-text">${formatCardText(loc.text ?? "", { selfName: loc.name, cardNames })}</span>`
+      : `<span class="loc-heading"><span class="loc-tag" aria-hidden="true">L${l}</span><span class="card-name">Reveals in round ${l + 1}</span></span>`;
     const spaces = (p: 0 | 1): string => {
       const bits: string[] = [];
       for (let s = 0; s < 3; s++) {
@@ -439,11 +449,13 @@ export function renderBoard(
       return `<div class="spaces">${bits.join("")}</div>`;
     };
     const locCls = ["loc-card", loc.revealed ? "" : "hidden", used.cls].filter(Boolean).join(" ");
+    const locTip = loc.revealed && loc.text ? ` data-text="${esc(loc.text)}" data-card-name="${esc(loc.name ?? "Location")}" data-tip-notes="${esc(used.title)}"` : "";
     const locTitle = used.title ? ` title="${esc(used.title)}"` : "";
-    lanes.push(`<div class="lane">
+    const laneTarget = opts.highlights.some((h) => h.l === l) ? " lane-target" : "";
+    lanes.push(`<div class="lane${laneTarget}">
       ${barrierHtml(view, top, l, opts.bottom, opts.highlights, changed)}
       ${spaces(top)}
-      <div class="${locCls}"${locTitle}>${locBody}</div>
+      <div class="${locCls}"${locTitle}${locTip}>${locBody}</div>
       ${spaces(opts.bottom)}
       ${barrierHtml(view, opts.bottom, l, opts.bottom, opts.highlights, changed)}
     </div>`);
@@ -484,6 +496,7 @@ function cardFace(
   owner: 0 | 1 | null,
   selected: boolean,
   round: number,
+  cantPlay = false,
 ): string {
   const badges = traitBadges(c.traits)
     .map((b) => `<span class="badge">${esc(b)}</span>`)
@@ -512,7 +525,7 @@ function cardFace(
           : "health";
   const stats =
     asUnit != null
-      ? `<span class="${powClass}" title="${esc(powLabel)}">⚔ ${c.power}${powerMarker(asUnit, basePower)}</span> <span class="${hpClass}" title="${esc(hpLabel)}">❤ ${c.health}${deltaMarker(c.health, baseHealth)}</span>`
+      ? `<span class="${powClass}" title="${esc(powLabel)}">${SWORD_ICON}${c.power}${powerMarker(asUnit, basePower)}</span> <span class="${hpClass}" title="${esc(hpLabel)}">${HEART_ICON}${c.health}${deltaMarker(c.health, baseHealth)}</span>`
       : `<span class="spell-kind">Spell</span>`;
   const base = c.printedCost ?? c.cost;
   const costClass = statCostClass(c);
@@ -528,7 +541,7 @@ function cardFace(
   const temp = isTempHandCard(c);
   const tempLine = tempHandTooltipLine(c, round);
   const tempAttr = tempLine ? ` data-tip-temp="${esc(tempLine)}"` : "";
-  return `<button type="button" class="card ${ownerClass} ${hasArt} ${temp ? "temp" : ""} ${selected ? "highlight" : ""}" ${extra}
+  return `<button type="button" class="card ${ownerClass} ${hasArt} ${temp ? "temp" : ""} ${cantPlay ? "cant-play" : ""} ${selected ? "highlight" : ""}" ${extra}
       data-card-name="${esc(c.name)}" data-card-id="${esc(c.id)}" data-kind="${esc(c.kind)}" data-alignment="${esc(align)}"
       data-text="${esc(c.text)}" data-tip-stats="${esc(tipStats)}"${tempAttr}
       aria-label="${esc(c.name)}, ${esc(alignmentTitle(align))}, ${costLabel} ${c.cost}, ${asUnit != null ? `${powLabel} ${c.power}, ${hpLabel} ${c.health}` : "spell"}">
@@ -546,7 +559,7 @@ export function renderHand(
   el: HTMLElement,
   view: GameView,
   player: 0 | 1,
-  opts: { hidden: boolean; selectedUid: number | null; used: number[]; ownerLabel: string },
+  opts: { hidden: boolean; selectedUid: number | null; used: number[]; playable?: Set<number | null>; ownerLabel: string },
 ): void {
   const pl = view.players[player];
   if (opts.hidden) {
@@ -555,16 +568,17 @@ export function renderHand(
     const backs = Array.from({ length: n }, (_, i) => {
       return `<button type="button" class="card back" aria-label="${opts.ownerLabel} face-down card ${i + 1} of ${n}"></button>`;
     }).join("");
-    el.innerHTML = `<div class="hand-inner">${backs || `<span class="who">${opts.ownerLabel}: empty hand</span>`}</div>`;
+    el.innerHTML = `<div class="hand-inner" style="--n:${n}">${backs || `<span class="who">${opts.ownerLabel}: empty hand</span>`}</div>`;
     return;
   }
   const cards = handCards(pl.hand);
   const display = cards.slice().reverse();
-  el.innerHTML = `<div class="hand-inner">${display
+  el.innerHTML = `<div class="hand-inner" style="--n:${display.length}">${display
     .map((c) => {
       const used = opts.used.includes(c.uid ?? -1);
       const extra = `data-act="hand" data-uid="${c.uid ?? ""}" data-owner="${player}" ${used ? "disabled" : ""}`;
-      return cardFace(c, extra, player, (c.uid ?? null) === opts.selectedUid, view.round);
+      const cant = !used && opts.playable != null && !opts.playable.has(c.uid ?? null);
+      return cardFace(c, extra, player, (c.uid ?? null) === opts.selectedUid, view.round, cant);
     })
     .join("")}</div>`;
 }
@@ -614,7 +628,7 @@ export function renderPlanList(
   opts?: Omit<DescribePlayOpts, "prior">,
 ): void {
   if (!plan.length) {
-    el.innerHTML = `<span class="who">Plan is empty — Ready is legal.</span>`;
+    el.innerHTML = `<span class="plan-empty">Plan is empty. You can still reveal.</span>`;
     return;
   }
   el.innerHTML = plan
@@ -647,6 +661,7 @@ export function headerView(
   modeEl.textContent = mode;
   const orderEl = document.getElementById("revealOrderHeader");
   if (!view) {
+    delete document.body.dataset.ingame;
     round.textContent = "—";
     pri.textContent = "—";
     mana.textContent = "—";
@@ -657,6 +672,7 @@ export function headerView(
     return;
   }
   round.textContent = String(view.round);
+  document.body.dataset.ingame = "1";
   pri.textContent = view.priority === 0 ? "A" : "B";
   if (orderEl) {
     const who = view.priority === 0 ? "A" : "B";
@@ -673,6 +689,16 @@ export function headerView(
   const planMana = document.getElementById("planMana");
   if (planMana) planMana.textContent = manaText;
   phase.textContent = view.phase;
+}
+
+/** Shown as pips on the player plates; the engine decides the actual result. */
+const BARRIERS_TO_LOSE = 2;
+
+let sideNames: [string, string] = ["Player A", "Player B"];
+
+/** Names on the player plates, e.g. "You" and "Bot". */
+export function setSideNames(names: [string, string]): void {
+  sideNames = names;
 }
 
 export type SideManaOpts = {
@@ -732,7 +758,21 @@ function fillSideManaBadge(
   deckNum.className = "deck-num";
   deckNum.textContent = String(deckN);
   deckEl.append(deckGlyph, deckNum);
-  el.append(letterEl, fig, deckEl);
+  const nameEl = document.createElement("span");
+  nameEl.className = "side-name";
+  nameEl.textContent = sideNames[p];
+  const lives = document.createElement("span");
+  lives.className = "lives";
+  const lost = Math.min(BARRIERS_TO_LOSE, pl.destroyed);
+  lives.title = `${lost} of ${BARRIERS_TO_LOSE} barriers lost. Losing ${BARRIERS_TO_LOSE} loses the game.`;
+  lives.setAttribute("aria-label", lives.title);
+  lives.dataset.text = lives.title;
+  for (let i = 0; i < BARRIERS_TO_LOSE; i++) {
+    const pip = document.createElement("i");
+    if (i < lost) pip.className = "lost";
+    lives.append(pip);
+  }
+  el.append(letterEl, nameEl, lives, fig, deckEl);
   el.setAttribute("aria-label", `Player ${letter} mana ${num} of ${pl.maxMana}`);
 }
 

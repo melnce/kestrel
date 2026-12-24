@@ -9,79 +9,127 @@
   <body>
     <div id="app">
       <header id="gameHeader">
-        <span>Round <strong id="roundNumber">—</strong></span>
-        <span>Priority <strong id="priorityPlayer">—</strong></span>
+        <span class="wordmark">kestrel</span>
+        <span class="sr-only">Round <strong id="roundNumber">—</strong></span>
         <span id="revealOrderHeader">—</span>
-        <span>Mana <strong id="manaLeft">—</strong></span>
-        <span>Phase <strong id="phaseLabel">—</strong></span>
-        <span>Mode <strong id="modeLabel">start</strong></span>
-        <span>Version <strong id="engineVersion">…</strong></span>
+        <span class="sr-only">Priority <strong id="priorityPlayer">—</strong></span>
+        <span class="sr-only">Mana <strong id="manaLeft">—</strong></span>
+        <span class="sr-only">Phase <strong id="phaseLabel">—</strong></span>
+        <span class="header-gap"></span>
+        <span class="header-quiet" id="modeLabel">start</span>
+        <span class="header-quiet header-version" title="Engine version"><span id="engineVersion">…</span></span>
+        <div id="sandboxBar" hidden>
+          <button type="button" id="backToReviewBtn" hidden>◀ Back to my costly turns</button>
+          <button type="button" id="savePositionBtn">Save position</button>
+          <button type="button" id="saveGameBtn">Save game</button>
+          <button type="button" id="undoRoundBtn">Undo round</button>
+          <button type="button" id="historyBtn">History</button>
+          <button type="button" id="showBotHandBtn" hidden>Show bot hand</button>
+          <label for="animToggleLive" class="opt-toggle">
+            <input id="animToggleLive" type="checkbox" />
+            Animations
+          </label>
+          <button type="button" id="menuBtn">Start screen</button>
+        </div>
       </header>
 
       <section id="startScreen">
-        <h1>kestrel sandbox</h1>
-        <p>Hot-seat, watch bots, or play versus a bot. The client has no game logic — every click is a legal engine play.</p>
-        <div class="start-grid">
-          <label for="modeSelect">Mode</label>
-          <select id="modeSelect">
+        <h1 class="sr-only">kestrel sandbox</h1>
+        <div class="mode-row">
+          <div class="mode-tabs" role="group" aria-label="Mode">
+            <button type="button" data-mode="vs-bot">Play vs bot</button>
+            <button type="button" data-mode="hotseat">Hot-seat</button>
+            <button type="button" data-mode="watch">Watch bots</button>
+          </div>
+          <select id="modeSelect" class="tab-select" tabindex="-1" aria-hidden="true">
             <option value="vs-bot" selected>Play vs bot</option>
             <option value="hotseat">Hot-seat</option>
             <option value="watch">Watch bots</option>
           </select>
-          <label for="deckASelect">Deck A</label>
-          <select id="deckASelect"></select>
-          <label for="deckBSelect">Deck B</label>
-          <select id="deckBSelect"></select>
-          <label for="seedInput">Seed</label>
-          <input id="seedInput" type="text" inputmode="numeric" placeholder="random" autocomplete="off" />
-          <label for="deckInfoSelect" id="deckInfoLabel">Decklists</label>
-          <select id="deckInfoSelect">
-            <option value="closed" id="deckInfoClosedOpt" selected>
-              Closed (bot guesses your list)
-            </option>
-            <option value="open" id="deckInfoOpenOpt">Open (bot knows your list, not your hand)</option>
-          </select>
         </div>
-        <div id="watchFields" hidden>
-          <label for="policyASelect">Bot A policy</label>
-          <select id="policyASelect"></select>
-          <label for="policyBSelect">Bot B policy</label>
-          <select id="policyBSelect"></select>
+        <div class="matchup">
+          <div class="deck-side owner-a">
+            <div id="deckAPreview" class="deck-preview"></div>
+            <label for="deckASelect">Deck A</label>
+            <select id="deckASelect"></select>
+          </div>
+          <div class="matchup-mid">
+            <span class="versus" aria-hidden="true">vs</span>
+            <button type="button" id="swapDecksBtn">Swap decks</button>
+          </div>
+          <div class="deck-side owner-b">
+            <div id="deckBPreview" class="deck-preview"></div>
+            <label for="deckBSelect">Deck B</label>
+            <select id="deckBSelect"></select>
+          </div>
         </div>
-        <div id="vsBotFields" hidden>
-          <label for="humanSideSelect">Human side</label>
-          <select id="humanSideSelect">
-            <option value="a">A</option>
-            <option value="b">B</option>
-            <option value="coin">coin flip</option>
-          </select>
-          <label for="vsBotPolicy">Bot policy</label>
-          <select id="vsBotPolicy"></select>
-          <label for="showBotHandToggle">
-            <input id="showBotHandToggle" type="checkbox" />
-            Show bot hand
-          </label>
+        <div class="start-settings">
+          <div id="vsBotFields" class="setting-group" hidden>
+            <div class="setting">
+              <label for="humanSideSelect">You play</label>
+              <select id="humanSideSelect">
+                <option value="a">Deck A</option>
+                <option value="b">Deck B</option>
+                <option value="coin">Coin flip</option>
+              </select>
+            </div>
+            <div class="setting setting-wide">
+              <label for="vsBotPolicy">Bot</label>
+              <select id="vsBotPolicy"></select>
+            </div>
+          </div>
+          <div id="watchFields" class="setting-group" hidden>
+            <div class="setting setting-wide">
+              <label for="policyASelect">Bot A</label>
+              <select id="policyASelect"></select>
+            </div>
+            <div class="setting setting-wide">
+              <label for="policyBSelect">Bot B</label>
+              <select id="policyBSelect"></select>
+            </div>
+          </div>
+          <div class="setting">
+            <label for="deckInfoSelect" id="deckInfoLabel">Decklists</label>
+            <select id="deckInfoSelect">
+              <option value="closed" id="deckInfoClosedOpt" selected>
+                Closed (bot guesses your list)
+              </option>
+              <option value="open" id="deckInfoOpenOpt">Open (bot knows your list, not your hand)</option>
+            </select>
+          </div>
+          <div class="setting setting-seed">
+            <label for="seedInput">Seed</label>
+            <input id="seedInput" type="text" inputmode="numeric" placeholder="random" autocomplete="off" />
+          </div>
         </div>
         <div class="start-actions">
           <button type="button" class="primary" id="startBtn">Start game</button>
           <button type="button" id="loadBtn">Load file</button>
           <input id="loadInput" type="file" accept="application/json,.json" hidden />
           <a class="deck-viewer-link" href="/decks/">Deck viewer</a>
-          <label for="cardArtToggle">
-            <input id="cardArtToggle" type="checkbox" />
-            Card art
-          </label>
-          <label for="animToggle">
-            <input id="animToggle" type="checkbox" />
-            Animations
-          </label>
-          <label for="coachToggle">
-            <input id="coachToggle" type="checkbox" />
-            Coach after the game
-          </label>
+          <div class="start-toggles">
+            <label for="showBotHandToggle" id="showBotHandLabel">
+              <input id="showBotHandToggle" type="checkbox" />
+              Show bot hand
+            </label>
+            <label for="coachToggle">
+              <input id="coachToggle" type="checkbox" />
+              Coach after the game
+            </label>
+            <label for="cardArtToggle">
+              <input id="cardArtToggle" type="checkbox" />
+              Card art
+            </label>
+            <label for="animToggle">
+              <input id="animToggle" type="checkbox" />
+              Animations
+            </label>
+          </div>
         </div>
-        <h2>Recent games</h2>
-        <ul id="recentList" class="recent-list"></ul>
+        <div id="recentBlock">
+          <h2>Recent games</h2>
+          <ul id="recentList" class="recent-list"></ul>
+        </div>
       </section>
 
       <section id="replayScreen" hidden>
@@ -128,13 +176,13 @@
       </section>
 
       <section id="outcomeScreen" hidden>
-        <h1>Game over</h1>
+        <div id="outcomeHero" class="outcome-hero"></div>
         <p class="winner" id="outcomeText"></p>
         <p id="uploadStatus"></p>
         <div class="start-actions">
           <button type="button" id="saveGameOutcomeBtn">Save game</button>
           <button type="button" id="outcomeHistoryBtn">History</button>
-          <button type="button" id="outcomeMenuBtn">Start screen</button>
+          <button type="button" id="outcomeMenuBtn" class="primary">New game</button>
         </div>
         <div id="outcomeGradeSlot"></div>
         <div id="coachPanel" hidden></div>
@@ -142,10 +190,12 @@
 
       <div id="playLayout">
         <div id="table" hidden>
-          <div class="hand-strip">
-            <span id="topRevealOrder" class="reveal-order-badge"></span>
-            <span id="topPlayerMana" class="player-mana-badge" hidden></span>
+          <div class="hand-strip hand-strip-top">
             <div id="topLegendary" class="legendary-slot" aria-label="Top legendary"></div>
+            <div class="player-plate">
+              <span id="topPlayerMana" class="player-mana-badge" hidden></span>
+              <span id="topRevealOrder" class="reveal-order-badge"></span>
+            </div>
             <div class="hand-main">
               <span id="botThinking" hidden>Bot is thinking…</span>
               <div id="topHand" class="hand-row them" aria-label="Top hand"></div>
@@ -154,11 +204,18 @@
           <div class="board-wrap">
             <div id="board" class="lanes"></div>
             <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
+            <div id="mulliganBar" hidden>
+              <span id="mulliganHint">Select cards to replace, then confirm.</span>
+              <button type="button" id="keepAllBtn">Keep all</button>
+              <button type="button" class="primary" id="mulliganConfirmBtn">Confirm mulligan</button>
+            </div>
           </div>
           <div class="hand-strip">
-            <span id="bottomRevealOrder" class="reveal-order-badge"></span>
-            <span id="bottomPlayerMana" class="player-mana-badge" hidden></span>
             <div id="bottomLegendary" class="legendary-slot" aria-label="Bottom legendary"></div>
+            <div class="player-plate">
+              <span id="bottomPlayerMana" class="player-mana-badge" hidden></span>
+              <span id="bottomRevealOrder" class="reveal-order-badge"></span>
+            </div>
             <div class="hand-main">
               <div id="bottomHand" class="hand-row you" aria-label="Bottom hand"></div>
             </div>
@@ -205,11 +262,6 @@
         </aside>
       </div>
 
-      <div id="mulliganBar" hidden>
-        <span id="mulliganHint">Select cards to replace, then confirm.</span>
-        <button type="button" id="keepAllBtn">Keep all</button>
-        <button type="button" class="primary" id="mulliganConfirmBtn">Confirm mulligan</button>
-      </div>
       <div id="watchBar" hidden>
         <button type="button" id="watchStepBtn">Step round</button>
         <button type="button" id="watchPlayBtn">Play</button>
@@ -217,19 +269,6 @@
         <label for="watchSpeed">Speed
           <input id="watchSpeed" type="range" min="1" max="10" value="5" />
         </label>
-      </div>
-      <div id="sandboxBar" hidden>
-        <button type="button" id="backToReviewBtn" hidden>◀ Back to my costly turns</button>
-        <button type="button" id="savePositionBtn">Save position</button>
-        <button type="button" id="saveGameBtn">Save game</button>
-        <button type="button" id="undoRoundBtn">Undo round</button>
-        <button type="button" id="historyBtn">History</button>
-        <button type="button" id="showBotHandBtn" hidden>Show bot hand</button>
-        <label for="animToggleLive" class="opt-toggle">
-          <input id="animToggleLive" type="checkbox" />
-          Animations
-        </label>
-        <button type="button" id="menuBtn">Start screen</button>
       </div>
     </div>
     <button type="button" id="passCover" hidden>Pass to Player A — click when ready</button>
