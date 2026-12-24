@@ -2996,4 +2996,88 @@ fn matrix_options_mull_parse_display() {
     assert!(MatrixOptions::parse("").unwrap().to_string().is_empty());
     let mixed = MatrixOptions::parse("worlds=4,cands=8,mull=32").unwrap();
     assert_eq!(mixed.to_string(), "worlds=4,cands=8,mull=32");
+    let sub = MatrixOptions::parse("mull=256,mullsub=16").unwrap();
+    assert_eq!(sub.mullsub, 16);
+    assert_eq!(sub.mullk, 4);
+    assert_eq!(sub.to_string(), "mull=256,mullsub=16");
+    let e = MatrixOptions::parse("mullsub=8").unwrap_err();
+    assert!(e.contains("mull>0"), "{e}");
+}
+
+#[test]
+fn mullsub_zero_matches_plain_mull_masks_and_rng() {
+    let (db, decks, pool) = load();
+    let net = fixture_tiny_net(&db);
+    for seed in 1u64..=200 {
+        let st = deal(&db, decks.clone(), pool.clone(), seed);
+        let mut a = net_mull_policy(1000 + seed, 32, net.clone(), DeckInfo::Closed);
+        let mut b = net_mull_policy(1000 + seed, 32, net.clone(), DeckInfo::Closed);
+        b.apply_options(&MatrixOptions::parse("mull=32,mullsub=0").unwrap());
+        b.value = Some(net.clone());
+        let ma = a.mulligan(&st, &db, 0, &pool);
+        let mb = b.mulligan(&st, &db, 0, &pool);
+        assert_eq!(ma, mb, "mask seed {seed}");
+        assert_eq!(a.rng_state(), b.rng_state(), "rng seed {seed}");
+    }
+}
+
+#[test]
+fn mullsub_without_net_is_cost_rule() {
+    let (db, decks, pool) = load();
+    for seed in [3u64, 8, 21] {
+        let st = deal(&db, decks.clone(), pool.clone(), seed);
+        let cost = mulligan_cost_over(&st, &db, 0, 4);
+        let mut m = MatrixPolicy::new(seed);
+        m.apply_options(&MatrixOptions::parse("mull=32,mullsub=8").unwrap());
+        assert!(m.value.is_none());
+        let before = m.rng_state();
+        let mask = m.mulligan(&st, &db, 0, &pool);
+        assert_eq!(mask, cost, "seed {seed}");
+        assert_eq!(
+            m.rng_state(),
+            before,
+            "no rng draw without a net seed {seed}"
+        );
+    }
+}
+
+#[test]
+fn mullsub_is_valid_deterministic_and_no_peek() {
+    let (db, decks, pool) = load();
+    let net = fixture_tiny_net(&db);
+    for info in [DeckInfo::Closed, DeckInfo::Open] {
+        for seed in [1u64, 4, 9, 16, 25, 36] {
+            let st = deal(&db, decks.clone(), pool.clone(), seed);
+            let n = st.players[0].hand.len().min(8);
+            let spec = MatrixOptions::parse("mull=8,mullsub=2").unwrap();
+            let make = |s| {
+                let mut m = MatrixPolicy::new(s);
+                m.apply_options(&spec);
+                m.value = Some(net.clone());
+                m.deck_info = info;
+                m
+            };
+            let mut a = make(200 + seed);
+            let mut b = make(200 + seed);
+            let ma = a.mulligan(&st, &db, 0, &pool);
+            let mb = b.mulligan(&st, &db, 0, &pool);
+            assert_eq!(ma, mb, "deterministic {info:?} seed {seed}");
+            assert!(
+                ma < (1 << n),
+                "mask {ma} has bits beyond hand len {n} seed {seed}"
+            );
+
+            let mut shuffled = st.clone();
+            let mut rng = Rng::new(seed.wrapping_mul(0x9E37) ^ 0xC0FFEE);
+            shuffle_hand(&mut shuffled, 1, &mut rng);
+            shuffle_deck(&mut shuffled, 1, &mut rng);
+            shuffle_deck(&mut shuffled, 0, &mut rng);
+            let mut c = make(200 + seed);
+            let mc = c.mulligan(&shuffled, &db, 0, &pool);
+            assert_eq!(
+                ma, mc,
+                "{info:?} seed {seed}: mullsub mask leaked hidden cards or deck order"
+            );
+        }
+    }
 }

@@ -163,6 +163,62 @@ pub fn leaf_subsearch_value(
     m.last_root_value.unwrap_or(0.5)
 }
 
+/// Combine both seats' values as `me`'s win chance: the opponent's value is
+/// turned around (`1 − v_opp`). Shared by `top2` and `mullsub`.
+/// Sabotage: return `0.5 * (v[0] + v[1])` without turning.
+pub fn two_seat_win_chance(v: [f32; 2], me: usize) -> f32 {
+    0.5 * (v[me] + 1.0 - v[1 - me])
+}
+
+/// Per-mask net mean and per-world search−net deltas from a `mullsub` mulligan.
+/// Rating at `n` worlds is `net_mean + mean(deltas[..n])`. The lab uses this to
+/// compare several `N` against a shared `N=128` run without repeating search.
+#[derive(Clone, Debug)]
+pub struct MullTrace {
+    pub chosen: u8,
+    pub cost: u8,
+    pub entries: Vec<MullTraceEntry>,
+}
+
+#[derive(Clone, Debug)]
+pub struct MullTraceEntry {
+    pub mask: u8,
+    pub net_mean: f32,
+    pub deltas: Vec<f32>,
+}
+
+impl MullTraceEntry {
+    pub fn rating_at(&self, n: usize) -> f32 {
+        if self.deltas.is_empty() {
+            return self.net_mean;
+        }
+        let n = n.min(self.deltas.len()).max(1);
+        let d: f32 = self.deltas[..n].iter().sum();
+        self.net_mean + d / n as f32
+    }
+}
+
+impl MullTrace {
+    /// Pick among traced masks with the same rule as production (`>` ; cost wins ties).
+    pub fn choose_at(&self, n: usize) -> u8 {
+        let mut best = self.cost;
+        let mut best_r = self
+            .entries
+            .iter()
+            .find(|e| e.mask == self.cost)
+            .map(|e| e.rating_at(n))
+            .unwrap_or(f32::NEG_INFINITY);
+        for e in &self.entries {
+            let r = e.rating_at(n);
+            if r > best_r {
+                best = e.mask;
+                best_r = r;
+            }
+        }
+        best
+    }
+}
+
 /// How the payoff tensor is turned into a matrix game.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Solve {
@@ -254,6 +310,14 @@ pub struct MatrixOptions {
     /// nothing from the policy rng. `K>0` with a value net scores one
     /// representative mask per sent-back card-id multiset over K worlds.
     pub mull: usize,
+    /// Re-score the top `mullk` net-rated swap-sets (and the cost-over-4 set)
+    /// in the first N of those worlds with a small next-round search.
+    /// `0` (default) is off (bit-identical). Requires `mull>0`; without a net,
+    /// ignored like `mull`.
+    pub mullsub: usize,
+    /// How many top net-rated swap-sets `mullsub` re-scores. Default 4.
+    /// The cost-over-4 set is always included.
+    pub mullk: usize,
 }
 
 impl Default for MatrixOptions {
@@ -294,6 +358,8 @@ impl Default for MatrixOptions {
             sat: true,
             value_cands: false,
             mull: 0,
+            mullsub: 0,
+            mullk: 4,
         }
     }
 }
@@ -364,6 +430,8 @@ impl MatrixOptions {
                 "sat" => opts.sat = parse_bool(k, v)?,
                 "value_cands" => opts.value_cands = parse_bool(k, v)?,
                 "mull" => opts.mull = parse_usize(k, v)?,
+                "mullsub" => opts.mullsub = parse_usize(k, v)?,
+                "mullk" => opts.mullk = parse_usize(k, v)?,
                 other => return Err(format!("unknown matrix option {other}")),
             }
         }
@@ -406,6 +474,12 @@ impl MatrixOptions {
                 opts.top2, opts.deep
             ));
         }
+        if opts.mullsub > 0 && opts.mull == 0 {
+            return Err(format!(
+                "matrix option mullsub={}: requires mull>0",
+                opts.mullsub
+            ));
+        }
         Ok(opts)
     }
 }
@@ -441,6 +515,12 @@ impl fmt::Display for MatrixOptions {
         }
         if self.mull != 0 {
             parts.push(format!("mull={}", self.mull));
+        }
+        if self.mullsub != 0 {
+            parts.push(format!("mullsub={}", self.mullsub));
+        }
+        if self.mullk != 4 {
+            parts.push(format!("mullk={}", self.mullk));
         }
         if self.deep != 0 {
             parts.push(format!("deep={}", self.deep));
@@ -721,6 +801,12 @@ pub struct MatrixPolicy {
     scorer: Option<Arc<dyn PairScorer>>,
     /// Opening mulligan worlds. `0` = cost-over-4 (no policy rng).
     pub mull: usize,
+    /// First N worlds of a `mull` rating get a next-round search correction. `0` = off.
+    pub mullsub: usize,
+    /// Top net-rated swap-sets re-scored by `mullsub`. Default 4.
+    pub mullk: usize,
+    /// Last `mullsub` shortlist (net mean + per-world search−net deltas).
+    last_mull_trace: Option<MullTrace>,
 }
 
 impl MatrixPolicy {
@@ -785,6 +871,9 @@ impl MatrixPolicy {
             search_threads: 1,
             scorer: None,
             mull: 0,
+            mullsub: 0,
+            mullk: 4,
+            last_mull_trace: None,
         }
     }
 
@@ -875,6 +964,8 @@ impl MatrixPolicy {
         self.sat = opts.sat;
         self.value_for_candidates = opts.value_cands;
         self.mull = opts.mull;
+        self.mullsub = opts.mullsub;
+        self.mullk = opts.mullk;
         if !opts.mana {
             self.weights.max_mana = 0.0;
             self.weights.bonus_next_round = 0.0;
@@ -966,15 +1057,80 @@ impl MatrixPolicy {
         self.rng.state()
     }
 
+    /// Shortlist and per-world search−net deltas from the last `mullsub` mulligan.
+    pub fn last_mull_trace(&self) -> Option<&MullTrace> {
+        self.last_mull_trace.as_ref()
+    }
+
     /// Restart the policy RNG so two leaves of one sibling grid share search noise.
     pub fn reseed(&mut self, seed: u64) {
         self.rng = Rng::new(seed);
     }
 }
 
+fn apply_opening_mulligans(
+    db: &CardDb,
+    world: &State,
+    me: usize,
+    mask: u8,
+    opp_mask: u8,
+) -> State {
+    let mut fork = world.clone();
+    let (m0, m1) = if me == 0 {
+        (mask, opp_mask)
+    } else {
+        (opp_mask, mask)
+    };
+    if !fork.players[0].mulliganed {
+        game::mulligan(db, &mut fork, 0, m0);
+    }
+    if !fork.players[1].mulliganed {
+        game::mulligan(db, &mut fork, 1, m1);
+    }
+    fork
+}
+
+/// Small-search value of a round-1 start as `me`'s win chance.
+/// Seeds come from the world index only (common random numbers across masks).
+/// `turn_opp` uses [`two_seat_win_chance`]; `false` averages the seats (sabotage).
+fn mull_subsearch_value(
+    st: &State,
+    db: &CardDb,
+    me: usize,
+    loc_pool: &[LocId],
+    world_idx: usize,
+    deck_info: DeckInfo,
+    prior: Option<&OppPrior>,
+    net: Arc<ValueNet>,
+    turn_opp: bool,
+) -> f32 {
+    let mut v = [0.0f32; 2];
+    for seat in 0..2 {
+        let seed = (world_idx as u64) << 8 | seat as u64;
+        v[seat] = leaf_subsearch_value(
+            st,
+            db,
+            seat,
+            loc_pool,
+            seed,
+            deck_info,
+            prior,
+            Some(net.clone()),
+            2,
+            8,
+        );
+    }
+    if turn_opp {
+        two_seat_win_chance(v, me)
+    } else {
+        0.5 * (v[0] + v[1])
+    }
+}
+
 /// Score unique opening-mulligan masks over `k` shared determinized worlds.
 /// `view` is the seat `leaf_value` is called with; production passes `me`.
 /// Passing the opponent is a sabotage: it maximises their win probability.
+/// `turn_opp` turns the opponent's subsearch value around; `false` is a sabotage.
 fn choose_mulligan_mask(
     st: &State,
     db: &CardDb,
@@ -983,17 +1139,25 @@ fn choose_mulligan_mask(
     rng: &mut Rng,
     k: usize,
     weights: &EvalWeights,
-    net: &ValueNet,
+    net: &Arc<ValueNet>,
     deck_info: DeckInfo,
     prior: Option<&OppPrior>,
     view: usize,
     cost: u8,
-) -> u8 {
+    mullsub: usize,
+    mullk: usize,
+    turn_opp: bool,
+) -> (u8, Option<MullTrace>) {
     let ids: Vec<CardId> = st.players[me].hand.iter().map(|h| h.card).collect();
     let masks = unique_mulligan_masks(&ids, cost);
     let opp = 1 - me;
     let mut sums = vec![0.0f32; masks.len()];
-    for _ in 0..k {
+    let n_sub = mullsub.min(k);
+    let mut saved: Vec<(State, u8)> = Vec::new();
+    if n_sub > 0 {
+        saved.reserve(n_sub);
+    }
+    for w in 0..k {
         let mut world = determinize(st, db, me, loc_pool, rng, deck_info, prior);
         // Draws after mulligan pick by index; sort so the true deck order
         // cannot leak into which replacements arrive.
@@ -1007,28 +1171,94 @@ fn choose_mulligan_mask(
             mulligan_cost_over(&world, db, opp, 4)
         };
         for (i, &mask) in masks.iter().enumerate() {
-            let mut fork = world.clone();
-            let (m0, m1) = if me == 0 {
-                (mask, opp_mask)
+            let fork = apply_opening_mulligans(db, &world, me, mask, opp_mask);
+            sums[i] += leaf_value(&fork, db, view, weights, Some(net.as_ref()));
+        }
+        if w < n_sub {
+            saved.push((world, opp_mask));
+        }
+    }
+    let cost_idx = masks.iter().position(|&m| m == cost).unwrap_or(0);
+    if n_sub == 0 {
+        let mut best = cost_idx;
+        for i in 0..masks.len() {
+            if sums[i] > sums[best] {
+                best = i;
+            }
+        }
+        return (masks[best], None);
+    }
+    let k_f = k.max(1) as f32;
+    let mut order: Vec<usize> = (0..masks.len()).collect();
+    order.sort_by(|&i, &j| {
+        sums[j]
+            .partial_cmp(&sums[i])
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                let ci = (masks[i] == cost) as u8;
+                let cj = (masks[j] == cost) as u8;
+                cj.cmp(&ci)
+            })
+            .then(i.cmp(&j))
+    });
+    let take = mullk.min(order.len());
+    let mut picked = order[..take].to_vec();
+    if !picked.contains(&cost_idx) {
+        picked.push(cost_idx);
+    }
+    let n_f = n_sub as f32;
+    let mut rating = vec![None; masks.len()];
+    let mut entries = Vec::with_capacity(picked.len());
+    for &i in &picked {
+        let mut deltas = Vec::with_capacity(n_sub);
+        let mut dsum = 0.0f32;
+        for (w, (world, opp_mask)) in saved.iter().enumerate() {
+            let fork = apply_opening_mulligans(db, world, me, masks[i], *opp_mask);
+            let net_v = leaf_value(&fork, db, view, weights, Some(net.as_ref()));
+            let search_v = if fork.phase != Phase::Plan {
+                net_v
             } else {
-                (opp_mask, mask)
+                mull_subsearch_value(
+                    &fork,
+                    db,
+                    me,
+                    loc_pool,
+                    w,
+                    deck_info,
+                    prior,
+                    net.clone(),
+                    turn_opp,
+                )
             };
-            if !fork.players[0].mulliganed {
-                game::mulligan(db, &mut fork, 0, m0);
-            }
-            if !fork.players[1].mulliganed {
-                game::mulligan(db, &mut fork, 1, m1);
-            }
-            sums[i] += leaf_value(&fork, db, view, weights, Some(net));
+            let d = search_v - net_v;
+            deltas.push(d);
+            dsum += d;
         }
+        let net_mean = sums[i] / k_f;
+        rating[i] = Some(net_mean + dsum / n_f);
+        entries.push(MullTraceEntry {
+            mask: masks[i],
+            net_mean,
+            deltas,
+        });
     }
-    let mut best = masks.iter().position(|&m| m == cost).unwrap_or(0);
+    let mut best = cost_idx;
+    let mut best_r = rating[cost_idx].unwrap_or(f32::NEG_INFINITY);
     for i in 0..masks.len() {
-        if sums[i] > sums[best] {
-            best = i;
+        if let Some(r) = rating[i] {
+            if r > best_r {
+                best = i;
+                best_r = r;
+            }
         }
     }
-    masks[best]
+    let chosen = masks[best];
+    let trace = MullTrace {
+        chosen,
+        cost,
+        entries,
+    };
+    (chosen, Some(trace))
 }
 
 fn sort_own_deck(st: &mut State, me: usize) {
@@ -1078,6 +1308,7 @@ impl Policy for MatrixPolicy {
 
     fn mulligan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> u8 {
         self.ensure_prior(db);
+        self.last_mull_trace = None;
         let cost = mulligan_cost_over(st, db, me, 4);
         if self.mull == 0 {
             return cost;
@@ -1085,7 +1316,7 @@ impl Policy for MatrixPolicy {
         let Some(net) = self.value.clone() else {
             return cost;
         };
-        choose_mulligan_mask(
+        let (mask, trace) = choose_mulligan_mask(
             st,
             db,
             me,
@@ -1098,7 +1329,12 @@ impl Policy for MatrixPolicy {
             self.prior.as_ref(),
             me,
             cost,
-        )
+            self.mullsub,
+            self.mullk,
+            true,
+        );
+        self.last_mull_trace = trace;
+        mask
     }
 
     fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Plan {
@@ -1816,7 +2052,7 @@ impl MatrixPolicy {
             } else {
                 let v = [vals[ji], vals[ji + 1]];
                 ji += 2;
-                0.5 * (v[me] + 1.0 - v[1 - me])
+                two_seat_win_chance(v, me)
             };
             sub[ri][cj] += mix * (v2 - old) / wn as f32;
         }
@@ -3386,6 +3622,19 @@ mod tests {
     }
 
     #[test]
+    fn two_seat_win_chance_turns_opponent_around() {
+        let v = [0.8f32, 0.2];
+        let turned = two_seat_win_chance(v, 0);
+        let unturned = 0.5 * (v[0] + v[1]);
+        assert!((turned - 0.8).abs() < 1e-6, "{turned}");
+        assert!(
+            (turned - unturned).abs() > 0.2,
+            "sabotage: averaging seats without turning matches turned ({turned} vs {unturned})"
+        );
+        assert!((two_seat_win_chance(v, 1) - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
     fn drop_longer_when_rows_tie() {
         let mine = vec![vec![spell()], vec![], vec![spell(), spell()]];
         let a = vec![vec![0.5, 0.4], vec![0.5, 0.4], vec![0.5, 0.4]];
@@ -3512,6 +3761,8 @@ mod tests {
             "top2=5,top2w=4",
             "top2=5,top2w=4,top2c=6,top2sw=3,top2mix=0.5",
             "oracle=2,worlds=8,cands=32,mull=256,top2=5,mutate=8,anchors=16",
+            "mull=256,mullsub=16",
+            "mull=256,mullsub=16,mullk=8",
             "mutate=8",
             "mutate=8,mutate_support=2,mutate_cap=10",
             "mutate=8,mutate_opp=0",
@@ -3593,6 +3844,20 @@ mod tests {
         let p = MatrixOptions::parse("pruneq=1").unwrap();
         assert!(p.pruneq);
         assert_eq!(p.to_string(), "pruneq=1");
+        let ms = MatrixOptions::parse("mull=256,mullsub=16").unwrap();
+        assert_eq!(ms.mull, 256);
+        assert_eq!(ms.mullsub, 16);
+        assert_eq!(ms.mullk, 4);
+        assert_eq!(ms.to_string(), "mull=256,mullsub=16");
+        let mk = MatrixOptions::parse("mull=256,mullsub=16,mullk=8").unwrap();
+        assert_eq!(mk.mullk, 8);
+        assert_eq!(mk.to_string(), "mull=256,mullsub=16,mullk=8");
+        let e = MatrixOptions::parse("mullsub=8").unwrap_err();
+        assert!(e.contains("mullsub=8") && e.contains("mull>0"), "{e}");
+        let e = MatrixOptions::parse("mull=0,mullsub=8").unwrap_err();
+        assert!(e.contains("mullsub=8") && e.contains("mull>0"), "{e}");
+        assert_eq!(MatrixOptions::parse("").unwrap().mullsub, 0);
+        assert_eq!(MatrixOptions::parse("").unwrap().mullk, 4);
     }
 
     #[test]
@@ -3883,7 +4148,11 @@ mod tests {
                 Some(&prior),
                 me,
                 cost,
-            );
+                0,
+                4,
+                true,
+            )
+            .0;
             let opp_mask = choose_mulligan_mask(
                 &st,
                 &db,
@@ -3897,7 +4166,11 @@ mod tests {
                 Some(&prior),
                 1 - me,
                 cost,
-            );
+                0,
+                4,
+                true,
+            )
+            .0;
             if me_mask != opp_mask {
                 let mut pol = MatrixPolicy::new(pol_seed);
                 pol.apply_options(&MatrixOptions::parse("mull=32").unwrap());
@@ -3917,5 +4190,80 @@ mod tests {
         assert_ne!(me_mask, opp_mask, "seed {seed}");
         assert_eq!(got, me_mask);
         println!("mull sabotage-sensitive seed {seed}: me={me_mask} opp={opp_mask} policy={got}");
+    }
+
+    /// Sabotage: average both seats without turning the opponent around.
+    /// The production path must match the turned-around pick, not the unturned one.
+    #[test]
+    fn mullsub_turns_opponent_seat_around() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
+        let db = crate::db::CardDb::load_dir(&dir).unwrap();
+        let net = load_tiny_net(&db);
+        let weights = EvalWeights::default();
+        let mut found = None;
+        for seed in 1u64..80 {
+            let (st, pool) = starter_deal(&db, seed);
+            let me = 0usize;
+            let cost = mulligan_cost_over(&st, &db, me, 4);
+            let prior = OppPrior::from_db(&db);
+            let pol_seed = 900 + seed;
+            let turned = choose_mulligan_mask(
+                &st,
+                &db,
+                me,
+                &pool,
+                &mut Rng::new(pol_seed),
+                8,
+                &weights,
+                &net,
+                DeckInfo::Closed,
+                Some(&prior),
+                me,
+                cost,
+                2,
+                4,
+                true,
+            )
+            .0;
+            let unturned = choose_mulligan_mask(
+                &st,
+                &db,
+                me,
+                &pool,
+                &mut Rng::new(pol_seed),
+                8,
+                &weights,
+                &net,
+                DeckInfo::Closed,
+                Some(&prior),
+                me,
+                cost,
+                2,
+                4,
+                false,
+            )
+            .0;
+            if turned != unturned {
+                let mut pol = MatrixPolicy::new(pol_seed);
+                pol.apply_options(&MatrixOptions::parse("mull=8,mullsub=2").unwrap());
+                pol.value = Some(net.clone());
+                pol.deck_info = DeckInfo::Closed;
+                let got = pol.mulligan(&st, &db, me, &pool);
+                assert_eq!(
+                    got, turned,
+                    "seed {seed}: opponent seat was not turned around (got {got}, turned {turned}, unturned {unturned})"
+                );
+                found = Some((seed, turned, unturned, got));
+                break;
+            }
+        }
+        let (seed, turned, unturned, got) = found.expect(
+            "need a deal where turning the opponent seat changes the mullsub pick so sabotage would go red",
+        );
+        assert_ne!(turned, unturned, "seed {seed}");
+        assert_eq!(got, turned);
+        println!(
+            "mullsub sabotage-sensitive seed {seed}: turned={turned} unturned={unturned} policy={got}"
+        );
     }
 }

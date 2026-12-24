@@ -61,7 +61,8 @@ pub use hidden::{
     LIST_MISMATCH_DECAY, SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS, SLOT_REPLACE_P,
 };
 pub use matrix::{
-    leaf_subsearch_value, regret_matching, Cstats, MatrixOptions, MatrixPolicy, Solve,
+    leaf_subsearch_value, regret_matching, two_seat_win_chance, Cstats, MatrixOptions,
+    MatrixPolicy, MullTrace, MullTraceEntry, Solve,
 };
 pub use mutate::{mutate_neighbour_pool, mutate_neighbours, NeighbourKind};
 pub use net::{ArchKind, SharedNet, ValueNet};
@@ -535,6 +536,8 @@ mod policy_spec_tests {
         round_trip("matrix@mull=32");
         round_trip("matrix@worlds=4,cands=8,mull=32");
         round_trip("matrix@oracle=2,worlds=8,cands=32,mull=256,mutate=8,anchors=16");
+        round_trip("matrix@mull=256,mullsub=16");
+        round_trip("matrix@mull=256,mullsub=16,mullk=8");
     }
 
     #[test]
@@ -565,6 +568,8 @@ mod policy_spec_tests {
         assert!(!opts.pruneq);
         assert!(opts.sat);
         assert_eq!(opts.mull, 0);
+        assert_eq!(opts.mullsub, 0);
+        assert_eq!(opts.mullk, 4);
         assert_eq!(spec.to_string(), "matrix");
     }
 
