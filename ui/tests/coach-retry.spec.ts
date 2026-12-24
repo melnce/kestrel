@@ -546,15 +546,15 @@ test.describe("coach retry", () => {
   });
 
   test("retry while the coach is still checking: the list completes", async ({ page }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(90_000);
     await installCoachHook(
       page,
       {
         candidateRuns: 3,
-        screenBatch: 16,
-        screenMax: 32,
-        confirmSamples: 32,
-        chunk: 4,
+        screenBatch: 4,
+        screenMax: 8,
+        confirmSamples: 4,
+        chunk: 2,
         horizonScreen: 0,
         horizonConfirm: 0,
       },
@@ -566,16 +566,14 @@ test.describe("coach retry", () => {
     const panel = page.locator("#coachPanel");
     await expect(panel).toBeVisible();
     await expect(panel).toContainText(/Checking your turns|Checked/);
-    await expect(page.locator(".coach-finding").first()).toBeVisible({ timeout: 120_000 });
+    await expect(page.locator(".coach-finding").first()).toBeVisible({ timeout: 60_000 });
     const stateBefore = await panel.getAttribute("data-coach-state");
-    if (stateBefore === "done") {
-      test.info().annotations.push({ type: "note", description: "coach finished before retry; still checks completion after" });
-    }
+    expect(stateBefore, "must press Try again before the coach finishes").not.toBe("done");
     await page.locator(".coach-play-again").first().click();
     await expect(page.locator("#backToReviewBtn")).toBeVisible();
     await page.locator("#backToReviewBtn").click();
     await expect(panel).toBeVisible();
-    await expect(panel).toHaveAttribute("data-coach-state", "done", { timeout: 180_000 });
+    await expect(panel).toHaveAttribute("data-coach-state", "done", { timeout: 60_000 });
     await expect(panel).toContainText("done");
     await expect(panel.locator(".coach-finding").first()).toBeVisible();
   });
