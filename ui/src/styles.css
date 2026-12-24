@@ -41,6 +41,8 @@ html, body {
   color: var(--ink);
   font: 16px/1.4 var(--body);
 }
+/* A downward drag must not pull-to-refresh the page and lose the game. */
+html:has(body[data-ingame]), body[data-ingame] { overscroll-behavior-y: none; }
 .sr-only {
   position: absolute;
   width: 1px;
