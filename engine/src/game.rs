@@ -1,7 +1,7 @@
 //! Rules: game setup, the round loop, effects, combat, barriers.
 //! Section numbers refer to `rules/rulebook.md`.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 
 use serde::Serialize;
 
@@ -487,12 +487,12 @@ fn loc_revealed_this_round(st: &State, l: usize) -> bool {
 
 /// Precomputed mute / `removeAbilities` (A33). Built in one board pass so
 /// overlay and trigger checks stay O(board), not O(board³).
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Silence {
     unit: [[[bool; SPACES]; LOCATIONS]; 2],
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Overlay {
     dp: i32,
     dh: i32,
@@ -502,7 +502,7 @@ struct Overlay {
     suppress_rebirth: bool,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct BoardView {
     sil: Silence,
     ov: [[[Overlay; SPACES]; LOCATIONS]; 2],
@@ -560,31 +560,39 @@ const EMPTY_VIEW: BoardView = BoardView {
 ///
 /// Packed for cheap `==`: occupancy bitmask first, then integer fields only
 /// on occupied slots. Same contents as the previous `UnitSnap`/`LocSnap` key.
+///
+/// Hit path (`key_matches`) compares live fields to the stored pack; it does
+/// not call `pack_unit`. Packing is only for writing the key on a miss.
 #[derive(Clone, Copy)]
 struct StaticsKey {
     /// `CardDb` instance, not a pointer (addresses reuse).
     db_id: u32,
-    moves_this_game: [u32; 2],
-    times_discarded_this_game: [u32; 2],
+    /// `moves_this_game[0] | moves_this_game[1] << 32`.
+    moves: u64,
+    /// `times_discarded_this_game[0] | [1] << 32`.
+    discarded: u64,
     returned_to_hand_this_game: u32,
-    loc_id: [LocId; LOCATIONS],
-    loc_flags: u8,
+    /// Three `LocId`s in the low 48 bits, then revealed (bits 48..51) and
+    /// ruined (bits 51..54).
+    loc_pack: u64,
     occ: u32,
     units: [PackedUnit; 18],
     emblem_n: [u8; 2],
     emblems: [[CardId; 8]; 2],
     /// More than 8 emblems: never hit the cache (recompute). Exact, just slow.
-    emblems_overflow: bool,
+    overflow: bool,
     /// `State.revealing` (0 = none). Overlay for that unit omits foreign auras.
     revealing: Uid,
 }
 
+/// One occupied slot. `uid`/`power` first: they change more often than card
+/// or traits. Compared field-by-field on a cache probe (see `unit_matches`).
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct PackedUnit {
-    card: CardId,
-    flags: u8,
     uid: Uid,
     power: i32,
+    card: CardId,
+    flags: u8,
     trait_bits: u16,
     snipe: u32,
 }
@@ -607,13 +615,40 @@ fn pack_traits(t: &Traits) -> (u16, u32) {
 }
 
 #[inline]
-fn pack_unit(u: &Unit) -> PackedUnit {
-    let (trait_bits, snipe) = pack_traits(&u.traits);
-    let flags = (u.owner != 0) as u8
+fn pack_flags(u: &Unit) -> u8 {
+    (u.owner != 0) as u8
         | ((u.muted as u8) << 1)
         | ((u.moved_this_round as u8) << 2)
-        | ((u.move_used as u8) << 3);
-    PackedUnit { card: u.card, flags, uid: u.uid, power: u.power, trait_bits, snipe }
+        | ((u.move_used as u8) << 3)
+}
+
+#[inline]
+fn pack_unit(u: &Unit) -> PackedUnit {
+    let (trait_bits, snipe) = pack_traits(&u.traits);
+    PackedUnit {
+        uid: u.uid,
+        power: u.power,
+        card: u.card,
+        flags: pack_flags(u),
+        trait_bits,
+        snipe,
+    }
+}
+
+/// Live unit vs stored pack. `uid`/`power` first; no `PackedUnit` is built.
+#[inline]
+fn unit_matches(u: &Unit, pu: &PackedUnit) -> bool {
+    if u.uid != pu.uid || u.power != pu.power {
+        return false;
+    }
+    if u.card != pu.card || pack_flags(u) != pu.flags {
+        return false;
+    }
+    if pu.trait_bits == 0 && pu.snipe == 0 {
+        return u.traits.is_empty();
+    }
+    let (tb, sn) = pack_traits(&u.traits);
+    tb == pu.trait_bits && sn == pu.snipe
 }
 
 #[inline]
@@ -639,17 +674,23 @@ fn occupancy(st: &State) -> u32 {
 }
 
 #[inline]
-fn loc_flags(st: &State) -> u8 {
-    let mut flags = 0u8;
+fn loc_pack(st: &State) -> u64 {
+    let mut p = 0u64;
     for l in 0..LOCATIONS {
+        p |= (st.locations[l].id as u64) << (l * 16);
         if st.locations[l].revealed {
-            flags |= 1 << l;
+            p |= 1u64 << (48 + l);
         }
         if st.locations[l].ruined {
-            flags |= 1 << (l + LOCATIONS);
+            p |= 1u64 << (51 + l);
         }
     }
-    flags
+    p
+}
+
+#[inline]
+fn pair_u32(a: [u32; 2]) -> u64 {
+    a[0] as u64 | ((a[1] as u64) << 32)
 }
 
 fn emblems_overflow(st: &State) -> bool {
@@ -663,29 +704,24 @@ fn key_matches(db: &CardDb, st: &State, k: &StaticsKey) -> bool {
     if k.db_id != db.instance_id() {
         return false;
     }
-    if k.emblems_overflow {
+    if k.overflow {
         return false;
     }
     let occ = occupancy(st);
     if occ != k.occ {
         return false;
     }
-    if k.moves_this_game != st.moves_this_game
-        || k.times_discarded_this_game != st.times_discarded_this_game
+    if k.moves != pair_u32(st.moves_this_game)
+        || k.discarded != pair_u32(st.times_discarded_this_game)
         || k.returned_to_hand_this_game != st.returned_to_hand_this_game
     {
         return false;
     }
-    if k.loc_flags != loc_flags(st) {
+    if k.loc_pack != loc_pack(st) {
         return false;
     }
     if k.revealing != st.revealing.unwrap_or(0) {
         return false;
-    }
-    for l in 0..LOCATIONS {
-        if k.loc_id[l] != st.locations[l].id {
-            return false;
-        }
     }
     for p in 0..2 {
         let emblems = &st.players[p].emblems;
@@ -704,19 +740,7 @@ fn key_matches(db: &CardDb, st: &State, k: &StaticsKey) -> bool {
             for s in 0..SPACES {
                 if occ & bit != 0 {
                     let u = st.board[p][l][s].as_ref().unwrap();
-                    let pu = &k.units[slot_index(p, l, s)];
-                    if u.card != pu.card || u.uid != pu.uid || u.power != pu.power {
-                        return false;
-                    }
-                    let flags = (u.owner != 0) as u8
-                        | ((u.muted as u8) << 1)
-                        | ((u.moved_this_round as u8) << 2)
-                        | ((u.move_used as u8) << 3);
-                    if flags != pu.flags {
-                        return false;
-                    }
-                    let (tb, sn) = pack_traits(&u.traits);
-                    if tb != pu.trait_bits || sn != pu.snipe {
+                    if !unit_matches(u, &k.units[slot_index(p, l, s)]) {
                         return false;
                     }
                 }
@@ -741,10 +765,6 @@ fn statics_key(db: &CardDb, st: &State) -> StaticsKey {
             }
         }
     }
-    let mut loc_id = [0; LOCATIONS];
-    for l in 0..LOCATIONS {
-        loc_id[l] = st.locations[l].id;
-    }
     let mut emblem_n = [0u8; 2];
     let mut emblems = [[0; 8]; 2];
     for p in 0..2 {
@@ -756,179 +776,48 @@ fn statics_key(db: &CardDb, st: &State) -> StaticsKey {
     }
     StaticsKey {
         db_id: db.instance_id(),
-        moves_this_game: st.moves_this_game,
-        times_discarded_this_game: st.times_discarded_this_game,
+        moves: pair_u32(st.moves_this_game),
+        discarded: pair_u32(st.times_discarded_this_game),
         returned_to_hand_this_game: st.returned_to_hand_this_game,
-        loc_id,
-        loc_flags: loc_flags(st),
+        loc_pack: loc_pack(st),
         occ,
         units,
         emblem_n,
         emblems,
-        emblems_overflow: emblems_overflow(st),
+        overflow: emblems_overflow(st),
         revealing: st.revealing.unwrap_or(0),
     }
-}
-
-/// Packed inputs `view_is_empty_scan` reads. Occupancy + card ids, not mute
-/// or traits: the scan ignores silence (matching the historical function).
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct ViewEmptyKey {
-    /// `CardDb` instance, not a pointer (addresses reuse).
-    db_id: u32,
-    loc_id: [LocId; LOCATIONS],
-    loc_flags: u8,
-    occ: u32,
-    cards: [CardId; 18],
-    emblem_n: [u8; 2],
-    emblems: [[CardId; 8]; 2],
-    revealing: Uid,
-    overflow: bool,
-}
-
-thread_local! {
-    static VIEW_EMPTY_MEMO: Cell<Option<(ViewEmptyKey, bool)>> = const { Cell::new(None) };
-}
-
-fn view_empty_key(db: &CardDb, st: &State) -> ViewEmptyKey {
-    let mut cards = [0; 18];
-    let mut occ = 0u32;
-    let mut bit = 1u32;
-    let mut i = 0;
-    for p in 0..2 {
-        for l in 0..LOCATIONS {
-            for s in 0..SPACES {
-                if let Some(u) = st.board[p][l][s].as_ref() {
-                    occ |= bit;
-                    cards[i] = u.card;
-                }
-                bit <<= 1;
-                i += 1;
-            }
-        }
-    }
-    let mut loc_id = [0; LOCATIONS];
-    for l in 0..LOCATIONS {
-        loc_id[l] = st.locations[l].id;
-    }
-    let mut emblem_n = [0u8; 2];
-    let mut emblems = [[0; 8]; 2];
-    let mut overflow = false;
-    for p in 0..2 {
-        let n = st.players[p].emblems.len();
-        if n > 8 {
-            overflow = true;
-        }
-        emblem_n[p] = n.min(8) as u8;
-        for (i, e) in st.players[p].emblems.iter().take(8).enumerate() {
-            emblems[p][i] = e.card;
-        }
-    }
-    ViewEmptyKey {
-        db_id: db.instance_id(),
-        loc_id,
-        loc_flags: loc_flags(st),
-        occ,
-        cards,
-        emblem_n,
-        emblems,
-        revealing: st.revealing.unwrap_or(0),
-        overflow,
-    }
-}
-
-/// Compare `st` to a cached key without packing a new one. Occupancy first.
-fn view_empty_key_matches(db: &CardDb, st: &State, k: &ViewEmptyKey) -> bool {
-    if k.db_id != db.instance_id() {
-        return false;
-    }
-    if k.overflow {
-        return false;
-    }
-    let occ = occupancy(st);
-    if occ != k.occ {
-        return false;
-    }
-    if loc_flags(st) != k.loc_flags {
-        return false;
-    }
-    if k.revealing != st.revealing.unwrap_or(0) {
-        return false;
-    }
-    for l in 0..LOCATIONS {
-        if k.loc_id[l] != st.locations[l].id {
-            return false;
-        }
-    }
-    for p in 0..2 {
-        let emblems = &st.players[p].emblems;
-        if emblems.len() > 8 || k.emblem_n[p] as usize != emblems.len() {
-            return false;
-        }
-        for (i, e) in emblems.iter().enumerate() {
-            if k.emblems[p][i] != e.card {
-                return false;
-            }
-        }
-    }
-    let mut bit = 1u32;
-    let mut i = 0;
-    for p in 0..2 {
-        for l in 0..LOCATIONS {
-            for s in 0..SPACES {
-                if occ & bit != 0 {
-                    let u = st.board[p][l][s].as_ref().unwrap();
-                    if k.cards[i] != u.card {
-                        return false;
-                    }
-                }
-                bit <<= 1;
-                i += 1;
-            }
-        }
-    }
-    true
 }
 
 /// True when `board_view` would be empty: no overlay/silence static on a live
 /// location or unsilenced unit, and no emblem whose ability is itself static.
 /// KeepMana / damageMultiplier / barrierRespawn / redirect are walked at use
 /// and do not populate the view, so they do not disable this path.
+///
+/// No memo: proving a packed key still matches cost more than this scan
+/// (occupancy + card ids + emblems), and the scan early-exits on the first
+/// view-static source. Created / copied / transformed cards and location
+/// changes are visible because we read live `card` / `loc` ids.
 #[inline]
 fn view_is_empty(db: &CardDb, st: &State) -> bool {
-    let hit = VIEW_EMPTY_MEMO.with(|c| {
-        c.get()
-            .and_then(|(pk, pv)| view_empty_key_matches(db, st, &pk).then_some(pv))
-    });
-    if let Some(pv) = hit {
-        debug_assert_eq!(
-            pv,
-            view_is_empty_scan(db, st),
-            "view_is_empty memo drifted from a fresh scan"
-        );
-        return pv;
-    }
-    let v = view_is_empty_scan(db, st);
-    let k = view_empty_key(db, st);
-    if !k.overflow {
-        VIEW_EMPTY_MEMO.with(|c| c.set(Some((k, v))));
-    }
-    v
+    view_is_empty_scan(db, st)
 }
 
 #[inline]
 fn view_is_empty_scan(db: &CardDb, st: &State) -> bool {
-    let locs = &db.locations;
-    let sl = &st.locations;
-    // Three locations, unrolled: the common empty-view path still hits these.
-    if sl[0].revealed && !sl[0].ruined && locs[sl[0].id as usize].has_view_statics {
-        return false;
-    }
-    if sl[1].revealed && !sl[1].ruined && locs[sl[1].id as usize].has_view_statics {
-        return false;
-    }
-    if sl[2].revealed && !sl[2].ruined && locs[sl[2].id as usize].has_view_statics {
-        return false;
+    if db.any_loc_view_statics {
+        let locs = &db.locations;
+        let sl = &st.locations;
+        // Three locations, unrolled: the common empty-view path still hits these.
+        if sl[0].revealed && !sl[0].ruined && locs[sl[0].id as usize].has_view_statics {
+            return false;
+        }
+        if sl[1].revealed && !sl[1].ruined && locs[sl[1].id as usize].has_view_statics {
+            return false;
+        }
+        if sl[2].revealed && !sl[2].ruined && locs[sl[2].id as usize].has_view_statics {
+            return false;
+        }
     }
     for p in 0..2 {
         if st.players[p].emblems.is_empty() {
@@ -1194,6 +1083,11 @@ fn with_view_cached<R>(db: &CardDb, st: &State, f: impl FnOnce(&BoardView) -> R)
     let hit = STATICS_CACHE.with(|c| {
         c.borrow().as_ref().and_then(|(k, v)| {
             if key_matches(db, st, k) {
+                debug_assert_eq!(
+                    *v,
+                    board_view(db, st),
+                    "statics cache drifted from a fresh board_view"
+                );
                 Some((f.take().unwrap())(v))
             } else {
                 None
@@ -2806,8 +2700,15 @@ fn run_own_reveal(db: &CardDb, st: &mut State, uid: Uid, ctx: &mut Ctx) {
     run_own_trigger(db, st, uid, |t| matches!(t, Trigger::Reveal), ctx);
 }
 
+fn ctx_pos(ctx: &Ctx, uid: Uid) -> Option<(usize, usize, usize)> {
+    if ctx.self_uid != Some(uid) {
+        return None;
+    }
+    Some((ctx.player, ctx.loc?, ctx.space?))
+}
+
 fn run_own_trigger(db: &CardDb, st: &mut State, uid: Uid, want: impl Fn(&Trigger) -> bool, ctx: &mut Ctx) {
-    let Some((p, l, s)) = st.find_uid(uid) else { return };
+    let Some((p, l, s)) = st.find_uid_hint(uid, ctx_pos(ctx, uid)) else { return };
     if unit_silenced(db, st, p, l, s) {
         return;
     }
@@ -2836,7 +2737,7 @@ fn run_own_trigger_body(
     let extras = if db.card(card).abilities.iter().any(|a| {
         matches!(a, Ability::Triggered { on: Trigger::Reveal, zone: None | Some(Zone::Field), .. } if want(&Trigger::Reveal))
     }) {
-        let Some((p, l, _)) = st.find_uid(uid) else { return };
+        let Some((p, l, _)) = st.find_uid_hint(uid, ctx_pos(ctx, uid)) else { return };
         if trigger_suppressed(db, st, p, l, &Trigger::Reveal) {
             0
         } else {
@@ -2849,7 +2750,7 @@ fn run_own_trigger_body(
     for (i, ab) in db.card(card).abilities.iter().enumerate() {
         if let Ability::Triggered { on, effects, cond, zone, first_only, once_per_round, .. } = ab {
             if matches!(zone, None | Some(Zone::Field)) && want(on) {
-                let Some((p, l, s)) = st.find_uid(uid) else { return };
+                let Some((p, l, s)) = st.find_uid_hint(uid, ctx_pos(ctx, uid)) else { return };
                 if trigger_suppressed(db, st, p, l, on) {
                     continue;
                 }
@@ -2869,13 +2770,13 @@ fn run_own_trigger_body(
     }
     if ran_reveal && extras > 0 {
         for _ in 0..extras {
-            let Some((p, l, s)) = st.find_uid(uid) else { return };
+            let Some((p, l, s)) = st.find_uid_hint(uid, ctx_pos(ctx, uid)) else { return };
             if unit_silenced(db, st, p, l, s) || trigger_suppressed(db, st, p, l, &Trigger::Reveal) {
                 break;
             }
             for (i, ab) in db.card(card).abilities.iter().enumerate() {
                 if let Ability::Triggered { on: Trigger::Reveal, effects, cond, zone: None | Some(Zone::Field), .. } = ab {
-                    let Some((p, l, s)) = st.find_uid(uid) else { return };
+                    let Some((p, l, s)) = st.find_uid_hint(uid, ctx_pos(ctx, uid)) else { return };
                     ctx.player = p;
                     ctx.card = card;
                     ctx.self_uid = Some(uid);
@@ -5489,18 +5390,23 @@ struct StrikeSnap {
     deathtouch: bool,
 }
 
-fn read_strike_snap(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> Option<StrikeSnap> {
+fn strike_snap_from(v: &BoardView, db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> Option<StrikeSnap> {
     let uid = st.board[p][l][s].as_ref()?.uid;
-    Some(with_view(db, st, |v| {
-        let t = traits_from(v, db, st, p, l, s);
-        StrikeSnap {
-            uid,
-            power: power_from(v, st, p, l, s),
-            snipe: t.snipe,
-            trample: t.trample,
-            deathtouch: t.deathtouch,
-        }
-    }))
+    let t = traits_from(v, db, st, p, l, s);
+    Some(StrikeSnap {
+        uid,
+        power: power_from(v, st, p, l, s),
+        snipe: t.snipe,
+        trample: t.trample,
+        deathtouch: t.deathtouch,
+    })
+}
+
+fn read_strike_snap(db: &CardDb, st: &State, p: usize, l: usize, s: usize) -> Option<StrikeSnap> {
+    if st.board[p][l][s].is_none() {
+        return None;
+    }
+    with_view(db, st, |v| strike_snap_from(v, db, st, p, l, s))
 }
 
 /// `attack`: Snipe, Trample, and unblocked barrier hits. A Defender counter-strike
@@ -5556,11 +5462,17 @@ fn counter_strike(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, atk
 /// First Strike reads power when that strike resolves.
 fn defender_exchange(db: &CardDb, st: &mut State, atk_p: usize, l: usize, atk_s: usize, def_s: usize) -> bool {
     let def_p = 1 - atk_p;
-    let (atk_fs, def_alive, def_fs) = with_view(db, st, |v| {
+    let (atk_fs, def_alive, def_fs, atk_snap, def_snap) = with_view(db, st, |v| {
         let atk_fs = traits_from(v, db, st, atk_p, l, atk_s).first_strike;
         let def_alive = alive_from(v, st, def_p, l, def_s);
         let def_fs = def_alive && traits_from(v, db, st, def_p, l, def_s).first_strike;
-        (atk_fs, def_alive, def_fs)
+        let atk_snap = strike_snap_from(v, db, st, atk_p, l, atk_s);
+        let def_snap = if def_alive {
+            strike_snap_from(v, db, st, def_p, l, def_s)
+        } else {
+            None
+        };
+        (atk_fs, def_alive, def_fs, atk_snap, def_snap)
     });
     if def_alive && atk_fs != def_fs {
         if atk_fs {
@@ -5586,8 +5498,6 @@ fn defender_exchange(db: &CardDb, st: &mut State, atk_p: usize, l: usize, atk_s:
         }
         return st.is_over();
     }
-    let atk_snap = read_strike_snap(db, st, atk_p, l, atk_s);
-    let def_snap = def_alive.then(|| read_strike_snap(db, st, def_p, l, def_s)).flatten();
     if let Some(snap) = atk_snap {
         strike_with(db, st, atk_p, l, atk_s, Some((l, def_s)), snap, true);
     }
