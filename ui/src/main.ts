@@ -5,7 +5,9 @@ import { artEnabled, artImgHtml, markArtFailed, setArtEnabled } from "./art.ts";
 import {
   shutdownBotWorkers,
   workerBot,
+  workerInjectTop2Timing,
   workerKillHelper,
+  workerResetTop2Guard,
   workerParStatus,
   workerPlan,
   workerPlanDecision,
@@ -93,6 +95,8 @@ type KestrelWindow = Window & {
     workerPlanDecision: typeof workerPlanDecision;
     workerParStatus: typeof workerParStatus;
     workerKillHelper: typeof workerKillHelper;
+    workerInjectTop2Timing: typeof workerInjectTop2Timing;
+    workerResetTop2Guard: typeof workerResetTop2Guard;
     coachReview: typeof coachReview;
     Coach: typeof Coach;
     coach: Coach | null;
@@ -280,6 +284,8 @@ function expose(): void {
     workerPlanDecision,
     workerParStatus,
     workerKillHelper,
+    workerInjectTop2Timing,
+    workerResetTop2Guard,
     coachReview,
     Coach,
     get coach() {

@@ -141,6 +141,13 @@ test("botPlan strongest mix/value is identical with 0, 2, 3, and 6 helpers", asy
   const logs: string[] = [];
   page.on("console", (msg) => logs.push(`${msg.type()}: ${msg.text()}`));
   await boot(page);
+  // Pin today's options so helper counts stay comparable now that PAR_USES_TOP2
+  // is on (6 helpers would otherwise run top2).
+  await page.evaluate(() => {
+    const u = new URL(location.href);
+    u.searchParams.set("top2", "0");
+    history.replaceState(null, "", u);
+  });
   const want = 20;
   const snaps = await collectSnaps(page, want);
   expect(snaps.length).toBe(want);

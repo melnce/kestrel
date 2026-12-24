@@ -3,6 +3,7 @@ import init, {
   parTakeBatchStats,
   setParHooks,
   setSearchPar,
+  setSearchSkipTop2,
   setSearchTop2,
   strongestOpts,
 } from "../pkg/kestrel_wasm.js";
@@ -15,11 +16,23 @@ import {
   helperCount,
   waitDone,
   OFF,
+  top2Guard,
+  top2GuardState,
+  TOP2_GUARD_OFF_LOG,
+  TOP2_GUARD_RETRY_LOG,
+  type Top2GuardState,
 } from "./par.ts";
 
 type BotRequest = {
   id: number;
-  kind: "plan" | "mulligan" | "shutdown" | "kill-helper" | "status";
+  kind:
+    | "plan"
+    | "mulligan"
+    | "shutdown"
+    | "kill-helper"
+    | "status"
+    | "top2-guard-inject"
+    | "top2-guard-reset";
   snapshot?: string;
   policy?: string;
   player?: number;
@@ -28,10 +41,12 @@ type BotRequest = {
   helpers?: number;
   large?: boolean;
   top2?: boolean;
+  top2Off?: boolean;
   forceOff?: boolean;
   blockHelpers?: boolean;
   hangWorlds?: boolean;
   failWorlds?: boolean;
+  ms?: number;
 };
 
 type BotResponse =
@@ -54,6 +69,8 @@ type BotResponse =
       leafMedian: number;
     }
   | { id: number; ok: true; kind: "killed" }
+  | { id: number; ok: true; kind: "injected" }
+  | { id: number; ok: true; kind: "reset" }
   | { id: number; ok: false; error: string };
 
 type HelperWorker = Worker & { _dead?: boolean };
@@ -77,6 +94,8 @@ let testFailWorlds = false;
 let accBatchCounts: number[] = [];
 let accBatchSizes: number[] = [];
 let accLeafSizes: number[] = [];
+let lastRanOpts = "";
+let guard: Top2GuardState = top2GuardState();
 
 const workerScope = self as unknown as {
   onmessage: ((ev: MessageEvent<BotRequest>) => void) | null;
@@ -409,6 +428,19 @@ workerScope.onmessage = (ev: MessageEvent<BotRequest>) => {
   void enqueue(async () => {
     try {
       await compileWasm();
+      if (req.kind === "top2-guard-reset") {
+        guard = top2GuardState();
+        workerScope.postMessage({ id: req.id, ok: true, kind: "reset" });
+        return;
+      }
+      if (req.kind === "top2-guard-inject") {
+        const r = top2Guard(guard, { usedTop2: true, ms: Number(req.ms) || 0 });
+        guard = r.state;
+        if (r.event === "off") console.info(TOP2_GUARD_OFF_LOG);
+        if (r.event === "retry") console.info(TOP2_GUARD_RETRY_LOG);
+        workerScope.postMessage({ id: req.id, ok: true, kind: "injected" });
+        return;
+      }
       if (req.kind === "status") {
         workerScope.postMessage({
           id: req.id,
@@ -417,7 +449,7 @@ workerScope.onmessage = (ev: MessageEvent<BotRequest>) => {
           isolated: !!workerScope.crossOriginIsolated,
           helpers: helpers.length,
           mode,
-          opts: strongestOpts(),
+          opts: lastRanOpts || strongestOpts(),
           failCount,
           banned: poolBanned,
           batches: accBatchCounts.reduce((a, b) => a + b, 0),
@@ -430,6 +462,7 @@ workerScope.onmessage = (ev: MessageEvent<BotRequest>) => {
       }
       large = !!req.large;
       top2 = !!req.top2;
+      const top2Off = !!req.top2Off;
       setSearchTop2(top2);
       testHangWorlds = !!req.hangWorlds;
       testFailWorlds = !!req.failWorlds;
@@ -437,7 +470,12 @@ workerScope.onmessage = (ev: MessageEvent<BotRequest>) => {
       const block = !!req.blockHelpers;
       const want = flagsOff || block ? 0 : helperCount(navigator.hardwareConcurrency, req.helpers);
       const h = await ensureHelpers(want, block || flagsOff);
-      logMode(h, strongestOpts());
+      const skipTop2 = top2Off || (!top2 && !top2Guard(guard).useTop2);
+      setSearchSkipTop2(skipTop2);
+      const opts = strongestOpts();
+      if (req.kind === "plan") {
+        logMode(h, opts);
+      }
       if (
         req.snapshot == null ||
         req.policy == null ||
@@ -454,9 +492,19 @@ workerScope.onmessage = (ev: MessageEvent<BotRequest>) => {
           const mask = game.botMulligan(req.policy, req.player, req.seed);
           workerScope.postMessage({ id: req.id, ok: true, kind: "mulligan", mask });
         } else {
+          const t0 = performance.now();
           const plan = game.botPlan(req.policy, req.player, req.seed);
+          const elapsed = performance.now() - t0;
           const decision = game.lastSearchDecision();
+          lastRanOpts = opts;
           recordPlanStats();
+          if (req.policy === "strongest" && !top2 && !top2Off) {
+            const usedTop2 = opts.includes("top2=");
+            const r = top2Guard(guard, { usedTop2, ms: elapsed });
+            guard = r.state;
+            if (r.event === "off") console.info(TOP2_GUARD_OFF_LOG);
+            if (r.event === "retry") console.info(TOP2_GUARD_RETRY_LOG);
+          }
           workerScope.postMessage({ id: req.id, ok: true, kind: "plan", plan, decision });
         }
       } finally {

@@ -357,6 +357,25 @@ test("play vs bot matrix: three unit rounds, thinking, hidden bot hand", async (
   console.log(`browser botPlan(matrix) ${ms.toFixed(2)} ms`);
 });
 
+test("watch strongest vs matrix (defaults) reaches outcome at max speed", async ({ page }) => {
+  test.setTimeout(180_000);
+  const logs: string[] = [];
+  page.on("console", (msg) => logs.push(msg.text()));
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("watch");
+  await expect(page.locator("#policyASelect")).toHaveValue("strongest");
+  await expect(page.locator("#policyBSelect")).toHaveValue("matrix");
+  await page.locator("#watchSpeed").evaluate((el) => {
+    const input = el as HTMLInputElement;
+    input.value = "10";
+  });
+  await page.locator("#seedInput").fill("9");
+  await page.locator("#startBtn").click();
+  await expect(page.locator("#outcomeScreen")).toBeVisible({ timeout: 180_000 });
+  const search = logs.filter((l) => l.includes("kestrel search:"));
+  console.log(search.join("\n") || "(no search log)");
+});
+
 test("watch matrix vs greedy reaches outcome at max speed", async ({ page }) => {
   test.setTimeout(120_000);
   await boot(page);
