@@ -229,9 +229,9 @@ test.describe("coach panel", () => {
     await expect(cards.nth(1)).toContainText("win chance");
     await expect(cards.nth(1)).toContainText("-27");
     await expect(cards.first()).toContainText("nothing");
-    await expect(cards.first()).toContainText(`on the bot's lane 1 barrier`);
-    await expect(cards.nth(1)).toContainText(`on ${built.names.gargoyle}, lane 3`);
-    await expect(cards.nth(1)).toContainText("lane 1, space 2");
+    await expect(cards.first()).toContainText(`on the bot's L0 barrier`);
+    await expect(cards.nth(1)).toContainText(`on ${built.names.gargoyle}, L2`);
+    await expect(cards.nth(1)).toContainText("L0 S1");
     await expect(cards.nth(1).locator(".coach-play.dimmed")).toHaveCount(2);
     await expect(panel).not.toContainText("Round 6:");
   });

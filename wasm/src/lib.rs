@@ -52,6 +52,7 @@ const USE_WEIGHTED_PRIOR: bool = false;
 
 mod coach;
 mod par;
+mod puzzles;
 
 thread_local! {
     /// Last matrix/strongest decision (plan, mix, probability bits, value bits).

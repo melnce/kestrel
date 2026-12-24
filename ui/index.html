@@ -107,6 +107,7 @@
           <button type="button" id="loadBtn">Load file</button>
           <input id="loadInput" type="file" accept="application/json,.json" hidden />
           <a class="deck-viewer-link" href="/decks/">Deck viewer</a>
+          <button type="button" id="puzzlesBtn">Missed wins</button>
           <div class="start-toggles">
             <label for="showBotHandToggle" id="showBotHandLabel">
               <input id="showBotHandToggle" type="checkbox" />
@@ -175,6 +176,20 @@
         </div>
       </section>
 
+      <section id="puzzleScreen" hidden>
+        <h1>Missed wins</h1>
+        <p class="puzzle-intro">
+          In each position a win was there and was not played. Both sides choose at the same time, so your answer is
+          tested against many replies the opponent could make.
+        </p>
+        <div class="puzzle-bar">
+          <span id="puzzleCount" role="status"></span>
+          <button type="button" class="primary" id="puzzleNextBtn" hidden>Next puzzle</button>
+          <button type="button" id="puzzleBackBtn">Start screen</button>
+        </div>
+        <div id="puzzleList"></div>
+      </section>
+
       <section id="outcomeScreen" hidden>
         <div id="outcomeHero" class="outcome-hero"></div>
         <p class="winner" id="outcomeText"></p>
@@ -188,6 +203,7 @@
         <div id="coachPanel" hidden></div>
       </section>
 
+      <div id="puzzleBanner" hidden></div>
       <div id="playLayout">
         <div id="table" hidden>
           <div class="hand-strip hand-strip-top">
@@ -235,6 +251,7 @@
           </div>
           <div id="planMain">
           <div id="coachGrade" hidden></div>
+          <div id="puzzleSolution" hidden></div>
           <div id="planBody">
             <span id="planHint">Click a card, then a highlighted space or target.</span>
             <div id="planManaRow">Mana left <strong id="planMana">—</strong></div>

@@ -31,6 +31,15 @@ declare module "../pkg/kestrel_wasm.js" {
       full: boolean,
     ): string;
   }
+  export class Puzzles {
+    constructor(text: string);
+    free(): void;
+    list(): string;
+    game(id: string): Game;
+    check(id: string, planJson: string): string;
+    replyGame(id: string, i: number): Game;
+    replyPlan(id: string, i: number): string;
+  }
   export function catalog(): string;
   export function version(): string;
   export function botPolicies(): string;

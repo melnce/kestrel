@@ -60,6 +60,7 @@ import {
 } from "./render.ts";
 import { initGestures, lastPointerWasTouch } from "./gestures.ts";
 import { recentGameHtml, renderDeckPreview, renderOutcomeHero, seatRoles } from "./screens.ts";
+import { answerPuzzle, endPuzzle, initPuzzles, puzzleActive, showPuzzleVerdict } from "./puzzles.ts";
 import { downloadJson, loadRecent, saveRecent } from "./storage.ts";
 import { Coach, coachReview, gradeVerdict, stageSeed, type CoachReport } from "./coach.ts";
 import {
@@ -216,6 +217,7 @@ function syncDeckInfoLabels(): void {
 }
 
 function headerModeLabel(): string {
+  if (puzzleActive()) return "missed win";
   if (game && (mode === "vs-bot" || mode === "watch")) {
     return `${mode}, ${readDeckInfo()} lists`;
   }
@@ -424,6 +426,7 @@ function hideAll(): void {
   $("deckAPreview").replaceChildren();
   $("deckBPreview").replaceChildren();
   $("replayScreen").hidden = true;
+  $("puzzleScreen").hidden = true;
   $("outcomeScreen").hidden = true;
   $("table").hidden = true;
   $("mulliganBar").hidden = true;
@@ -1003,6 +1006,15 @@ async function commitReady(p: 0 | 1): Promise<void> {
     await doResolve();
     return;
   }
+  if (puzzleActive()) {
+    const answer = answerPuzzle(plans[p]);
+    if (!answer) return;
+    game?.free();
+    game = answer.game;
+    plans[1 - p] = answer.reply;
+    await doResolve();
+    return;
+  }
   if (mode === "vs-bot") {
     if (botPlanWait) await botPlanWait;
     setBotThinking(false);
@@ -1016,7 +1028,7 @@ async function doResolve(): Promise<void> {
   undoSnap = game.snapshot();
   const startView = god();
   const committed: [Plan, Plan] = [[...plans[0]], [...plans[1]]];
-  if (mode === "vs-bot" && human != null && !reviewHold) {
+  if (mode === "vs-bot" && human != null && !reviewHold && !puzzleActive()) {
     addCoachTurn({ round: roundNum, snapshot: undoSnap, plan: committed[human]! });
   }
   if (reviewHold && human != null && roundNum === retryGradeRound) {
@@ -1344,11 +1356,21 @@ function showRevealStep(): void {
   paintHands(view, { selectedUid: null, used: [] });
   fillStepList($("stepList"), steps, reveal.i, undefined, botMaskOwner());
   scrollCurrentStepIntoList();
+  if (puzzleActive() && reveal.i >= steps.length - 1) {
+    ($("revealNext") as HTMLButtonElement).disabled = true;
+    showPuzzleVerdict();
+  }
 }
 
 function finishReveal(): void {
   stopRevealAuto();
   const live = liveRevealSteps();
+  if (puzzleActive() && reveal) {
+    // A puzzle ends with its round: stay on the last step.
+    reveal.i = live.length - 1;
+    showRevealStep();
+    return;
+  }
   const onLast = Boolean(reveal && live.length && reveal.i >= live.length - 1);
   const from = onLast && reveal ? (live[reveal.i]?.view ?? null) : null;
   reveal = null;
@@ -1647,7 +1669,8 @@ function startFromForm(): void {
 
 function sideNames(): [string, string] {
   if (mode === "watch") return ["Bot A", "Bot B"];
-  if (mode === "vs-bot" && human != null) return human === 0 ? ["You", "Bot"] : ["Bot", "You"];
+  const rival = puzzleActive() ? "Opponent" : "Bot";
+  if (mode === "vs-bot" && human != null) return human === 0 ? ["You", rival] : [rival, "You"];
   return ["Player A", "Player B"];
 }
 
@@ -1699,6 +1722,9 @@ function bootGame(
     human = null;
     bottom = 0;
     if (!opts?.continueSession) vsBot = null;
+  } else if (puzzleActive()) {
+    bottom = human ?? 0;
+    vsBot = null;
   } else if (mode === "vs-bot") {
     const bp = (1 - (human ?? 0)) as 0 | 1;
     const pol = (
@@ -1730,13 +1756,38 @@ function bootGame(
   hideAll();
   $("watchBar").hidden = mode !== "watch";
   $("showBotHandBtn").hidden = mode !== "vs-bot";
-  if (!opts?.continueSession && !opts?.keepCoach) {
+  if (!opts?.continueSession && !opts?.keepCoach && !puzzleActive()) {
     endReviewHold();
     resetCoachForGame({ mode, human, deckInfo });
   }
   syncHistoryBtn();
   syncBackToReview();
   nextMulliganOrPlan();
+}
+
+/** Plan one round from a puzzle position: no bot, no coach, nothing saved. */
+function startPuzzle(g: Game, seat: 0 | 1): void {
+  mode = "vs-bot";
+  human = seat;
+  showBotHand = false;
+  bootGame(g);
+}
+
+/** Drop whatever game is on the table and everything that belongs to it. */
+function leaveGame(): void {
+  maybeAbandon();
+  watchPlaying = false;
+  historyFrom = null;
+  historyCursor = null;
+  endReviewHold();
+  disposeCoach();
+  if (puzzleActive()) {
+    endPuzzle();
+    stopRevealAuto();
+    reveal = null;
+    game?.free();
+    game = null;
+  }
 }
 
 function openRecord(rec: RecordJson): void {
@@ -2178,12 +2229,7 @@ function bind(): void {
     bootGame(Game.fromRecord(rec, Math.max(0, n - 1)), { keepHistory: true, continueSession: true });
   });
   $("menuBtn").addEventListener("click", () => {
-    maybeAbandon();
-    watchPlaying = false;
-    historyFrom = null;
-    historyCursor = null;
-    endReviewHold();
-    disposeCoach();
+    leaveGame();
     hideAll();
     $("startScreen").hidden = false;
     paintDeckPreviews();
@@ -2192,6 +2238,22 @@ function bind(): void {
   });
   $("outcomeMenuBtn").addEventListener("click", () => $("menuBtn").click());
   $("playFromHereBtn").addEventListener("click", playFromHere);
+  initPuzzles({
+    catalog: () => cat,
+    leave: leaveGame,
+    showList: () => {
+      leaveGame();
+      hideAll();
+      $("puzzleScreen").hidden = false;
+      headerView(null, "puzzles", version, null);
+    },
+    start: startPuzzle,
+    play: (plan) => {
+      plans[acting] = plan;
+      void commitReady(acting);
+    },
+  });
+  $("puzzleBackBtn").addEventListener("click", () => $("menuBtn").click());
   initCoachPanel({
     openHistory,
     playFromRound: playFromCoachRound,

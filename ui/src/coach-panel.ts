@@ -244,21 +244,35 @@ function cardName(id: string, cat: Catalog, fallback: string, explicit?: string)
   return catalogCard(id, cat)?.name ?? id;
 }
 
-function describeTarget(t: Target, snap: Snap, view: GameView | null, cat: Catalog, human: 0 | 1): string {
-  if (t.t === "space") return `lane ${t.l + 1}, space ${t.s + 1}`;
+function describeTarget(
+  t: Target,
+  snap: Snap,
+  view: GameView | null,
+  cat: Catalog,
+  human: 0 | 1,
+  rival: string,
+): string {
+  if (t.t === "space") return `L${t.l} S${t.s}`;
   if (t.t === "barrier") {
-    const whose = t.p === human ? "your" : "the bot's";
-    return `on ${whose} lane ${t.l + 1} barrier`;
+    const whose = t.p === human ? "your" : rival;
+    return `on ${whose} L${t.l} barrier`;
   }
   const u = unitAt(snap, view, t.p, t.l, t.s);
   const name = u ? cardName(u.id, cat, "a character", u.name) : "a character";
-  return `on ${name}, lane ${t.l + 1}`;
+  return `on ${name}, L${t.l}`;
 }
 
-function playDest(p: Play, snap: Snap, view: GameView | null, cat: Catalog, human: 0 | 1): string {
-  if (p.play === "unit" || p.play === "move") return `lane ${p.l + 1}, space ${p.s + 1}`;
+function playDest(
+  p: Play,
+  snap: Snap,
+  view: GameView | null,
+  cat: Catalog,
+  human: 0 | 1,
+  rival: string,
+): string {
+  if (p.play === "unit" || p.play === "move") return `L${p.l} S${p.s}`;
   if (!p.targets.length) return "";
-  return p.targets.map((t) => describeTarget(t, snap, view, cat, human)).join("; ");
+  return p.targets.map((t) => describeTarget(t, snap, view, cat, human, rival)).join("; ");
 }
 
 function playUid(p: Play): number | null {
@@ -282,13 +296,14 @@ function miniCardHtml(
   cat: Catalog,
   human: 0 | 1,
   dimmed: boolean,
+  rival: string,
 ): string {
   const uid = playUid(p);
   const found = uid != null ? findUid(snap, uid, view) : null;
   const id = found?.id ?? "";
   const card = id ? catalogCard(id, cat) : undefined;
   const name = found?.name ?? card?.name ?? (id || (uid != null ? `#${uid}` : "card"));
-  const dest = playDest(p, snap, view, cat, human);
+  const dest = playDest(p, snap, view, cat, human, rival);
   const art = artImgHtml(id, "coach-art");
   const hasArt = art ? "has-art" : "";
   const kind = found?.kind ?? card?.kind ?? "";
@@ -304,7 +319,8 @@ function miniCardHtml(
   </div>`;
 }
 
-function planRowHtml(
+/** One plan as a row of small cards. Plays also in `other` are dimmed. */
+export function planRowHtml(
   label: string,
   plan: Plan,
   other: Plan,
@@ -312,13 +328,14 @@ function planRowHtml(
   view: GameView | null,
   cat: Catalog,
   human: 0 | 1,
+  rival = "the bot's",
 ): string {
   if (!plan.length) {
     return `<div class="coach-plan"><span class="coach-plan-label">${esc(label)}</span> <span class="coach-nothing">nothing</span></div>`;
   }
   const otherKeys = new Set(other.map(playKey));
   const cards = plan
-    .map((p) => miniCardHtml(p, snap, view, cat, human, otherKeys.has(playKey(p))))
+    .map((p) => miniCardHtml(p, snap, view, cat, human, otherKeys.has(playKey(p)), rival))
     .join("");
   return `<div class="coach-plan"><span class="coach-plan-label">${esc(label)}</span><div class="coach-play-row">${cards}</div></div>`;
 }
