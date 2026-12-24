@@ -285,6 +285,49 @@ test("POST rejects missing and invalid envelope fields", async () => {
   assert.equal(puts.length, 0);
 });
 
+test("POST accepts optional search and keeps envelopes without it", async () => {
+  const { store, puts } = mockStore();
+  const { POST } = createHandlers(store);
+  const without = await POST(
+    new Request("https://example.test/api/games", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(validEnvelope({ id: "nosearch" })),
+    }),
+  );
+  assert.equal(without.status, 200);
+  const stored = JSON.parse(puts[0]!.body) as Record<string, unknown>;
+  assert.equal(stored.search, undefined);
+  const withSearch = await POST(
+    new Request("https://example.test/api/games", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(
+        validEnvelope({
+          id: "withsrch1",
+          search: {
+            cores: 8,
+            isolated: true,
+            plans: [{ round: 1, ms: 1800, mode: "par", helpers: 6, top2: true, failCount: 0 }],
+          },
+        }),
+      ),
+    }),
+  );
+  assert.equal(withSearch.status, 200);
+  const stored2 = JSON.parse(puts[1]!.body) as { search: { cores: number; plans: unknown[] } };
+  assert.equal(stored2.search.cores, 8);
+  assert.equal(stored2.search.plans.length, 1);
+  const bad = await POST(
+    new Request("https://example.test/api/games", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(validEnvelope({ id: "badsearc", search: { cores: 8 } })),
+    }),
+  );
+  assert.equal(bad.status, 400);
+});
+
 test("POST allows null for backfill-unknown fields", async () => {
   const { store, puts } = mockStore();
   const { POST } = createHandlers(store);
