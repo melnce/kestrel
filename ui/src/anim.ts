@@ -1,5 +1,6 @@
 /** Visual playback only. No plan/legal/bot logic. */
 
+import { artImgHtml } from "./art.ts";
 import { esc, unitHealthValue } from "./render.ts";
 import type { GameView, UnitView } from "./types.ts";
 
@@ -7,8 +8,12 @@ export const ANIM_STORAGE_KEY = "kestrel.animations";
 
 export const FLIP_MS = 350;
 export const SUMMON_MS = 280;
-export const LUNGE_MS = 300;
-export const POP_MS = 620;
+export const LUNGE_MS = 340;
+/** When the lunge touches its target: flash, shake, number and sound start here. */
+export const IMPACT_MS = 140;
+export const POP_MS = 700;
+const FLASH_MS = 260;
+const SHARD_MS = 560;
 export const SHAKE_MS = 280;
 export const DEATH_MS = 320;
 export const BAR_MS = 280;
@@ -197,7 +202,7 @@ function overlayAt(layer: HTMLElement, anchor: Element, className: string): HTML
   return el;
 }
 
-function popAt(layer: HTMLElement, anchor: Element, delta: number): void {
+function popAt(layer: HTMLElement, anchor: Element, delta: number, delay: number): void {
   if (delta === 0) return;
   const el = document.createElement("div");
   el.className = `anim-fx anim-pop ${delta < 0 ? "anim-pop-dmg" : "anim-pop-heal"}`;
@@ -206,32 +211,86 @@ function popAt(layer: HTMLElement, anchor: Element, delta: number): void {
   const lr = layer.getBoundingClientRect();
   const ar = anchor.getBoundingClientRect();
   el.style.left = `${ar.left + ar.width / 2 - lr.left}px`;
-  el.style.top = `${ar.top + ar.height * 0.18 - lr.top}px`;
+  el.style.top = `${ar.top + ar.height * 0.3 - lr.top}px`;
   layer.appendChild(el);
   fxNodes.add(el);
+  const big = 1.15 + 0.35 * force(delta);
   const anim = el.animate(
     [
-      { transform: "translate(-50%, 4px)", opacity: 1 },
-      { transform: "translate(-50%, -16px)", opacity: 0 },
+      { transform: "translate(-50%, -50%) scale(0.6)", opacity: 0, offset: 0 },
+      { transform: `translate(-50%, -50%) scale(${big})`, opacity: 1, offset: 0.12 },
+      { transform: "translate(-50%, -50%) scale(1)", opacity: 1, offset: 0.3 },
+      { transform: "translate(-50%, -80%) scale(1)", opacity: 1, offset: 0.65 },
+      { transform: "translate(-50%, -130%) scale(1)", opacity: 0, offset: 1 },
     ],
-    { duration: POP_MS, easing: "ease-out" },
+    { duration: POP_MS, delay, fill: "backwards", easing: "ease-out" },
   );
   track(anim, () => clearFxNode(el));
 }
 
-function shake(el: HTMLElement): void {
+/** 0 to 1: 1 damage barely moves a card, 8 and more is a full blow. */
+function force(delta: number): number {
+  return Math.min(1, Math.abs(delta) / 8);
+}
+
+function shake(el: HTMLElement, delta: number, delay: number): void {
+  const d = 3 + 6 * force(delta);
   track(
     el.animate(
       [
         { transform: "translateX(0)" },
-        { transform: "translateX(-3px)" },
-        { transform: "translateX(3px)" },
-        { transform: "translateX(-2px)" },
+        { transform: `translateX(${-d}px)` },
+        { transform: `translateX(${d * 0.8}px)` },
+        { transform: `translateX(${-d * 0.45}px)` },
         { transform: "translateX(0)" },
       ],
-      { duration: SHAKE_MS, easing: "ease-in-out", composite: "add" },
+      { duration: SHAKE_MS, delay, easing: "ease-in-out", composite: "add" },
     ),
   );
+}
+
+/** The struck card itself lights up, so the flash follows it when it is lunging too. */
+function flash(el: HTMLElement, delta: number, delay: number): void {
+  const peak = 1.8 + 1.2 * force(delta);
+  track(
+    el.animate([{ filter: `brightness(${peak}) saturate(0.7)` }, { filter: "brightness(1) saturate(1)" }], {
+      duration: FLASH_MS,
+      delay,
+      easing: "ease-out",
+    }),
+  );
+}
+
+/** A barrier that falls bursts into pieces. */
+function playBreak(layer: HTMLElement, bar: Element, delay: number): void {
+  const lr = layer.getBoundingClientRect();
+  const br = bar.getBoundingClientRect();
+  const count = 16;
+  const inward = br.top + br.height / 2 < lr.top + lr.height / 2 ? 1 : -1;
+  for (let i = 0; i < count; i++) {
+    const el = document.createElement("div");
+    el.className = "anim-fx anim-shard";
+    el.setAttribute("aria-hidden", "true");
+    const across = (i + 0.5) / count;
+    el.style.left = `${br.left - lr.left + br.width * across}px`;
+    el.style.top = `${br.top - lr.top + br.height / 2}px`;
+    layer.appendChild(el);
+    fxNodes.add(el);
+    // Fixed spread, always towards the middle of the board: the layer clips at its edges.
+    const dx = (across - 0.5) * 130;
+    const dy = inward * (30 + ((i * 37) % 90));
+    const turn = (i % 2 ? 1 : -1) * (140 + ((i * 53) % 160));
+    track(
+      el.animate(
+        [
+          { transform: "translate(-50%, -50%) rotate(0deg) scale(1)", opacity: 1, easing: "ease-out" },
+          { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) rotate(${turn}deg) scale(0.55)`, opacity: 0 },
+        ],
+        { duration: SHARD_MS, delay },
+      ),
+      () => clearFxNode(el),
+    );
+  }
 }
 
 function playFlip(unit: HTMLElement, layer: HTMLElement): void {
@@ -271,52 +330,80 @@ function playSummon(unit: HTMLElement): void {
   );
 }
 
-function playDeath(layer: HTMLElement, anchor: Element, u: UnitView): void {
+function playDeath(layer: HTMLElement, anchor: Element, u: UnitView, delay: number): HTMLElement {
   const ownerClass = u.owner === 0 ? "owner-a" : "owner-b";
   const side = u.owner === 0 ? "A" : "B";
-  const ghost = overlayAt(layer, anchor, `anim-fx anim-death ${ownerClass}`);
-  ghost.innerHTML = `<span class="owner-tag">${side}</span><span class="card-name">${esc(u.name)}</span>`;
+  const art = artImgHtml(u.id);
+  const ghost = overlayAt(layer, anchor, `anim-fx anim-death ${ownerClass} ${art ? "has-art" : ""}`);
+  ghost.innerHTML = `${art}<span class="owner-tag">${side}</span><span class="card-name">${esc(u.name)}</span>`;
+  const img = ghost.querySelector("img");
+  if (img) {
+    // Already on the board a moment ago: show it at once, not a frame late.
+    img.loading = "eager";
+    img.decoding = "sync";
+  }
   track(
     ghost.animate(
       [
-        { transform: "scale(1)", opacity: 1 },
-        { transform: "scale(0.72)", opacity: 0 },
+        { transform: "scale(1) rotate(0deg)", opacity: 1 },
+        { transform: "scale(0.66) rotate(-5deg)", opacity: 0 },
       ],
-      { duration: DEATH_MS, easing: "ease-in" },
+      { duration: DEATH_MS, delay, fill: "backwards", easing: "ease-in" },
     ),
     () => clearFxNode(ghost),
   );
+  return ghost;
 }
 
-function playLunge(board: HTMLElement, bottom: 0 | 1, info: CombatLunge): void {
+/** How far the attacker moves: most of the way to its target, never on top of it. */
+function lungeVector(from: HTMLElement, to: Element | null, fallbackDy: number): { dx: number; dy: number } {
+  if (!to) return { dx: 0, dy: fallbackDy };
+  const a = from.getBoundingClientRect();
+  const b = to.getBoundingClientRect();
+  const dx = b.left + b.width / 2 - (a.left + a.width / 2);
+  const dy = b.top + b.height / 2 - (a.top + a.height / 2);
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1) return { dx: 0, dy: fallbackDy };
+  const reach = Math.min(dist * 0.4, a.height * 0.4);
+  return { dx: (dx / dist) * reach, dy: (dy / dist) * reach };
+}
+
+function playLunge(board: HTMLElement, bottom: 0 | 1, info: CombatLunge, ghosts: Map<Element, HTMLElement>): void {
   const top = (1 - bottom) as 0 | 1;
   for (const p of info.attackers) {
-    const el = spaceEl(board, p, info.l, info.s);
-    if (!el || !el.classList.contains("unit")) continue;
-    let dy: number;
-    if (info.target?.kind === "barrier") {
-      dy = info.target.p === top ? -14 : 14;
-    } else {
-      const towardBottom = p !== bottom;
-      dy = towardBottom ? 14 : -14;
-    }
+    const cell = spaceEl(board, p, info.l, info.s);
+    const el = cell && (ghosts.get(cell) ?? (cell.classList.contains("unit") ? cell : null));
+    if (!el) continue;
+    const t = info.target;
+    const down = t?.kind === "barrier" ? t.p !== top : p !== bottom;
+    // The label names the first target only, so a second attacker aims back at the first.
+    let target: Element | null = null;
+    if (t?.kind === "barrier" && t.p !== p) target = barrierEl(board, t.p, t.l);
+    else if (t?.kind === "unit") target = spaceEl(board, 1 - p, info.l, info.s);
+    const { dx, dy } = lungeVector(el, target, down ? 20 : -20);
     track(
       el.animate(
         [
-          { transform: "translate(0, 0)" },
-          { transform: `translate(0, ${dy}px)`, offset: 0.42 },
+          { transform: "translate(0, 0)", easing: "cubic-bezier(0.6, 0, 0.9, 0.5)" },
+          {
+            transform: `translate(${-dx * 0.14}px, ${-dy * 0.14}px)`,
+            offset: 0.16,
+            easing: "cubic-bezier(0.5, 0, 1, 0.8)",
+          },
+          { transform: `translate(${dx}px, ${dy}px)`, offset: IMPACT_MS / LUNGE_MS, easing: "ease-out" },
           { transform: "translate(0, 0)" },
         ],
-        { duration: LUNGE_MS, easing: "ease-in-out", composite: "add" },
+        { duration: LUNGE_MS, composite: "add" },
       ),
     );
+    track(el.animate([{ zIndex: 4 }, { zIndex: 4 }], { duration: LUNGE_MS }));
   }
 }
 
-function playBar(fill: HTMLElement, fromPct: number, toPct: number): void {
+function playBar(fill: HTMLElement, fromPct: number, toPct: number, delay: number): void {
   const from = `${Math.max(0, Math.min(100, fromPct))}%`;
   const to = `${Math.max(0, Math.min(100, toPct))}%`;
-  track(fill.animate([{ width: from }, { width: to }], { duration: BAR_MS, easing: "ease-out" }));
+  track(fill.animate([{ width: from }, { width: to }], { duration: BAR_MS, delay, fill: "backwards", easing: "ease-out" }));
 }
 
 function barrierPct(b: { hp: number; max: number }): number {
@@ -326,65 +413,112 @@ function barrierPct(b: { hp: number; max: number }): number {
 export type PlayAnimOpts = {
   board: HTMLElement;
   fxLayer: HTMLElement;
-  prev?: GameView;
-  cur: GameView;
+  events: BoardEvent[];
   label?: string;
   bottom: 0 | 1;
 };
 
-export function playBoardAnimations(opts: PlayAnimOpts): void {
-  const { board, fxLayer, prev, cur, label, bottom } = opts;
-  cancelBoardAnimations(board, fxLayer);
-  if (!animationsEnabled() || !prev) return;
+type At = { p: number; l: number; s: number };
 
-  const combat = label ? parseCombatLunge(label) : null;
-  if (combat) playLunge(board, bottom, combat);
+export type BoardEvent =
+  | (At & { kind: "flip" })
+  | (At & { kind: "summon" })
+  | (At & { kind: "death"; unit: UnitView; lost: number })
+  | (At & { kind: "health"; delta: number })
+  | { kind: "barrier"; p: number; l: number; delta: number; fromPct: number; toPct: number; broken: boolean };
 
+/** What changed on the board between two steps. Drives both animations and sounds. */
+export function boardEvents(prev: GameView, cur: GameView): BoardEvent[] {
+  const out: BoardEvent[] = [];
   for (let p = 0; p < 2; p++) {
     for (let l = 0; l < 3; l++) {
       const pb = prev.players[p]!.barriers[l]!;
       const cb = cur.players[p]!.barriers[l]!;
-      const hpDelta = cb.hp - pb.hp;
-      if (hpDelta !== 0 || pb.max !== cb.max) {
-        const bar = barrierEl(board, p, l);
-        if (bar) {
-          if (hpDelta !== 0) popAt(fxLayer, bar, hpDelta);
-          if (hpDelta < 0) shake(bar);
-          const fill = bar.querySelector(".hp-fill");
-          if (fill instanceof HTMLElement) playBar(fill, barrierPct(pb), barrierPct(cb));
-        }
+      if (cb.hp !== pb.hp || pb.max !== cb.max) {
+        out.push({
+          kind: "barrier",
+          p,
+          l,
+          delta: cb.hp - pb.hp,
+          fromPct: barrierPct(pb),
+          toPct: barrierPct(cb),
+          broken: pb.hp > 0 && cb.hp <= 0,
+        });
       }
       for (let s = 0; s < 3; s++) {
         const pu = prev.board[p]![l]![s];
         const cu = cur.board[p]![l]![s];
         const pFd = fdAt(prev, p, l, s);
         const cFd = fdAt(cur, p, l, s);
-        const cell = spaceEl(board, p, l, s);
-        if (!cell) continue;
+        const at = { p, l, s };
 
-        if (pFd && cu && !cFd && cell.classList.contains("unit")) {
-          playFlip(cell, fxLayer);
-        } else if (!pu && !pFd && cu && !cFd && cell.classList.contains("unit")) {
-          if (!uidPos(prev, cu.uid)) playSummon(cell);
+        if (pFd && cu && !cFd) out.push({ kind: "flip", ...at });
+        else if (!pFd && cu && !cFd && cu.uid !== pu?.uid && !uidPos(prev, cu.uid)) {
+          out.push({ kind: "summon", ...at });
         }
 
-        if (pu && !cu && !cFd && !uidPos(cur, pu.uid)) {
-          playDeath(fxLayer, cell, pu);
-          const lost = unitHealthValue(pu);
-          if (lost > 0) popAt(fxLayer, cell, -lost);
-        }
-
-        if (pu && cu && pu.uid === cu.uid) {
+        if (pu && pu.uid !== cu?.uid && !(cFd && !cu) && !uidPos(cur, pu.uid)) {
+          // Replaced on the spot: the old card fades, but nothing hit it.
+          out.push({ kind: "death", ...at, unit: pu, lost: cu ? 0 : Math.max(0, unitHealthValue(pu)) });
+        } else if (pu && cu && pu.uid === cu.uid) {
           const delta = unitHealthValue(cu) - unitHealthValue(pu);
-          if (delta !== 0) {
-            popAt(fxLayer, cell, delta);
-            if (delta < 0) shake(cell);
-          }
-        } else if (pu && cu && pu.uid !== cu.uid) {
-          if (!uidPos(cur, pu.uid)) playDeath(fxLayer, cell, pu);
-          if (!pFd && !uidPos(prev, cu.uid) && cell.classList.contains("unit")) playSummon(cell);
+          if (delta !== 0) out.push({ kind: "health", ...at, delta });
         }
       }
     }
   }
+  return out;
+}
+
+/** Wait before a hit shows: the lunge has to get there first. */
+export function impactDelay(label: string | undefined): number {
+  return animationsEnabled() && label && parseCombatLunge(label) ? IMPACT_MS : 0;
+}
+
+export function playBoardAnimations(opts: PlayAnimOpts): void {
+  const { board, fxLayer, events, label, bottom } = opts;
+  cancelBoardAnimations(board, fxLayer);
+  if (!animationsEnabled()) return;
+
+  const combat = label ? parseCombatLunge(label) : null;
+  const delay = impactDelay(label);
+  /** Cards that fell this step: their space is already empty, so the ghost lunges instead. */
+  const ghosts = new Map<Element, HTMLElement>();
+
+  for (const e of events) {
+    if (e.kind === "barrier") {
+      const bar = barrierEl(board, e.p, e.l);
+      if (!bar) continue;
+      popAt(fxLayer, bar, e.delta, delay);
+      if (e.delta < 0) {
+        shake(bar, e.delta, delay);
+        flash(bar, e.delta, delay);
+      }
+      if (e.broken) playBreak(fxLayer, bar, delay);
+      const fill = bar.querySelector(".hp-fill");
+      if (fill instanceof HTMLElement) playBar(fill, e.fromPct, e.toPct, delay);
+      continue;
+    }
+    const cell = spaceEl(board, e.p, e.l, e.s);
+    if (!cell) continue;
+    if (e.kind === "flip") {
+      if (cell.classList.contains("unit")) playFlip(cell, fxLayer);
+    } else if (e.kind === "summon") {
+      if (cell.classList.contains("unit")) playSummon(cell);
+    } else if (e.kind === "death") {
+      const ghost = playDeath(fxLayer, cell, e.unit, delay);
+      ghosts.set(cell, ghost);
+      if (e.lost > 0) {
+        flash(ghost, e.lost, delay);
+        popAt(fxLayer, cell, -e.lost, delay);
+      }
+    } else {
+      popAt(fxLayer, cell, e.delta, delay);
+      if (e.delta < 0) {
+        shake(cell, e.delta, delay);
+        flash(cell, e.delta, delay);
+      }
+    }
+  }
+  if (combat) playLunge(board, bottom, combat, ghosts);
 }
