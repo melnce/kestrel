@@ -551,10 +551,10 @@ test.describe("coach retry", () => {
       page,
       {
         candidateRuns: 3,
-        screenBatch: 16,
-        screenMax: 32,
-        confirmSamples: 32,
-        chunk: 4,
+        screenBatch: 4,
+        screenMax: 8,
+        confirmSamples: 4,
+        chunk: 2,
         horizonScreen: 0,
         horizonConfirm: 0,
       },
@@ -568,9 +568,7 @@ test.describe("coach retry", () => {
     await expect(panel).toContainText(/Checking your turns|Checked/);
     await expect(page.locator(".coach-finding").first()).toBeVisible({ timeout: 120_000 });
     const stateBefore = await panel.getAttribute("data-coach-state");
-    if (stateBefore === "done") {
-      test.info().annotations.push({ type: "note", description: "coach finished before retry; still checks completion after" });
-    }
+    expect(stateBefore, "must press Try again before the coach finishes").not.toBe("done");
     await page.locator(".coach-play-again").first().click();
     await expect(page.locator("#backToReviewBtn")).toBeVisible();
     await page.locator("#backToReviewBtn").click();

@@ -129,6 +129,8 @@ type KestrelWindow = Window & {
   __kestrelHelpers?: number;
   __kestrelHangWorlds?: boolean;
   __kestrelFailWorlds?: boolean;
+  /** Tests: delay the bot's plan from finishing so Reveal can be pressed while it thinks. */
+  __kestrelHoldBotPlan?: Promise<void>;
   __kestrelHangMs?: number;
 };
 
@@ -148,6 +150,7 @@ let human: 0 | 1 | null = null;
 let bots: [Bot | null, Bot | null] = [null, null];
 let policies: [Policy, Policy] = ["strongest", "matrix"];
 let planGen = 0;
+let readyGen: number | null = null;
 let botPlanWait: Promise<void> | null = null;
 let showBotHand = false;
 let plans: [Plan, Plan] = [[], []];
@@ -964,6 +967,19 @@ function setBotThinking(on: boolean): void {
   setCoachPaused(on);
 }
 
+/** Leave (or start) a planning turn: later Reveal presses for the old turn are ignored. */
+function nextPlanGen(): void {
+  planGen += 1;
+  readyGen = null;
+  ($("readyBtn") as HTMLButtonElement).disabled = false;
+  $("botThinking").textContent = "Bot is thinking…";
+}
+
+function setReadyWaiting(on: boolean): void {
+  ($("readyBtn") as HTMLButtonElement).disabled = on;
+  $("botThinking").textContent = on ? "Bot is thinking, then the round reveals…" : "Bot is thinking…";
+}
+
 function snapshotNow(): string {
   if (!game) throw new Error("no game");
   return game.snapshot();
@@ -974,23 +990,24 @@ function startBotPlan(p: 0 | 1): Promise<void> {
   if (!game || !bot) return Promise.resolve();
   const gen = planGen;
   setBotThinking(true);
-  return bot
-    .plan(god())
-    .then((plan) => {
-      if (gen !== planGen) return;
-      plans[p] = plan;
-      if (mode === "vs-bot" && vsBot && vsBot.botPolicy === "strongest") {
-        const entry = takeLastSearchPlan();
-        if (entry) vsBot.search.plans.push(entry);
-      }
-      setBotThinking(false);
-    })
-    .catch((e) => {
-      if (gen !== planGen) return;
-      setBotThinking(false);
-      err(String(e));
-      throw e;
-    });
+  return (async () => {
+    const hold = (window as KestrelWindow).__kestrelHoldBotPlan;
+    if (hold) await hold;
+    if (gen !== planGen) return;
+    const plan = await bot.plan(god());
+    if (gen !== planGen) return;
+    plans[p] = plan;
+    if (mode === "vs-bot" && vsBot && vsBot.botPolicy === "strongest") {
+      const entry = takeLastSearchPlan();
+      if (entry) vsBot.search.plans.push(entry);
+    }
+    setBotThinking(false);
+  })().catch((e) => {
+    if (gen !== planGen) return;
+    setBotThinking(false);
+    err(String(e));
+    throw e;
+  });
 }
 
 async function botMulligan(p: 0 | 1): Promise<void> {
@@ -1009,7 +1026,7 @@ async function botMulligan(p: 0 | 1): Promise<void> {
 
 function beginPlanning(): void {
   if (!game) return;
-  planGen += 1;
+  nextPlanGen();
   const v = god();
   if (v.phase !== "Plan") {
     paint();
@@ -1050,15 +1067,23 @@ function beginPlanning(): void {
 async function commitReady(p: 0 | 1): Promise<void> {
   if (mode === "hotseat") {
     if (p === 0) {
+      if (pass) return;
       startPass(1, "plan");
       return;
     }
+    if (readyGen === planGen) return;
+    readyGen = planGen;
     await doResolve();
     return;
   }
   if (puzzleActive()) {
+    if (readyGen === planGen) return;
+    readyGen = planGen;
     const answer = answerPuzzle(plans[p]);
-    if (!answer) return;
+    if (!answer) {
+      readyGen = null;
+      return;
+    }
     game?.free();
     game = answer.game;
     plans[1 - p] = answer.reply;
@@ -1066,7 +1091,25 @@ async function commitReady(p: 0 | 1): Promise<void> {
     return;
   }
   if (mode === "vs-bot") {
-    if (botPlanWait) await botPlanWait;
+    if (readyGen === planGen) return;
+    const gen = planGen;
+    readyGen = gen;
+    setReadyWaiting(true);
+    try {
+      if (!botPlanWait) {
+        const botP = (1 - (human ?? 0)) as 0 | 1;
+        botPlanWait = startBotPlan(botP);
+      }
+      await botPlanWait;
+    } catch {
+      if (gen === planGen) {
+        readyGen = null;
+        setReadyWaiting(false);
+        botPlanWait = null;
+      }
+      return;
+    }
+    if (gen !== planGen) return;
     setBotThinking(false);
     await doResolve();
   }
@@ -1762,7 +1805,7 @@ function bootGame(
   watchGen += 1;
   bots = [null, null];
   botPlanWait = null;
-  planGen += 1;
+  nextPlanGen();
   setBotThinking(false);
   if (mode === "watch") {
     bots = [
@@ -1830,6 +1873,9 @@ function startPuzzle(g: Game, seat: 0 | 1): void {
 
 /** Drop whatever game is on the table and everything that belongs to it. */
 function leaveGame(): void {
+  nextPlanGen();
+  botPlanWait = null;
+  setBotThinking(false);
   maybeAbandon();
   watchPlaying = false;
   historyFrom = null;
@@ -1846,6 +1892,9 @@ function leaveGame(): void {
 }
 
 function openRecord(rec: RecordJson): void {
+  nextPlanGen();
+  botPlanWait = null;
+  setBotThinking(false);
   loadedRecord = rec;
   scrub = 0;
   gameHistory = rebuildHistoryFromRecord(rec);
@@ -2022,7 +2071,7 @@ function endReviewHold(): void {
 function backToReview(): void {
   if (!reviewHold) return;
   stopRevealAuto();
-  planGen += 1;
+  nextPlanGen();
   watchGen += 1;
   setBotThinking(false);
   hideCoachGrade();
