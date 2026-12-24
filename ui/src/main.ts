@@ -1,3 +1,9 @@
+import "@fontsource/barlow/latin-400.css";
+import "@fontsource/barlow/latin-500.css";
+import "@fontsource/barlow/latin-600.css";
+import "@fontsource/barlow/latin-700.css";
+import "@fontsource/barlow-condensed/latin-600.css";
+import "@fontsource/barlow-condensed/latin-700.css";
 import init, { Game, catalog as catalogFn, version as versionFn, botPolicies as botPoliciesFn } from "../pkg/kestrel_wasm.js";
 import { initAlignments, alignmentTitle, kindTitle, normalizeAlignment } from "./alignment.ts";
 import { formatCardText } from "./cardText.ts";
@@ -45,12 +51,15 @@ import {
   esc,
   headerView,
   paintSideMana,
+  setSideNames,
   renderBoard,
   renderHand,
   renderLegendary,
   renderPlanList,
   viewDiff,
 } from "./render.ts";
+import { initGestures, lastPointerWasTouch } from "./gestures.ts";
+import { recentGameHtml, renderDeckPreview, renderOutcomeHero, seatRoles } from "./screens.ts";
 import { downloadJson, loadRecent, saveRecent } from "./storage.ts";
 import { Coach, coachReview, gradeVerdict, stageSeed, type CoachReport } from "./coach.ts";
 import {
@@ -315,7 +324,8 @@ function fillPolicies(): void {
     for (const p of list) {
       const o = document.createElement("option");
       o.value = p.id;
-      o.textContent = `${p.id} — ${p.description}`;
+      o.textContent = `${p.id.charAt(0).toUpperCase()}${p.id.slice(1)}`;
+      o.title = p.description;
       sel.appendChild(o);
     }
     // First list entry is `strongest`. No saved policy preference exists.
@@ -373,16 +383,29 @@ function fillDecks(): void {
   const pigs = findStarter("three-pigs.json", "three-not-so-little-pigs");
   if (king) ($("deckASelect") as HTMLSelectElement).value = king.file;
   if (pigs) ($("deckBSelect") as HTMLSelectElement).value = pigs.file;
+  paintDeckPreviews();
+}
+
+function paintDeckPreviews(): void {
+  if ($("startScreen").hidden) return;
+  const m = ($("modeSelect") as HTMLSelectElement).value as Mode;
+  const roles = seatRoles(m, ($("humanSideSelect") as HTMLSelectElement).value);
+  for (const [i, side] of (["A", "B"] as const).entries()) {
+    const file = ($(`deck${side}Select`) as HTMLSelectElement).value;
+    renderDeckPreview($(`deck${side}Preview`), cat.decks.find((d) => d.file === file), cat, roles[i]!);
+  }
 }
 
 function fillRecent(): void {
   const ul = $("recentList");
   ul.innerHTML = "";
-  for (const g of loadRecent()) {
+  const games = loadRecent();
+  $("recentBlock").hidden = games.length === 0;
+  for (const g of games) {
     const li = document.createElement("li");
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.textContent = `${g.title} — ${new Date(g.at).toLocaleString()}`;
+    btn.innerHTML = recentGameHtml(g, cat);
     btn.addEventListener("click", () => openRecord(g.record));
     li.appendChild(btn);
     ul.appendChild(li);
@@ -397,6 +420,9 @@ function isHuman(p: number): boolean {
 
 function hideAll(): void {
   $("startScreen").hidden = true;
+  // Card names of the bot's deck must not linger in the page during a game.
+  $("deckAPreview").replaceChildren();
+  $("deckBPreview").replaceChildren();
   $("replayScreen").hidden = true;
   $("outcomeScreen").hidden = true;
   $("table").hidden = true;
@@ -534,6 +560,7 @@ function paint(): void {
     humanPlanning,
     planManaLeft: remaining,
   };
+  setSideNames(sideNames());
   headerView(view, headerModeLabel(), ver, mode === "hotseat" ? acting : human, remaining);
   paintSideMana(godView, bottom, sideManaOpts);
   if (view.phase === "Over") {
@@ -564,6 +591,7 @@ function paint(): void {
   paintHands(view, {
     selectedUid: pick.hand,
     used: acting === bottom ? used : [],
+    playable: humanPlanning && acting === bottom ? new Set(legal.map(playHandUid)) : undefined,
   });
   renderPlanList($("planList"), isHuman(acting) && !pass ? plans[acting] : [], (uid) => nameOf(uid, godView), {
     acting,
@@ -596,7 +624,7 @@ function shouldHideHand(p: number): boolean {
   return false;
 }
 
-function paintHands(view: GameView, extra: { selectedUid: number | null; used: number[] }): void {
+function paintHands(view: GameView, extra: { selectedUid: number | null; used: number[]; playable?: Set<number | null> }): void {
   renderHand($("topHand"), view, other(bottom), {
     hidden: shouldHideHand(other(bottom)),
     selectedUid: null,
@@ -607,6 +635,7 @@ function paintHands(view: GameView, extra: { selectedUid: number | null; used: n
     hidden: shouldHideHand(bottom),
     selectedUid: extra.selectedUid,
     used: extra.used,
+    playable: extra.playable,
     ownerLabel: (bottom === 0 ? "Player A" : "Player B") + " hand",
   });
   const topP = other(bottom);
@@ -717,7 +746,13 @@ function persistFinished(opts?: { keepalive?: boolean }): void {
   const view = god();
   if (!outcomeSaved) {
     outcomeSaved = true;
-    saveRecent(JSON.parse(game.record()) as RecordJson, `${mode} round ${view.round}`);
+    saveRecent(JSON.parse(game.record()) as RecordJson, `${mode} round ${view.round}`, {
+      mode,
+      round: view.round,
+      legendaries: [view.players[0].legendary, view.players[1].legendary],
+      outcome: view.outcome,
+      human,
+    });
     $("uploadStatus").textContent = "";
   }
   if (mode === "vs-bot" && vsBot && !vsBot.uploadedFinished) {
@@ -781,6 +816,7 @@ function showOutcome(view: GameView, opts?: { persist?: boolean }): void {
   const text =
     o == null ? "Round cap — no winner." : o === "draw" ? "Draw." : `Player ${o.win === 0 ? "A" : "B"} wins.`;
   $("outcomeText").textContent = text;
+  renderOutcomeHero($("outcomeHero"), view, cat, { human, bottom });
   headerView(view, headerModeLabel(), version, null);
   paintSideMana(view, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
   if (reviewHold) {
@@ -1416,8 +1452,56 @@ async function watchTick(): Promise<void> {
 
 function applyPickCommit(play: Play): void {
   plans[acting] = [...plans[acting], play];
+  quietTap = true;
   pick = emptyPick();
   refreshLegal();
+  paint();
+}
+
+/** A click that committed or cancelled a pick; the card popup then stays closed. */
+let quietTap = false;
+
+function planningInput(): boolean {
+  return game != null && !reveal && !pass && !viewingHistory() && !$("planPanel").hidden && $("mulliganBar").hidden;
+}
+
+function pickFor(el: HTMLElement): PickState | null {
+  const uid = Number(el.dataset.uid);
+  if (!el.dataset.uid) return null;
+  if (el.dataset.act === "hand") {
+    return Number(el.dataset.owner) === acting ? { ...emptyPick(), hand: uid } : null;
+  }
+  return Number(el.dataset.p) === acting ? { ...emptyPick(), move: uid } : null;
+}
+
+function canDrag(el: HTMLElement): boolean {
+  if (!planningInput() || (el as HTMLButtonElement).disabled) return false;
+  const next = pickFor(el);
+  return next != null && nextPick(legal, next, acting).t !== "idle";
+}
+
+function pickUp(el: HTMLElement): void {
+  const next = pickFor(el);
+  if (!next) return;
+  pick = next;
+  paint();
+}
+
+/** End of a drag. A lit target takes the same path as clicking it. */
+function dropPick(target: HTMLElement | "board" | null): void {
+  if (!planningInput()) return;
+  if (target instanceof HTMLElement) {
+    target.click();
+    return;
+  }
+  // Plays without a place or target (most spells) go off anywhere on the board.
+  const n = nextPick(legal, pick, acting);
+  if (target === "board" && n.t === "commit") {
+    applyPickCommit(n.play);
+    return;
+  }
+  if (target === "board" && n.t === "choice") return;
+  pick = emptyPick();
   paint();
 }
 
@@ -1438,10 +1522,20 @@ function onTableClick(ev: Event): void {
     }
     if ($("planPanel").hidden) return;
     const uid = Number(t.dataset.uid);
+    if (pick.hand === uid) {
+      quietTap = true;
+      pick = emptyPick();
+      paint();
+      return;
+    }
     pick = { ...emptyPick(), hand: uid };
     const n = nextPick(legal, pick, acting);
     if (n.t === "commit") applyPickCommit(n.play);
-    else paint();
+    else {
+      // Nothing legal to do with this card now: reading it is fine, selecting is not.
+      if (n.t === "idle") pick = emptyPick();
+      paint();
+    }
     return;
   }
   if (act === "space") {
@@ -1452,6 +1546,11 @@ function onTableClick(ev: Event): void {
     if ($("planPanel").hidden) return;
     const n = nextPick(legal, pick, acting);
     if (n.t === "spaces") {
+      if (p !== acting || !n.options.some((o) => o.l === l && o.s === s)) {
+        pick = emptyPick();
+        paint();
+        return;
+      }
       pick = { ...pick, space: { l, s } };
       const n2 = nextPick(legal, pick, acting);
       if (n2.t === "commit") applyPickCommit(n2.play);
@@ -1544,6 +1643,12 @@ function startFromForm(): void {
   if (side === "coin") side = seed % 2 === 0 ? "a" : "b";
   human = mode === "vs-bot" ? (side === "b" ? 1 : 0) : null;
   bootGame(new Game(seed, deckJson[0], deckJson[1]), { startedFrom: "new" });
+}
+
+function sideNames(): [string, string] {
+  if (mode === "watch") return ["Bot A", "Bot B"];
+  if (mode === "vs-bot" && human != null) return human === 0 ? ["You", "Bot"] : ["Bot", "You"];
+  return ["Player A", "Player B"];
 }
 
 function bootGame(
@@ -2081,6 +2186,7 @@ function bind(): void {
     disposeCoach();
     hideAll();
     $("startScreen").hidden = false;
+    paintDeckPreviews();
     fillRecent();
     headerView(null, "start", version, null);
   });
@@ -2100,6 +2206,22 @@ function bind(): void {
     scrub = Number(($("roundScrubber") as HTMLInputElement).value);
     paintReplay();
   });
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".mode-tabs button")) {
+    b.addEventListener("click", () => {
+      const sel = $("modeSelect") as HTMLSelectElement;
+      sel.value = b.dataset.mode ?? "vs-bot";
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+  for (const id of ["deckASelect", "deckBSelect", "humanSideSelect"]) {
+    $(id).addEventListener("change", paintDeckPreviews);
+  }
+  $("swapDecksBtn").addEventListener("click", () => {
+    const a = $("deckASelect") as HTMLSelectElement;
+    const b = $("deckBSelect") as HTMLSelectElement;
+    [a.value, b.value] = [b.value, a.value];
+    paintDeckPreviews();
+  });
   $("table").addEventListener("click", onTableClick);
   $("planPanel").addEventListener("click", onTableClick);
   $("showBotHandToggle").addEventListener("change", () => {
@@ -2113,6 +2235,10 @@ function bind(): void {
   artToggle.addEventListener("change", () => {
     setArtEnabled(artToggle.checked);
     if (game) paint();
+    if (!$("startScreen").hidden) {
+      paintDeckPreviews();
+      fillRecent();
+    }
   });
   const onAnimToggle = (ev: Event): void => {
     const on = (ev.target as HTMLInputElement).checked;
@@ -2152,15 +2278,43 @@ function bind(): void {
     true,
   );
   let tipAnchor: HTMLElement | null = null;
+  /** The side panel's middle, when the panel stands beside the board. */
+  const dockSpot = (): DOMRect | null => {
+    const r = $("planMain").getBoundingClientRect();
+    return r.width >= 180 && r.left > window.innerWidth / 2 ? r : null;
+  };
   const layoutTip = (tip: HTMLElement): void => {
     if (!tipAnchor) return;
     const pad = 8;
+    if (!tipAnchor.isConnected) {
+      // The click that placed the tip may have repainted its card.
+      const uid = tipAnchor.dataset.uid;
+      const again = uid ? document.querySelector<HTMLElement>(`#table [data-uid="${uid}"][data-text]`) : null;
+      if (!again) return placeTip(null);
+      tipAnchor = again;
+    }
     const r = tipAnchor.getBoundingClientRect();
     const tw = tip.offsetWidth;
     const th = tip.offsetHeight;
     let left = r.left;
     let top = r.bottom + 6;
-    if (top + th > window.innerHeight - pad) top = r.top - th - 6;
+    const panel = dockSpot();
+    if (panel && document.querySelector("#board .highlight")) {
+      // Legal targets are lit up: keep the whole board clickable and readable.
+      tip.classList.add("docked");
+      tip.style.left = `${Math.round(panel.left)}px`;
+      tip.style.top = `${Math.round(Math.max(pad, panel.bottom - tip.offsetHeight))}px`;
+      tip.style.width = `${Math.round(panel.width)}px`;
+      return;
+    }
+    tip.classList.remove("docked");
+    tip.style.width = "";
+    if (tipAnchor.closest("#board, .deck-hero")) {
+      // Beside the unit, so the lane it fights in stays visible.
+      left = r.right + 10;
+      if (left + tw > window.innerWidth - pad) left = r.left - tw - 10;
+      top = r.top + r.height / 2 - th / 2;
+    } else if (top + th > window.innerHeight - pad) top = r.top - th - 10;
     if (top < pad) top = pad;
     if (left + tw > window.innerWidth - pad) left = window.innerWidth - pad - tw;
     if (left < pad) left = pad;
@@ -2181,7 +2335,8 @@ function bind(): void {
     const tipStats = t.dataset.tipStats ?? "";
     const tipTemp = t.dataset.tipTemp ?? "";
     const silenced = t.dataset.silenced === "true";
-    const key = `${t.dataset.cardId ?? ""}:${t.dataset.text}:${tipStats}:${tipTemp}:${kind}:${align}:${silenced}`;
+    const notes = t.dataset.tipNotes ?? "";
+    const key = `${notes}:${t.dataset.cardId ?? ""}:${t.dataset.text}:${tipStats}:${tipTemp}:${kind}:${align}:${silenced}`;
     const same = !tip.hidden && tip.dataset.tipKey === key;
     tipAnchor = t;
     tip.hidden = false;
@@ -2202,7 +2357,8 @@ function bind(): void {
       const textClass = silenced ? "tip-text silenced" : "tip-text";
       const silencedNote = silenced ? `<div class="tip-abilities-removed">Abilities removed</div>` : "";
       const statsBlock = tipStats ? `<div class="tip-stats">${esc(tipStats)}</div>` : "";
-      tip.innerHTML = `${art}${nameBlock}${header}${tempBlock}<div class="${textClass}">${body}</div>${silencedNote}${statsBlock}`;
+      const notesBlock = notes ? `<div class="tip-notes">${esc(notes)}</div>` : "";
+      tip.innerHTML = `${art}${nameBlock}${header}${tempBlock}<div class="${textClass}">${body}</div>${silencedNote}${notesBlock}${statsBlock}`;
       const img = tip.querySelector("img.card-art");
       if (img) {
         img.addEventListener("load", () => layoutTip(tip));
@@ -2210,16 +2366,28 @@ function bind(): void {
     }
     layoutTip(tip);
   };
+  const tipFor = (ev: Event): HTMLElement | null => (ev.target as HTMLElement).closest<HTMLElement>("[data-text]");
+  // By touch these fire as echoes of a tap; the click handler below decides instead.
   document.addEventListener("mouseover", (ev) => {
-    placeTip((ev.target as HTMLElement).closest("[data-text]") as HTMLElement | null);
+    if (!lastPointerWasTouch() && !document.body.classList.contains("dragging")) placeTip(tipFor(ev));
   });
   document.addEventListener("focusin", (ev) => {
-    placeTip((ev.target as HTMLElement).closest("[data-text]") as HTMLElement | null);
+    if (!lastPointerWasTouch()) placeTip(tipFor(ev));
   });
   document.addEventListener("click", (ev) => {
-    const t = (ev.target as HTMLElement).closest("[data-text]") as HTMLElement | null;
-    if (t) placeTip(t);
+    const t = tipFor(ev);
+    const played = quietTap;
+    quietTap = false;
+    if (!lastPointerWasTouch()) {
+      if (t && !played) placeTip(t);
+      return;
+    }
+    // A tap that plays or aims keeps the board clear. Any other tap reads the card.
+    const aiming = document.querySelector("#board .highlight") != null;
+    const mulligan = !$("mulliganBar").hidden && t?.dataset.act === "hand";
+    placeTip(played || mulligan || (aiming && !dockSpot()) ? null : t);
   });
+  initGestures($("table"), { canDrag, pickUp, drop: dropPick, read: placeTip });
 }
 
 function syncModeFields(): void {
@@ -2230,6 +2398,11 @@ function syncModeFields(): void {
   $("deckInfoLabel").hidden = !showDeckInfo;
   ($("deckInfoSelect") as HTMLElement).hidden = !showDeckInfo;
   syncDeckInfoLabels();
+  $("showBotHandLabel").hidden = m !== "vs-bot";
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".mode-tabs button")) {
+    b.setAttribute("aria-pressed", String(b.dataset.mode === m));
+  }
+  paintDeckPreviews();
 }
 
 async function main(): Promise<void> {

@@ -42,7 +42,7 @@ export function alignmentIcon(alignment: string): string {
 /** Small chip for card faces (icon + full alignment name). */
 export function alignmentFaceChip(alignment: string): string {
   const a = normalizeAlignment(alignment);
-  return `<span class="align-chip align-${a}" title="${esc(alignmentTitle(a))} alignment"><span class="align-glyph" aria-hidden="true">${alignmentIcon(a)}</span> ${esc(alignmentTitle(a))}</span>`;
+  return `<span class="align-chip align-${a}" title="${esc(alignmentTitle(a))} alignment"><span class="align-glyph" aria-hidden="true">${alignmentIcon(a)}</span><span class="align-word"> ${esc(alignmentTitle(a))}</span></span>`;
 }
 
 /** Chip for tooltip header (icon + name). */

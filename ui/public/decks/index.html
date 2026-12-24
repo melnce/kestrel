@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Origins deck viewer</title>
 <style>
-:root{color-scheme:dark;--bg:#12151c;--panel:#1c2230;--ink:#e8edf4;--muted:#9aa6b8;--gold:#e0b94a;--box:#2a1f3d;--frame:#161022}
+:root{color-scheme:dark;--bg:#150f24;--panel:#211836;--ink:#f4f1fb;--muted:#b3a8cf;--gold:#ffc94a;--box:#2a1d47;--frame:#1b1230}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
-header{background:linear-gradient(180deg,#1f1530,#12151c);border-bottom:1px solid #2c2540;padding:18px 16px 16px}
+header{background:#0e0919;border-bottom:1px solid #3a2d5c;padding:18px 16px 16px}
 .wrap{max-width:1240px;margin:0 auto}
 h1{font-size:clamp(26px,4vw,38px);line-height:1.05;margin:0 0 4px;color:#fff;letter-spacing:-.01em}
 h1 span{color:var(--gold)}
@@ -30,10 +30,10 @@ main{padding:12px 16px 40px}
 .curve div{width:22px;background:#4a3d6a;border-radius:3px 3px 0 0;position:relative;font-size:11px;text-align:center;color:#cfc4ee}
 .curve div b{position:absolute;bottom:-16px;left:0;right:0;color:var(--muted);font-weight:500}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:12px;margin-top:22px}
-.card{background:var(--frame);border:1px solid #5a4a7a;border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
+.card{background:var(--frame);border:2px solid #f1edf9;border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
 .card.leg{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold),0 0 18px rgba(224,185,74,.25)}
 .art{position:relative;aspect-ratio:560/410;background:#241a36 center/cover no-repeat}
-.art .cost{position:absolute;top:6px;left:6px;width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#7fb6ff,#2456c8);border:2px solid #cfe3ff;color:#fff;font-weight:900;font-size:18px;display:grid;place-items:center;text-shadow:0 1px 2px #000}
+.art .cost{position:absolute;top:6px;left:6px;width:34px;height:34px;border-radius:8px;background:#14303f;border:3px solid #35dbe6;color:#fff;font-weight:900;font-size:18px;display:grid;place-items:center;text-shadow:0 1px 2px #000}
 .art .copies{position:absolute;top:6px;right:6px;background:rgba(10,8,18,.82);border:1px solid #6b5a8f;color:#fff;font-weight:800;font-size:13px;padding:1px 7px;border-radius:999px}
 .art .stats{position:absolute;bottom:6px;left:6px;right:6px;display:flex;justify-content:space-between}
 .stat{display:inline-flex;align-items:center;gap:3px;background:rgba(10,8,18,.85);border-radius:999px;padding:1px 8px 1px 5px;font-weight:900;font-size:17px;color:#fff}
