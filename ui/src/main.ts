@@ -50,13 +50,19 @@ import {
   viewDiff,
 } from "./render.ts";
 import { downloadJson, loadRecent, saveRecent } from "./storage.ts";
-import { Coach, coachReview, type CoachReport } from "./coach.ts";
+import { Coach, coachReview, gradeVerdict, stageSeed, type CoachReport } from "./coach.ts";
 import {
   addCoachTurn,
+  beginRetryGrade,
+  cancelRetryGrade,
   currentCoach,
   disposeCoach,
+  findingByRound,
   finishCoach,
+  forgetFindingGrade,
+  hideCoachGrade,
   initCoachPanel,
+  mountCoachGrade,
   resetCoachForGame,
   setCoachPaused,
   showCoachPanel,
@@ -91,6 +97,8 @@ type KestrelWindow = Window & {
     Coach: typeof Coach;
     coach: Coach | null;
     showCoachReport: (r: CoachReport) => void;
+    gradeVerdict: typeof gradeVerdict;
+    stageSeed: typeof stageSeed;
   };
   __kestrelBlockHelpers?: boolean;
   __kestrelHelpers?: number;
@@ -152,6 +160,27 @@ type VsBotSession = {
 };
 
 let vsBot: VsBotSession | null = null;
+
+type ReviewHold = {
+  game: Game;
+  history: HistoryRound[];
+  vsBot: VsBotSession;
+  human: 0 | 1;
+  bottom: 0 | 1;
+  seed: number;
+  deckJson: [string, string];
+  policies: [Policy, Policy];
+  showBotHand: boolean;
+  outcomeSaved: boolean;
+  loadedRecord: RecordJson | null;
+  scrollTop: number;
+  undoSnap: string | null;
+};
+
+let reviewHold: ReviewHold | null = null;
+let retryFloorRound: number | null = null;
+let retryGradeRound: number | null = null;
+let retryGradeAttempt = 0;
 
 function other(p: 0 | 1): 0 | 1 {
   return p === 0 ? 1 : 0;
@@ -257,6 +286,8 @@ function expose(): void {
       return currentCoach();
     },
     showCoachReport,
+    gradeVerdict,
+    stageSeed,
   };
 }
 
@@ -739,12 +770,21 @@ function showOutcome(view: GameView, opts?: { persist?: boolean }): void {
   hideAll();
   $("outcomeScreen").hidden = false;
   $("sandboxBar").hidden = false;
+  syncBackToReview();
   const o = view.outcome;
   const text =
     o == null ? "Round cap — no winner." : o === "draw" ? "Draw." : `Player ${o.win === 0 ? "A" : "B"} wins.`;
   $("outcomeText").textContent = text;
   headerView(view, headerModeLabel(), version, null);
   paintSideMana(view, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
+  if (reviewHold) {
+    showCoachPanel();
+    mountCoachGrade("outcome");
+    if (opts?.persist === false) return;
+    persistFinished();
+    return;
+  }
+  mountCoachGrade("panel");
   if (opts?.persist === false) {
     showCoachPanel();
     return;
@@ -781,6 +821,7 @@ function afterPass(): void {
   bottom = player;
   $("table").hidden = false;
   $("sandboxBar").hidden = false;
+  syncBackToReview();
   if (kind === "mulligan") {
     mulliganBits = 0;
     $("mulliganBar").hidden = false;
@@ -815,6 +856,7 @@ function nextMulliganOrPlan(): void {
           $("table").hidden = false;
           $("mulliganBar").hidden = false;
           $("sandboxBar").hidden = false;
+          syncBackToReview();
           paint();
           return;
         }
@@ -898,6 +940,8 @@ function beginPlanning(): void {
     $("planPanel").hidden = false;
     setAdvanceMode("plan");
     $("sandboxBar").hidden = false;
+    syncBackToReview();
+    if (reviewHold) mountCoachGrade("panel");
     $("showBotHandBtn").hidden = false;
     $("showBotHandBtn").textContent = showBotHand ? "Hide bot hand" : "Show bot hand";
     const botP = (1 - (human ?? 0)) as 0 | 1;
@@ -930,8 +974,15 @@ async function doResolve(): Promise<void> {
   undoSnap = game.snapshot();
   const startView = god();
   const committed: [Plan, Plan] = [[...plans[0]], [...plans[1]]];
-  if (mode === "vs-bot" && human != null) {
+  if (mode === "vs-bot" && human != null && !reviewHold) {
     addCoachTurn({ round: roundNum, snapshot: undoSnap, plan: committed[human]! });
+  }
+  if (reviewHold && human != null && roundNum === retryGradeRound) {
+    const finding = findingByRound(roundNum);
+    if (finding) {
+      retryGradeAttempt += 1;
+      beginRetryGrade(finding, committed[human]!, retryGradeAttempt);
+    }
   }
   const resolved = JSON.parse(game.resolve(JSON.stringify(plans[0]), JSON.stringify(plans[1]))) as ResolveResult;
   const result = withRevealStart(startView, committed, resolved);
@@ -944,6 +995,8 @@ async function doResolve(): Promise<void> {
   $("planPanel").hidden = false;
   setAdvanceMode("reveal");
   $("sandboxBar").hidden = false;
+  syncBackToReview();
+  if (reviewHold) mountCoachGrade("panel");
   const note = $("droppedNote");
   if (dropped.length) {
     note.hidden = false;
@@ -1124,6 +1177,7 @@ function openHistory(opts?: { at?: "start" | "end"; round?: number }): void {
   $("planPanel").hidden = false;
   $("revealBar").hidden = false;
   $("sandboxBar").hidden = false;
+  syncBackToReview();
   setAdvanceMode("history");
   showHistoryStep();
 }
@@ -1143,6 +1197,7 @@ function closeHistory(): void {
     $("planPanel").hidden = false;
     $("revealBar").hidden = false;
     $("sandboxBar").hidden = false;
+    syncBackToReview();
     showRevealStep();
     return;
   }
@@ -1153,6 +1208,7 @@ function closeHistory(): void {
     $("table").hidden = false;
     $("watchBar").hidden = false;
     $("sandboxBar").hidden = false;
+    syncBackToReview();
     paint();
     return;
   }
@@ -1161,6 +1217,7 @@ function closeHistory(): void {
   $("table").hidden = false;
   $("planPanel").hidden = false;
   $("sandboxBar").hidden = false;
+  syncBackToReview();
   paint();
 }
 
@@ -1485,7 +1542,12 @@ function startFromForm(): void {
 
 function bootGame(
   g: Game,
-  opts?: { keepHistory?: boolean; startedFrom?: "new" | "position" | "replay"; continueSession?: boolean },
+  opts?: {
+    keepHistory?: boolean;
+    startedFrom?: "new" | "position" | "replay";
+    continueSession?: boolean;
+    keepCoach?: boolean;
+  },
 ): void {
   if (!opts?.continueSession) {
     maybeAbandon();
@@ -1557,10 +1619,12 @@ function bootGame(
   hideAll();
   $("watchBar").hidden = mode !== "watch";
   $("showBotHandBtn").hidden = mode !== "vs-bot";
-  if (!opts?.continueSession) {
+  if (!opts?.continueSession && !opts?.keepCoach) {
+    endReviewHold();
     resetCoachForGame({ mode, human, deckInfo });
   }
   syncHistoryBtn();
+  syncBackToReview();
   nextMulliganOrPlan();
 }
 
@@ -1701,23 +1765,129 @@ function playFromHere(): void {
   bootGame(g, { keepHistory: true, startedFrom: "replay" });
 }
 
+function syncBackToReview(): void {
+  const btn = $("backToReviewBtn") as HTMLButtonElement;
+  btn.hidden = reviewHold == null;
+}
+
+function stashReview(): void {
+  if (reviewHold || !game || !vsBot || human == null) return;
+  reviewHold = {
+    game,
+    history: gameHistory,
+    vsBot,
+    human,
+    bottom,
+    seed,
+    deckJson,
+    policies,
+    showBotHand,
+    outcomeSaved,
+    loadedRecord,
+    scrollTop: $("outcomeScreen").scrollTop,
+    undoSnap,
+  };
+  game = null;
+}
+
+function endReviewHold(): void {
+  if (!reviewHold) return;
+  try {
+    reviewHold.game.free();
+  } catch {
+    /* already freed */
+  }
+  reviewHold = null;
+  retryFloorRound = null;
+  retryGradeRound = null;
+}
+
+function backToReview(): void {
+  if (!reviewHold) return;
+  stopRevealAuto();
+  planGen += 1;
+  watchGen += 1;
+  setBotThinking(false);
+  hideCoachGrade();
+  if (game) maybeAbandon();
+  try {
+    game?.free();
+  } catch {
+    /* */
+  }
+  const hold = reviewHold;
+  reviewHold = null;
+  retryFloorRound = null;
+  retryGradeRound = null;
+  game = hold.game;
+  gameHistory = hold.history;
+  vsBot = hold.vsBot;
+  human = hold.human;
+  bottom = hold.bottom;
+  seed = hold.seed;
+  deckJson = hold.deckJson;
+  policies = hold.policies;
+  showBotHand = hold.showBotHand;
+  outcomeSaved = hold.outcomeSaved;
+  loadedRecord = hold.loadedRecord;
+  undoSnap = hold.undoSnap;
+  reveal = null;
+  historyFrom = null;
+  historyCursor = null;
+  bots = [null, null];
+  botPlanWait = null;
+  plans = [[], []];
+  pick = emptyPick();
+  showOutcome(god(), { persist: false });
+  $("outcomeScreen").scrollTop = hold.scrollTop;
+  showCoachPanel();
+  syncHistoryBtn();
+  syncBackToReview();
+}
+
 function playFromCoachRound(round: number): void {
-  if (!game || human == null) return;
-  const rec = currentRecord();
-  const idx = gameHistory.findIndex((h) => h.round === round);
-  if (idx < 0) return;
+  if (human == null) return;
+  if (!reviewHold) {
+    if (!game) return;
+    stashReview();
+  }
+  const source = reviewHold;
+  if (!source) return;
+  cancelRetryGrade();
+  const rec = JSON.parse(source.game.record()) as RecordJson;
+  const idx = source.history.findIndex((h) => h.round === round);
+  if (idx < 0) {
+    if (!game && reviewHold) {
+      game = reviewHold.game;
+      gameHistory = reviewHold.history;
+      vsBot = reviewHold.vsBot;
+      outcomeSaved = reviewHold.outcomeSaved;
+      loadedRecord = reviewHold.loadedRecord;
+      undoSnap = reviewHold.undoSnap;
+      reviewHold = null;
+    }
+    return;
+  }
   const truncated: RecordJson = { ...rec, rounds: rec.rounds.slice(0, idx) };
   const g = Game.fromRecord(JSON.stringify(rec), idx);
   loadedRecord = truncated;
   gameHistory = rebuildHistoryFromRecord(truncated);
+  retryFloorRound = round;
+  retryGradeRound = round;
   mode = "vs-bot";
-  if (vsBot) {
-    ($("modeSelect") as HTMLSelectElement).value = "vs-bot";
-    ($("deckInfoSelect") as HTMLSelectElement).value = vsBot.deckInfo;
-    ($("vsBotPolicy") as HTMLSelectElement).value = vsBot.botPolicy;
-    ($("humanSideSelect") as HTMLSelectElement).value = vsBot.humanSide;
-  }
-  bootGame(g, { keepHistory: true, startedFrom: "replay" });
+  const session = source.vsBot;
+  ($("modeSelect") as HTMLSelectElement).value = "vs-bot";
+  ($("deckInfoSelect") as HTMLSelectElement).value = session.deckInfo;
+  ($("vsBotPolicy") as HTMLSelectElement).value = session.botPolicy;
+  ($("humanSideSelect") as HTMLSelectElement).value = session.humanSide;
+  human = source.human;
+  bottom = source.bottom;
+  seed = source.seed;
+  deckJson = source.deckJson;
+  policies = source.policies;
+  showBotHand = source.showBotHand;
+  bootGame(g, { keepHistory: true, startedFrom: "replay", keepCoach: true });
+  mountCoachGrade("panel");
 }
 
 function bind(): void {
@@ -1859,8 +2029,13 @@ function bind(): void {
     downloadJson(`kestrel-game-${seed}.json`, JSON.stringify(rec));
   });
   $("saveGameOutcomeBtn").addEventListener("click", () => $("saveGameBtn").click());
+  $("backToReviewBtn").addEventListener("click", () => backToReview());
   $("undoRoundBtn").addEventListener("click", () => {
     if (!undoSnap || !game) return;
+    if (retryFloorRound != null) {
+      const last = gameHistory[gameHistory.length - 1];
+      if (!last || last.round < retryFloorRound) return;
+    }
     let over = false;
     try {
       over = god().phase === "Over";
@@ -1881,7 +2056,12 @@ function bind(): void {
     }
     const undoneRound = gameHistory[gameHistory.length - 1]?.round;
     gameHistory = popLastRound(gameHistory);
-    if (undoneRound != null) undoCoachRound(undoneRound);
+    if (reviewHold && undoneRound != null && undoneRound === retryGradeRound) {
+      cancelRetryGrade();
+      forgetFindingGrade(undoneRound);
+    } else if (!reviewHold && undoneRound != null) {
+      undoCoachRound(undoneRound);
+    }
     const rec = game.record();
     const n = (JSON.parse(rec) as RecordJson).rounds.length;
     bootGame(Game.fromRecord(rec, Math.max(0, n - 1)), { keepHistory: true, continueSession: true });
@@ -1891,6 +2071,7 @@ function bind(): void {
     watchPlaying = false;
     historyFrom = null;
     historyCursor = null;
+    endReviewHold();
     disposeCoach();
     hideAll();
     $("startScreen").hidden = false;
@@ -1902,8 +2083,10 @@ function bind(): void {
   initCoachPanel({
     openHistory,
     playFromRound: playFromCoachRound,
+    backToReview,
     catalog: () => cat,
     humanSeat: () => human,
+    inRetry: () => reviewHold != null,
   });
   syncCoachToggle();
   $("replayBackBtn").addEventListener("click", () => $("menuBtn").click());

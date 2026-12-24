@@ -136,6 +136,7 @@
           <button type="button" id="outcomeHistoryBtn">History</button>
           <button type="button" id="outcomeMenuBtn">Start screen</button>
         </div>
+        <div id="outcomeGradeSlot"></div>
         <div id="coachPanel" hidden></div>
       </section>
 
@@ -175,6 +176,8 @@
               <button type="button" id="historyBackBtn" hidden>Back to game</button>
             </div>
           </div>
+          <div id="planMain">
+          <div id="coachGrade" hidden></div>
           <div id="planBody">
             <span id="planHint">Click a card, then a highlighted space or target.</span>
             <div id="planManaRow">Mana left <strong id="planMana">—</strong></div>
@@ -193,6 +196,7 @@
               <select id="historyRoundSelect"></select>
             </div>
             <ol id="stepList" class="step-list"></ol>
+          </div>
           </div>
           <div class="plan-actions">
             <button type="button" class="primary" id="readyBtn">Reveal</button>
@@ -215,6 +219,7 @@
         </label>
       </div>
       <div id="sandboxBar" hidden>
+        <button type="button" id="backToReviewBtn" hidden>◀ Back to my costly turns</button>
         <button type="button" id="savePositionBtn">Save position</button>
         <button type="button" id="saveGameBtn">Save game</button>
         <button type="button" id="undoRoundBtn">Undo round</button>

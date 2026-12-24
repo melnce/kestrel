@@ -948,11 +948,84 @@ body.kestrel-anim-on .card.temp:not(.back) {
   white-space: nowrap;
   line-height: 1.15;
 }
-#planBody,
-#revealBar {
+#planMain {
   grid-row: 2;
   min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+#planBody,
+#revealBar {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
+}
+#coachGrade {
+  flex: 0 0 auto;
+  padding: 0.55rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #141a26;
+}
+#coachGrade[hidden] {
+  display: none;
+}
+.coach-grade-title {
+  margin: 0 0 0.35rem;
+  font-weight: 750;
+  font-size: 0.95rem;
+}
+.coach-grade-line,
+.coach-grade-progress {
+  margin: 0 0 0.45rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.coach-grade-ok {
+  border-color: rgba(61, 154, 106, 0.55);
+  background: rgba(61, 154, 106, 0.12);
+}
+.coach-grade-ok .coach-grade-title {
+  color: var(--ok);
+}
+.coach-grade-warn {
+  border-color: rgba(224, 185, 74, 0.55);
+  background: rgba(224, 185, 74, 0.12);
+}
+.coach-grade-warn .coach-grade-title {
+  color: var(--gold);
+}
+.coach-grade-bad,
+.coach-grade-error {
+  border-color: rgba(224, 122, 106, 0.55);
+  background: rgba(224, 122, 106, 0.12);
+}
+.coach-grade-bad .coach-grade-title,
+.coach-grade-error .coach-grade-title {
+  color: var(--dmg);
+}
+.coach-grade-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.coach-retry-badge {
+  font-size: 0.75rem;
+  font-weight: 650;
+  color: var(--gold);
+  background: rgba(224, 185, 74, 0.12);
+  border: 1px solid rgba(224, 185, 74, 0.35);
+  border-radius: 999px;
+  padding: 0.05rem 0.45rem;
+}
+#sandboxBar button {
+  flex: 0 0 auto;
+}
+#backToReviewBtn {
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
 #planBody {
   display: flex;
