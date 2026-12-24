@@ -44,6 +44,8 @@ import {
   animationsEnabled,
   animationsPref,
   cancelBoardAnimations,
+  boardEvents,
+  impactDelay,
   playBoardAnimations,
   setAnimationsEnabled,
 } from "./anim.ts";
@@ -59,6 +61,16 @@ import {
   viewDiff,
 } from "./render.ts";
 import { initGestures, lastPointerWasTouch } from "./gestures.ts";
+import {
+  initSound,
+  playResultSound,
+  playSample,
+  playStepSounds,
+  setSoundEnabled,
+  setSoundVolume,
+  soundEnabled,
+  soundVolume,
+} from "./sound.ts";
 import { recentGameHtml, renderDeckPreview, renderOutcomeHero, seatRoles } from "./screens.ts";
 import { answerPuzzle, endPuzzle, initPuzzles, puzzleActive, showPuzzleVerdict } from "./puzzles.ts";
 import { downloadJson, loadRecent, saveRecent } from "./storage.ts";
@@ -263,14 +275,9 @@ function paintBoard(
     catalog: opts.catalog,
   });
   if (opts.animate) {
-    playBoardAnimations({
-      board,
-      fxLayer: fx,
-      prev: opts.prev,
-      cur: view,
-      label: opts.label,
-      bottom: opts.bottom,
-    });
+    const events = opts.prev ? boardEvents(opts.prev, view) : [];
+    playBoardAnimations({ board, fxLayer: fx, events, label: opts.label, bottom: opts.bottom });
+    playStepSounds(events, impactDelay(opts.label));
   }
 }
 
@@ -279,6 +286,42 @@ function syncAnimToggles(): void {
   ($("animToggle") as HTMLInputElement).checked = animationsPref();
   ($("animToggleLive") as HTMLInputElement).checked = animationsPref();
   document.body.classList.toggle("kestrel-anim-on", on);
+}
+
+function syncSoundControls(): void {
+  const on = soundEnabled();
+  for (const id of ["soundToggle", "soundToggleLive"]) ($(id) as HTMLInputElement).checked = on;
+  for (const id of ["soundVolume", "soundVolumeLive"]) {
+    const range = $(id) as HTMLInputElement;
+    range.value = String(soundVolume());
+    range.disabled = !on;
+  }
+}
+
+function initSoundControls(): void {
+  initSound();
+  for (const id of ["soundToggle", "soundToggleLive"]) {
+    $(id).addEventListener("change", (ev) => {
+      setSoundEnabled((ev.target as HTMLInputElement).checked);
+      syncSoundControls();
+      playSample();
+    });
+  }
+  for (const id of ["soundVolume", "soundVolumeLive"]) {
+    $(id).addEventListener("input", (ev) => {
+      setSoundVolume(Number((ev.target as HTMLInputElement).value));
+      syncSoundControls();
+    });
+    $(id).addEventListener("change", playSample);
+  }
+  syncSoundControls();
+}
+
+/** Against the bot the tune is the person's result; otherwise someone always wins. */
+function playOutcomeSound(view: GameView): void {
+  const o = view.outcome;
+  if (o == null || o === "draw") playResultSound("draw");
+  else playResultSound(human != null && o.win !== human ? "lose" : "win");
 }
 
 function expose(): void {
@@ -820,6 +863,7 @@ function showOutcome(view: GameView, opts?: { persist?: boolean }): void {
     o == null ? "Round cap — no winner." : o === "draw" ? "Draw." : `Player ${o.win === 0 ? "A" : "B"} wins.`;
   $("outcomeText").textContent = text;
   renderOutcomeHero($("outcomeHero"), view, cat, { human, bottom });
+  if (opts?.persist !== false) playOutcomeSound(view);
   headerView(view, headerModeLabel(), version, null);
   paintSideMana(view, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
   if (reviewHold) {
@@ -2314,6 +2358,7 @@ function bind(): void {
   $("animToggle").addEventListener("change", onAnimToggle);
   $("animToggleLive").addEventListener("change", onAnimToggle);
   syncAnimToggles();
+  initSoundControls();
   window.addEventListener("pagehide", (ev) => {
     maybeAbandon({ keepalive: true });
     // bfcache (`persisted`) freezes workers in place; killing them here

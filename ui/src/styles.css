@@ -126,10 +126,14 @@ body[data-ingame] .wordmark { display: none; }
 body[data-ingame] .header-version { display: none; }
 #sandboxBar {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.35rem;
   align-items: center;
   flex: 0 0 auto;
+  max-width: 100%;
 }
+/* Not enough room for the slider next to the buttons; the start screen has one too. */
+@media (max-width: 1340px) { #sandboxBar input[type="range"] { display: none; } }
 #sandboxBar button { padding: 0.25rem 0.6rem; font-size: 0.88rem; flex: 0 0 auto; white-space: nowrap; }
 
 /* ---------- start screen ---------- */
@@ -241,6 +245,9 @@ body[data-ingame] .header-version { display: none; }
 .setting-seed { flex: 0 1 8rem; }
 .start-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 1rem; }
 #startBtn { font: 700 1.45rem/1 var(--display); padding: 0.75rem 2.6rem 0.8rem; }
+.sound-control { display: inline-flex; align-items: center; gap: 0.5rem; }
+.sound-control input[type="range"] { width: 5rem; }
+.sound-control input[type="range"]:disabled { opacity: 0.4; }
 .start-toggles { display: flex; flex-wrap: wrap; gap: 0.4rem 1.1rem; margin-left: auto; font-size: 0.92rem; }
 a.deck-viewer-link { display: inline-flex; align-items: center; text-decoration: none; }
 #recentBlock { margin-top: 1.6rem; }
@@ -1125,6 +1132,8 @@ body.kestrel-anim-on .card.temp:not(.back) { animation: temp-card-glow 1.35s eas
   border-radius: 0 0 6px 6px;
   background: linear-gradient(to bottom, transparent, rgba(27, 18, 48, 0.72) 45%, var(--plate) 82%);
 }
+/* A row of text next to a thumbnail, not text on top of the picture. */
+.coach-play.has-art::after { content: none; }
 .has-art :is(.who, .card-name, .stats, .badges) { position: relative; z-index: 2; }
 .has-art.space.unit :is(.card-name, .stats) { z-index: 6; }
 .has-art .card-name { text-shadow: 0 1px 3px var(--plate); }
@@ -1613,14 +1622,21 @@ body.kestrel-anim-on .kw-stun {
   height: auto;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  font-size: 1.05rem;
+  font-size: clamp(1.6rem, 2.2vw, 2.4rem);
   line-height: 1;
-  text-shadow: 0 1px 2px #000, 0 0 8px #000;
+  text-shadow: 0 2px 2px #000, 0 0 5px #000, 0 0 12px #000;
   white-space: nowrap;
   z-index: 6;
 }
 .anim-pop-dmg { color: var(--stat-reduce); }
 .anim-pop-heal { color: var(--stat-buff); }
+.anim-shard {
+  width: 1.9rem;
+  height: 0.9rem;
+  background: var(--stat-reduce);
+  clip-path: polygon(0 20%, 70% 0, 100% 65%, 35% 100%);
+  opacity: 0;
+}
 .anim-death {
   border-radius: 6px;
   background: var(--panel);
@@ -1634,12 +1650,15 @@ body.kestrel-anim-on .kw-stun {
 }
 .anim-death.owner-a { border-color: var(--a); }
 .anim-death.owner-b { border-color: var(--b); }
+.anim-death .card-art { inset: 0; width: 100%; }
 .anim-death .card-name {
   margin-top: 0;
   -webkit-line-clamp: 2;
-  font-size: 0.72rem;
+  font-size: var(--unit-name);
+  color: #fff;
 }
 .anim-death .owner-tag {
+  z-index: 2;
   position: absolute;
   top: 0.12rem;
   right: 0.12rem;
@@ -1770,9 +1789,10 @@ body.dragging #bottomHand .card.highlight { opacity: 0.35; }
   .mana-fig, .deck-count { font-size: 1rem; }
   .mana-fig::before { display: none; }
   .lives i { width: 0.45rem; }
-  .space.unit .stats { gap: 0; }
-  .space.unit .stat-ico { width: 0.5em; margin: 0 1px; }
-  #table { padding: 0.35rem; gap: 0.35rem; }
+  .space.unit .stats { gap: 0.2rem; font-size: 0.9rem; }
+  /* A phone space fits two two-digit numbers and nothing else: attack left, health right, as in the hand. */
+  .space.unit :is(.stat-ico, .stat-marker) { display: none; }
+  #table { padding: 0.35rem; gap: 0.35rem; overflow-x: clip; }
   #sandboxBar { flex-wrap: wrap; flex: 1 1 100%; }
   #sandboxBar button { padding: 0.35rem 0.5rem; font-size: 0.8rem; }
   .header-gap { display: none; }
