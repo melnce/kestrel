@@ -3,88 +3,17 @@
 export const CHUNK = 8;
 /** Leaf searches steal one unique (world, plan, plan) at a time. */
 export const LEAF_CHUNK = 1;
-/** Cap for one batch. Large 4-helper decisions were ~2.0s median on 4 cores; a
- * single fused neighbour/climb batch is well under that. 2500ms sits in the
- * 2–3s band the review asked for. */
-export const BATCH_TIMEOUT_MS = 2_500;
-/** Next-round leaf jobs are 10–50 ms each; a 5×5×3 batch is hundreds of
- * searches. 12s is above a healthy 4-helper batch and below a hung worker.
- * This is the owner; the rust leaf spec omits `timeout` so the values cannot
- * drift. */
-export const LEAF_BATCH_TIMEOUT_MS = 12_000;
-
-/** Wall time of one strongest+top2 plan that trips the slow-computer guard. */
-export const TOP2_SLOW_ONE_MS = 10_000;
-/** Consecutive strongest+top2 plans above this also trip the guard. */
-export const TOP2_SLOW_STREAK_MS = 6_000;
-/** Strongest plans to run without top2 after the guard trips. */
-export const TOP2_GUARD_COOLDOWN = 10;
-
-export const TOP2_GUARD_OFF_LOG = "kestrel search: top2 off (slow)";
-export const TOP2_GUARD_RETRY_LOG = "kestrel search: retrying top2";
-
-export type Top2GuardState = {
-  cooldown: number;
-  streak: number;
-};
-
-export type Top2GuardResult = {
-  state: Top2GuardState;
-  useTop2: boolean;
-  event: "off" | "retry" | null;
-};
-
-export function top2GuardState(): Top2GuardState {
-  return { cooldown: 0, streak: 0 };
-}
 
 /**
- * Slow-computer guard for strongest+top2. Pure: tests feed timings; the worker
- * records wall time after each strongest plan that actually used top2.
- *
- * One plan > 10s, or two in a row > 6s, turns top2 off for the next 10
- * strongest plans, then we try again. Fast plans break the 6s streak.
+ * Awake-time hang limit. A batch (or worlds handshake) is hung only after this
+ * much *awake* time without progress. Suspended tabs add at most
+ * {@link AWAKE_SLICE_MS} per wait-loop iteration.
  */
-export function top2Guard(
-  state: Top2GuardState,
-  observation?: { usedTop2: boolean; ms: number },
-): Top2GuardResult {
-  if (observation == null) {
-    return { state, useTop2: state.cooldown <= 0, event: null };
-  }
-
-  if (state.cooldown > 0) {
-    const cooldown = state.cooldown - 1;
-    const event = cooldown === 0 ? "retry" : null;
-    return { state: { cooldown, streak: 0 }, useTop2: cooldown <= 0, event };
-  }
-
-  if (!observation.usedTop2) {
-    return { state: { cooldown: 0, streak: 0 }, useTop2: true, event: null };
-  }
-
-  if (observation.ms > TOP2_SLOW_ONE_MS) {
-    return {
-      state: { cooldown: TOP2_GUARD_COOLDOWN, streak: 0 },
-      useTop2: false,
-      event: "off",
-    };
-  }
-
-  if (observation.ms > TOP2_SLOW_STREAK_MS) {
-    const streak = state.streak + 1;
-    if (streak >= 2) {
-      return {
-        state: { cooldown: TOP2_GUARD_COOLDOWN, streak: 0 },
-        useTop2: false,
-        event: "off",
-      };
-    }
-    return { state: { cooldown: 0, streak }, useTop2: true, event: null };
-  }
-
-  return { state: { cooldown: 0, streak: 0 }, useTop2: true, event: null };
-}
+export const HANG_MS = 20_000;
+/** Helper init uses a longer awake-time budget (wasm compile can be slow). */
+export const HELPER_START_MS = 60_000;
+/** Cap on real elapsed time credited per wait-loop iteration. */
+export const AWAKE_SLICE_MS = 200;
 
 export const OFF = {
   wake: 0,
@@ -97,6 +26,7 @@ export const OFF = {
   chunk: 7,
   nJobs: 8,
   die: 9,
+  completed: 10,
 } as const;
 
 export const HEADER_INTS = 16;
@@ -130,7 +60,12 @@ export function parseParFlags(search: string): {
   };
 }
 
-export function allocSab(nJobs: number): { sab: SharedArrayBuffer; ia: Int32Array; results: Float32Array; filled: Uint8Array } {
+export function allocSab(nJobs: number): {
+  sab: SharedArrayBuffer;
+  ia: Int32Array;
+  results: Float32Array;
+  filled: Uint8Array;
+} {
   const raw = HEADER_INTS * 4 + nJobs * 4 + nJobs;
   const sab = new SharedArrayBuffer(raw + ((4 - (raw % 4)) % 4));
   const ia = new Int32Array(sab, 0, HEADER_INTS);
@@ -141,22 +76,83 @@ export function allocSab(nJobs: number): { sab: SharedArrayBuffer; ia: Int32Arra
   return { sab, ia, results, filled };
 }
 
-export function waitDone(ia: Int32Array, timeoutMs = BATCH_TIMEOUT_MS): boolean {
-  const t0 = Date.now();
-  while (Atomics.load(ia, OFF.done) === 0) {
-    const left = timeoutMs - (Date.now() - t0);
-    if (left <= 0) {
-      Atomics.store(ia, OFF.die, 1);
-      Atomics.store(ia, OFF.error, 1);
-      return false;
-    }
-    try {
-      Atomics.wait(ia, OFF.done, 0, Math.min(left, 50));
-    } catch {
-      /* wasm import / non-isolated: spin until the next poll */
-    }
+/**
+ * Credit one wait-loop iteration toward a hang. `elapsedMs` is wall time since
+ * the previous iteration; only `min(elapsed, sliceMs)` counts as awake, so a
+ * long suspend adds at most one slice. Any progress resets the awake clock.
+ */
+export function hangTick(
+  awakeMs: number,
+  elapsedMs: number,
+  progress: boolean,
+  hangMs = HANG_MS,
+  sliceMs = AWAKE_SLICE_MS,
+): { awakeMs: number; hung: boolean } {
+  if (progress) return { awakeMs: 0, hung: false };
+  const next = awakeMs + Math.min(Math.max(0, elapsedMs), sliceMs);
+  return { awakeMs: next, hung: next >= hangMs };
+}
+
+function waitLoop(
+  done: () => boolean,
+  progressKey: () => string,
+  hangMs: number,
+  park: (ms: number) => void,
+): boolean {
+  let awake = 0;
+  let last = Date.now();
+  let prev = progressKey();
+  while (!done()) {
+    const now = Date.now();
+    const elapsed = now - last;
+    last = now;
+    const key = progressKey();
+    const tick = hangTick(awake, elapsed, key !== prev, hangMs);
+    prev = key;
+    awake = tick.awakeMs;
+    if (tick.hung) return false;
+    park(50);
+  }
+  return true;
+}
+
+export function waitDone(ia: Int32Array, hangMs = HANG_MS): boolean {
+  const ok = waitLoop(
+    () => Atomics.load(ia, OFF.done) !== 0,
+    () =>
+      `${Atomics.load(ia, OFF.next)}:${Atomics.load(ia, OFF.remaining)}:${Atomics.load(ia, OFF.completed)}`,
+    hangMs,
+    (ms) => {
+      try {
+        Atomics.wait(ia, OFF.done, 0, ms);
+      } catch {
+        /* wasm import / non-isolated: spin until the next poll */
+      }
+    },
+  );
+  if (!ok) {
+    Atomics.store(ia, OFF.die, 1);
+    Atomics.store(ia, OFF.error, 1);
+    return false;
   }
   return Atomics.load(ia, OFF.error) === 0;
+}
+
+/** Worlds handshake: progress is remaining / done / error changing. */
+export function waitHandshake(ia: Int32Array, hangMs = HANG_MS): boolean {
+  const ok = waitLoop(
+    () => Atomics.load(ia, 1) !== 0,
+    () => `${Atomics.load(ia, 0)}:${Atomics.load(ia, 1)}:${Atomics.load(ia, 2)}`,
+    hangMs,
+    (ms) => {
+      try {
+        Atomics.wait(ia, 1, 0, ms);
+      } catch {
+        /* spin */
+      }
+    },
+  );
+  return ok;
 }
 
 export function stealLoop(
@@ -173,6 +169,7 @@ export function stealLoop(
     const vals = score(i, s);
     for (let k = 0; k < s - i; k++) {
       write(i + k, Number(vals[k]));
+      Atomics.add(ia, OFF.completed, 1);
     }
   }
   if (Atomics.sub(ia, OFF.remaining, 1) === 1) {
@@ -197,6 +194,7 @@ export function stealLoopLeaves(
     for (let k = 0; k < n; k++) {
       write(Number(packed[1 + 2 * k]), Number(packed[2 + 2 * k]));
     }
+    Atomics.add(ia, OFF.completed, 1);
   }
   if (Atomics.sub(ia, OFF.remaining, 1) === 1) {
     Atomics.store(ia, OFF.done, 1);

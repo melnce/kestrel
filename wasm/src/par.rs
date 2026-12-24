@@ -82,8 +82,8 @@ pub fn set_search_top2(top2: bool) {
     TOP2.with(|c| c.set(top2));
 }
 
-/// Skip top2 even when `PAR_USES_TOP2` would turn it on (`?top2=0` or the
-/// slow-computer guard). `?top2=1` still wins in `choose_strongest_opts`.
+/// Skip top2 even when `PAR_USES_TOP2` would turn it on (`?top2=0`).
+/// `?top2=1` still wins in `choose_strongest_opts`.
 #[wasm_bindgen(js_name = setSearchSkipTop2)]
 pub fn set_search_skip_top2(skip: bool) {
     SKIP_TOP2.with(|c| c.set(skip));
@@ -484,8 +484,8 @@ impl PairScorer for WasmPairScorer {
         let n_unique = groups.len();
         let id = DECISION.with(|c| c.get());
         let bytes = encode_leaf_jobs(jobs, ctx, id);
-        // Timeout is owned by `LEAF_BATCH_TIMEOUT_MS` in `ui/src/par.ts`; omit
-        // it here so the two cannot drift.
+        // Hang limit is owned by `HANG_MS` in `ui/src/par.ts` (awake time, not
+        // a per-kind timeout).
         let spec = format!("{{\"kind\":\"leaf\",\"n\":{n},\"steal\":{n_unique},\"chunk\":1}}");
         let started = START.with(|c| {
             let b = c.borrow();
