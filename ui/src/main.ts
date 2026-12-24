@@ -1850,7 +1850,7 @@ function playFromCoachRound(round: number): void {
   }
   const source = reviewHold;
   if (!source) return;
-  hideCoachGrade();
+  cancelRetryGrade();
   const rec = JSON.parse(source.game.record()) as RecordJson;
   const idx = source.history.findIndex((h) => h.round === round);
   if (idx < 0) {

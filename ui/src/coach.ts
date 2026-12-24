@@ -147,6 +147,7 @@ type Job = {
 
 type GradeRun = {
   id: number;
+  token: number;
   snapshot: string;
   plan: Plan;
   plans: Plan[];
@@ -156,6 +157,7 @@ type GradeRun = {
   batchSize: number;
   batchDispatched: number;
   inflight: number;
+  progressed: number;
   seed: string;
   count: number;
   horizon: number;
@@ -174,6 +176,18 @@ function clamp(n: number, lo: number, hi: number): number {
 
 function planKey(p: Plan): string {
   return JSON.stringify(p);
+}
+
+function abortError(): Error {
+  const e = new Error("grade aborted");
+  e.name = "AbortError";
+  return e;
+}
+
+function filledCount(rows: Sample[], count: number): number {
+  let n = 0;
+  for (let i = 0; i < count; i++) if (rows[i]) n += 1;
+  return n;
 }
 
 function mean(xs: number[]): number {
@@ -265,6 +279,7 @@ export class Coach {
   private workersStopped = false;
   private grading = false;
   private gradeRun: GradeRun | null = null;
+  private gradeGen = 0;
   lastGradeRows: CoachSample[] | null = null;
 
   constructor(opts: CoachOpts) {
@@ -376,41 +391,50 @@ export class Coach {
     return { findings, turns, checked, total: this.turns.length, done };
   }
 
+  cancelGrade(): void {
+    this.gradeGen += 1;
+    this.abortRunningGrade();
+    this.grading = false;
+    if (!this.paused && !this.disposed) this.pump();
+  }
+
   async grade(
     finding: CoachFinding,
     plan: Plan,
     onProgress?: (done: number, total: number) => void,
   ): Promise<CoachGrade> {
     if (this.disposed) throw new Error("coach disposed");
+    this.gradeGen += 1;
+    this.abortRunningGrade();
+    const token = this.gradeGen;
     const trimmed = this.validPrefix(finding.snapshot, plan);
     if (planKey(trimmed) === planKey(finding.better)) {
-      const rows = finding.betterSamples ?? [];
-      this.lastGradeRows = rows;
-      return this.gradeFromRows(finding, rows, "better");
+      this.lastGradeRows = finding.betterSamples ?? [];
+      this.grading = false;
+      if (!this.paused && !this.disposed) this.pump();
+      return this.gradeFromRows(finding, this.lastGradeRows, "better");
     }
     if (planKey(trimmed) === planKey(finding.played)) {
-      const rows = finding.playedSamples ?? [];
-      this.lastGradeRows = rows;
-      return this.gradeFromRows(finding, rows, "played");
+      this.lastGradeRows = finding.playedSamples ?? [];
+      this.grading = false;
+      if (!this.paused && !this.disposed) this.pump();
+      return this.gradeFromRows(finding, this.lastGradeRows, "played");
     }
 
-    const wasPaused = this.paused;
     const wereStopped = this.workersStopped;
     this.grading = true;
-    this.paused = true;
-    await this.waitBusyIdle();
-    if (this.disposed) throw new Error("coach disposed");
-
     try {
+      await this.waitBusyIdle(token);
+      this.throwIfGradeStale(token);
       if (this.workersStopped || this.workerCount === 0) {
         this.workersStopped = false;
         this.noWorkers = false;
         this.giveUpStarts = false;
         this.startFails = 0;
         await this.ensureWorkers();
+        this.throwIfGradeStale(token);
       }
       if (this.workerCount === 0) throw new Error("no coach workers");
-      this.paused = false;
       const n = finding.samples > 0 ? finding.samples : this.limits.confirmSamples;
       if (n <= 0) {
         this.lastGradeRows = [];
@@ -419,6 +443,7 @@ export class Coach {
       onProgress?.(0, n);
       const seed = stageSeed(finding.round, STAGE_CONFIRM);
       const rows = await this.sampleOnePlan(
+        token,
         finding.snapshot,
         trimmed,
         seed,
@@ -427,24 +452,45 @@ export class Coach {
         true,
         onProgress,
       );
+      this.throwIfGradeStale(token);
       this.lastGradeRows = rows;
       return this.gradeFromRows(finding, rows, "new");
     } finally {
-      this.grading = false;
-      this.gradeRun = null;
-      this.paused = wasPaused;
-      if (wereStopped || this.report().done) this.shutdownWorkers();
-      else if (!wasPaused && !this.disposed) this.pump();
+      if (token === this.gradeGen) {
+        this.grading = false;
+        this.gradeRun = null;
+        if (wereStopped || this.report().done) this.shutdownWorkers();
+        else if (!this.paused && !this.disposed) this.pump();
+      }
     }
   }
 
   dispose(): void {
     this.disposed = true;
+    this.cancelGrade();
     if (this.notifyTimer) {
       clearTimeout(this.notifyTimer);
       this.notifyTimer = 0;
     }
     this.shutdownWorkers();
+  }
+
+  private throwIfGradeStale(token: number): void {
+    if (this.disposed) throw new Error("coach disposed");
+    if (token !== this.gradeGen) throw abortError();
+  }
+
+  private abortRunningGrade(): void {
+    const run = this.gradeRun;
+    if (run && !run.settled) {
+      this.dropGradeRetries(run.id);
+      this.settleGrade(run, abortError());
+    }
+    if (this.gradeRun === run) this.gradeRun = null;
+  }
+
+  private dropGradeRetries(turnId: number): void {
+    this.retryQueue = this.retryQueue.filter((j) => j.turnId !== turnId);
   }
 
   private shutdownWorkers(): void {
@@ -771,6 +817,10 @@ export class Coach {
     const grade = this.gradeRun;
     if (grade && job.turnId === grade.id) {
       grade.inflight = Math.max(0, grade.inflight - 1);
+      if (grade.settled) {
+        this.pump();
+        return;
+      }
       if (!msg.ok) {
         if (job.msg.type === "samples" && this.trimGradeFromSampleError(grade, job, msg.error)) {
           this.pump();
@@ -816,6 +866,7 @@ export class Coach {
   private failOrRetry(job: Job): void {
     const grade = this.gradeRun;
     if (grade && job.turnId === grade.id) {
+      if (grade.settled) return;
       if (job.attempt < 1) {
         job.attempt += 1;
         job.slot = null;
@@ -1078,10 +1129,10 @@ export class Coach {
     return this.retryQueue.splice(i, 1)[0] ?? null;
   }
 
-  private waitBusyIdle(): Promise<void> {
+  private waitBusyIdle(token: number): Promise<void> {
     return new Promise((resolve) => {
       const tick = (): void => {
-        if (this.disposed) {
+        if (this.disposed || token !== this.gradeGen) {
           resolve();
           return;
         }
@@ -1096,6 +1147,7 @@ export class Coach {
   }
 
   private sampleOnePlan(
+    token: number,
     snapshot: string,
     plan: Plan,
     seed: string,
@@ -1105,8 +1157,13 @@ export class Coach {
     onProgress?: (done: number, total: number) => void,
   ): Promise<Sample[]> {
     return new Promise((resolve, reject) => {
+      if (token !== this.gradeGen || this.disposed) {
+        reject(this.disposed ? new Error("coach disposed") : abortError());
+        return;
+      }
       const run: GradeRun = {
         id: this.nextTurnId++,
+        token,
         snapshot,
         plan,
         plans: [plan],
@@ -1116,6 +1173,7 @@ export class Coach {
         batchSize: 0,
         batchDispatched: 0,
         inflight: 0,
+        progressed: 0,
         seed,
         count,
         horizon,
@@ -1132,7 +1190,7 @@ export class Coach {
 
   private nextGradeJob(): Job | null {
     const g = this.gradeRun;
-    if (!g || g.settled) return null;
+    if (!g || g.settled || g.token !== this.gradeGen) return null;
     if (g.batchDispatched >= g.batchSize) {
       if (g.inflight > 0) return null;
       const remain = g.count - g.n;
@@ -1170,6 +1228,7 @@ export class Coach {
   }
 
   private applyGradeSamples(run: GradeRun, job: Job, json: string): void {
+    if (run.settled) return;
     if (job.msg.type !== "samples") return;
     const blocks = JSON.parse(json) as Sample[][];
     if (!Array.isArray(blocks)) return;
@@ -1185,10 +1244,14 @@ export class Coach {
         end: row.end == null ? null : Number(row.end),
       };
     }
+    const got = filledCount(run.rows[0] ?? [], run.count);
+    if (got > run.progressed) {
+      run.progressed = got;
+      run.onProgress?.(got, run.count);
+    }
     if (run.inflight > 0) return;
     if (run.batchDispatched < run.batchSize) return;
     run.n = run.batchStart + run.batchSize;
-    run.onProgress?.(run.n, run.count);
     if (run.n >= run.count) this.settleGrade(run);
   }
 

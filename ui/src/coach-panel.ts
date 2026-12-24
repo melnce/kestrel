@@ -65,9 +65,11 @@ let finished = false;
 let enabledThisGame = false;
 let modeThisGame: Mode | null = null;
 const viewCache = new Map<string, GameView | null>();
-const grades = new Map<number, CoachGrade>();
+type GradeEntry = { status: "checking" } | { status: "done"; grade: CoachGrade };
+const grades = new Map<number, GradeEntry>();
 let gradeToken = 0;
 let gradeFinding: CoachFinding | null = null;
+let gradeCardOpen = false;
 
 function $panel(): HTMLElement {
   const el = document.getElementById("coachPanel");
@@ -337,6 +339,36 @@ function gradeBadgeText(g: CoachGrade): string {
   }
 }
 
+function gradeBadgeHtml(round: number): string {
+  const e = grades.get(round);
+  if (!e) return "";
+  if (e.status === "checking") return `<span class="coach-retry-badge">Retry: checking…</span>`;
+  return `<span class="coach-retry-badge">${esc(gradeBadgeText(e.grade))}</span>`;
+}
+
+function paintFindingBadges(): void {
+  if (!panelShouldShow()) return;
+  const report = displayedReport();
+  if (!report) return;
+  const el = $panel();
+  const outcome = document.getElementById("outcomeScreen");
+  const scrollPanel = el.scrollTop;
+  const scrollOutcome = outcome?.scrollTop ?? 0;
+  const findingsEl = el.querySelector(".coach-findings");
+  if (!findingsEl) {
+    render(report);
+    el.scrollTop = scrollPanel;
+    if (outcome) outcome.scrollTop = scrollOutcome;
+    return;
+  }
+  const cat = host?.catalog() ?? { cards: [], locations: [], decks: [], unsupported: [], version: "" };
+  const human = host?.humanSeat() ?? seat;
+  const findings = sortFindings(report.findings).slice(0, COACH_MAX_FINDINGS);
+  findingsEl.innerHTML = findings.map((f) => findingHtml(f, cat, human ?? 0)).join("");
+  el.scrollTop = scrollPanel;
+  if (outcome) outcome.scrollTop = scrollOutcome;
+}
+
 function findingHtml(f: CoachFinding, cat: Catalog, human: 0 | 1): string {
   const snap = parseSnap(f.snapshot) ?? {};
   const view = f.snapshot ? viewFromSnapshot(f.snapshot) : null;
@@ -349,8 +381,7 @@ function findingHtml(f: CoachFinding, cat: Catalog, human: 0 | 1): string {
     f.kind === "missed-win"
       ? ""
       : `<span class="coach-win-label">win chance</span> <span class="coach-drop">${drop > 0 ? "+" : ""}${drop}</span>`;
-  const graded = grades.get(f.round);
-  const badge = graded ? `<span class="coach-retry-badge">${esc(gradeBadgeText(graded))}</span>` : "";
+  const badge = gradeBadgeHtml(f.round);
   return `<article class="coach-finding" data-round="${f.round}" data-kind="${f.kind}">
     <header class="coach-finding-head">
       <h3 class="coach-finding-title">${esc(title)}</h3>
@@ -426,9 +457,8 @@ export function mountCoachGrade(where: "panel" | "outcome"): void {
   if (el.parentElement !== parent) parent.insertBefore(el, parent.firstChild);
 }
 
-export function hideCoachGrade(): void {
-  gradeToken = -1;
-  gradeFinding = null;
+function closeGradeCard(): void {
+  gradeCardOpen = false;
   const el = document.getElementById("coachGrade");
   if (!el) return;
   el.hidden = true;
@@ -437,6 +467,10 @@ export function hideCoachGrade(): void {
   el.removeAttribute("data-round");
   el.innerHTML = "";
   mountCoachGrade("panel");
+}
+
+export function hideCoachGrade(): void {
+  closeGradeCard();
 }
 
 function paintGrade(opts: {
@@ -455,8 +489,15 @@ function paintGrade(opts: {
 }
 
 export function beginRetryGrade(finding: CoachFinding, plan: Plan, attempt: number): void {
+  if (gradeFinding && gradeFinding.round !== finding.round) {
+    const prev = grades.get(gradeFinding.round);
+    if (prev?.status === "checking") grades.delete(gradeFinding.round);
+  }
+  coach?.cancelGrade();
   gradeToken = attempt;
   gradeFinding = finding;
+  gradeCardOpen = true;
+  grades.set(finding.round, { status: "checking" });
   mountCoachGrade("panel");
   const total = finding.samples > 0 ? finding.samples : 1;
   paintGrade({
@@ -467,16 +508,21 @@ export function beginRetryGrade(finding: CoachFinding, plan: Plan, attempt: numb
       <p class="coach-grade-title">Checking your move…</p>
       <div class="coach-progress-track" aria-hidden="true"><span class="coach-progress-fill" id="coachGradeFill" style="width:0%"></span></div>
       <p class="coach-grade-progress">0 of ${total}</p>
+      <div class="coach-grade-actions">
+        <button type="button" id="coachGradeBack">Back to my costly turns</button>
+        <button type="button" id="coachGradeDismiss" aria-label="Dismiss">Dismiss</button>
+      </div>
     </div>`,
   });
   const c = coach;
   if (!c) {
+    grades.delete(finding.round);
     showGradeError(finding.round, attempt);
     return;
   }
   void c
     .grade(finding, plan, (done, n) => {
-      if (gradeToken !== attempt) return;
+      if (gradeToken !== attempt || !gradeCardOpen) return;
       const fill = document.getElementById("coachGradeFill");
       if (fill) fill.style.width = `${n ? Math.round((100 * done) / n) : 0}%`;
       const prog = document.querySelector("#coachGrade .coach-grade-progress");
@@ -484,12 +530,17 @@ export function beginRetryGrade(finding: CoachFinding, plan: Plan, attempt: numb
     })
     .then((g) => {
       if (gradeToken !== attempt) return;
-      grades.set(finding.round, g);
-      showGradeResult(finding, g, attempt);
+      grades.set(finding.round, { status: "done", grade: g });
+      if (gradeCardOpen) showGradeResult(finding, g, attempt);
+      else paintFindingBadges();
     })
-    .catch(() => {
+    .catch((e: unknown) => {
+      const aborted = e instanceof Error && e.name === "AbortError";
+      if (aborted) return;
       if (gradeToken !== attempt) return;
-      showGradeError(finding.round, attempt);
+      grades.delete(finding.round);
+      if (gradeCardOpen) showGradeError(finding.round, attempt);
+      else paintFindingBadges();
     });
 }
 
@@ -549,7 +600,13 @@ function revealBetterPlay(): void {
 
 export function cancelRetryGrade(): void {
   gradeToken = -1;
-  hideCoachGrade();
+  coach?.cancelGrade();
+  if (gradeFinding) {
+    const e = grades.get(gradeFinding.round);
+    if (e?.status === "checking") grades.delete(gradeFinding.round);
+  }
+  gradeFinding = null;
+  closeGradeCard();
 }
 
 export function forgetFindingGrade(round: number): void {
@@ -597,10 +654,6 @@ export function initCoachPanel(h: CoachPanelHost): void {
       if (Number.isFinite(round)) host?.playFromRound(round);
     }
   });
-  $grade().addEventListener("kestrel-coach-grade-stale", (ev) => {
-    const attempt = Number((ev as CustomEvent<{ attempt?: number }>).detail?.attempt);
-    if (attempt !== gradeToken) return;
-  });
 }
 
 export function resetCoachForGame(opts: { mode: Mode; human: 0 | 1 | null; deckInfo: "open" | "closed" }): void {
@@ -610,7 +663,7 @@ export function resetCoachForGame(opts: { mode: Mode; human: 0 | 1 | null; deckI
   overlay = null;
   finished = false;
   grades.clear();
-  hideCoachGrade();
+  cancelRetryGrade();
   modeThisGame = opts.mode;
   enabledThisGame = opts.mode === "vs-bot" && opts.human != null && coachPref();
   seat = opts.human ?? 0;
@@ -627,7 +680,7 @@ export function disposeCoach(): void {
   enabledThisGame = false;
   modeThisGame = null;
   grades.clear();
-  hideCoachGrade();
+  cancelRetryGrade();
   hidePanel();
 }
 

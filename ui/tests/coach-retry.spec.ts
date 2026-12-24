@@ -13,6 +13,36 @@ const FAST: CoachLimits = {
   horizonConfirm: 0,
 };
 
+const SAMPLE_GRADE: CoachLimits = {
+  candidateRuns: 1,
+  screenBatch: 4,
+  screenMax: 4,
+  confirmSamples: 12,
+  chunk: 4,
+  horizonScreen: 0,
+  horizonConfirm: 0,
+};
+
+const REVIEW_WHILE_GRADE: CoachLimits = {
+  candidateRuns: 3,
+  screenBatch: 16,
+  screenMax: 32,
+  confirmSamples: 32,
+  chunk: 4,
+  horizonScreen: 0,
+  horizonConfirm: 0,
+};
+
+const LEAVE_GRADE: CoachLimits = {
+  candidateRuns: 1,
+  screenBatch: 4,
+  screenMax: 4,
+  confirmSamples: 48,
+  chunk: 4,
+  horizonScreen: 0,
+  horizonConfirm: 3,
+};
+
 type Envelope = { id: string; status: string; startedFrom: string | null; record: { rounds: unknown[] } };
 
 type Kestrel = {
@@ -39,6 +69,13 @@ type Kestrel = {
       mulligan: (p: number, mask: number) => void;
       free: () => void;
     };
+    fromRecord: (json: string, n: number) => {
+      snapshot: () => string;
+      botPlan: (policy: string, p: number, seed: number) => string;
+      legalPlays: (p: number, planJson: string) => string;
+      view: (v: number) => string;
+      free: () => void;
+    };
     new (seed: number, da: string, db: string): {
       mulligan: (p: number, mask: number) => void;
       snapshot: () => string;
@@ -53,7 +90,13 @@ type Kestrel = {
     report: () => CoachReport;
     workerCount: number;
     chunksStarted: number;
-    grade: (finding: CoachFinding, plan: Plan) => Promise<CoachGrade>;
+    grade: (
+      finding: CoachFinding,
+      plan: Plan,
+      onProgress?: (done: number, total: number) => void,
+    ) => Promise<CoachGrade>;
+    cancelGrade: () => void;
+    setPaused: (on: boolean) => void;
     lastGradeRows: CoachSample[] | null;
     dispose: () => void;
   } | null;
@@ -68,7 +111,13 @@ type Kestrel = {
     report: () => CoachReport;
     dispose: () => void;
     chunksStarted: number;
-    grade: (finding: CoachFinding, plan: Plan) => Promise<CoachGrade>;
+    grade: (
+      finding: CoachFinding,
+      plan: Plan,
+      onProgress?: (done: number, total: number) => void,
+    ) => Promise<CoachGrade>;
+    cancelGrade: () => void;
+    setPaused: (on: boolean) => void;
     lastGradeRows: CoachSample[] | null;
     onUpdate: ((r: CoachReport) => void) | null;
   };
@@ -197,6 +246,59 @@ async function interceptPosts(page: Page): Promise<{ posts: Envelope[] }> {
     });
   });
   return { posts };
+}
+
+async function overlaySamplingFinding(page: Page, samples: number): Promise<number> {
+  return page.evaluate((n) => {
+    const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
+    const recJson = k.game!.record();
+    const rec = JSON.parse(recJson) as { rounds: Plan[][] };
+    const nRounds = rec.rounds.length;
+    if (nRounds < 1) throw new Error("no rounds");
+    const round = nRounds;
+    const g = k.Game.fromRecord(recJson, nRounds - 1);
+    const snapshot = g.snapshot();
+    let played = JSON.parse(g.botPlan("eager", 0, 1000)) as Plan;
+    let better = JSON.parse(g.botPlan("random", 0, 2000)) as Plan;
+    const legal = JSON.parse(g.legalPlays(0, "[]")) as Play[];
+    const key = (p: Plan) => JSON.stringify(p);
+    if (!played.length && legal[0]) played = [legal[0]!];
+    if (!better.length || key(better) === key(played)) {
+      for (const play of legal) {
+        const cand = [play];
+        if (key(cand) !== key(played)) {
+          better = cand;
+          break;
+        }
+      }
+    }
+    g.free();
+    const playedSamples = Array.from({ length: n }, () => ({ v: 0.4, won: false, lost: false, end: 0.4 }));
+    const betterSamples = Array.from({ length: n }, () => ({ v: 0.8, won: false, lost: false, end: 0.8 }));
+    k.showCoachReport({
+      findings: [
+        {
+          round,
+          kind: "misplay",
+          played,
+          better,
+          snapshot,
+          playedWin: 0.4,
+          betterWin: 0.8,
+          diff: 0.4,
+          se: 0.01,
+          samples: n,
+          playedSamples,
+          betterSamples,
+        },
+      ],
+      turns: [{ round, win: 0.4 }],
+      checked: 1,
+      total: 1,
+      done: true,
+    });
+    return round;
+  }, samples);
 }
 
 async function overlayFinding(
@@ -860,5 +962,401 @@ test.describe("coach retry", () => {
     await expect(page.locator("#coachGrade")).toBeVisible();
     const nextOn = await box("#revealNext");
     same(nextOff, nextOn, "#revealNext");
+  });
+
+  test("overlapping grades abort the previous run", async ({ page }) => {
+    await installCoachHook(page, SAMPLE_GRADE, 1);
+    await boot(page);
+    await expect(page.locator("#startScreen")).toBeVisible();
+
+    const out = await page.evaluate(async (limits) => {
+      const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
+      const aDeck = k.catalog.decks.find((d) => d.file === "three-pigs.json")!;
+      const bDeck = k.catalog.decks.find((d) => d.file === "king-arthur.json")!;
+      const da = JSON.stringify({ name: aDeck.name, legendary: aDeck.legendary, cards: aDeck.cards });
+      const db = JSON.stringify({ name: bDeck.name, legendary: bDeck.legendary, cards: bDeck.cards });
+      const g = new k.Game(7, da, db);
+      g.mulligan(0, 0);
+      g.mulligan(1, 0);
+      const v = JSON.parse(g.view(-1)) as { round: number };
+      const snapshot = g.snapshot();
+      const played = JSON.parse(g.botPlan("eager", 0, 1000)) as Plan;
+      const better = JSON.parse(g.botPlan("random", 0, 2000)) as Plan;
+      const legal = JSON.parse(g.legalPlays(0, "[]")) as Play[];
+      const key = (p: Plan) => JSON.stringify(p);
+      let third: Plan = [];
+      for (const play of legal) {
+        const cand = [play];
+        if (key(cand) !== key(played) && key(cand) !== key(better)) {
+          third = cand;
+          break;
+        }
+      }
+      if (!third.length && legal[0]) third = [legal[0]!];
+      const n = limits.confirmSamples ?? 12;
+      const horizon = limits.horizonConfirm ?? 0;
+      const seed = k.stageSeed(v.round, 3);
+      const parseRows = (json: string): CoachSample[] => {
+        const blocks = JSON.parse(json) as CoachSample[][];
+        return blocks.map((row) => {
+          const s = row[0]!;
+          return { v: Number(s.v), won: !!s.won, lost: !!s.lost, end: s.end == null ? null : Number(s.end) };
+        });
+      };
+      const gg = k.Game.fromSnapshot(snapshot);
+      gg.setDeckInfo("closed");
+      const playedSamples = parseRows(gg.coachSamples(0, JSON.stringify([played]), seed, 0, n, horizon, true));
+      const betterSamples = parseRows(gg.coachSamples(0, JSON.stringify([better]), seed, 0, n, horizon, true));
+      gg.free();
+      g.free();
+      const finding: CoachFinding = {
+        round: v.round,
+        kind: "misplay",
+        played,
+        better,
+        snapshot,
+        playedWin: 0.49,
+        betterWin: 0.82,
+        diff: 0.33,
+        se: 0.01,
+        samples: n,
+        playedSamples,
+        betterSamples,
+      };
+      type Cap = { ok: boolean; name: string; rows: CoachSample[] | null };
+      const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      const capture = (c: InstanceType<Kestrel["Coach"]>, plan: Plan): Promise<Cap> => {
+        const gradeP = c.grade(finding, plan).then(
+          () => ({ ok: true, name: "", rows: (c.lastGradeRows ?? []).map((s) => ({ ...s })) }),
+          (e: unknown) => {
+            const err = e as { name?: string };
+            return { ok: false, name: err?.name ?? "", rows: null };
+          },
+        );
+        const timeoutP = delay(20_000).then(() => ({ ok: false, name: "Timeout", rows: null as CoachSample[] | null }));
+        return Promise.race([gradeP, timeoutP]);
+      };
+      const waitStarted = async (c: InstanceType<Kestrel["Coach"]>, prev: number) => {
+        for (let i = 0; i < 400; i++) {
+          if (c.chunksStarted > prev) return;
+          await delay(10);
+        }
+      };
+
+      const c = new k.Coach({ seat: 0, deckInfo: "closed", workers: 1, limits });
+      const hasCancel = typeof c.cancelGrade === "function";
+      const startedAB = c.chunksStarted;
+      const aP = capture(c, third);
+      await waitStarted(c, startedAB);
+      const bP = capture(c, third);
+      const a = await aP;
+      const b = await bP;
+      const soloB = await capture(c, third);
+
+      const started3 = c.chunksStarted;
+      const t1P = capture(c, third);
+      await waitStarted(c, started3);
+      const t2P = capture(c, third);
+      await delay(20);
+      const t3P = capture(c, third);
+      const t1 = await t1P;
+      const t2 = await t2P;
+      const t3 = await t3P;
+      const solo3 = await capture(c, third);
+
+      const startedX = c.chunksStarted;
+      const xP = capture(c, third);
+      await waitStarted(c, startedX);
+      if (hasCancel) c.cancelGrade();
+      const yP = capture(c, third);
+      const x = await xP;
+      const y = await yP;
+      const soloY = await capture(c, third);
+      c.dispose();
+      return { hasCancel, a, b, soloB, t1, t2, t3, solo3, x, y, soloY };
+    }, SAMPLE_GRADE);
+
+    expect(out.hasCancel, "cancelGrade() must be public").toBe(true);
+    expect(out.a.ok).toBe(false);
+    expect(out.a.name).toBe("AbortError");
+    expect(out.b.ok).toBe(true);
+    expect(out.b.rows).toEqual(out.soloB.rows);
+    expect(out.t1.ok).toBe(false);
+    expect(out.t1.name).toBe("AbortError");
+    expect(out.t2.ok).toBe(false);
+    expect(out.t2.name).toBe("AbortError");
+    expect(out.t3.ok).toBe(true);
+    expect(out.t3.rows).toEqual(out.solo3.rows);
+    expect(out.x.ok).toBe(false);
+    expect(out.x.name).toBe("AbortError");
+    expect(out.y.ok).toBe(true);
+    expect(out.y.rows).toEqual(out.soloY.rows);
+  });
+
+  test("grade does not write paused: unpause during grade lets review finish", async ({ page }) => {
+    await installCoachHook(page, REVIEW_WHILE_GRADE, 1);
+    await boot(page);
+    const out = await page.evaluate(async (limits) => {
+      const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
+      const aDeck = k.catalog.decks.find((d) => d.file === "three-pigs.json")!;
+      const bDeck = k.catalog.decks.find((d) => d.file === "king-arthur.json")!;
+      const da = JSON.stringify({ name: aDeck.name, legendary: aDeck.legendary, cards: aDeck.cards });
+      const db = JSON.stringify({ name: bDeck.name, legendary: bDeck.legendary, cards: bDeck.cards });
+      const g = new k.Game(7, da, db);
+      g.mulligan(0, 0);
+      g.mulligan(1, 0);
+      const v = JSON.parse(g.view(-1)) as { round: number };
+      const snapshot = g.snapshot();
+      const played = JSON.parse(g.botPlan("eager", 0, 1000)) as Plan;
+      const better = JSON.parse(g.botPlan("random", 0, 2000)) as Plan;
+      const legal = JSON.parse(g.legalPlays(0, "[]")) as Play[];
+      const key = (p: Plan) => JSON.stringify(p);
+      let third: Plan = [];
+      for (const play of legal) {
+        const cand = [play];
+        if (key(cand) !== key(played) && key(cand) !== key(better)) {
+          third = cand;
+          break;
+        }
+      }
+      if (!third.length && legal[0]) third = [legal[0]!];
+      g.free();
+      const n = 8;
+      const finding: CoachFinding = {
+        round: v.round,
+        kind: "misplay",
+        played,
+        better,
+        snapshot,
+        playedWin: 0.49,
+        betterWin: 0.82,
+        diff: 0.33,
+        se: 0.01,
+        samples: n,
+        playedSamples: Array.from({ length: n }, () => ({ v: 0.49, won: false, lost: false, end: 0.49 })),
+        betterSamples: Array.from({ length: n }, () => ({ v: 0.82, won: false, lost: false, end: 0.82 })),
+      };
+      const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      const c = new k.Coach({ seat: 0, deckInfo: "closed", workers: 1, limits });
+      c.addTurn({ round: v.round, snapshot, plan: played });
+      c.finish();
+      for (let i = 0; i < 400 && c.chunksStarted === 0; i++) await delay(10);
+      c.setPaused(true);
+      const gp = c.grade(finding, third);
+      await delay(40);
+      c.setPaused(false);
+      await gp;
+      const afterGrade = c.report();
+      const done = await new Promise<boolean>((resolve) => {
+        const t = setTimeout(() => resolve(c.report().done), 60_000);
+        c.onUpdate = (r) => {
+          if (r.done) {
+            clearTimeout(t);
+            resolve(true);
+          }
+        };
+        if (c.report().done) {
+          clearTimeout(t);
+          resolve(true);
+        }
+      });
+      c.dispose();
+      return { afterGradeDone: afterGrade.done, done };
+    }, REVIEW_WHILE_GRADE);
+    expect(out.done).toBe(true);
+  });
+
+  test("grade does not write paused: pause during grade holds review until unpause", async ({ page }) => {
+    await installCoachHook(page, REVIEW_WHILE_GRADE, 1);
+    await boot(page);
+    const out = await page.evaluate(async (limits) => {
+      const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
+      const aDeck = k.catalog.decks.find((d) => d.file === "three-pigs.json")!;
+      const bDeck = k.catalog.decks.find((d) => d.file === "king-arthur.json")!;
+      const da = JSON.stringify({ name: aDeck.name, legendary: aDeck.legendary, cards: aDeck.cards });
+      const db = JSON.stringify({ name: bDeck.name, legendary: bDeck.legendary, cards: bDeck.cards });
+      const g = new k.Game(7, da, db);
+      g.mulligan(0, 0);
+      g.mulligan(1, 0);
+      const v = JSON.parse(g.view(-1)) as { round: number };
+      const snapshot = g.snapshot();
+      const played = JSON.parse(g.botPlan("eager", 0, 1000)) as Plan;
+      const better = JSON.parse(g.botPlan("random", 0, 2000)) as Plan;
+      const legal = JSON.parse(g.legalPlays(0, "[]")) as Play[];
+      const key = (p: Plan) => JSON.stringify(p);
+      let third: Plan = [];
+      for (const play of legal) {
+        const cand = [play];
+        if (key(cand) !== key(played) && key(cand) !== key(better)) {
+          third = cand;
+          break;
+        }
+      }
+      if (!third.length && legal[0]) third = [legal[0]!];
+      g.free();
+      const n = 8;
+      const finding: CoachFinding = {
+        round: v.round,
+        kind: "misplay",
+        played,
+        better,
+        snapshot,
+        playedWin: 0.49,
+        betterWin: 0.82,
+        diff: 0.33,
+        se: 0.01,
+        samples: n,
+        playedSamples: Array.from({ length: n }, () => ({ v: 0.49, won: false, lost: false, end: 0.49 })),
+        betterSamples: Array.from({ length: n }, () => ({ v: 0.82, won: false, lost: false, end: 0.82 })),
+      };
+      const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      const c = new k.Coach({ seat: 0, deckInfo: "closed", workers: 1, limits });
+      c.addTurn({ round: v.round, snapshot, plan: played });
+      c.finish();
+      for (let i = 0; i < 400 && c.chunksStarted === 0; i++) await delay(10);
+      c.setPaused(false);
+      const gp = c.grade(finding, third);
+      await delay(40);
+      c.setPaused(true);
+      await gp;
+      const chunksAtGradeEnd = c.chunksStarted;
+      await delay(400);
+      const chunksWhileHeld = c.chunksStarted;
+      const doneWhileHeld = c.report().done;
+      c.setPaused(false);
+      const done = await new Promise<boolean>((resolve) => {
+        const t = setTimeout(() => resolve(c.report().done), 60_000);
+        c.onUpdate = (r) => {
+          if (r.done) {
+            clearTimeout(t);
+            resolve(true);
+          }
+        };
+        if (c.report().done) {
+          clearTimeout(t);
+          resolve(true);
+        }
+      });
+      c.dispose();
+      return { chunksAtGradeEnd, chunksWhileHeld, doneWhileHeld, done };
+    }, REVIEW_WHILE_GRADE);
+    expect(out.chunksWhileHeld).toBe(out.chunksAtGradeEnd);
+    expect(out.doneWhileHeld).toBe(false);
+    expect(out.done).toBe(true);
+  });
+
+  test("onProgress reports after every finished chunk", async ({ page }) => {
+    await installCoachHook(page, SAMPLE_GRADE, 1);
+    await boot(page);
+    const ticks = await page.evaluate(async (limits) => {
+      const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
+      const aDeck = k.catalog.decks.find((d) => d.file === "three-pigs.json")!;
+      const bDeck = k.catalog.decks.find((d) => d.file === "king-arthur.json")!;
+      const da = JSON.stringify({ name: aDeck.name, legendary: aDeck.legendary, cards: aDeck.cards });
+      const db = JSON.stringify({ name: bDeck.name, legendary: bDeck.legendary, cards: bDeck.cards });
+      const g = new k.Game(7, da, db);
+      g.mulligan(0, 0);
+      g.mulligan(1, 0);
+      const v = JSON.parse(g.view(-1)) as { round: number };
+      const snapshot = g.snapshot();
+      const played = JSON.parse(g.botPlan("eager", 0, 1000)) as Plan;
+      const better = JSON.parse(g.botPlan("random", 0, 2000)) as Plan;
+      const legal = JSON.parse(g.legalPlays(0, "[]")) as Play[];
+      const key = (p: Plan) => JSON.stringify(p);
+      let third: Plan = [];
+      for (const play of legal) {
+        const cand = [play];
+        if (key(cand) !== key(played) && key(cand) !== key(better)) {
+          third = cand;
+          break;
+        }
+      }
+      if (!third.length && legal[0]) third = [legal[0]!];
+      g.free();
+      const n = limits.confirmSamples ?? 12;
+      const finding: CoachFinding = {
+        round: v.round,
+        kind: "misplay",
+        played,
+        better,
+        snapshot,
+        playedWin: 0.49,
+        betterWin: 0.82,
+        diff: 0.33,
+        se: 0.01,
+        samples: n,
+        playedSamples: Array.from({ length: n }, () => ({ v: 0.49, won: false, lost: false, end: 0.49 })),
+        betterSamples: Array.from({ length: n }, () => ({ v: 0.82, won: false, lost: false, end: 0.82 })),
+      };
+      const c = new k.Coach({ seat: 0, deckInfo: "closed", workers: 1, limits });
+      const progress: { done: number; total: number }[] = [];
+      await c.grade(finding, third, (done, total) => progress.push({ done, total }));
+      c.dispose();
+      return progress;
+    }, SAMPLE_GRADE);
+
+    expect(ticks.length).toBeGreaterThan(0);
+    const totals = new Set(ticks.map((t) => t.total));
+    expect(totals.size).toBe(1);
+    const total = ticks[0]!.total;
+    expect(total).toBe(SAMPLE_GRADE.confirmSamples);
+    for (let i = 1; i < ticks.length; i++) {
+      expect(ticks[i]!.done, `tick ${i}`).toBeGreaterThan(ticks[i - 1]!.done);
+    }
+    expect(ticks[ticks.length - 1]!.done).toBe(total);
+    expect(ticks.some((t) => t.done > 0 && t.done < total)).toBe(true);
+  });
+
+  test("go back during checking: list shows checking then result badge without a click", async ({ page }) => {
+    await installCoachHook(page, LEAVE_GRADE, 1);
+    await boot(page);
+    await startVsBot(page, { seed: "3" });
+    await playUntilOutcome(page);
+    await overlaySamplingFinding(page, LEAVE_GRADE.confirmSamples ?? 24);
+    await page.locator(".coach-play-again").click();
+    if (await page.locator("#keepAllBtn").isVisible()) {
+      await keepAll(page);
+      await passIfNeeded(page);
+    }
+    await expect(page.locator("#readyBtn")).toBeVisible({ timeout: 15_000 });
+    await readyEmpty(page);
+    await expect(page.locator("#coachGrade")).toContainText("Checking your move");
+    await expect(page.locator("#coachGradeBack")).toBeVisible();
+    await page.locator("#coachGradeBack").click();
+    await expect(page.locator("#outcomeScreen")).toBeVisible();
+    await expect(page.locator("#coachPanel")).toBeVisible();
+    await expect(page.locator(".coach-retry-badge")).toHaveText("Retry: checking…");
+    await expect(page.locator("#coachGrade")).toBeHidden();
+    await expect(page.locator(".coach-retry-badge")).toHaveText(
+      /Retry: (right move|even better|better than before|still costly|missed the win again), \d+%/,
+      { timeout: 120_000 },
+    );
+  });
+
+  test("dismiss during checking, then go back: list still shows the badge", async ({ page }) => {
+    await installCoachHook(page, LEAVE_GRADE, 1);
+    await boot(page);
+    await startVsBot(page, { seed: "3" });
+    await playUntilOutcome(page);
+    await overlaySamplingFinding(page, LEAVE_GRADE.confirmSamples ?? 24);
+    await page.locator(".coach-play-again").click();
+    if (await page.locator("#keepAllBtn").isVisible()) {
+      await keepAll(page);
+      await passIfNeeded(page);
+    }
+    await expect(page.locator("#readyBtn")).toBeVisible({ timeout: 15_000 });
+    await readyEmpty(page);
+    await expect(page.locator("#coachGrade")).toContainText("Checking your move");
+    await expect(page.locator("#coachGradeDismiss")).toBeVisible();
+    await page.locator("#coachGradeDismiss").click();
+    await expect(page.locator("#coachGrade")).toBeHidden();
+    await page.locator("#backToReviewBtn").click();
+    await expect(page.locator("#outcomeScreen")).toBeVisible();
+    await expect(page.locator("#coachPanel")).toBeVisible();
+    await expect(page.locator(".coach-retry-badge")).toHaveText(
+      /Retry: (checking…|right move,.+|even better,.+|better than before,.+|still costly,.+|missed the win again,.+)/,
+      { timeout: 120_000 },
+    );
+    await expect(page.locator("#coachGrade")).toBeHidden();
   });
 });
