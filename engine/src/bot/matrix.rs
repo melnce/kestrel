@@ -19,6 +19,7 @@ use crate::bot::score::payoff_me;
 use crate::bot::score::{
     inline_scorer, LeafSearchCtx, LeafSearchJob, PairScorer, ScoreCtx, ScoreJob, ThreadScorer,
 };
+use crate::bot::surewin::{self, SureWinOptions};
 use crate::bot::{
     argmax, leaf_value, mulligan_cost_over, resolve_leaf, sample_discrete, unique_mulligan_masks,
     Policy,
@@ -230,6 +231,9 @@ pub struct MatrixOptions {
     pub top2sw: usize,
     /// Blend `A ← A + mix·(v₂−A)` on the refined cells. Default `1.0`.
     pub top2mix: f32,
+    /// Look for a plan that wins this round against every sampled reply before
+    /// searching. `0` is off, `1` plays it, `2` adds it to our candidates.
+    pub surewin: usize,
     /// After the oracle rounds, search the neighbourhood of the solved mix
     /// and add up to this many improving rows (and columns). `0` is off.
     /// Only `solve=pooled`.
@@ -286,6 +290,7 @@ impl Default for MatrixOptions {
             top2c: 8,
             top2sw: 2,
             top2mix: 1.0,
+            surewin: 0,
             mutate: 0,
             mutate_support: 4,
             mutate_cap: 128,
@@ -354,6 +359,12 @@ impl MatrixOptions {
                 "top2" => opts.top2 = parse_usize(k, v)?,
                 "top2w" => opts.top2w = parse_usize(k, v)?,
                 "top2c" => opts.top2c = parse_usize(k, v)?,
+                "surewin" => {
+                    opts.surewin = parse_usize(k, v)?;
+                    if opts.surewin > 2 {
+                        return Err(format!("surewin={v}: expected 0, 1 or 2"));
+                    }
+                }
                 "top2sw" => opts.top2sw = parse_usize(k, v)?,
                 "top2mix" => opts.top2mix = parse_f32(k, v)?,
                 "mutate" => opts.mutate = parse_usize(k, v)?,
@@ -468,6 +479,9 @@ impl fmt::Display for MatrixOptions {
         }
         if self.top2mix != 1.0 {
             parts.push(format!("top2mix={}", self.top2mix));
+        }
+        if self.surewin != 0 {
+            parts.push(format!("surewin={}", self.surewin));
         }
         if self.mutate != 0 {
             parts.push(format!("mutate={}", self.mutate));
@@ -683,6 +697,9 @@ pub struct MatrixPolicy {
     pub top2c: usize,
     pub top2sw: usize,
     pub top2mix: f32,
+    pub surewin: usize,
+    /// Seed of `rng`, kept for [`MatrixPolicy::sure_win`].
+    seed: u64,
     /// Location pool captured on the first `plan` when `top2>0` (prototype).
     t2_pool: Vec<LocId>,
     /// Neighbourhood search of the solved mix. `0` = off.
@@ -762,6 +779,8 @@ impl MatrixPolicy {
             top2c: 8,
             top2sw: 2,
             top2mix: 1.0,
+            surewin: 0,
+            seed,
             t2_pool: Vec::new(),
             mutate: 0,
             mutate_support: 4,
@@ -867,6 +886,7 @@ impl MatrixPolicy {
         self.top2c = opts.top2c;
         self.top2sw = opts.top2sw;
         self.top2mix = opts.top2mix;
+        self.surewin = opts.surewin;
         self.mutate = opts.mutate;
         self.mutate_support = opts.mutate_support.max(1);
         self.mutate_cap = opts.mutate_cap;
@@ -969,6 +989,7 @@ impl MatrixPolicy {
     /// Restart the policy RNG so two leaves of one sibling grid share search noise.
     pub fn reseed(&mut self, seed: u64) {
         self.rng = Rng::new(seed);
+        self.seed = seed;
     }
 }
 
@@ -1183,6 +1204,16 @@ impl Policy for MatrixPolicy {
             }
         }
         clock.add(PHASE_DET, t_det);
+        let sure = (self.surewin > 0)
+            .then(|| self.sure_win(st, db, me, loc_pool))
+            .flatten();
+        if self.surewin == 1 {
+            if let Some(plan) = sure {
+                self.last_root_value = Some(1.0);
+                self.last_root_mix = Some((vec![plan.clone()], vec![1.0]));
+                return plan;
+            }
+        }
         let value = self.value.clone();
         let cand_net = if self.value_for_candidates {
             value.as_deref()
@@ -1216,7 +1247,7 @@ impl Policy for MatrixPolicy {
             raw_mine.len(),
             raw_mine.iter().filter(|p| plan_has_spell(p)).count(),
         );
-        let (mine, sources) = if self.cstats {
+        let (mut mine, mut sources) = if self.cstats {
             prune_candidates_tagged(
                 &worlds[0],
                 db,
@@ -1243,6 +1274,14 @@ impl Policy for MatrixPolicy {
                 Vec::new(),
             )
         };
+        if let Some(plan) = sure {
+            if !mine.contains(&plan) {
+                mine.push(plan);
+                if self.cstats {
+                    sources.push(CandSource::Oracle);
+                }
+            }
+        }
         self.last_pruned_cands = (
             mine.len(),
             mine.iter().filter(|p| plan_has_spell(p)).count(),
@@ -1372,6 +1411,23 @@ impl Policy for MatrixPolicy {
 }
 
 impl MatrixPolicy {
+    /// Uses its own random numbers, so the search draws the same ones with or
+    /// without this check.
+    fn sure_win(&self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Option<Plan> {
+        let mut rng = Rng::new(self.seed ^ 0x53_5552_4557_494e ^ ((st.round as u64) << 48));
+        surewin::find(
+            st,
+            db,
+            me,
+            loc_pool,
+            &mut rng,
+            self.deck_info,
+            self.prior.as_ref(),
+            &SureWinOptions::default(),
+        )
+        .0
+    }
+
     fn plan_pooled(
         &mut self,
         st: &State,

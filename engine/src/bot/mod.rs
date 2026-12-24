@@ -16,6 +16,7 @@ pub mod pnet;
 pub mod review;
 pub mod score;
 pub mod siblings;
+pub mod surewin;
 pub mod wire;
 
 use std::cell::RefCell;
