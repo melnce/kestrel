@@ -62,6 +62,24 @@ Reads (no login; the deployment itself is behind Vercel Authentication):
 
 Data is private to the Blob store; the sandbox has no list UI and no delete endpoint.
 
+## Puzzles
+
+`puzzles/puzzles.json` holds "win this round" positions (`engine/src/puzzle.rs`): from the owner's games (`yours`), streamed games (`stream`) and bot games (`bots`). Each stores the opponent replies an answer is tested against.
+
+- `forced`: the stored solutions won against every reply that was tried. For 20 sampled opponent hands that is every legal reply, or 3,000 random full-mana replies when a hand has more than 3,000. The stored replies include at least one that beats each other plan that was tried. Each solution then won against 120,000 more random replies from freshly dealt hands.
+- Not `forced`: 60 bot replies and 60 random full-mana replies, plus the real one where it is legal. An answer must beat `target` of them, 4 % fewer than the best plan found.
+
+`bots` puzzles are wins that a small-search bot missed, so the solve rate compares bots with each other; it does not say how often a bot misses a win in play.
+
+```
+cargo run --release --bin puzzles -- --policy matrix-net:wasm/nets/strongest.json@oracle=2,worlds=8,cands=32,anchors=16,mutate=8 --runs 4 --list on
+cargo run --release --bin puzzles -- --prune on
+```
+
+The sandbox shows the set under "Missed wins".
+
+A rule or card change can break a puzzle, and `engine/tests/puzzles.rs` then fails. Run `--prune on` to drop the broken ones, and say so in the PR.
+
 ## Cloud agents
 
 Cursor cloud agents read `.cursor/environment.json` on the default branch. `baseInstall` runs `.cursor/base-install.sh` on full environment builds (Rust stable + clippy/rustfmt + `wasm32-unknown-unknown`, wasm-pack, Node 22 if missing, Playwright Chromium system deps, a CPU-only PyTorch venv). `install` runs `.cursor/install.sh` on every build (`cargo fetch` / `cargo build --release --workspace --all-targets`, wasm-pack into `ui/pkg/`, `ui` npm ci + Playwright Chromium, and `py/requirements.txt` when that file exists).
