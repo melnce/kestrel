@@ -434,8 +434,10 @@ fn expand(
 ) -> Vec<(Vec<Target>, Vec<u8>)> {
     let mut acc: Vec<(Vec<Target>, Vec<u8>)> = Vec::with_capacity(8);
     acc.push((Vec::new(), Vec::new()));
+    let mut next = Vec::with_capacity(8);
     for slot in slots {
-        let mut next = Vec::with_capacity(acc.len().saturating_mul(4));
+        next.clear();
+        next.reserve(acc.len().saturating_mul(4));
         match slot {
             Slot::Choice(n) => {
                 for (t, c) in &acc {
@@ -486,7 +488,7 @@ fn expand(
                 }
             }
         }
-        acc = next;
+        std::mem::swap(&mut acc, &mut next);
     }
     acc
 }

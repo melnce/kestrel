@@ -280,15 +280,49 @@ impl State {
     }
 
     pub fn find_uid(&self, uid: Uid) -> Option<(usize, usize, usize)> {
-        for p in 0..2 {
-            for l in 0..LOCATIONS {
-                for s in 0..SPACES {
-                    if self.board[p][l][s].as_ref().is_some_and(|u| u.uid == uid) {
-                        return Some((p, l, s));
-                    }
-                }
+        self.find_uid_hint(uid, None)
+    }
+
+    /// Check `hint` first (the unit often has not moved). Falls back to a
+    /// full 18-slot scan. Unrolled so the common miss is 18 compare-and-branch
+    /// with no loop counter.
+    #[inline]
+    pub fn find_uid_hint(
+        &self,
+        uid: Uid,
+        hint: Option<(usize, usize, usize)>,
+    ) -> Option<(usize, usize, usize)> {
+        if let Some((p, l, s)) = hint {
+            if self.board[p][l][s].as_ref().is_some_and(|u| u.uid == uid) {
+                return Some((p, l, s));
             }
         }
+        let b = &self.board;
+        macro_rules! chk {
+            ($p:expr, $l:expr, $s:expr) => {
+                if b[$p][$l][$s].as_ref().is_some_and(|u| u.uid == uid) {
+                    return Some(($p, $l, $s));
+                }
+            };
+        }
+        chk!(0, 0, 0);
+        chk!(0, 0, 1);
+        chk!(0, 0, 2);
+        chk!(0, 1, 0);
+        chk!(0, 1, 1);
+        chk!(0, 1, 2);
+        chk!(0, 2, 0);
+        chk!(0, 2, 1);
+        chk!(0, 2, 2);
+        chk!(1, 0, 0);
+        chk!(1, 0, 1);
+        chk!(1, 0, 2);
+        chk!(1, 1, 0);
+        chk!(1, 1, 1);
+        chk!(1, 1, 2);
+        chk!(1, 2, 0);
+        chk!(1, 2, 1);
+        chk!(1, 2, 2);
         None
     }
 

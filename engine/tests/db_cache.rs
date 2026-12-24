@@ -102,3 +102,41 @@ fn two_dbs_same_card_id_do_not_share_view_memos() {
         assert_eq!(game::unit_power(&db_plus5, &st, 0, 0, 0), 6);
     }
 }
+
+const MOVE_COUNTER: &str = r#"
+ {"id":"buff","name":"Buff","kind":"unit","cost":1,"power":3,"health":3,"alignment":"neutral",
+  "abilities":[{"static":{"mod":"stats","target":{"pick":"self"},
+    "powerAmount":{"counter":"alliesMovedThisGame"}},"printed":"+1 per move"}]}
+"#;
+
+/// Fill the statics cache, then bump `moves_this_game` without touching the
+/// board. The next `unit_power` must miss. Sabotage: drop `k.moves` from
+/// `key_matches` and this test turns red (stale 3 instead of 4).
+#[test]
+fn statics_cache_misses_when_moves_this_game_changes() {
+    let db = db_with(MOVE_COUNTER);
+    let mut st = board_with_buff(&db);
+    assert_eq!(game::unit_power(&db, &st, 0, 0, 0), 3, "no moves yet");
+    assert_eq!(game::unit_power(&db, &st, 0, 0, 0), 3, "cache hit");
+    st.moves_this_game[0] = 1;
+    assert_eq!(
+        game::unit_power(&db, &st, 0, 0, 0),
+        4,
+        "cache must see alliesMovedThisGame"
+    );
+}
+
+/// Mute strips this unit's own static. Sabotage: drop `muted` from `pack_unit`
+/// flags and this test turns red (stale 3 instead of printed 1).
+#[test]
+fn statics_cache_misses_when_unit_muted() {
+    let db = db_with(BUFF_PLUS2);
+    let mut st = board_with_buff(&db);
+    assert_eq!(game::unit_power(&db, &st, 0, 0, 0), 3, "+2 static");
+    st.board[0][0][0].as_mut().unwrap().muted = true;
+    assert_eq!(
+        game::unit_power(&db, &st, 0, 0, 0),
+        1,
+        "muted unit does not apply its static"
+    );
+}
