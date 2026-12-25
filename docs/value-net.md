@@ -42,6 +42,8 @@ Default datagen / `loop.py` layout stays **2** so a running v2 training queue is
 
 **Layout 4 (full view).** Same as layout 3 plus the opponent's private side, for a state where that side is known (sampled worlds, never the real hidden state at search time). Opponent hand is 10 slots × 6 dense fields (the same χ fields as own hand). Opponent remaining deck is a new sorted id block of 30 with its own bag (`emb_opp_deck`). Opponent private synergy (hand enablers/triggers, remaining deck by alignment and kind) is appended to globals (110 dense). `DENSE_LEN_V4` = **578**, `IDS_LEN_V4` = **183**, 5 bags. The layout-4 row of `me` is a pure function of the two layout-3 rows of `me` and of the opponent (`join_layout4`). Shards stay layout 3; `train_value.py --full-view` joins per batch via a partner index (no materialised copy). `--arch set` only; χ encodes both hands (no ω); `--init` from another layout is refused. `net.json` has `layout_version: 4`. A layout-4 net may only evaluate determinized worlds.
 
+Sandbox live net: **sibA** (`7a2259b` / `nets/sibA.json`, copied to `wasm/nets/strongest.json`, blob `7458fe35ec1ed8b123e5d3d1b3d9e68ac5132479`). Residual set, layout 4, `residual_base: eval_v1`. vs gen13d: **1,083–915** over 2,000 games, **+29 Elo**. **Live setting: pending.**
+
 **Vocabulary:** `""` (0), `"<unknown>"` (1), `"<unrevealed>"` (2), then every card and location **string** id in the db, sorted. A string the net has not seen maps to 1. Stored in each shard and in `net.json`.
 
 **Seat-swap symmetry:** skipped. `State` has many player-indexed fields; a faithful swap is not a one-liner. Perspective-masking tests cover hidden opponent cards, rng, and unrevealed location ids.

@@ -17,7 +17,7 @@ Deployed by Vercel from `main` via `vercel.json` + `scripts/vercel-build.sh`.
 
 Play vs-bot defaults to policy `strongest`. Options live as `STRONGEST_OPTS = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256"` in `wasm/src/lib.rs` (`STRONGEST_OPTS_PAR` is the 16×64×32 setting; `PAR_USES_LARGE_OPTS` is false, so helpers still run today's options). Without a bundled net that is `matrix@oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256` (hand-written leaf eval, so mulligan stays cost-over-4). Watch-bots default A to `strongest` and B to `matrix` and share the bot-worker helper pool. Planning runs in a Web Worker so the table stays interactive while the thinking indicator is shown. Vercel and the Vite dev/preview servers send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` so `SharedArrayBuffer` works without blocking card art on `originsmeta.com`. See [bot.md](bot.md) for the algorithm and option keys.
 
-The deployed sandbox bundles **value net gen13d** (residual **set** architecture, `residual_base: eval_v1`, `wasm/nets/strongest.json` from `b9e6451` / `nets/gen13d.json`, git blob `379e48f100c1e1f27757993f207fc8284cacde2d`, 1,987,168 bytes). Paired SPRT **gen13d vs gen10** at `oracle=2,worlds=8,cands=32,anchors=16` (meta decks, closed info, equal native time per move): **344–256** over 600 games, Elo **+51** [27, 76], median **1314 vs 1300** ms/move. **gen13d** at the current sandbox setting (`oracle=2,worlds=8,cands=32,anchors=16,mutate=8`) vs the previous default (`oracle=2,worlds=8,cands=48,anchors=24`) on the training PC (main a8f9637, meta decks, closed info, paired, 2,000 fixed games, seed 103): **1057–943**, pair rate **0.5285** [0.510, 0.547], Elo **+19.8** [6.9, 32.8]; median **2688 vs 2807** ms/move native with 11 games in parallel (**0.96×**). Previous bundled **gen10** (flat residual MLP, blob `386bb0522ca615414ccc209356f38d5d5368ee92`) replaced gen3 after SPRTs at the same search options; see git history for those numbers.
+The deployed sandbox bundles **value net sibA** (residual **set** architecture, layout 4 full view, `residual_base: eval_v1`, `wasm/nets/strongest.json` from `7a2259b` / `nets/sibA.json`, git blob `7458fe35ec1ed8b123e5d3d1b3d9e68ac5132479`, 2,141,137 bytes). Paired **sibA vs gen13d** over 2,000 games: **1,083–915**, Elo **+29**. **Live setting: pending.** Previous bundled **gen13d** (residual **set**, layout 3, `b9e6451` / `nets/gen13d.json`, blob `379e48f100c1e1f27757993f207fc8284cacde2d`, 1,987,168 bytes): SPRT vs gen10 at `oracle=2,worlds=8,cands=32,anchors=16` (meta decks, closed info, equal native time per move) **344–256** over 600 games, Elo **+51** [27, 76], median **1314 vs 1300** ms/move; at the current sandbox setting vs `cands=48,anchors=24` on the training PC (main a8f9637, 2,000 games, seed 103): **1057–943**, Elo **+19.8**. Previous **gen10** (flat residual MLP) replaced gen3; see git history.
 
 ### Bundling a value net
 
@@ -27,13 +27,15 @@ Copy a trained `net.json` to `wasm/nets/strongest.json` and rebuild wasm (`wasm-
 
 Copy a trained policy-net JSON (`kind: policy`) to `wasm/nets/strongest_pnet.json` and rebuild. `build.rs` embeds it when the file is present and non-empty (`cfg(kestrel_bundled_pnet)`), the same way as the value net. Wasm sets `MatrixPolicy.pnet` from the parsed bytes (`with_pnet`) after `apply_options`; it does **not** put `pnet=<path>` in `STRONGEST_OPTS`. Strongest attaches the pnet only when the value net is also bundled. Missing, empty, or unloadable → `rank_anchors` stays evaluator-ranked; one `console.warn`. Do not commit the file (gitignored) until a measured sandbox test.
 
-Do not commit `wasm/nets/strongest.json` (gitignored). Measured `wasm-pack --release` (`ui/pkg/kestrel_wasm_bg.wasm`):
+Do not commit `wasm/nets/strongest.json` (gitignored) unless shipping a live net (`git add -f`). Measured `wasm-pack --release` (`ui/pkg/kestrel_wasm_bg.wasm`):
 
 | bundle | wasm | gzip |
 |---|---|---|
 | no net | 1,372,153 (1.31 MiB) | 444,563 (434 KiB) |
 | fixture net (895 KB JSON) | 2,327,486 | 861,733 |
 | padded 2.7 MB JSON (repeat-`x`) | 4,132,842 | 866,936 |
+| gen13d (1,987,168 JSON) | 4,064,951 | 1,513,021 |
+| sibA (2,141,137 JSON) | 4,218,930 | 1,586,419 |
 
 The padded-`x` gzip is not representative (the pad compresses away). Scaling the fixture's float JSON (+417 KB gzip for 895 KB source) to a ~2.7 MB residual MLP is about **+1.26 MB gzip** / **+2.88 MB raw** (wasm ~4.25 MB, gzip ~1.70 MB). Measure with `gzip -c ui/pkg/kestrel_wasm_bg.wasm | wc -c` before and after.
 

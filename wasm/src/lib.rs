@@ -1220,6 +1220,10 @@ mod tests {
         serde_json::to_string(&d.raw).unwrap()
     }
 
+    fn last_search_json() -> String {
+        LAST_SEARCH.with(|s| s.borrow().clone().unwrap_or_else(|| "null".into()))
+    }
+
     #[test]
     fn clash_decks_in_bundle_and_sandbox_prior_excludes_them() {
         let b = bundle();
@@ -1783,16 +1787,21 @@ mod tests {
         assert_eq!(
             net.kind,
             ArchKind::Set,
-            "sandbox gen13d uses set architecture"
+            "sandbox sibA uses set architecture"
         );
         assert_eq!(
-            net.layout_version, 3,
-            "sandbox gen13d uses encoding layout v3"
+            net.layout_version, 4,
+            "sandbox sibA uses encoding layout v4 (full view)"
         );
         assert_eq!(
             net.residual_base,
             kestrel_engine::bot::eval::EvalVersion::V1,
-            "gen13d residual_base"
+            "sibA residual_base"
+        );
+        assert_eq!(
+            net.meta.get("full_view").and_then(|v| v.as_bool()),
+            Some(true),
+            "sibA was trained --full-view"
         );
         let spec_s = strongest_spec();
         assert!(
@@ -1801,8 +1810,61 @@ mod tests {
         );
     }
 
+    /// Layout 4 encodes the opponent's real private cards if fed the raw root.
+    /// Search must go through `policy_state` (sampled worlds) so swapping those
+    /// cards cannot change the plan, mix, or value.
+    #[test]
+    fn bundled_layout4_encodes_private_cards_but_search_does_not_peek() {
+        use kestrel_engine::bot::encode::{encode_layout, Obs, ID_OPP_HAND, N_HAND};
+
+        let net = strongest_net().expect("bundled net");
+        assert_eq!(net.layout_version, 4);
+        let mut found = None;
+        let mut seed = 1u64;
+        while seed < 400 {
+            if let Some(g) = play_to_midgame(seed, 3, 6) {
+                let mut hidden = g.state.clone();
+                if perturb_hidden_p0(&mut hidden) {
+                    found = Some((g, hidden, seed));
+                    break;
+                }
+            }
+            seed += 1;
+        }
+        let (g, hidden, seed) = found.expect("a midgame with swappable hidden cards");
+        let mut obs_a = Obs::default();
+        let mut obs_b = Obs::default();
+        encode_layout(
+            &g.state,
+            db(),
+            0,
+            &net.vocab,
+            &mut obs_a,
+            net.layout_version,
+        );
+        encode_layout(&hidden, db(), 0, &net.vocab, &mut obs_b, net.layout_version);
+        let ha = &obs_a.ids[ID_OPP_HAND..ID_OPP_HAND + N_HAND];
+        let hb = &obs_b.ids[ID_OPP_HAND..ID_OPP_HAND + N_HAND];
+        assert_ne!(
+            ha, hb,
+            "layout-4 encode of the real root must see private opponent cards (seed {seed})"
+        );
+        let plan_seed = 10_000 + seed;
+        let pa = g.bot_plan("strongest", 0, plan_seed).unwrap();
+        let sa = last_search_json();
+        let mut g2 = g.clone();
+        g2.state = hidden;
+        let pb = g2.bot_plan("strongest", 0, plan_seed).unwrap();
+        let sb = last_search_json();
+        assert_eq!(pa, pb, "strongest plan leaked hidden cards seed {seed}");
+        assert_eq!(
+            sa, sb,
+            "strongest mix/value leaked hidden cards seed {seed}"
+        );
+    }
+
     /// Obliterate fixture (`engine/tests/saturate.rs`): sandbox `STRONGEST_OPTS`
-    /// must still win with bundled gen13d (closed deck info, 16 policy seeds).
+    /// must still win with the bundled net (closed deck info, 16 policy seeds).
     #[test]
     fn g437027280_obliterate_16_of_16_with_strongest_opts() {
         use kestrel_engine::plan::Play;
@@ -2274,12 +2336,14 @@ mod tests {
                 );
             }
             let ps_a = g.bot_plan("strongest", 0, plan_seed).unwrap();
+            let search_a = last_search_json();
             let ps_b = g2.bot_plan("strongest", 0, plan_seed).unwrap();
-            if ps_a == ps_b {
+            let search_b = last_search_json();
+            if ps_a == ps_b && search_a == search_b {
                 strongest_ok += 1;
             } else {
                 eprintln!(
-                    "strongest mismatch case {i} seed {seed}: {ps_a} vs {ps_b} (mask={APPLY_INFO_MASK})"
+                    "strongest mismatch case {i} seed {seed}: {ps_a} vs {ps_b} search {search_a} vs {search_b} (mask={APPLY_INFO_MASK})"
                 );
             }
         }
