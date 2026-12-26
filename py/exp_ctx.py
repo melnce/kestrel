@@ -22,7 +22,7 @@ import torch.nn.functional as F
 import train_value as tv
 import value_arch as va
 
-_p = argparse.ArgumentParser(add_help=False)
+_p = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
 _p.add_argument("--ctx-dim", type=int, default=64, help="width of the shared context vector")
 _p.add_argument("--mix-dim", type=int, default=64, help="width of the second location layer")
 OPT, _rest = _p.parse_known_args()

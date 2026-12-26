@@ -22,7 +22,7 @@ import torch.nn.functional as F
 import train_value as tv
 import value_arch as va
 
-_p = argparse.ArgumentParser(add_help=False)
+_p = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
 _p.add_argument("--attn-dim", type=int, default=64)
 _p.add_argument("--attn-layers", type=int, default=2)
 _p.add_argument("--attn-heads", type=int, default=4)
