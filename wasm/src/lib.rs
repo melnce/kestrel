@@ -28,15 +28,17 @@ const APPLY_INFO_MASK: bool = true;
 const STRONGEST_OPTS: &str = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256";
 /// Larger search (~4× pairs). Off in this PR unless `?bigsearch=1` forces it.
 const STRONGEST_OPTS_PAR: &str = "oracle=2,worlds=16,cands=64,anchors=32,mutate=8,mull=256";
-/// Today's options plus a small next-round refine of the top mix cells.
+/// Today's options plus a next-round refine of the top mix cells in all 8 worlds.
 const STRONGEST_OPTS_TOP2: &str =
-    "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=3";
+    "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=8";
 /// Flip to true (one line) after the large setting's strength test finishes.
 const PAR_USES_LARGE_OPTS: bool = false;
 /// On after a paired test of `top2=5,top2w=3` vs today's options (538–461 /
-/// 1,000 games, ~+27 Elo). With this flag on, every strongest plan uses
-/// [`STRONGEST_OPTS_TOP2`], including 0 helpers / no SharedArrayBuffer
-/// (inline in the bot worker). `?top2=0` turns top2 off; `?top2=1` forces it.
+/// 1,000 games, ~+27 Elo). `top2w=8` vs `top2w=3` at the live setting:
+/// 1,983–1,815–2 over 3,800 games, ~+15 Elo [+4, +26], ~2.35× time/move.
+/// With this flag on, every strongest plan uses [`STRONGEST_OPTS_TOP2`],
+/// including 0 helpers / no SharedArrayBuffer (inline in the bot worker).
+/// `?top2=0` turns top2 off; `?top2=1` forces it.
 const PAR_USES_TOP2: bool = true;
 /// Large options need this many live helpers (plus the coordinator) when
 /// [`PAR_USES_LARGE_OPTS`] is on. `?bigsearch=1` bypasses the gate.
@@ -1770,7 +1772,7 @@ mod tests {
         let t2 = PolicySpec::parse(&format!("matrix@{STRONGEST_OPTS_TOP2}")).unwrap();
         let t2o = t2.matrix_options().unwrap();
         assert_eq!(t2o.top2, 5);
-        assert_eq!(t2o.top2w, 3);
+        assert_eq!(t2o.top2w, 8);
     }
 
     /// Sandbox ships `wasm/nets/strongest.json` at build time; a parse failure
