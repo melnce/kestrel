@@ -52,6 +52,30 @@ fn collect(
     search_threads: usize,
     want: usize,
 ) -> Vec<Decision> {
+    collect_info(
+        db,
+        decks,
+        pool,
+        opts,
+        net,
+        scorer,
+        search_threads,
+        want,
+        DeckInfo::Closed,
+    )
+}
+
+fn collect_info(
+    db: &CardDb,
+    decks: [Vec<CardId>; 2],
+    pool: &[LocId],
+    opts: &str,
+    net: Arc<ValueNet>,
+    scorer: Option<Arc<dyn PairScorer>>,
+    search_threads: usize,
+    want: usize,
+    deck_info: DeckInfo,
+) -> Vec<Decision> {
     let parsed = MatrixOptions::parse(opts).unwrap();
     let mut out = Vec::new();
     let mut game = 1u64;
@@ -86,7 +110,7 @@ fn collect(
         }
         let mut m = MatrixPolicy::new(10_000 + game);
         m.deterministic = true;
-        m.deck_info = DeckInfo::Closed;
+        m.deck_info = deck_info;
         m.apply_options(&parsed);
         m.value = Some(net.clone());
         m.search_threads = search_threads.max(1);
@@ -356,4 +380,96 @@ fn wire_round_trip_scores_the_same_plans() {
     );
     assert_eq!(g.1, 0, "decoded plan differs from the live plan");
     assert_same("wire", &inline, &got);
+}
+
+#[test]
+fn top2_parallel_search_bit_identical_to_inline() {
+    let (db, decks, pool) = load();
+    let net = bundled_net(&db);
+    let opts = "oracle=2,worlds=4,cands=16,anchors=8,mutate=8,top2=5,top2w=3";
+    for deck_info in [DeckInfo::Closed, DeckInfo::Open] {
+        let inline = collect_info(
+            &db,
+            decks.clone(),
+            &pool,
+            opts,
+            net.clone(),
+            None,
+            1,
+            20,
+            deck_info,
+        );
+        for threads in [1usize, 3, 8] {
+            let par = collect_info(
+                &db,
+                decks.clone(),
+                &pool,
+                opts,
+                net.clone(),
+                Some(Arc::new(ThreadScorer::new(threads))),
+                threads,
+                20,
+                deck_info,
+            );
+            assert_same(
+                &format!("{opts} {deck_info:?} threads={threads}"),
+                &inline,
+                &par,
+            );
+        }
+    }
+}
+
+struct SwapLeafScorer {
+    inner: Arc<dyn PairScorer>,
+    i: usize,
+    j: usize,
+}
+
+impl PairScorer for SwapLeafScorer {
+    fn begin(&self, ctx: &kestrel_engine::bot::ScoreCtx<'_>) {
+        self.inner.begin(ctx);
+    }
+
+    fn score_pairs(
+        &self,
+        ctx: &kestrel_engine::bot::ScoreCtx<'_>,
+        jobs: &[ScoreJob<'_>],
+    ) -> Vec<f32> {
+        self.inner.score_pairs(ctx, jobs)
+    }
+
+    fn score_leaves(
+        &self,
+        ctx: &kestrel_engine::bot::LeafSearchCtx<'_>,
+        jobs: &[kestrel_engine::bot::LeafSearchJob<'_>],
+    ) -> Vec<f32> {
+        let mut v = self.inner.score_leaves(ctx, jobs);
+        if self.i < v.len() && self.j < v.len() {
+            v.swap(self.i, self.j);
+        }
+        v
+    }
+
+    fn end(&self) {
+        self.inner.end();
+    }
+}
+
+#[test]
+fn swap_two_leaf_results_breaks_identity() {
+    let (db, decks, pool) = load();
+    let net = bundled_net(&db);
+    let opts = "oracle=2,worlds=4,cands=16,anchors=8,mutate=8,top2=5,top2w=3";
+    let inline = collect(&db, decks.clone(), &pool, opts, net.clone(), None, 1, 4);
+    let sab = Arc::new(SwapLeafScorer {
+        inner: inline_scorer(),
+        i: 0,
+        j: 1,
+    }) as Arc<dyn PairScorer>;
+    let swapped = collect(&db, decks, &pool, opts, net, Some(sab), 1, 4);
+    assert_ne!(
+        inline, swapped,
+        "swapping two leaf results must change plan/mix/value/rng"
+    );
 }

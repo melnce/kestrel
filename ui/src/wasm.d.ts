@@ -31,11 +31,22 @@ declare module "../pkg/kestrel_wasm.js" {
       full: boolean,
     ): string;
   }
+  export class Puzzles {
+    constructor(text: string);
+    free(): void;
+    list(): string;
+    game(id: string): Game;
+    check(id: string, planJson: string): string;
+    replyGame(id: string, i: number): Game;
+    replyPlan(id: string, i: number): string;
+  }
   export function catalog(): string;
   export function version(): string;
   export function botPolicies(): string;
   export function strongestOpts(): string;
   export function setSearchPar(helpers: number, large: boolean, enabled: boolean): void;
+  export function setSearchTop2(top2: boolean): void;
+  export function setSearchSkipTop2(skip: boolean): void;
   export function setParHooks(
     begin: Function,
     start: Function,
@@ -45,6 +56,8 @@ declare module "../pkg/kestrel_wasm.js" {
   ): void;
   export function parSetWorlds(bytes: Uint8Array): void;
   export function parLoadJobs(bytes: Uint8Array): number;
+  export function parLoadLeafJobs(bytes: Uint8Array): number;
+  export function parScoreOneLeaf(i: number): Float32Array;
   export function parScoreRange(start: number, end: number): Float32Array;
   export function parTakeBatchStats(): string;
 }

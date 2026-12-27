@@ -14,6 +14,8 @@ export default defineConfig({
     port: 5173,
     host: "127.0.0.1",
     headers: isolationHeaders,
+    // The puzzle set lives next to ui/, not inside it.
+    fs: { allow: [".."] },
   },
   preview: {
     port: 4173,

@@ -6,6 +6,7 @@ pub mod db;
 pub mod game;
 pub mod npy;
 pub mod plan;
+pub mod puzzle;
 pub mod record;
 pub mod rng;
 pub mod sim;

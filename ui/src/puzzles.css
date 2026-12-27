@@ -1,0 +1,72 @@
+/* Missed wins: the list screen, the banner over the board, the solution. */
+#puzzleScreen {
+  width: min(62rem, calc(100% - 2rem));
+  margin: 1.25rem auto;
+  padding: 1.4rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.puzzle-intro { margin: 0 0 1rem; max-width: 65ch; color: var(--muted); }
+.puzzle-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; margin-bottom: 1.4rem; }
+#puzzleCount { font: 700 1.35rem/1.1 var(--display); }
+#puzzleBackBtn { margin-left: auto; }
+#puzzleList section + section { margin-top: 1.4rem; }
+.puzzle-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+.puzzle-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6.5rem 3.2rem 7.5rem;
+  align-items: center;
+  gap: 0.8rem;
+  width: 100%;
+  min-height: 2.75rem;
+  text-align: left;
+  border-color: var(--line);
+}
+.puzzle-kind, .puzzle-state { font-weight: 400; font-size: 0.9rem; color: var(--muted); }
+.puzzle-solved { font-size: 0.9rem; color: var(--ok); }
+.puzzle-level { display: inline-flex; gap: 0.25rem; }
+.puzzle-level i { width: 0.55rem; height: 0.55rem; border-radius: 50%; border: 1px solid var(--muted); }
+.puzzle-level i.on { background: var(--ink); border-color: var(--ink); }
+
+#puzzleBanner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem 1rem;
+  padding: 0.3rem 0.8rem;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+/* A puzzle is not a game: there is nothing to undo, save or peek at. */
+#app:has(#puzzleBanner:not([hidden])) :is(#undoRoundBtn, #saveGameBtn, #savePositionBtn, #showBotHandBtn) { display: none; }
+.puzzle-copy { flex: 1 1 0; min-width: 0; margin: 0; font-size: 0.95rem; line-height: 1.25; }
+.puzzle-copy strong { margin-right: 0.5rem; }
+.puzzle-ok { color: var(--ok); font-weight: 600; }
+.puzzle-bad { color: var(--dmg); font-weight: 600; }
+.puzzle-actions { display: flex; gap: 0.4rem; flex: 0 0 auto; }
+.puzzle-actions button { padding: 0.25rem 0.7rem; font-size: 0.88rem; }
+
+#puzzleSolution {
+  margin-bottom: 0.6rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--line);
+}
+#puzzleSolution .coach-play { width: 100%; }
+/* The card shade is meant for full art, not for a row with a thumbnail. */
+#puzzleSolution .coach-play::after { display: none; }
+#puzzleSolution .coach-play-name { white-space: normal; }
+.puzzle-others { margin: 0 0 0.4rem; font-size: 0.88rem; color: var(--muted); }
+
+@media (pointer: coarse) {
+  .puzzle-actions button, #puzzleSolution button { min-height: 2.6rem; }
+}
+@media (max-width: 760px) {
+  #puzzleScreen { padding: 1rem; }
+  .puzzle-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0.2rem 0.6rem; }
+  .puzzle-title { grid-column: 1 / -1; }
+  .puzzle-level { justify-self: end; }
+  #puzzleBanner { flex-wrap: wrap; }
+  .puzzle-copy { flex-basis: 100%; }
+  .puzzle-actions { flex-wrap: wrap; }
+}

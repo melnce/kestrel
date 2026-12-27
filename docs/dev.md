@@ -17,7 +17,7 @@ Deployed by Vercel from `main` via `vercel.json` + `scripts/vercel-build.sh`.
 
 Play vs-bot defaults to policy `strongest`. Options live as `STRONGEST_OPTS = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256"` in `wasm/src/lib.rs` (`STRONGEST_OPTS_PAR` is the 16×64×32 setting; `PAR_USES_LARGE_OPTS` is false, so helpers still run today's options). Without a bundled net that is `matrix@oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256` (hand-written leaf eval, so mulligan stays cost-over-4). Watch-bots default A to `strongest` and B to `matrix` and share the bot-worker helper pool. Planning runs in a Web Worker so the table stays interactive while the thinking indicator is shown. Vercel and the Vite dev/preview servers send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` so `SharedArrayBuffer` works without blocking card art on `originsmeta.com`. See [bot.md](bot.md) for the algorithm and option keys.
 
-The deployed sandbox bundles **value net gen13d** (residual **set** architecture, `residual_base: eval_v1`, `wasm/nets/strongest.json` from `b9e6451` / `nets/gen13d.json`, git blob `379e48f100c1e1f27757993f207fc8284cacde2d`, 1,987,168 bytes). Paired SPRT **gen13d vs gen10** at `oracle=2,worlds=8,cands=32,anchors=16` (meta decks, closed info, equal native time per move): **344–256** over 600 games, Elo **+51** [27, 76], median **1314 vs 1300** ms/move. **gen13d** at the current sandbox setting (`oracle=2,worlds=8,cands=32,anchors=16,mutate=8`) vs the previous default (`oracle=2,worlds=8,cands=48,anchors=24`) on the training PC (main a8f9637, meta decks, closed info, paired, 2,000 fixed games, seed 103): **1057–943**, pair rate **0.5285** [0.510, 0.547], Elo **+19.8** [6.9, 32.8]; median **2688 vs 2807** ms/move native with 11 games in parallel (**0.96×**). Previous bundled **gen10** (flat residual MLP, blob `386bb0522ca615414ccc209356f38d5d5368ee92`) replaced gen3 after SPRTs at the same search options; see git history for those numbers.
+The deployed sandbox bundles **value net sibD_big** (residual **set** architecture, layout 4 full view, `residual_base: eval_v1`, `wasm/nets/strongest.json` from `009724f` / `nets/sibD_big.json`, git blob `dfacd3ba37ff8cddf4186d49dca03cbdb3a384bd`, 6,154,577 bytes). Same design and inputs as sibA (set, layout 4), wider layers (**282,641** vs 97,905 parameters) and three times the sibling training data. At the exact live options of the time (`top2=5,top2w=3`, closed lists) vs sibA: **4,186–4,010** with 4 draws over 8,200 games, pair score **0.5107** [0.5013, 0.5202], **+7.5 Elo** [+0.9, +14.0], about **1.06×** the time per move natively. Previous bundled **sibA** (residual **set**, layout 4, `7a2259b` / `nets/sibA.json`, blob `7458fe35ec1ed8b123e5d3d1b3d9e68ac5132479`, 2,141,137 bytes): paired **sibA vs gen13d** over 2,000 games: **1,083–915**, Elo **+29**. Live setting: **1,077–921** with 2 draws over 2,000 games, **+27.2 Elo** [+14.3, +40.1]. Previous bundled **gen13d** (residual **set**, layout 3, `b9e6451` / `nets/gen13d.json`, blob `379e48f100c1e1f27757993f207fc8284cacde2d`, 1,987,168 bytes): SPRT vs gen10 at `oracle=2,worlds=8,cands=32,anchors=16` (meta decks, closed info, equal native time per move) **344–256** over 600 games, Elo **+51** [27, 76], median **1314 vs 1300** ms/move; at the current sandbox setting vs `cands=48,anchors=24` on the training PC (main a8f9637, 2,000 games, seed 103): **1057–943**, Elo **+19.8**. Previous **gen10** (flat residual MLP) replaced gen3; see git history.
 
 ### Bundling a value net
 
@@ -27,13 +27,16 @@ Copy a trained `net.json` to `wasm/nets/strongest.json` and rebuild wasm (`wasm-
 
 Copy a trained policy-net JSON (`kind: policy`) to `wasm/nets/strongest_pnet.json` and rebuild. `build.rs` embeds it when the file is present and non-empty (`cfg(kestrel_bundled_pnet)`), the same way as the value net. Wasm sets `MatrixPolicy.pnet` from the parsed bytes (`with_pnet`) after `apply_options`; it does **not** put `pnet=<path>` in `STRONGEST_OPTS`. Strongest attaches the pnet only when the value net is also bundled. Missing, empty, or unloadable → `rank_anchors` stays evaluator-ranked; one `console.warn`. Do not commit the file (gitignored) until a measured sandbox test.
 
-Do not commit `wasm/nets/strongest.json` (gitignored). Measured `wasm-pack --release` (`ui/pkg/kestrel_wasm_bg.wasm`):
+Do not commit `wasm/nets/strongest.json` (gitignored) unless shipping a live net (`git add -f`). Measured `wasm-pack --release` (`ui/pkg/kestrel_wasm_bg.wasm`):
 
 | bundle | wasm | gzip |
 |---|---|---|
 | no net | 1,372,153 (1.31 MiB) | 444,563 (434 KiB) |
 | fixture net (895 KB JSON) | 2,327,486 | 861,733 |
 | padded 2.7 MB JSON (repeat-`x`) | 4,132,842 | 866,936 |
+| gen13d (1,987,168 JSON) | 4,064,951 | 1,513,021 |
+| sibA (2,141,137 JSON) | 4,218,930 | 1,586,419 |
+| sibD_big (6,154,577 JSON) | 8,232,368 | 3,309,477 |
 
 The padded-`x` gzip is not representative (the pad compresses away). Scaling the fixture's float JSON (+417 KB gzip for 895 KB source) to a ~2.7 MB residual MLP is about **+1.26 MB gzip** / **+2.88 MB raw** (wasm ~4.25 MB, gzip ~1.70 MB). Measure with `gzip -c ui/pkg/kestrel_wasm_bg.wasm | wc -c` before and after.
 
@@ -61,6 +64,24 @@ Reads (no login; the deployment itself is behind Vercel Authentication):
 - `GET /api/games?id=<id>` — full envelope, or 404.
 
 Data is private to the Blob store; the sandbox has no list UI and no delete endpoint.
+
+## Puzzles
+
+`puzzles/puzzles.json` holds "win this round" positions (`engine/src/puzzle.rs`): from the owner's games (`yours`), streamed games (`stream`) and bot games (`bots`). Each stores the opponent replies an answer is tested against.
+
+- `forced`: the stored solutions won against every reply that was tried. For 20 sampled opponent hands that is every legal reply, or 3,000 random full-mana replies when a hand has more than 3,000. The stored replies include at least one that beats each other plan that was tried. Each solution then won against 120,000 more random replies from freshly dealt hands.
+- Not `forced`: 60 bot replies and 60 random full-mana replies, plus the real one where it is legal. An answer must beat `target` of them, 4 % fewer than the best plan found.
+
+`bots` puzzles are wins that a small-search bot missed, so the solve rate compares bots with each other; it does not say how often a bot misses a win in play.
+
+```
+cargo run --release --bin puzzles -- --policy matrix-net:wasm/nets/strongest.json@oracle=2,worlds=8,cands=32,anchors=16,mutate=8 --runs 4 --list on
+cargo run --release --bin puzzles -- --prune on
+```
+
+The sandbox shows the set under "Missed wins".
+
+A rule or card change can break a puzzle, and `engine/tests/puzzles.rs` then fails. Run `--prune on` to drop the broken ones, and say so in the PR.
 
 ## Cloud agents
 

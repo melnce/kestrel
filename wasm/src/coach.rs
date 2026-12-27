@@ -63,6 +63,10 @@ fn playout_plan(st: &State, me: usize, seed: u64, loc_pool: &[LocId], deck_info:
 }
 
 /// `(leaf(p) + 1 - leaf(1-p)) / 2` with the bundled net. Terminal games are 1 / 0.5 / 0.
+///
+/// `st` must already be a sampled world (hidden cards filled in). Layout-4 nets
+/// encode both seats' private cards; scoring a masked or real closed-info root
+/// would peek. Callers pass the continuation of `policy_state` + `resample_chance`.
 fn pair_value(st: &State, p: usize) -> f32 {
     let net = strongest_net();
     let w = EvalWeights::default();
@@ -468,6 +472,26 @@ mod tests {
             seed += 1;
         }
         let (g, alt_st) = found.expect("a midgame with a swappable hidden card");
+        let net = strongest_net().expect("bundled net");
+        if net.layout_version >= 4 {
+            use kestrel_engine::bot::encode::{encode_layout, Obs, ID_OPP_HAND, N_HAND};
+            let mut obs_a = Obs::default();
+            let mut obs_b = Obs::default();
+            encode_layout(
+                &g.state,
+                db(),
+                0,
+                &net.vocab,
+                &mut obs_a,
+                net.layout_version,
+            );
+            encode_layout(&alt_st, db(), 0, &net.vocab, &mut obs_b, net.layout_version);
+            assert_ne!(
+                &obs_a.ids[ID_OPP_HAND..ID_OPP_HAND + N_HAND],
+                &obs_b.ids[ID_OPP_HAND..ID_OPP_HAND + N_HAND],
+                "layout-4 encode of the real root would see the swapped hidden card"
+            );
+        }
         let plans = empty_plans();
         let a = samples(&g, 0, &plans, 1234, 0, 2, 0, false);
         let mut g2 = g.clone();

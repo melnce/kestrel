@@ -4,6 +4,8 @@ import CoachWorker from "./coach-worker.ts?worker";
 
 export type CoachTurn = { round: number; snapshot: string; plan: Plan };
 
+export type CoachSample = { v: number; won: boolean; lost: boolean; end?: number | null };
+
 export type CoachFinding = {
   round: number;
   kind: "missed-win" | "misplay";
@@ -15,6 +17,21 @@ export type CoachFinding = {
   diff: number;
   se: number;
   samples: number;
+  playedSamples?: CoachSample[];
+  betterSamples?: CoachSample[];
+};
+
+export type CoachVerdict = "right" | "best" | "improved" | "costly" | "missed-again";
+
+export type CoachGrade = {
+  verdict: CoachVerdict;
+  win: number;
+  playedWin: number;
+  betterWin: number;
+  diffBetter: number;
+  seBetter: number;
+  diffPlayed: number;
+  sePlayed: number;
 };
 
 export type CoachReport = {
@@ -62,7 +79,7 @@ const UPDATE_MS = 250;
 const MAX_WORKERS = 6;
 const STAGE_CAND = 1;
 const STAGE_SCREEN = 2;
-const STAGE_CONFIRM = 3;
+export const STAGE_CONFIRM = 3;
 const GOLDEN = 0x9e3779b97f4a7c15n;
 
 export type CoachOpts = {
@@ -72,7 +89,7 @@ export type CoachOpts = {
   limits?: CoachLimits;
 };
 
-type Sample = { v: number; won: boolean; lost: boolean; end?: number | null };
+type Sample = CoachSample;
 type Cand = { plan: Plan; mix: number };
 type Phase = "cand" | "screen" | "confirm" | "done";
 
@@ -128,6 +145,29 @@ type Job = {
   msg: CandBody | SamplesBody;
 };
 
+type GradeRun = {
+  id: number;
+  token: number;
+  snapshot: string;
+  plan: Plan;
+  plans: Plan[];
+  rows: Sample[][];
+  n: number;
+  batchStart: number;
+  batchSize: number;
+  batchDispatched: number;
+  inflight: number;
+  progressed: number;
+  seed: string;
+  count: number;
+  horizon: number;
+  full: boolean;
+  onProgress?: (done: number, total: number) => void;
+  resolve: (rows: Sample[]) => void;
+  reject: (e: Error) => void;
+  settled: boolean;
+};
+
 type WorkerSlot = { w: Worker; ready: boolean; busy: boolean; dead: boolean };
 
 function clamp(n: number, lo: number, hi: number): number {
@@ -136,6 +176,18 @@ function clamp(n: number, lo: number, hi: number): number {
 
 function planKey(p: Plan): string {
   return JSON.stringify(p);
+}
+
+function abortError(): Error {
+  const e = new Error("grade aborted");
+  e.name = "AbortError";
+  return e;
+}
+
+function filledCount(rows: Sample[], count: number): number {
+  let n = 0;
+  for (let i = 0; i < count; i++) if (rows[i]) n += 1;
+  return n;
 }
 
 function mean(xs: number[]): number {
@@ -181,6 +233,23 @@ export function stageSeed(round: number, stage: number, extra = 0): string {
   return (((r * GOLDEN) ^ (s << 32n) ^ e) & MASK).toString();
 }
 
+export function gradeVerdict(input: {
+  kind: CoachFinding["kind"];
+  wonRate: number;
+  diffBetter: number;
+  seBetter: number;
+  diffPlayed: number;
+  sePlayed: number;
+}): CoachVerdict {
+  if (input.kind === "missed-win") {
+    return input.wonRate >= MISSED_WIN_CONFIRM_BETTER ? "right" : "missed-again";
+  }
+  if (input.diffBetter >= CONFIRM_DIFF && input.diffBetter >= CONFIRM_SE_K * input.seBetter) return "best";
+  if (input.diffBetter > -CONFIRM_DIFF) return "right";
+  if (input.diffPlayed >= CONFIRM_DIFF && input.diffPlayed >= 2 * input.sePlayed) return "improved";
+  return "costly";
+}
+
 export class Coach {
   onUpdate: ((r: CoachReport) => void) | null = null;
   chunksStarted = 0;
@@ -208,6 +277,10 @@ export class Coach {
   private giveUpStarts = false;
   private noWorkers = false;
   private workersStopped = false;
+  private grading = false;
+  private gradeRun: GradeRun | null = null;
+  private gradeGen = 0;
+  lastGradeRows: CoachSample[] | null = null;
 
   constructor(opts: CoachOpts) {
     this.seat = opts.seat;
@@ -318,13 +391,106 @@ export class Coach {
     return { findings, turns, checked, total: this.turns.length, done };
   }
 
+  cancelGrade(): void {
+    this.gradeGen += 1;
+    this.abortRunningGrade();
+    this.grading = false;
+    if (!this.paused && !this.disposed) this.pump();
+  }
+
+  async grade(
+    finding: CoachFinding,
+    plan: Plan,
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<CoachGrade> {
+    if (this.disposed) throw new Error("coach disposed");
+    this.gradeGen += 1;
+    this.abortRunningGrade();
+    const token = this.gradeGen;
+    const trimmed = this.validPrefix(finding.snapshot, plan);
+    if (planKey(trimmed) === planKey(finding.better)) {
+      this.lastGradeRows = finding.betterSamples ?? [];
+      this.grading = false;
+      if (!this.paused && !this.disposed) this.pump();
+      return this.gradeFromRows(finding, this.lastGradeRows, "better");
+    }
+    if (planKey(trimmed) === planKey(finding.played)) {
+      this.lastGradeRows = finding.playedSamples ?? [];
+      this.grading = false;
+      if (!this.paused && !this.disposed) this.pump();
+      return this.gradeFromRows(finding, this.lastGradeRows, "played");
+    }
+
+    const wereStopped = this.workersStopped;
+    this.grading = true;
+    try {
+      await this.waitBusyIdle(token);
+      this.throwIfGradeStale(token);
+      if (this.workersStopped || this.workerCount === 0) {
+        this.workersStopped = false;
+        this.noWorkers = false;
+        this.giveUpStarts = false;
+        this.startFails = 0;
+        await this.ensureWorkers();
+        this.throwIfGradeStale(token);
+      }
+      if (this.workerCount === 0) throw new Error("no coach workers");
+      const n = finding.samples > 0 ? finding.samples : this.limits.confirmSamples;
+      if (n <= 0) {
+        this.lastGradeRows = [];
+        return this.gradeFromRows(finding, [], "new");
+      }
+      onProgress?.(0, n);
+      const seed = stageSeed(finding.round, STAGE_CONFIRM);
+      const rows = await this.sampleOnePlan(
+        token,
+        finding.snapshot,
+        trimmed,
+        seed,
+        n,
+        this.limits.horizonConfirm,
+        true,
+        onProgress,
+      );
+      this.throwIfGradeStale(token);
+      this.lastGradeRows = rows;
+      return this.gradeFromRows(finding, rows, "new");
+    } finally {
+      if (token === this.gradeGen) {
+        this.grading = false;
+        this.gradeRun = null;
+        if (wereStopped || this.report().done) this.shutdownWorkers();
+        else if (!this.paused && !this.disposed) this.pump();
+      }
+    }
+  }
+
   dispose(): void {
     this.disposed = true;
+    this.cancelGrade();
     if (this.notifyTimer) {
       clearTimeout(this.notifyTimer);
       this.notifyTimer = 0;
     }
     this.shutdownWorkers();
+  }
+
+  private throwIfGradeStale(token: number): void {
+    if (this.disposed) throw new Error("coach disposed");
+    if (token !== this.gradeGen) throw abortError();
+  }
+
+  private abortRunningGrade(): void {
+    const run = this.gradeRun;
+    if (run && !run.settled) {
+      this.dropGradeRetries(run.id);
+      this.settleGrade(run, abortError());
+    }
+    if (this.gradeRun === run) this.gradeRun = null;
+  }
+
+  private dropGradeRetries(turnId: number): void {
+    this.retryQueue = this.retryQueue.filter((j) => j.turnId !== turnId);
   }
 
   private shutdownWorkers(): void {
@@ -353,6 +519,7 @@ export class Coach {
   }
 
   private activeLimit(): number {
+    if (this.grading) return this.poolSize;
     const half = Math.max(1, Math.floor(this.poolSize / 2));
     return this.finished ? this.poolSize : half;
   }
@@ -508,11 +675,11 @@ export class Coach {
   }
 
   private pump(): void {
-    if (this.disposed || this.workersStopped) {
+    if (this.disposed || (this.workersStopped && !this.grading)) {
       this.maybeDone();
       return;
     }
-    if (this.paused) {
+    if (this.paused && !this.grading) {
       this.maybeDone();
       return;
     }
@@ -520,7 +687,7 @@ export class Coach {
     while (this.busyCount() < limit) {
       const slot = this.idle();
       if (!slot) break;
-      const job = this.retryQueue.shift() ?? this.nextJob();
+      const job = this.takeRetry() ?? (this.grading ? this.nextGradeJob() : this.nextJob());
       if (!job) break;
       this.dispatch(slot, job);
     }
@@ -647,6 +814,30 @@ export class Coach {
       return;
     }
     this.pending.delete(msg.id);
+    const grade = this.gradeRun;
+    if (grade && job.turnId === grade.id) {
+      grade.inflight = Math.max(0, grade.inflight - 1);
+      if (grade.settled) {
+        this.pump();
+        return;
+      }
+      if (!msg.ok) {
+        if (job.msg.type === "samples" && this.trimGradeFromSampleError(grade, job, msg.error)) {
+          this.pump();
+          return;
+        }
+        this.failOrRetry(job);
+        this.pump();
+        return;
+      }
+      try {
+        this.applyGradeSamples(grade, job, msg.json ?? "[]");
+      } catch (e) {
+        this.settleGrade(grade, e instanceof Error ? e : new Error(String(e)));
+      }
+      this.pump();
+      return;
+    }
     const turn = this.turns.find((t) => t.id === job.turnId);
     if (!turn) {
       this.pump();
@@ -673,6 +864,19 @@ export class Coach {
   }
 
   private failOrRetry(job: Job): void {
+    const grade = this.gradeRun;
+    if (grade && job.turnId === grade.id) {
+      if (grade.settled) return;
+      if (job.attempt < 1) {
+        job.attempt += 1;
+        job.slot = null;
+        grade.inflight += 1;
+        this.retryQueue.push(job);
+        return;
+      }
+      this.settleGrade(grade, new Error("grade sample failed"));
+      return;
+    }
     const turn = this.turns.find((t) => t.id === job.turnId);
     if (!turn || turn.phase === "done") return;
     if (job.attempt < 1) {
@@ -849,6 +1053,8 @@ export class Coach {
       return;
     }
     const better = turn.rows[pick.i]!;
+    const copyRows = (rows: Sample[]): CoachSample[] =>
+      sliceN(rows, n).map((s) => ({ v: s.v, won: s.won, lost: s.lost, end: s.end ?? null }));
     turn.finding = {
       round: turn.round,
       kind: bestMiss ? "missed-win" : "misplay",
@@ -860,6 +1066,8 @@ export class Coach {
       diff: pick.d,
       se: pick.s,
       samples: n,
+      playedSamples: copyRows(actual),
+      betterSamples: copyRows(better),
     };
     this.markChecked(turn);
   }
@@ -872,6 +1080,7 @@ export class Coach {
   }
 
   private maybeDone(): void {
+    if (this.grading) return;
     if (!this.report().done) return;
     this.notify(true);
     this.shutdownWorkers();
@@ -909,6 +1118,230 @@ export class Coach {
     } catch {
       return plan;
     }
+  }
+
+  private takeRetry(): Job | null {
+    if (!this.grading) return this.retryQueue.shift() ?? null;
+    const id = this.gradeRun?.id;
+    if (id == null) return null;
+    const i = this.retryQueue.findIndex((j) => j.turnId === id);
+    if (i < 0) return null;
+    return this.retryQueue.splice(i, 1)[0] ?? null;
+  }
+
+  private waitBusyIdle(token: number): Promise<void> {
+    return new Promise((resolve) => {
+      const tick = (): void => {
+        if (this.disposed || token !== this.gradeGen) {
+          resolve();
+          return;
+        }
+        if (this.busyCount() === 0 && !this.starting) {
+          resolve();
+          return;
+        }
+        setTimeout(tick, 15);
+      };
+      tick();
+    });
+  }
+
+  private sampleOnePlan(
+    token: number,
+    snapshot: string,
+    plan: Plan,
+    seed: string,
+    count: number,
+    horizon: number,
+    full: boolean,
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<Sample[]> {
+    return new Promise((resolve, reject) => {
+      if (token !== this.gradeGen || this.disposed) {
+        reject(this.disposed ? new Error("coach disposed") : abortError());
+        return;
+      }
+      const run: GradeRun = {
+        id: this.nextTurnId++,
+        token,
+        snapshot,
+        plan,
+        plans: [plan],
+        rows: [[]],
+        n: 0,
+        batchStart: 0,
+        batchSize: 0,
+        batchDispatched: 0,
+        inflight: 0,
+        progressed: 0,
+        seed,
+        count,
+        horizon,
+        full,
+        onProgress,
+        resolve,
+        reject,
+        settled: false,
+      };
+      this.gradeRun = run;
+      this.pump();
+    });
+  }
+
+  private nextGradeJob(): Job | null {
+    const g = this.gradeRun;
+    if (!g || g.settled || g.token !== this.gradeGen) return null;
+    if (g.batchDispatched >= g.batchSize) {
+      if (g.inflight > 0) return null;
+      const remain = g.count - g.n;
+      if (remain <= 0) return null;
+      g.batchStart = g.n;
+      g.batchSize = remain;
+      g.batchDispatched = 0;
+    }
+    if (g.batchDispatched >= g.batchSize) return null;
+    const count = Math.min(this.limits.chunk, g.batchSize - g.batchDispatched);
+    const first = g.batchStart + g.batchDispatched;
+    g.batchDispatched += count;
+    g.inflight += 1;
+    const job: Job = {
+      id: this.nextJobId++,
+      turnId: g.id,
+      attempt: 0,
+      fail: false,
+      slot: null,
+      msg: {
+        type: "samples",
+        snapshot: g.snapshot,
+        p: this.seat,
+        plansJson: JSON.stringify(g.plans),
+        seed: g.seed,
+        first,
+        count,
+        horizon: g.horizon,
+        full: g.full,
+        deckInfo: this.deckInfo,
+      },
+    };
+    this.pending.set(job.id, job);
+    return job;
+  }
+
+  private applyGradeSamples(run: GradeRun, job: Job, json: string): void {
+    if (run.settled) return;
+    if (job.msg.type !== "samples") return;
+    const blocks = JSON.parse(json) as Sample[][];
+    if (!Array.isArray(blocks)) return;
+    const start = job.msg.first;
+    for (let g = 0; g < blocks.length; g++) {
+      const block = blocks[g] ?? [];
+      const row = block[0];
+      if (!row) continue;
+      run.rows[0]![start + g] = {
+        v: Number(row.v),
+        won: !!row.won,
+        lost: !!row.lost,
+        end: row.end == null ? null : Number(row.end),
+      };
+    }
+    const got = filledCount(run.rows[0] ?? [], run.count);
+    if (got > run.progressed) {
+      run.progressed = got;
+      run.onProgress?.(got, run.count);
+    }
+    if (run.inflight > 0) return;
+    if (run.batchDispatched < run.batchSize) return;
+    run.n = run.batchStart + run.batchSize;
+    if (run.n >= run.count) this.settleGrade(run);
+  }
+
+  private trimGradeFromSampleError(run: GradeRun, job: Job, error?: string): boolean {
+    const m = /invalid plan 0 at play (\d+)/.exec(error ?? "");
+    if (!m || job.msg.type !== "samples") return false;
+    const idx = Number(m[1]);
+    const next = idx <= 0 ? [] : (run.plan.slice(0, idx) as Plan);
+    if (planKey(next) === planKey(run.plan)) return false;
+    run.plan = next;
+    run.plans = [next];
+    job.msg.plansJson = JSON.stringify(run.plans);
+    job.attempt = 0;
+    job.fail = false;
+    job.slot = null;
+    run.inflight += 1;
+    this.retryQueue.push(job);
+    return true;
+  }
+
+  private settleGrade(run: GradeRun, err?: Error): void {
+    if (run.settled) return;
+    run.settled = true;
+    if (err) {
+      run.reject(err);
+      return;
+    }
+    run.resolve(run.rows[0] ?? []);
+  }
+
+  private gradeFromRows(finding: CoachFinding, newRows: Sample[], which: "new" | "played" | "better"): CoachGrade {
+    const playedRows = finding.playedSamples ?? [];
+    const betterRows = finding.betterSamples ?? [];
+    let diffBetter: number;
+    let seBetter: number;
+    let diffPlayed: number;
+    let sePlayed: number;
+    if (which === "better") {
+      diffBetter = 0;
+      seBetter = 0;
+      diffPlayed = finding.diff;
+      sePlayed = finding.se;
+    } else if (which === "played") {
+      diffBetter = -finding.diff;
+      seBetter = finding.se;
+      diffPlayed = 0;
+      sePlayed = 0;
+    } else {
+      const nPair = Math.min(newRows.length, playedRows.length, betterRows.length);
+      if (nPair > 0) {
+        const dB = newRows.slice(0, nPair).map((s, i) => s.v - betterRows[i]!.v);
+        const dP = newRows.slice(0, nPair).map((s, i) => s.v - playedRows[i]!.v);
+        diffBetter = mean(dB);
+        seBetter = se(dB);
+        diffPlayed = mean(dP);
+        sePlayed = se(dP);
+      } else {
+        diffBetter = 0;
+        seBetter = 0;
+        diffPlayed = 0;
+        sePlayed = 0;
+      }
+    }
+    const win = newRows.length
+      ? mean(newRows.map((s) => s.end ?? 0.5))
+      : which === "better"
+        ? finding.betterWin
+        : finding.playedWin;
+    const wonRate = newRows.length
+      ? rate(newRows, newRows.length, "won")
+      : which === "better" && finding.kind === "missed-win"
+        ? 1
+        : 0;
+    return {
+      verdict: gradeVerdict({
+        kind: finding.kind,
+        wonRate,
+        diffBetter,
+        seBetter,
+        diffPlayed,
+        sePlayed,
+      }),
+      win,
+      playedWin: finding.playedWin,
+      betterWin: finding.betterWin,
+      diffBetter,
+      seBetter,
+      diffPlayed,
+      sePlayed,
+    };
   }
 
   private notify(force = false): void {

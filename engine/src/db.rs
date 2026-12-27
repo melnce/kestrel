@@ -26,6 +26,8 @@ pub struct CardDb {
     pub unsupported: HashMap<CardId, String>,
     /// Some unit card has a BoardView-affecting static (skip unit walks if not).
     pub any_unit_view_statics: bool,
+    /// Some location has a BoardView-affecting static.
+    pub any_loc_view_statics: bool,
     /// Some unit card has `mod:removeAbilities`.
     pub any_unit_silence: bool,
     /// Some unit card has `mod:damageMultiplier`.
@@ -46,6 +48,7 @@ impl Default for CardDb {
             random_spells: Vec::new(),
             unsupported: HashMap::new(),
             any_unit_view_statics: false,
+            any_loc_view_statics: false,
             any_unit_silence: false,
             any_unit_damage_mult: false,
             any_unit_redirect: false,
@@ -158,6 +161,7 @@ impl CardDb {
             l.has_damage_mult = f.damage_mult;
         }
         self.any_unit_view_statics = self.cards.iter().any(|c| c.has_view_statics);
+        self.any_loc_view_statics = self.locations.iter().any(|l| l.has_view_statics);
         self.any_unit_silence = self.cards.iter().any(|c| c.has_silence);
         self.any_unit_damage_mult = self.cards.iter().any(|c| c.has_damage_mult);
         self.any_unit_redirect = self.cards.iter().any(|c| c.has_redirect);

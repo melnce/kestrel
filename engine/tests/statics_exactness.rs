@@ -789,3 +789,23 @@ fn full_pool_games_match_origin_main_hashes() {
         );
     }
 }
+
+/// Whole-pool random games with the statics-cache debug assertions on.
+/// `cargo test --release -p kestrel-engine --test statics_exactness -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn random_pool_20000_games_do_not_trip_view_cache_asserts() {
+    let db = load_sets();
+    let deck = all_collectible_deck(&db);
+    let pool: Vec<LocId> = db.supported_locations();
+    for seed in 0u64..20_000 {
+        let _ = random_game(
+            &db,
+            [deck.clone(), deck.clone()],
+            pool.clone(),
+            seed.wrapping_add(10_000),
+            200,
+            None,
+        );
+    }
+}

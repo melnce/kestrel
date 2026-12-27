@@ -7,13 +7,15 @@
 use serde::{Deserialize, Serialize};
 
 use crate::bot::eval::EvalWeights;
-use crate::bot::score::ScoreJob;
-use crate::db::CardId;
+use crate::bot::hidden::{DeckInfo, OppPrior};
+use crate::bot::score::{group_leaf_jobs, LeafSearchCtx, LeafSearchJob, ScoreJob};
+use crate::db::{CardId, LocId};
 use crate::plan::Plan;
 use crate::state::{HandCard, State, TriggerBook, Uid};
 
 const WORLD_MAGIC: &[u8; 4] = b"KWD2";
 const JOBS_MAGIC: &[u8; 4] = b"KJP2";
+const LEAF_MAGIC: &[u8; 4] = b"KLJ1";
 
 /// Overlay of fields `State`'s serde skips, plus the snapshotted body.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -309,5 +311,244 @@ pub fn decode_jobs(bytes: &[u8]) -> Result<JobsBlob, String> {
         decision_id,
         plans,
         jobs,
+    })
+}
+
+fn put_u64(buf: &mut Vec<u8>, x: u64) {
+    buf.extend_from_slice(&x.to_le_bytes());
+}
+
+fn get_u64(bytes: &[u8], i: &mut usize) -> Result<u64, String> {
+    let start = *i;
+    let end = start.checked_add(8).ok_or("truncated u64")?;
+    if end > bytes.len() {
+        return Err("truncated u64".into());
+    }
+    *i = end;
+    Ok(u64::from_le_bytes(bytes[start..end].try_into().unwrap()))
+}
+
+fn put_ids(buf: &mut Vec<u8>, ids: &[u16]) {
+    put_u32(buf, ids.len() as u32);
+    for id in ids {
+        put_u16(buf, *id);
+    }
+}
+
+fn get_ids(bytes: &[u8], i: &mut usize) -> Result<Vec<u16>, String> {
+    let n = get_u32(bytes, i)? as usize;
+    let mut v = Vec::with_capacity(n);
+    for _ in 0..n {
+        v.push(get_u16(bytes, i)?);
+    }
+    Ok(v)
+}
+
+fn encode_prior(buf: &mut Vec<u8>, prior: Option<&OppPrior>) {
+    match prior {
+        None => buf.push(0),
+        Some(p) => {
+            buf.push(1);
+            buf.extend_from_slice(&p.known_deck_weight.to_le_bytes());
+            put_ids(buf, &p.pool);
+            put_ids(buf, &p.generated);
+            put_u32(buf, p.known_decks.len() as u32);
+            for d in &p.known_decks {
+                put_ids(buf, d);
+            }
+        }
+    }
+}
+
+fn decode_prior(bytes: &[u8], i: &mut usize) -> Result<Option<OppPrior>, String> {
+    if *i >= bytes.len() {
+        return Err("truncated prior flag".into());
+    }
+    let flag = bytes[*i];
+    *i += 1;
+    if flag == 0 {
+        return Ok(None);
+    }
+    let raw = get_slice(bytes, i, 4)?;
+    let weight = f32::from_le_bytes(raw.try_into().unwrap());
+    let pool = get_ids(bytes, i)?;
+    let generated = get_ids(bytes, i)?;
+    let n_decks = get_u32(bytes, i)? as usize;
+    let mut known_decks = Vec::with_capacity(n_decks);
+    for _ in 0..n_decks {
+        known_decks.push(get_ids(bytes, i)?);
+    }
+    Ok(Some(OppPrior {
+        pool,
+        known_decks,
+        known_deck_weight: weight,
+        generated,
+        weighted: None,
+        exclude: Vec::new(),
+    }))
+}
+
+/// One unique `(world, mine, theirs)` leaf with the seats that search it.
+pub struct EncodedLeaf {
+    pub world: usize,
+    pub mine: usize,
+    pub theirs: usize,
+    pub seats: Vec<EncodedLeafSeat>,
+}
+
+pub struct EncodedLeafSeat {
+    pub seat: usize,
+    pub seed: u64,
+    pub out_index: usize,
+}
+
+/// Owned leaf-search batch after decode.
+pub struct LeafJobsBlob {
+    pub decision_id: u32,
+    pub sub_worlds: usize,
+    pub sub_cands: usize,
+    pub deck_info: DeckInfo,
+    pub loc_pool: Vec<LocId>,
+    pub prior: Option<OppPrior>,
+    pub plans: Vec<Plan>,
+    pub leaves: Vec<EncodedLeaf>,
+    pub n_jobs: usize,
+}
+
+pub fn is_leaf_jobs(bytes: &[u8]) -> bool {
+    bytes.len() >= 4 && &bytes[0..4] == LEAF_MAGIC
+}
+
+/// Intern plans, group unique leaves, and emit loc_pool / prior / sub-search
+/// options so helpers can run the same next-round search as the coordinator.
+pub fn encode_leaf_jobs(
+    jobs: &[LeafSearchJob<'_>],
+    ctx: &LeafSearchCtx<'_>,
+    decision_id: u32,
+) -> Vec<u8> {
+    let groups = group_leaf_jobs(jobs);
+    let mut ptrs = Vec::new();
+    let mut owned = Vec::new();
+    let intern =
+        |p: &Plan, ptrs: &mut Vec<usize>, owned: &mut Vec<Plan>| intern_plan_ptr(ptrs, owned, p);
+    let mut leaves = Vec::with_capacity(groups.len());
+    for g in &groups {
+        let mi = intern(g.mine, &mut ptrs, &mut owned);
+        let ti = intern(g.theirs, &mut ptrs, &mut owned);
+        let seats: Vec<EncodedLeafSeat> = g
+            .seats
+            .iter()
+            .map(|s| EncodedLeafSeat {
+                seat: s.seat,
+                seed: s.seed,
+                out_index: s.job,
+            })
+            .collect();
+        leaves.push((g.world as u16, mi, ti, seats));
+    }
+    let mut buf = Vec::new();
+    buf.extend_from_slice(LEAF_MAGIC);
+    put_u32(&mut buf, decision_id);
+    put_u16(&mut buf, ctx.sub_worlds as u16);
+    put_u16(&mut buf, ctx.sub_cands as u16);
+    buf.push(match ctx.deck_info {
+        DeckInfo::Open => 0,
+        DeckInfo::Closed => 1,
+    });
+    put_ids(&mut buf, ctx.loc_pool);
+    encode_prior(&mut buf, ctx.prior);
+    put_u32(&mut buf, owned.len() as u32);
+    for p in &owned {
+        let json = serde_json::to_vec(p).expect("plan json");
+        put_u32(&mut buf, json.len() as u32);
+        buf.extend_from_slice(&json);
+    }
+    put_u32(&mut buf, leaves.len() as u32);
+    for (world, mi, ti, seats) in &leaves {
+        put_u16(&mut buf, *world);
+        put_u16(&mut buf, *mi);
+        put_u16(&mut buf, *ti);
+        buf.push(seats.len() as u8);
+        for s in seats {
+            buf.push(s.seat as u8);
+            put_u64(&mut buf, s.seed);
+            put_u16(&mut buf, s.out_index as u16);
+        }
+    }
+    put_u32(&mut buf, jobs.len() as u32);
+    buf
+}
+
+pub fn decode_leaf_jobs(bytes: &[u8]) -> Result<LeafJobsBlob, String> {
+    if bytes.len() < 12 || &bytes[0..4] != LEAF_MAGIC {
+        return Err("leaf jobs: bad magic".into());
+    }
+    let mut i = 4;
+    let decision_id = get_u32(bytes, &mut i)?;
+    let sub_worlds = get_u16(bytes, &mut i)? as usize;
+    let sub_cands = get_u16(bytes, &mut i)? as usize;
+    if i >= bytes.len() {
+        return Err("truncated deck_info".into());
+    }
+    let deck_info = match bytes[i] {
+        0 => DeckInfo::Open,
+        1 => DeckInfo::Closed,
+        other => return Err(format!("leaf jobs: deck_info {other}")),
+    };
+    i += 1;
+    let loc_pool = get_ids(bytes, &mut i)?;
+    let prior = decode_prior(bytes, &mut i)?;
+    let n_plans = get_u32(bytes, &mut i)? as usize;
+    let mut plans = Vec::with_capacity(n_plans);
+    for _ in 0..n_plans {
+        let len = get_u32(bytes, &mut i)? as usize;
+        let blob = get_slice(bytes, &mut i, len)?;
+        let p: Plan = serde_json::from_slice(blob).map_err(|e| format!("plan: {e}"))?;
+        plans.push(p);
+    }
+    let n_leaves = get_u32(bytes, &mut i)? as usize;
+    let mut leaves = Vec::with_capacity(n_leaves);
+    for _ in 0..n_leaves {
+        let world = get_u16(bytes, &mut i)? as usize;
+        let mine = get_u16(bytes, &mut i)? as usize;
+        let theirs = get_u16(bytes, &mut i)? as usize;
+        if i >= bytes.len() {
+            return Err("truncated n_seats".into());
+        }
+        let n_seats = bytes[i] as usize;
+        i += 1;
+        let mut seats = Vec::with_capacity(n_seats);
+        for _ in 0..n_seats {
+            if i >= bytes.len() {
+                return Err("truncated seat".into());
+            }
+            let seat = bytes[i] as usize;
+            i += 1;
+            let seed = get_u64(bytes, &mut i)?;
+            let out_index = get_u16(bytes, &mut i)? as usize;
+            seats.push(EncodedLeafSeat {
+                seat,
+                seed,
+                out_index,
+            });
+        }
+        leaves.push(EncodedLeaf {
+            world,
+            mine,
+            theirs,
+            seats,
+        });
+    }
+    let n_jobs = get_u32(bytes, &mut i)? as usize;
+    Ok(LeafJobsBlob {
+        decision_id,
+        sub_worlds,
+        sub_cands,
+        deck_info,
+        loc_pool,
+        prior,
+        plans,
+        leaves,
+        n_jobs,
     })
 }

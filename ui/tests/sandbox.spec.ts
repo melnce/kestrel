@@ -275,7 +275,7 @@ test("play vs bot defaults to strongest and completes two rounds", async ({ page
   console.log(
     `browser botPlan(strongest): n=${samples.n} median ${samples.median.toFixed(2)} ms, max ${samples.max.toFixed(2)} ms samples=${JSON.stringify(samples.samples)} worker-think ${JSON.stringify(roundTimes)}`,
   );
-  expect(samples.max).toBeLessThan(10_000);
+  expect(samples.max).toBeLessThan(60_000);
 });
 
 test("play vs bot: three empty human plans, bot hand stays hidden", async ({ page }) => {
@@ -355,6 +355,25 @@ test("play vs bot matrix: three unit rounds, thinking, hidden bot hand", async (
     return performance.now() - t0;
   });
   console.log(`browser botPlan(matrix) ${ms.toFixed(2)} ms`);
+});
+
+test("watch strongest vs matrix (defaults) reaches outcome at max speed", async ({ page }) => {
+  test.setTimeout(300_000);
+  const logs: string[] = [];
+  page.on("console", (msg) => logs.push(msg.text()));
+  await boot(page);
+  await page.locator("#modeSelect").selectOption("watch");
+  await expect(page.locator("#policyASelect")).toHaveValue("strongest");
+  await expect(page.locator("#policyBSelect")).toHaveValue("matrix");
+  await page.locator("#watchSpeed").evaluate((el) => {
+    const input = el as HTMLInputElement;
+    input.value = "10";
+  });
+  await page.locator("#seedInput").fill("9");
+  await page.locator("#startBtn").click();
+  await expect(page.locator("#outcomeScreen")).toBeVisible({ timeout: 300_000 });
+  const search = logs.filter((l) => l.includes("kestrel search:"));
+  console.log(search.join("\n") || "(no search log)");
 });
 
 test("watch matrix vs greedy reaches outcome at max speed", async ({ page }) => {

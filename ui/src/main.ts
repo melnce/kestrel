@@ -1,9 +1,16 @@
+import "@fontsource/barlow/latin-400.css";
+import "@fontsource/barlow/latin-500.css";
+import "@fontsource/barlow/latin-600.css";
+import "@fontsource/barlow/latin-700.css";
+import "@fontsource/barlow-condensed/latin-600.css";
+import "@fontsource/barlow-condensed/latin-700.css";
 import init, { Game, catalog as catalogFn, version as versionFn, botPolicies as botPoliciesFn } from "../pkg/kestrel_wasm.js";
 import { initAlignments, alignmentTitle, kindTitle, normalizeAlignment } from "./alignment.ts";
 import { formatCardText } from "./cardText.ts";
 import { artEnabled, artImgHtml, markArtFailed, setArtEnabled } from "./art.ts";
 import {
   shutdownBotWorkers,
+  takeLastSearchPlan,
   workerBot,
   workerKillHelper,
   workerParStatus,
@@ -36,6 +43,8 @@ import {
   animationsEnabled,
   animationsPref,
   cancelBoardAnimations,
+  boardEvents,
+  impactDelay,
   playBoardAnimations,
   setAnimationsEnabled,
 } from "./anim.ts";
@@ -43,20 +52,40 @@ import {
   esc,
   headerView,
   paintSideMana,
+  setSideNames,
   renderBoard,
   renderHand,
   renderLegendary,
   renderPlanList,
   viewDiff,
 } from "./render.ts";
+import { initGestures, lastPointerWasTouch } from "./gestures.ts";
+import {
+  initSound,
+  playResultSound,
+  playSample,
+  playStepSounds,
+  setSoundEnabled,
+  setSoundVolume,
+  soundEnabled,
+  soundVolume,
+} from "./sound.ts";
+import { recentGameHtml, renderDeckPreview, renderOutcomeHero, seatRoles } from "./screens.ts";
+import { answerPuzzle, endPuzzle, initPuzzles, puzzleActive, showPuzzleVerdict } from "./puzzles.ts";
 import { downloadJson, loadRecent, saveRecent } from "./storage.ts";
-import { Coach, coachReview, type CoachReport } from "./coach.ts";
+import { Coach, coachReview, gradeVerdict, stageSeed, type CoachReport } from "./coach.ts";
 import {
   addCoachTurn,
+  beginRetryGrade,
+  cancelRetryGrade,
   currentCoach,
   disposeCoach,
+  findingByRound,
   finishCoach,
+  forgetFindingGrade,
+  hideCoachGrade,
   initCoachPanel,
+  mountCoachGrade,
   resetCoachForGame,
   setCoachPaused,
   showCoachPanel,
@@ -68,11 +97,13 @@ import type { BotPolicyInfo, Catalog, CatalogDeck, GameView, Mode, Plan, Play, P
 import { handCards, isRecordJson, isSnapshotJson, playHandUid } from "./types.ts";
 import {
   backfillRecentGames,
+  formatUploadOk,
   newGameId,
   retryQueuedUploads,
   uploadEnvelope,
   type ReplayResult,
   type SandboxMeta,
+  type SearchReport,
 } from "./upload.ts";
 
 type KestrelWindow = Window & {
@@ -91,11 +122,16 @@ type KestrelWindow = Window & {
     Coach: typeof Coach;
     coach: Coach | null;
     showCoachReport: (r: CoachReport) => void;
+    gradeVerdict: typeof gradeVerdict;
+    stageSeed: typeof stageSeed;
   };
   __kestrelBlockHelpers?: boolean;
   __kestrelHelpers?: number;
   __kestrelHangWorlds?: boolean;
   __kestrelFailWorlds?: boolean;
+  /** Tests: delay the bot's plan from finishing so Reveal can be pressed while it thinks. */
+  __kestrelHoldBotPlan?: Promise<void>;
+  __kestrelHangMs?: number;
 };
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -114,6 +150,7 @@ let human: 0 | 1 | null = null;
 let bots: [Bot | null, Bot | null] = [null, null];
 let policies: [Policy, Policy] = ["strongest", "matrix"];
 let planGen = 0;
+let readyGen: number | null = null;
 let botPlanWait: Promise<void> | null = null;
 let showBotHand = false;
 let plans: [Plan, Plan] = [[], []];
@@ -149,9 +186,31 @@ type VsBotSession = {
   seed: number;
   uploadedFinished: boolean;
   abandonedSent: boolean;
+  search: SearchReport;
 };
 
 let vsBot: VsBotSession | null = null;
+
+type ReviewHold = {
+  game: Game;
+  history: HistoryRound[];
+  vsBot: VsBotSession;
+  human: 0 | 1;
+  bottom: 0 | 1;
+  seed: number;
+  deckJson: [string, string];
+  policies: [Policy, Policy];
+  showBotHand: boolean;
+  outcomeSaved: boolean;
+  loadedRecord: RecordJson | null;
+  scrollTop: number;
+  undoSnap: string | null;
+};
+
+let reviewHold: ReviewHold | null = null;
+let retryFloorRound: number | null = null;
+let retryGradeRound: number | null = null;
+let retryGradeAttempt = 0;
 
 function other(p: 0 | 1): 0 | 1 {
   return p === 0 ? 1 : 0;
@@ -174,6 +233,7 @@ function syncDeckInfoLabels(): void {
 }
 
 function headerModeLabel(): string {
+  if (puzzleActive()) return "missed win";
   if (game && (mode === "vs-bot" || mode === "watch")) {
     return `${mode}, ${readDeckInfo()} lists`;
   }
@@ -219,14 +279,9 @@ function paintBoard(
     catalog: opts.catalog,
   });
   if (opts.animate) {
-    playBoardAnimations({
-      board,
-      fxLayer: fx,
-      prev: opts.prev,
-      cur: view,
-      label: opts.label,
-      bottom: opts.bottom,
-    });
+    const events = opts.prev ? boardEvents(opts.prev, view) : [];
+    playBoardAnimations({ board, fxLayer: fx, events, label: opts.label, bottom: opts.bottom });
+    playStepSounds(events, impactDelay(opts.label));
   }
 }
 
@@ -235,6 +290,42 @@ function syncAnimToggles(): void {
   ($("animToggle") as HTMLInputElement).checked = animationsPref();
   ($("animToggleLive") as HTMLInputElement).checked = animationsPref();
   document.body.classList.toggle("kestrel-anim-on", on);
+}
+
+function syncSoundControls(): void {
+  const on = soundEnabled();
+  for (const id of ["soundToggle", "soundToggleLive"]) ($(id) as HTMLInputElement).checked = on;
+  for (const id of ["soundVolume", "soundVolumeLive"]) {
+    const range = $(id) as HTMLInputElement;
+    range.value = String(soundVolume());
+    range.disabled = !on;
+  }
+}
+
+function initSoundControls(): void {
+  initSound();
+  for (const id of ["soundToggle", "soundToggleLive"]) {
+    $(id).addEventListener("change", (ev) => {
+      setSoundEnabled((ev.target as HTMLInputElement).checked);
+      syncSoundControls();
+      playSample();
+    });
+  }
+  for (const id of ["soundVolume", "soundVolumeLive"]) {
+    $(id).addEventListener("input", (ev) => {
+      setSoundVolume(Number((ev.target as HTMLInputElement).value));
+      syncSoundControls();
+    });
+    $(id).addEventListener("change", playSample);
+  }
+  syncSoundControls();
+}
+
+/** Against the bot the tune is the person's result; otherwise someone always wins. */
+function playOutcomeSound(view: GameView): void {
+  const o = view.outcome;
+  if (o == null || o === "draw") playResultSound("draw");
+  else playResultSound(human != null && o.win !== human ? "lose" : "win");
 }
 
 function expose(): void {
@@ -257,6 +348,8 @@ function expose(): void {
       return currentCoach();
     },
     showCoachReport,
+    gradeVerdict,
+    stageSeed,
   };
 }
 
@@ -278,7 +371,8 @@ function fillPolicies(): void {
     for (const p of list) {
       const o = document.createElement("option");
       o.value = p.id;
-      o.textContent = `${p.id} — ${p.description}`;
+      o.textContent = `${p.id.charAt(0).toUpperCase()}${p.id.slice(1)}`;
+      o.title = p.description;
       sel.appendChild(o);
     }
     // First list entry is `strongest`. No saved policy preference exists.
@@ -336,16 +430,29 @@ function fillDecks(): void {
   const pigs = findStarter("three-pigs.json", "three-not-so-little-pigs");
   if (king) ($("deckASelect") as HTMLSelectElement).value = king.file;
   if (pigs) ($("deckBSelect") as HTMLSelectElement).value = pigs.file;
+  paintDeckPreviews();
+}
+
+function paintDeckPreviews(): void {
+  if ($("startScreen").hidden) return;
+  const m = ($("modeSelect") as HTMLSelectElement).value as Mode;
+  const roles = seatRoles(m, ($("humanSideSelect") as HTMLSelectElement).value);
+  for (const [i, side] of (["A", "B"] as const).entries()) {
+    const file = ($(`deck${side}Select`) as HTMLSelectElement).value;
+    renderDeckPreview($(`deck${side}Preview`), cat.decks.find((d) => d.file === file), cat, roles[i]!);
+  }
 }
 
 function fillRecent(): void {
   const ul = $("recentList");
   ul.innerHTML = "";
-  for (const g of loadRecent()) {
+  const games = loadRecent();
+  $("recentBlock").hidden = games.length === 0;
+  for (const g of games) {
     const li = document.createElement("li");
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.textContent = `${g.title} — ${new Date(g.at).toLocaleString()}`;
+    btn.innerHTML = recentGameHtml(g, cat);
     btn.addEventListener("click", () => openRecord(g.record));
     li.appendChild(btn);
     ul.appendChild(li);
@@ -360,7 +467,11 @@ function isHuman(p: number): boolean {
 
 function hideAll(): void {
   $("startScreen").hidden = true;
+  // Card names of the bot's deck must not linger in the page during a game.
+  $("deckAPreview").replaceChildren();
+  $("deckBPreview").replaceChildren();
   $("replayScreen").hidden = true;
+  $("puzzleScreen").hidden = true;
   $("outcomeScreen").hidden = true;
   $("table").hidden = true;
   $("mulliganBar").hidden = true;
@@ -497,6 +608,7 @@ function paint(): void {
     humanPlanning,
     planManaLeft: remaining,
   };
+  setSideNames(sideNames());
   headerView(view, headerModeLabel(), ver, mode === "hotseat" ? acting : human, remaining);
   paintSideMana(godView, bottom, sideManaOpts);
   if (view.phase === "Over") {
@@ -527,8 +639,12 @@ function paint(): void {
   paintHands(view, {
     selectedUid: pick.hand,
     used: acting === bottom ? used : [],
+    playable: humanPlanning && acting === bottom ? new Set(legal.map(playHandUid)) : undefined,
   });
-  renderPlanList($("planList"), isHuman(acting) && !pass ? plans[acting] : [], (uid) => nameOf(uid, godView));
+  renderPlanList($("planList"), isHuman(acting) && !pass ? plans[acting] : [], (uid) => nameOf(uid, godView), {
+    acting,
+    nameChar: (p, l, s) => view.board[p]?.[l]?.[s]?.name ?? null,
+  });
   const choiceRow = $("choiceRow");
   if (next.t === "choice") {
     choiceRow.innerHTML = next.options
@@ -556,7 +672,7 @@ function shouldHideHand(p: number): boolean {
   return false;
 }
 
-function paintHands(view: GameView, extra: { selectedUid: number | null; used: number[] }): void {
+function paintHands(view: GameView, extra: { selectedUid: number | null; used: number[]; playable?: Set<number | null> }): void {
   renderHand($("topHand"), view, other(bottom), {
     hidden: shouldHideHand(other(bottom)),
     selectedUid: null,
@@ -567,6 +683,7 @@ function paintHands(view: GameView, extra: { selectedUid: number | null; used: n
     hidden: shouldHideHand(bottom),
     selectedUid: extra.selectedUid,
     used: extra.used,
+    playable: extra.playable,
     ownerLabel: (bottom === 0 ? "Player A" : "Player B") + " hand",
   });
   const topP = other(bottom);
@@ -677,19 +794,27 @@ function persistFinished(opts?: { keepalive?: boolean }): void {
   const view = god();
   if (!outcomeSaved) {
     outcomeSaved = true;
-    saveRecent(JSON.parse(game.record()) as RecordJson, `${mode} round ${view.round}`);
+    saveRecent(JSON.parse(game.record()) as RecordJson, `${mode} round ${view.round}`, {
+      mode,
+      round: view.round,
+      legendaries: [view.players[0].legendary, view.players[1].legendary],
+      outcome: view.outcome,
+      human,
+    });
     $("uploadStatus").textContent = "";
   }
   if (mode === "vs-bot" && vsBot && !vsBot.uploadedFinished) {
     vsBot.uploadedFinished = true;
     vsBot.abandonedSent = true;
     $("uploadStatus").textContent = "Uploading…";
+    const search = vsBot.search.plans.length ? vsBot.search : undefined;
     uploadEnvelope(
-      { ...sandboxMetaFor("finished"), record: currentRecord() },
+      { ...sandboxMetaFor("finished"), record: currentRecord(), ...(search ? { search } : {}) },
       {
         keepalive: opts?.keepalive,
         onStatus: (s) => {
-          $("uploadStatus").textContent = s === "ok" ? "Game uploaded" : "Upload failed, will retry";
+          $("uploadStatus").textContent =
+            s === "ok" ? formatUploadOk(search) : "Upload failed, will retry";
         },
       },
     );
@@ -711,8 +836,9 @@ function maybeAbandon(opts?: { keepalive?: boolean }): void {
   }
   if (currentRecord().rounds.length < 1) return;
   vsBot.abandonedSent = true;
+  const search = vsBot.search.plans.length ? vsBot.search : undefined;
   uploadEnvelope(
-    { ...sandboxMetaFor("abandoned"), record: currentRecord() },
+    { ...sandboxMetaFor("abandoned"), record: currentRecord(), ...(search ? { search } : {}) },
     { keepalive: opts?.keepalive },
   );
 }
@@ -736,12 +862,23 @@ function showOutcome(view: GameView, opts?: { persist?: boolean }): void {
   hideAll();
   $("outcomeScreen").hidden = false;
   $("sandboxBar").hidden = false;
+  syncBackToReview();
   const o = view.outcome;
   const text =
     o == null ? "Round cap — no winner." : o === "draw" ? "Draw." : `Player ${o.win === 0 ? "A" : "B"} wins.`;
   $("outcomeText").textContent = text;
+  renderOutcomeHero($("outcomeHero"), view, cat, { human, bottom });
+  if (opts?.persist !== false) playOutcomeSound(view);
   headerView(view, headerModeLabel(), version, null);
   paintSideMana(view, bottom, { acting: null, humanPlanning: false, planManaLeft: null });
+  if (reviewHold) {
+    showCoachPanel();
+    mountCoachGrade("outcome");
+    if (opts?.persist === false) return;
+    persistFinished();
+    return;
+  }
+  mountCoachGrade("panel");
   if (opts?.persist === false) {
     showCoachPanel();
     return;
@@ -778,6 +915,7 @@ function afterPass(): void {
   bottom = player;
   $("table").hidden = false;
   $("sandboxBar").hidden = false;
+  syncBackToReview();
   if (kind === "mulligan") {
     mulliganBits = 0;
     $("mulliganBar").hidden = false;
@@ -812,6 +950,7 @@ function nextMulliganOrPlan(): void {
           $("table").hidden = false;
           $("mulliganBar").hidden = false;
           $("sandboxBar").hidden = false;
+          syncBackToReview();
           paint();
           return;
         }
@@ -828,6 +967,19 @@ function setBotThinking(on: boolean): void {
   setCoachPaused(on);
 }
 
+/** Leave (or start) a planning turn: later Reveal presses for the old turn are ignored. */
+function nextPlanGen(): void {
+  planGen += 1;
+  readyGen = null;
+  ($("readyBtn") as HTMLButtonElement).disabled = false;
+  $("botThinking").textContent = "Bot is thinking…";
+}
+
+function setReadyWaiting(on: boolean): void {
+  ($("readyBtn") as HTMLButtonElement).disabled = on;
+  $("botThinking").textContent = on ? "Bot is thinking, then the round reveals…" : "Bot is thinking…";
+}
+
 function snapshotNow(): string {
   if (!game) throw new Error("no game");
   return game.snapshot();
@@ -838,19 +990,24 @@ function startBotPlan(p: 0 | 1): Promise<void> {
   if (!game || !bot) return Promise.resolve();
   const gen = planGen;
   setBotThinking(true);
-  return bot
-    .plan(god())
-    .then((plan) => {
-      if (gen !== planGen) return;
-      plans[p] = plan;
-      setBotThinking(false);
-    })
-    .catch((e) => {
-      if (gen !== planGen) return;
-      setBotThinking(false);
-      err(String(e));
-      throw e;
-    });
+  return (async () => {
+    const hold = (window as KestrelWindow).__kestrelHoldBotPlan;
+    if (hold) await hold;
+    if (gen !== planGen) return;
+    const plan = await bot.plan(god());
+    if (gen !== planGen) return;
+    plans[p] = plan;
+    if (mode === "vs-bot" && vsBot && vsBot.botPolicy === "strongest") {
+      const entry = takeLastSearchPlan();
+      if (entry) vsBot.search.plans.push(entry);
+    }
+    setBotThinking(false);
+  })().catch((e) => {
+    if (gen !== planGen) return;
+    setBotThinking(false);
+    err(String(e));
+    throw e;
+  });
 }
 
 async function botMulligan(p: 0 | 1): Promise<void> {
@@ -869,7 +1026,7 @@ async function botMulligan(p: 0 | 1): Promise<void> {
 
 function beginPlanning(): void {
   if (!game) return;
-  planGen += 1;
+  nextPlanGen();
   const v = god();
   if (v.phase !== "Plan") {
     paint();
@@ -895,6 +1052,8 @@ function beginPlanning(): void {
     $("planPanel").hidden = false;
     setAdvanceMode("plan");
     $("sandboxBar").hidden = false;
+    syncBackToReview();
+    if (reviewHold) mountCoachGrade("panel");
     $("showBotHandBtn").hidden = false;
     $("showBotHandBtn").textContent = showBotHand ? "Hide bot hand" : "Show bot hand";
     const botP = (1 - (human ?? 0)) as 0 | 1;
@@ -908,14 +1067,49 @@ function beginPlanning(): void {
 async function commitReady(p: 0 | 1): Promise<void> {
   if (mode === "hotseat") {
     if (p === 0) {
+      if (pass) return;
       startPass(1, "plan");
       return;
     }
+    if (readyGen === planGen) return;
+    readyGen = planGen;
+    await doResolve();
+    return;
+  }
+  if (puzzleActive()) {
+    if (readyGen === planGen) return;
+    readyGen = planGen;
+    const answer = answerPuzzle(plans[p]);
+    if (!answer) {
+      readyGen = null;
+      return;
+    }
+    game?.free();
+    game = answer.game;
+    plans[1 - p] = answer.reply;
     await doResolve();
     return;
   }
   if (mode === "vs-bot") {
-    if (botPlanWait) await botPlanWait;
+    if (readyGen === planGen) return;
+    const gen = planGen;
+    readyGen = gen;
+    setReadyWaiting(true);
+    try {
+      if (!botPlanWait) {
+        const botP = (1 - (human ?? 0)) as 0 | 1;
+        botPlanWait = startBotPlan(botP);
+      }
+      await botPlanWait;
+    } catch {
+      if (gen === planGen) {
+        readyGen = null;
+        setReadyWaiting(false);
+        botPlanWait = null;
+      }
+      return;
+    }
+    if (gen !== planGen) return;
     setBotThinking(false);
     await doResolve();
   }
@@ -927,8 +1121,15 @@ async function doResolve(): Promise<void> {
   undoSnap = game.snapshot();
   const startView = god();
   const committed: [Plan, Plan] = [[...plans[0]], [...plans[1]]];
-  if (mode === "vs-bot" && human != null) {
+  if (mode === "vs-bot" && human != null && !reviewHold && !puzzleActive()) {
     addCoachTurn({ round: roundNum, snapshot: undoSnap, plan: committed[human]! });
+  }
+  if (reviewHold && human != null && roundNum === retryGradeRound) {
+    const finding = findingByRound(roundNum);
+    if (finding) {
+      retryGradeAttempt += 1;
+      beginRetryGrade(finding, committed[human]!, retryGradeAttempt);
+    }
   }
   const resolved = JSON.parse(game.resolve(JSON.stringify(plans[0]), JSON.stringify(plans[1]))) as ResolveResult;
   const result = withRevealStart(startView, committed, resolved);
@@ -941,6 +1142,8 @@ async function doResolve(): Promise<void> {
   $("planPanel").hidden = false;
   setAdvanceMode("reveal");
   $("sandboxBar").hidden = false;
+  syncBackToReview();
+  if (reviewHold) mountCoachGrade("panel");
   const note = $("droppedNote");
   if (dropped.length) {
     note.hidden = false;
@@ -1121,6 +1324,7 @@ function openHistory(opts?: { at?: "start" | "end"; round?: number }): void {
   $("planPanel").hidden = false;
   $("revealBar").hidden = false;
   $("sandboxBar").hidden = false;
+  syncBackToReview();
   setAdvanceMode("history");
   showHistoryStep();
 }
@@ -1140,6 +1344,7 @@ function closeHistory(): void {
     $("planPanel").hidden = false;
     $("revealBar").hidden = false;
     $("sandboxBar").hidden = false;
+    syncBackToReview();
     showRevealStep();
     return;
   }
@@ -1150,6 +1355,7 @@ function closeHistory(): void {
     $("table").hidden = false;
     $("watchBar").hidden = false;
     $("sandboxBar").hidden = false;
+    syncBackToReview();
     paint();
     return;
   }
@@ -1158,6 +1364,7 @@ function closeHistory(): void {
   $("table").hidden = false;
   $("planPanel").hidden = false;
   $("sandboxBar").hidden = false;
+  syncBackToReview();
   paint();
 }
 
@@ -1242,11 +1449,21 @@ function showRevealStep(): void {
   paintHands(view, { selectedUid: null, used: [] });
   fillStepList($("stepList"), steps, reveal.i, undefined, botMaskOwner());
   scrollCurrentStepIntoList();
+  if (puzzleActive() && reveal.i >= steps.length - 1) {
+    ($("revealNext") as HTMLButtonElement).disabled = true;
+    showPuzzleVerdict();
+  }
 }
 
 function finishReveal(): void {
   stopRevealAuto();
   const live = liveRevealSteps();
+  if (puzzleActive() && reveal) {
+    // A puzzle ends with its round: stay on the last step.
+    reveal.i = live.length - 1;
+    showRevealStep();
+    return;
+  }
   const onLast = Boolean(reveal && live.length && reveal.i >= live.length - 1);
   const from = onLast && reveal ? (live[reveal.i]?.view ?? null) : null;
   reveal = null;
@@ -1350,8 +1567,56 @@ async function watchTick(): Promise<void> {
 
 function applyPickCommit(play: Play): void {
   plans[acting] = [...plans[acting], play];
+  quietTap = true;
   pick = emptyPick();
   refreshLegal();
+  paint();
+}
+
+/** A click that committed or cancelled a pick; the card popup then stays closed. */
+let quietTap = false;
+
+function planningInput(): boolean {
+  return game != null && !reveal && !pass && !viewingHistory() && !$("planPanel").hidden && $("mulliganBar").hidden;
+}
+
+function pickFor(el: HTMLElement): PickState | null {
+  const uid = Number(el.dataset.uid);
+  if (!el.dataset.uid) return null;
+  if (el.dataset.act === "hand") {
+    return Number(el.dataset.owner) === acting ? { ...emptyPick(), hand: uid } : null;
+  }
+  return Number(el.dataset.p) === acting ? { ...emptyPick(), move: uid } : null;
+}
+
+function canDrag(el: HTMLElement): boolean {
+  if (!planningInput() || (el as HTMLButtonElement).disabled) return false;
+  const next = pickFor(el);
+  return next != null && nextPick(legal, next, acting).t !== "idle";
+}
+
+function pickUp(el: HTMLElement): void {
+  const next = pickFor(el);
+  if (!next) return;
+  pick = next;
+  paint();
+}
+
+/** End of a drag. A lit target takes the same path as clicking it. */
+function dropPick(target: HTMLElement | "board" | null): void {
+  if (!planningInput()) return;
+  if (target instanceof HTMLElement) {
+    target.click();
+    return;
+  }
+  // Plays without a place or target (most spells) go off anywhere on the board.
+  const n = nextPick(legal, pick, acting);
+  if (target === "board" && n.t === "commit") {
+    applyPickCommit(n.play);
+    return;
+  }
+  if (target === "board" && n.t === "choice") return;
+  pick = emptyPick();
   paint();
 }
 
@@ -1372,10 +1637,20 @@ function onTableClick(ev: Event): void {
     }
     if ($("planPanel").hidden) return;
     const uid = Number(t.dataset.uid);
+    if (pick.hand === uid) {
+      quietTap = true;
+      pick = emptyPick();
+      paint();
+      return;
+    }
     pick = { ...emptyPick(), hand: uid };
     const n = nextPick(legal, pick, acting);
     if (n.t === "commit") applyPickCommit(n.play);
-    else paint();
+    else {
+      // Nothing legal to do with this card now: reading it is fine, selecting is not.
+      if (n.t === "idle") pick = emptyPick();
+      paint();
+    }
     return;
   }
   if (act === "space") {
@@ -1386,6 +1661,11 @@ function onTableClick(ev: Event): void {
     if ($("planPanel").hidden) return;
     const n = nextPick(legal, pick, acting);
     if (n.t === "spaces") {
+      if (p !== acting || !n.options.some((o) => o.l === l && o.s === s)) {
+        pick = emptyPick();
+        paint();
+        return;
+      }
       pick = { ...pick, space: { l, s } };
       const n2 = nextPick(legal, pick, acting);
       if (n2.t === "commit") applyPickCommit(n2.play);
@@ -1480,9 +1760,21 @@ function startFromForm(): void {
   bootGame(new Game(seed, deckJson[0], deckJson[1]), { startedFrom: "new" });
 }
 
+function sideNames(): [string, string] {
+  if (mode === "watch") return ["Bot A", "Bot B"];
+  const rival = puzzleActive() ? "Opponent" : "Bot";
+  if (mode === "vs-bot" && human != null) return human === 0 ? ["You", rival] : [rival, "You"];
+  return ["Player A", "Player B"];
+}
+
 function bootGame(
   g: Game,
-  opts?: { keepHistory?: boolean; startedFrom?: "new" | "position" | "replay"; continueSession?: boolean },
+  opts?: {
+    keepHistory?: boolean;
+    startedFrom?: "new" | "position" | "replay";
+    continueSession?: boolean;
+    keepCoach?: boolean;
+  },
 ): void {
   if (!opts?.continueSession) {
     maybeAbandon();
@@ -1513,7 +1805,7 @@ function bootGame(
   watchGen += 1;
   bots = [null, null];
   botPlanWait = null;
-  planGen += 1;
+  nextPlanGen();
   setBotThinking(false);
   if (mode === "watch") {
     bots = [
@@ -1523,6 +1815,9 @@ function bootGame(
     human = null;
     bottom = 0;
     if (!opts?.continueSession) vsBot = null;
+  } else if (puzzleActive()) {
+    bottom = human ?? 0;
+    vsBot = null;
   } else if (mode === "vs-bot") {
     const bp = (1 - (human ?? 0)) as 0 | 1;
     const pol = (
@@ -1545,6 +1840,11 @@ function bootGame(
         seed,
         uploadedFinished: false,
         abandonedSent: false,
+        search: {
+          cores: navigator.hardwareConcurrency || 1,
+          isolated: !!window.crossOriginIsolated,
+          plans: [],
+        },
       };
     }
   } else {
@@ -1554,14 +1854,47 @@ function bootGame(
   hideAll();
   $("watchBar").hidden = mode !== "watch";
   $("showBotHandBtn").hidden = mode !== "vs-bot";
-  if (!opts?.continueSession) {
+  if (!opts?.continueSession && !opts?.keepCoach && !puzzleActive()) {
+    endReviewHold();
     resetCoachForGame({ mode, human, deckInfo });
   }
   syncHistoryBtn();
+  syncBackToReview();
   nextMulliganOrPlan();
 }
 
+/** Plan one round from a puzzle position: no bot, no coach, nothing saved. */
+function startPuzzle(g: Game, seat: 0 | 1): void {
+  mode = "vs-bot";
+  human = seat;
+  showBotHand = false;
+  bootGame(g);
+}
+
+/** Drop whatever game is on the table and everything that belongs to it. */
+function leaveGame(): void {
+  nextPlanGen();
+  botPlanWait = null;
+  setBotThinking(false);
+  maybeAbandon();
+  watchPlaying = false;
+  historyFrom = null;
+  historyCursor = null;
+  endReviewHold();
+  disposeCoach();
+  if (puzzleActive()) {
+    endPuzzle();
+    stopRevealAuto();
+    reveal = null;
+    game?.free();
+    game = null;
+  }
+}
+
 function openRecord(rec: RecordJson): void {
+  nextPlanGen();
+  botPlanWait = null;
+  setBotThinking(false);
   loadedRecord = rec;
   scrub = 0;
   gameHistory = rebuildHistoryFromRecord(rec);
@@ -1698,23 +2031,129 @@ function playFromHere(): void {
   bootGame(g, { keepHistory: true, startedFrom: "replay" });
 }
 
+function syncBackToReview(): void {
+  const btn = $("backToReviewBtn") as HTMLButtonElement;
+  btn.hidden = reviewHold == null;
+}
+
+function stashReview(): void {
+  if (reviewHold || !game || !vsBot || human == null) return;
+  reviewHold = {
+    game,
+    history: gameHistory,
+    vsBot,
+    human,
+    bottom,
+    seed,
+    deckJson,
+    policies,
+    showBotHand,
+    outcomeSaved,
+    loadedRecord,
+    scrollTop: $("outcomeScreen").scrollTop,
+    undoSnap,
+  };
+  game = null;
+}
+
+function endReviewHold(): void {
+  if (!reviewHold) return;
+  try {
+    reviewHold.game.free();
+  } catch {
+    /* already freed */
+  }
+  reviewHold = null;
+  retryFloorRound = null;
+  retryGradeRound = null;
+}
+
+function backToReview(): void {
+  if (!reviewHold) return;
+  stopRevealAuto();
+  nextPlanGen();
+  watchGen += 1;
+  setBotThinking(false);
+  hideCoachGrade();
+  if (game) maybeAbandon();
+  try {
+    game?.free();
+  } catch {
+    /* */
+  }
+  const hold = reviewHold;
+  reviewHold = null;
+  retryFloorRound = null;
+  retryGradeRound = null;
+  game = hold.game;
+  gameHistory = hold.history;
+  vsBot = hold.vsBot;
+  human = hold.human;
+  bottom = hold.bottom;
+  seed = hold.seed;
+  deckJson = hold.deckJson;
+  policies = hold.policies;
+  showBotHand = hold.showBotHand;
+  outcomeSaved = hold.outcomeSaved;
+  loadedRecord = hold.loadedRecord;
+  undoSnap = hold.undoSnap;
+  reveal = null;
+  historyFrom = null;
+  historyCursor = null;
+  bots = [null, null];
+  botPlanWait = null;
+  plans = [[], []];
+  pick = emptyPick();
+  showOutcome(god(), { persist: false });
+  $("outcomeScreen").scrollTop = hold.scrollTop;
+  showCoachPanel();
+  syncHistoryBtn();
+  syncBackToReview();
+}
+
 function playFromCoachRound(round: number): void {
-  if (!game || human == null) return;
-  const rec = currentRecord();
-  const idx = gameHistory.findIndex((h) => h.round === round);
-  if (idx < 0) return;
+  if (human == null) return;
+  if (!reviewHold) {
+    if (!game) return;
+    stashReview();
+  }
+  const source = reviewHold;
+  if (!source) return;
+  cancelRetryGrade();
+  const rec = JSON.parse(source.game.record()) as RecordJson;
+  const idx = source.history.findIndex((h) => h.round === round);
+  if (idx < 0) {
+    if (!game && reviewHold) {
+      game = reviewHold.game;
+      gameHistory = reviewHold.history;
+      vsBot = reviewHold.vsBot;
+      outcomeSaved = reviewHold.outcomeSaved;
+      loadedRecord = reviewHold.loadedRecord;
+      undoSnap = reviewHold.undoSnap;
+      reviewHold = null;
+    }
+    return;
+  }
   const truncated: RecordJson = { ...rec, rounds: rec.rounds.slice(0, idx) };
   const g = Game.fromRecord(JSON.stringify(rec), idx);
   loadedRecord = truncated;
   gameHistory = rebuildHistoryFromRecord(truncated);
+  retryFloorRound = round;
+  retryGradeRound = round;
   mode = "vs-bot";
-  if (vsBot) {
-    ($("modeSelect") as HTMLSelectElement).value = "vs-bot";
-    ($("deckInfoSelect") as HTMLSelectElement).value = vsBot.deckInfo;
-    ($("vsBotPolicy") as HTMLSelectElement).value = vsBot.botPolicy;
-    ($("humanSideSelect") as HTMLSelectElement).value = vsBot.humanSide;
-  }
-  bootGame(g, { keepHistory: true, startedFrom: "replay" });
+  const session = source.vsBot;
+  ($("modeSelect") as HTMLSelectElement).value = "vs-bot";
+  ($("deckInfoSelect") as HTMLSelectElement).value = session.deckInfo;
+  ($("vsBotPolicy") as HTMLSelectElement).value = session.botPolicy;
+  ($("humanSideSelect") as HTMLSelectElement).value = session.humanSide;
+  human = source.human;
+  bottom = source.bottom;
+  seed = source.seed;
+  deckJson = source.deckJson;
+  policies = source.policies;
+  showBotHand = source.showBotHand;
+  bootGame(g, { keepHistory: true, startedFrom: "replay", keepCoach: true });
+  mountCoachGrade("panel");
 }
 
 function bind(): void {
@@ -1856,14 +2295,20 @@ function bind(): void {
     downloadJson(`kestrel-game-${seed}.json`, JSON.stringify(rec));
   });
   $("saveGameOutcomeBtn").addEventListener("click", () => $("saveGameBtn").click());
+  $("backToReviewBtn").addEventListener("click", () => backToReview());
   $("undoRoundBtn").addEventListener("click", () => {
     if (!undoSnap || !game) return;
+    if (retryFloorRound != null) {
+      const last = gameHistory[gameHistory.length - 1];
+      if (!last || last.round < retryFloorRound) return;
+    }
     let over = false;
     try {
       over = god().phase === "Over";
     } catch {
       over = false;
     }
+    const undoneRound = gameHistory[gameHistory.length - 1]?.round;
     if (vsBot) {
       vsBot.undoCount += 1;
       if (over) {
@@ -1872,41 +2317,84 @@ function bind(): void {
           id: newGameId(),
           uploadedFinished: false,
           abandonedSent: false,
+          search: {
+            cores: vsBot.search.cores,
+            isolated: vsBot.search.isolated,
+            plans: [],
+          },
         };
         outcomeSaved = false;
+      } else {
+        const last = vsBot.search.plans[vsBot.search.plans.length - 1];
+        if (last && last.round === undoneRound) vsBot.search.plans.pop();
       }
     }
-    const undoneRound = gameHistory[gameHistory.length - 1]?.round;
     gameHistory = popLastRound(gameHistory);
-    if (undoneRound != null) undoCoachRound(undoneRound);
+    if (reviewHold && undoneRound != null && undoneRound === retryGradeRound) {
+      cancelRetryGrade();
+      forgetFindingGrade(undoneRound);
+    } else if (!reviewHold && undoneRound != null) {
+      undoCoachRound(undoneRound);
+    }
     const rec = game.record();
     const n = (JSON.parse(rec) as RecordJson).rounds.length;
     bootGame(Game.fromRecord(rec, Math.max(0, n - 1)), { keepHistory: true, continueSession: true });
   });
   $("menuBtn").addEventListener("click", () => {
-    maybeAbandon();
-    watchPlaying = false;
-    historyFrom = null;
-    historyCursor = null;
-    disposeCoach();
+    leaveGame();
     hideAll();
     $("startScreen").hidden = false;
+    paintDeckPreviews();
     fillRecent();
     headerView(null, "start", version, null);
   });
   $("outcomeMenuBtn").addEventListener("click", () => $("menuBtn").click());
   $("playFromHereBtn").addEventListener("click", playFromHere);
+  initPuzzles({
+    catalog: () => cat,
+    leave: leaveGame,
+    showList: () => {
+      leaveGame();
+      hideAll();
+      $("puzzleScreen").hidden = false;
+      headerView(null, "puzzles", version, null);
+    },
+    start: startPuzzle,
+    play: (plan) => {
+      plans[acting] = plan;
+      void commitReady(acting);
+    },
+  });
+  $("puzzleBackBtn").addEventListener("click", () => $("menuBtn").click());
   initCoachPanel({
     openHistory,
     playFromRound: playFromCoachRound,
+    backToReview,
     catalog: () => cat,
     humanSeat: () => human,
+    inRetry: () => reviewHold != null,
   });
   syncCoachToggle();
   $("replayBackBtn").addEventListener("click", () => $("menuBtn").click());
   $("roundScrubber").addEventListener("input", () => {
     scrub = Number(($("roundScrubber") as HTMLInputElement).value);
     paintReplay();
+  });
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".mode-tabs button")) {
+    b.addEventListener("click", () => {
+      const sel = $("modeSelect") as HTMLSelectElement;
+      sel.value = b.dataset.mode ?? "vs-bot";
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+  for (const id of ["deckASelect", "deckBSelect", "humanSideSelect"]) {
+    $(id).addEventListener("change", paintDeckPreviews);
+  }
+  $("swapDecksBtn").addEventListener("click", () => {
+    const a = $("deckASelect") as HTMLSelectElement;
+    const b = $("deckBSelect") as HTMLSelectElement;
+    [a.value, b.value] = [b.value, a.value];
+    paintDeckPreviews();
   });
   $("table").addEventListener("click", onTableClick);
   $("planPanel").addEventListener("click", onTableClick);
@@ -1921,6 +2409,10 @@ function bind(): void {
   artToggle.addEventListener("change", () => {
     setArtEnabled(artToggle.checked);
     if (game) paint();
+    if (!$("startScreen").hidden) {
+      paintDeckPreviews();
+      fillRecent();
+    }
   });
   const onAnimToggle = (ev: Event): void => {
     const on = (ev.target as HTMLInputElement).checked;
@@ -1934,6 +2426,7 @@ function bind(): void {
   $("animToggle").addEventListener("change", onAnimToggle);
   $("animToggleLive").addEventListener("change", onAnimToggle);
   syncAnimToggles();
+  initSoundControls();
   window.addEventListener("pagehide", (ev) => {
     maybeAbandon({ keepalive: true });
     // bfcache (`persisted`) freezes workers in place; killing them here
@@ -1960,15 +2453,43 @@ function bind(): void {
     true,
   );
   let tipAnchor: HTMLElement | null = null;
+  /** The side panel's middle, when the panel stands beside the board. */
+  const dockSpot = (): DOMRect | null => {
+    const r = $("planMain").getBoundingClientRect();
+    return r.width >= 180 && r.left > window.innerWidth / 2 ? r : null;
+  };
   const layoutTip = (tip: HTMLElement): void => {
     if (!tipAnchor) return;
     const pad = 8;
+    if (!tipAnchor.isConnected) {
+      // The click that placed the tip may have repainted its card.
+      const uid = tipAnchor.dataset.uid;
+      const again = uid ? document.querySelector<HTMLElement>(`#table [data-uid="${uid}"][data-text]`) : null;
+      if (!again) return placeTip(null);
+      tipAnchor = again;
+    }
     const r = tipAnchor.getBoundingClientRect();
     const tw = tip.offsetWidth;
     const th = tip.offsetHeight;
     let left = r.left;
     let top = r.bottom + 6;
-    if (top + th > window.innerHeight - pad) top = r.top - th - 6;
+    const panel = dockSpot();
+    if (panel && document.querySelector("#board .highlight")) {
+      // Legal targets are lit up: keep the whole board clickable and readable.
+      tip.classList.add("docked");
+      tip.style.left = `${Math.round(panel.left)}px`;
+      tip.style.top = `${Math.round(Math.max(pad, panel.bottom - tip.offsetHeight))}px`;
+      tip.style.width = `${Math.round(panel.width)}px`;
+      return;
+    }
+    tip.classList.remove("docked");
+    tip.style.width = "";
+    if (tipAnchor.closest("#board, .deck-hero")) {
+      // Beside the unit, so the lane it fights in stays visible.
+      left = r.right + 10;
+      if (left + tw > window.innerWidth - pad) left = r.left - tw - 10;
+      top = r.top + r.height / 2 - th / 2;
+    } else if (top + th > window.innerHeight - pad) top = r.top - th - 10;
     if (top < pad) top = pad;
     if (left + tw > window.innerWidth - pad) left = window.innerWidth - pad - tw;
     if (left < pad) left = pad;
@@ -1989,7 +2510,8 @@ function bind(): void {
     const tipStats = t.dataset.tipStats ?? "";
     const tipTemp = t.dataset.tipTemp ?? "";
     const silenced = t.dataset.silenced === "true";
-    const key = `${t.dataset.cardId ?? ""}:${t.dataset.text}:${tipStats}:${tipTemp}:${kind}:${align}:${silenced}`;
+    const notes = t.dataset.tipNotes ?? "";
+    const key = `${notes}:${t.dataset.cardId ?? ""}:${t.dataset.text}:${tipStats}:${tipTemp}:${kind}:${align}:${silenced}`;
     const same = !tip.hidden && tip.dataset.tipKey === key;
     tipAnchor = t;
     tip.hidden = false;
@@ -2010,7 +2532,8 @@ function bind(): void {
       const textClass = silenced ? "tip-text silenced" : "tip-text";
       const silencedNote = silenced ? `<div class="tip-abilities-removed">Abilities removed</div>` : "";
       const statsBlock = tipStats ? `<div class="tip-stats">${esc(tipStats)}</div>` : "";
-      tip.innerHTML = `${art}${nameBlock}${header}${tempBlock}<div class="${textClass}">${body}</div>${silencedNote}${statsBlock}`;
+      const notesBlock = notes ? `<div class="tip-notes">${esc(notes)}</div>` : "";
+      tip.innerHTML = `${art}${nameBlock}${header}${tempBlock}<div class="${textClass}">${body}</div>${silencedNote}${notesBlock}${statsBlock}`;
       const img = tip.querySelector("img.card-art");
       if (img) {
         img.addEventListener("load", () => layoutTip(tip));
@@ -2018,16 +2541,28 @@ function bind(): void {
     }
     layoutTip(tip);
   };
+  const tipFor = (ev: Event): HTMLElement | null => (ev.target as HTMLElement).closest<HTMLElement>("[data-text]");
+  // By touch these fire as echoes of a tap; the click handler below decides instead.
   document.addEventListener("mouseover", (ev) => {
-    placeTip((ev.target as HTMLElement).closest("[data-text]") as HTMLElement | null);
+    if (!lastPointerWasTouch() && !document.body.classList.contains("dragging")) placeTip(tipFor(ev));
   });
   document.addEventListener("focusin", (ev) => {
-    placeTip((ev.target as HTMLElement).closest("[data-text]") as HTMLElement | null);
+    if (!lastPointerWasTouch()) placeTip(tipFor(ev));
   });
   document.addEventListener("click", (ev) => {
-    const t = (ev.target as HTMLElement).closest("[data-text]") as HTMLElement | null;
-    if (t) placeTip(t);
+    const t = tipFor(ev);
+    const played = quietTap;
+    quietTap = false;
+    if (!lastPointerWasTouch()) {
+      if (t && !played) placeTip(t);
+      return;
+    }
+    // A tap that plays or aims keeps the board clear. Any other tap reads the card.
+    const aiming = document.querySelector("#board .highlight") != null;
+    const mulligan = !$("mulliganBar").hidden && t?.dataset.act === "hand";
+    placeTip(played || mulligan || (aiming && !dockSpot()) ? null : t);
   });
+  initGestures($("table"), { canDrag, pickUp, drop: dropPick, read: placeTip });
 }
 
 function syncModeFields(): void {
@@ -2038,6 +2573,11 @@ function syncModeFields(): void {
   $("deckInfoLabel").hidden = !showDeckInfo;
   ($("deckInfoSelect") as HTMLElement).hidden = !showDeckInfo;
   syncDeckInfoLabels();
+  $("showBotHandLabel").hidden = m !== "vs-bot";
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".mode-tabs button")) {
+    b.setAttribute("aria-pressed", String(b.dataset.mode === m));
+  }
+  paintDeckPreviews();
 }
 
 async function main(): Promise<void> {

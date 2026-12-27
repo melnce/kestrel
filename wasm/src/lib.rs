@@ -28,8 +28,18 @@ const APPLY_INFO_MASK: bool = true;
 const STRONGEST_OPTS: &str = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256";
 /// Larger search (~4× pairs). Off in this PR unless `?bigsearch=1` forces it.
 const STRONGEST_OPTS_PAR: &str = "oracle=2,worlds=16,cands=64,anchors=32,mutate=8,mull=256";
+/// Today's options plus a next-round refine of the top mix cells in all 8 worlds.
+const STRONGEST_OPTS_TOP2: &str =
+    "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=8";
 /// Flip to true (one line) after the large setting's strength test finishes.
 const PAR_USES_LARGE_OPTS: bool = false;
+/// On after a paired test of `top2=5,top2w=3` vs today's options (538–461 /
+/// 1,000 games, ~+27 Elo). `top2w=8` vs `top2w=3` at the live setting:
+/// 1,983–1,815–2 over 3,800 games, ~+15 Elo [+4, +26], ~2.35× time/move.
+/// With this flag on, every strongest plan uses [`STRONGEST_OPTS_TOP2`],
+/// including 0 helpers / no SharedArrayBuffer (inline in the bot worker).
+/// `?top2=0` turns top2 off; `?top2=1` forces it.
+const PAR_USES_TOP2: bool = true;
 /// Large options need this many live helpers (plus the coordinator) when
 /// [`PAR_USES_LARGE_OPTS`] is on. `?bigsearch=1` bypasses the gate.
 const MIN_HELPERS_LARGE: u32 = 4;
@@ -41,6 +51,7 @@ const USE_WEIGHTED_PRIOR: bool = false;
 
 mod coach;
 mod par;
+mod puzzles;
 
 thread_local! {
     /// Last matrix/strongest decision (plan, mix, probability bits, value bits).
@@ -492,10 +503,20 @@ impl Inner {
                     _ => unreachable!(),
                 }
             }
-            "strongest" => self.strongest_plan(p, seed, strongest_net(), strongest_pnet())?,
+            "strongest" => self.strongest_play_plan(p, seed, strongest_net(), strongest_pnet())?,
             other => return Err(format!("unknown policy {other}")),
         };
         serde_json::to_string(&plan).map_err(|e| e.to_string())
+    }
+
+    fn strongest_play_plan(
+        &self,
+        p: usize,
+        seed: u64,
+        net: Option<Arc<ValueNet>>,
+        pnet: Option<Arc<PolicyNet>>,
+    ) -> Result<Plan, String> {
+        self.strongest_plan(p, seed, net, pnet)
     }
 
     fn strongest_plan(
@@ -505,8 +526,19 @@ impl Inner {
         net: Option<Arc<ValueNet>>,
         pnet: Option<Arc<PolicyNet>>,
     ) -> Result<Plan, String> {
+        self.strongest_plan_with(p, seed, net, pnet, strongest_opts())
+    }
+
+    fn strongest_plan_with(
+        &self,
+        p: usize,
+        seed: u64,
+        net: Option<Arc<ValueNet>>,
+        pnet: Option<Arc<PolicyNet>>,
+        opts: &str,
+    ) -> Result<Plan, String> {
         let st = policy_state(&self.state, p, seed, self.deck_info);
-        let mut pol = strongest_matrix(seed, self.deck_info, net, pnet)?;
+        let mut pol = strongest_matrix_opts(seed, self.deck_info, net, pnet, opts)?;
         pol.set_scorer(par::wasm_scorer());
         let plan = pol.plan(&st, db(), p, &self.loc_pool);
         remember_search(&pol, &plan);
@@ -554,7 +586,21 @@ pub(crate) fn strongest_matrix(
     net: Option<Arc<ValueNet>>,
     pnet: Option<Arc<PolicyNet>>,
 ) -> Result<MatrixPolicy, String> {
-    let spec = strongest_spec_for(net.is_some());
+    strongest_matrix_opts(seed, deck_info, net, pnet, STRONGEST_OPTS)
+}
+
+pub(crate) fn strongest_matrix_opts(
+    seed: u64,
+    deck_info: DeckInfo,
+    net: Option<Arc<ValueNet>>,
+    pnet: Option<Arc<PolicyNet>>,
+    opts: &str,
+) -> Result<MatrixPolicy, String> {
+    let spec = if net.is_some() {
+        format!("matrix-net:<bundled>@{opts}")
+    } else {
+        format!("matrix@{opts}")
+    };
     let parsed = PolicySpec::parse(&spec)?;
     let opts = parsed
         .matrix_options()
@@ -584,33 +630,51 @@ pub(crate) fn strongest_matrix(
     Ok(pol)
 }
 
-/// Choose today's vs large options from the flag, the test force, and the live pool.
-/// Pure so flipping [`MIN_HELPERS_LARGE`] / [`PAR_USES_LARGE_OPTS`] stays testable.
+/// Choose today's vs large vs top2 options from the flags, test forces, and the live pool.
+/// Pure so flipping the constants stays testable. Coach and mulligan always use
+/// [`STRONGEST_OPTS`]. `skip_top2` is `?top2=0`; `forced_top2` (`?top2=1`) still wins.
+/// When [`PAR_USES_TOP2`] is on, strongest plans use [`STRONGEST_OPTS_TOP2`]
+/// regardless of helper count or isolation.
 fn choose_strongest_opts(
     par_uses_large: bool,
-    forced: bool,
+    forced_large: bool,
+    par_uses_top2: bool,
+    forced_top2: bool,
     par_active: bool,
     helpers: u32,
+    skip_top2: bool,
 ) -> &'static str {
-    if forced {
+    if forced_large {
         return STRONGEST_OPTS_PAR;
     }
-    if par_uses_large && par_active && helpers >= MIN_HELPERS_LARGE {
-        STRONGEST_OPTS_PAR
-    } else {
-        STRONGEST_OPTS
+    if forced_top2 {
+        return STRONGEST_OPTS_TOP2;
     }
+    if par_uses_large && par_active && helpers >= MIN_HELPERS_LARGE {
+        return STRONGEST_OPTS_PAR;
+    }
+    if skip_top2 {
+        return STRONGEST_OPTS;
+    }
+    if par_uses_top2 {
+        return STRONGEST_OPTS_TOP2;
+    }
+    STRONGEST_OPTS
 }
 
 fn strongest_opts() -> &'static str {
     choose_strongest_opts(
         PAR_USES_LARGE_OPTS,
         par::large_requested(),
+        PAR_USES_TOP2,
+        par::top2_requested(),
         par::par_active(),
         par::helpers(),
+        par::skip_top2(),
     )
 }
 
+#[cfg(test)]
 fn strongest_spec_for(has_net: bool) -> String {
     let opts = strongest_opts();
     if has_net {
@@ -1158,6 +1222,10 @@ mod tests {
         serde_json::to_string(&d.raw).unwrap()
     }
 
+    fn last_search_json() -> String {
+        LAST_SEARCH.with(|s| s.borrow().clone().unwrap_or_else(|| "null".into()))
+    }
+
     #[test]
     fn clash_decks_in_bundle_and_sandbox_prior_excludes_them() {
         let b = bundle();
@@ -1629,11 +1697,12 @@ mod tests {
         );
         assert_eq!(
             strongest_spec_for(false),
-            format!("matrix@{STRONGEST_OPTS}")
+            format!("matrix@{STRONGEST_OPTS_TOP2}"),
+            "default strongest plans use top2 even with 0 helpers"
         );
         assert_eq!(
             strongest_spec_for(true),
-            format!("matrix-net:<bundled>@{STRONGEST_OPTS}")
+            format!("matrix-net:<bundled>@{STRONGEST_OPTS_TOP2}")
         );
         let par = PolicySpec::parse(&format!("matrix@{STRONGEST_OPTS_PAR}")).unwrap();
         let po = par.matrix_options().unwrap();
@@ -1643,30 +1712,67 @@ mod tests {
         assert_eq!(po.mutate, 8);
         assert_eq!(po.mull, 256);
         assert!(!PAR_USES_LARGE_OPTS, "large opts stay off in this PR");
+        assert!(PAR_USES_TOP2, "top2 opts are the default strongest search");
         assert_eq!(MIN_HELPERS_LARGE, 4);
-        assert_eq!(choose_strongest_opts(false, false, true, 8), STRONGEST_OPTS);
         assert_eq!(
-            choose_strongest_opts(true, false, false, 0),
+            choose_strongest_opts(false, false, false, false, true, 8, false),
+            STRONGEST_OPTS
+        );
+        assert_eq!(
+            choose_strongest_opts(true, false, false, false, false, 0, false),
             STRONGEST_OPTS,
             "large flag without helpers stays on today's options"
         );
         assert_eq!(
-            choose_strongest_opts(true, false, true, MIN_HELPERS_LARGE - 1),
+            choose_strongest_opts(true, false, false, false, true, MIN_HELPERS_LARGE - 1, false),
             STRONGEST_OPTS
         );
         assert_eq!(
-            choose_strongest_opts(true, false, true, MIN_HELPERS_LARGE),
+            choose_strongest_opts(true, false, false, false, true, MIN_HELPERS_LARGE, false),
             STRONGEST_OPTS_PAR
         );
         assert_eq!(
-            choose_strongest_opts(false, true, false, 0),
+            choose_strongest_opts(false, true, false, false, false, 0, false),
             STRONGEST_OPTS_PAR,
             "?bigsearch=1 forces large even with no helpers"
         );
         assert_eq!(
-            choose_strongest_opts(true, true, false, 0),
+            choose_strongest_opts(true, true, false, false, false, 0, false),
             STRONGEST_OPTS_PAR
         );
+        assert_eq!(
+            choose_strongest_opts(false, false, true, false, false, 0, false),
+            STRONGEST_OPTS_TOP2,
+            "top2 with 0 helpers / no pool"
+        );
+        assert_eq!(
+            choose_strongest_opts(false, false, true, false, true, 2, false),
+            STRONGEST_OPTS_TOP2,
+            "top2 with 2 helpers"
+        );
+        assert_eq!(
+            choose_strongest_opts(false, false, true, false, true, 4, false),
+            STRONGEST_OPTS_TOP2
+        );
+        assert_eq!(
+            choose_strongest_opts(false, false, false, true, false, 0, false),
+            STRONGEST_OPTS_TOP2,
+            "?top2=1 forces top2 even with no helpers"
+        );
+        assert_eq!(
+            choose_strongest_opts(false, false, true, false, false, 0, true),
+            STRONGEST_OPTS,
+            "skip_top2 (?top2=0) stays on today's options"
+        );
+        assert_eq!(
+            choose_strongest_opts(false, false, true, true, false, 0, true),
+            STRONGEST_OPTS_TOP2,
+            "?top2=1 ignores skip_top2"
+        );
+        let t2 = PolicySpec::parse(&format!("matrix@{STRONGEST_OPTS_TOP2}")).unwrap();
+        let t2o = t2.matrix_options().unwrap();
+        assert_eq!(t2o.top2, 5);
+        assert_eq!(t2o.top2w, 8);
     }
 
     /// Sandbox ships `wasm/nets/strongest.json` at build time; a parse failure
@@ -1683,16 +1789,21 @@ mod tests {
         assert_eq!(
             net.kind,
             ArchKind::Set,
-            "sandbox gen13d uses set architecture"
+            "sandbox sibD_big uses set architecture"
         );
         assert_eq!(
-            net.layout_version, 3,
-            "sandbox gen13d uses encoding layout v3"
+            net.layout_version, 4,
+            "sandbox sibD_big uses encoding layout v4 (full view)"
         );
         assert_eq!(
             net.residual_base,
             kestrel_engine::bot::eval::EvalVersion::V1,
-            "gen13d residual_base"
+            "sibD_big residual_base"
+        );
+        assert_eq!(
+            net.meta.get("full_view").and_then(|v| v.as_bool()),
+            Some(true),
+            "sibD_big was trained --full-view"
         );
         let spec_s = strongest_spec();
         assert!(
@@ -1701,8 +1812,61 @@ mod tests {
         );
     }
 
+    /// Layout 4 encodes the opponent's real private cards if fed the raw root.
+    /// Search must go through `policy_state` (sampled worlds) so swapping those
+    /// cards cannot change the plan, mix, or value.
+    #[test]
+    fn bundled_layout4_encodes_private_cards_but_search_does_not_peek() {
+        use kestrel_engine::bot::encode::{encode_layout, Obs, ID_OPP_HAND, N_HAND};
+
+        let net = strongest_net().expect("bundled net");
+        assert_eq!(net.layout_version, 4);
+        let mut found = None;
+        let mut seed = 1u64;
+        while seed < 400 {
+            if let Some(g) = play_to_midgame(seed, 3, 6) {
+                let mut hidden = g.state.clone();
+                if perturb_hidden_p0(&mut hidden) {
+                    found = Some((g, hidden, seed));
+                    break;
+                }
+            }
+            seed += 1;
+        }
+        let (g, hidden, seed) = found.expect("a midgame with swappable hidden cards");
+        let mut obs_a = Obs::default();
+        let mut obs_b = Obs::default();
+        encode_layout(
+            &g.state,
+            db(),
+            0,
+            &net.vocab,
+            &mut obs_a,
+            net.layout_version,
+        );
+        encode_layout(&hidden, db(), 0, &net.vocab, &mut obs_b, net.layout_version);
+        let ha = &obs_a.ids[ID_OPP_HAND..ID_OPP_HAND + N_HAND];
+        let hb = &obs_b.ids[ID_OPP_HAND..ID_OPP_HAND + N_HAND];
+        assert_ne!(
+            ha, hb,
+            "layout-4 encode of the real root must see private opponent cards (seed {seed})"
+        );
+        let plan_seed = 10_000 + seed;
+        let pa = g.bot_plan("strongest", 0, plan_seed).unwrap();
+        let sa = last_search_json();
+        let mut g2 = g.clone();
+        g2.state = hidden;
+        let pb = g2.bot_plan("strongest", 0, plan_seed).unwrap();
+        let sb = last_search_json();
+        assert_eq!(pa, pb, "strongest plan leaked hidden cards seed {seed}");
+        assert_eq!(
+            sa, sb,
+            "strongest mix/value leaked hidden cards seed {seed}"
+        );
+    }
+
     /// Obliterate fixture (`engine/tests/saturate.rs`): sandbox `STRONGEST_OPTS`
-    /// must still win with bundled gen13d (closed deck info, 16 policy seeds).
+    /// must still win with the bundled net (closed deck info, 16 policy seeds).
     #[test]
     fn g437027280_obliterate_16_of_16_with_strongest_opts() {
         use kestrel_engine::plan::Play;
@@ -2174,12 +2338,14 @@ mod tests {
                 );
             }
             let ps_a = g.bot_plan("strongest", 0, plan_seed).unwrap();
+            let search_a = last_search_json();
             let ps_b = g2.bot_plan("strongest", 0, plan_seed).unwrap();
-            if ps_a == ps_b {
+            let search_b = last_search_json();
+            if ps_a == ps_b && search_a == search_b {
                 strongest_ok += 1;
             } else {
                 eprintln!(
-                    "strongest mismatch case {i} seed {seed}: {ps_a} vs {ps_b} (mask={APPLY_INFO_MASK})"
+                    "strongest mismatch case {i} seed {seed}: {ps_a} vs {ps_b} search {search_a} vs {search_b} (mask={APPLY_INFO_MASK})"
                 );
             }
         }

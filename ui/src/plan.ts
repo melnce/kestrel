@@ -147,10 +147,48 @@ export function highlights(next: NextPick, actor: number): Highlight[] {
   return [];
 }
 
-export function describePlay(p: Play, nameOf: (uid: number) => string): string {
-  if (p.play === "unit") return `Play ${nameOf(p.hand)} at L${p.l} S${p.s}`;
-  if (p.play === "spell") return `Cast ${nameOf(p.hand)}`;
-  return `Move ${nameOf(p.unit)} to L${p.l} S${p.s}`;
+export type DescribePlayOpts = {
+  /** Earlier plays in this plan, used to name own units not yet on the board. */
+  prior?: Play[];
+  /** Acting player, so barrier sides are "your" / "enemy". */
+  acting?: number;
+  /**
+   * Visible character name at a space, or null when hidden / empty.
+   * Must not leak face-down or opponent-hidden identity.
+   */
+  nameChar?: (p: number, l: number, s: number) => string | null;
+};
+
+function describeBarrier(p: number, l: number, acting?: number): string {
+  const side =
+    acting == null ? (p === 0 ? "A" : "B") : p === acting ? "your" : "enemy";
+  return `${side} barrier at L${l}`;
+}
+
+export function describeTarget(t: Target, nameOf: (uid: number) => string, opts?: DescribePlayOpts): string {
+  if (t.t === "barrier") return describeBarrier(t.p, t.l, opts?.acting);
+  if (t.t === "space") return `L${t.l} S${t.s}`;
+  const seen = opts?.nameChar?.(t.p, t.l, t.s);
+  if (seen) return seen;
+  if (opts?.prior) {
+    for (const play of opts.prior) {
+      if (play.play === "unit" && play.l === t.l && play.s === t.s && (opts.acting == null || t.p === opts.acting)) {
+        return nameOf(play.hand);
+      }
+    }
+  }
+  return `L${t.l} S${t.s}`;
+}
+
+export function describePlay(p: Play, nameOf: (uid: number) => string, opts?: DescribePlayOpts): string {
+  let base: string;
+  if (p.play === "unit") base = `Play ${nameOf(p.hand)} at L${p.l} S${p.s}`;
+  else if (p.play === "spell") base = `Cast ${nameOf(p.hand)}`;
+  else return `Move ${nameOf(p.unit)} to L${p.l} S${p.s}`;
+  const targets = p.targets;
+  if (!targets.length) return base;
+  const names = targets.map((t) => describeTarget(t, nameOf, opts));
+  return `${base} → ${names.join(", ")}`;
 }
 
 export function ghostSpaces(plan: Plan): { l: number; s: number; hand: number }[] {

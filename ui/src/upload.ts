@@ -30,7 +30,34 @@ export type SandboxMeta = {
   engineVersion: string;
 };
 
-export type GameEnvelope = SandboxMeta & { record: RecordJson };
+export type SearchPlan = {
+  round: number;
+  ms: number;
+  mode: "par" | "inline";
+  helpers: number;
+  top2: boolean;
+  failCount: number;
+};
+
+export type SearchReport = {
+  cores: number;
+  isolated: boolean;
+  plans: SearchPlan[];
+};
+
+export type GameEnvelope = SandboxMeta & { record: RecordJson; search?: SearchReport };
+
+/** Status line after a successful vs-bot upload. */
+export function formatUploadOk(search?: SearchReport | null): string {
+  const plans = search?.plans;
+  if (!plans?.length) return "Game uploaded";
+  const n = plans.length;
+  const full = plans.filter((p) => p.top2).length;
+  const avgS = plans.reduce((a, p) => a + p.ms, 0) / n / 1000;
+  const helpers = Math.max(...plans.map((p) => p.helpers));
+  const moves = full === n ? `all ${n} moves` : `${full} of ${n} moves`;
+  return `Game uploaded. Bot: full search on ${moves}, ${avgS.toFixed(1)} s on average, ${helpers} helpers`;
+}
 
 export type UploadStatus = "uploading" | "ok" | "fail";
 
