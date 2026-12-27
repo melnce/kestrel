@@ -2525,6 +2525,10 @@ def main() -> None:
         t = load_net_json(Path(tp), device, layout, len(vocab))
         if t.residual:
             refuse_residual_eval_mismatch(t.residual_base or EVAL_V1, data["eval"], tp)
+        if uses_features(layout):
+            # net.json holds no feature tables; without them the teacher is a different net.
+            t.set_feature_tables(data["card_features"], data["loc_features"])
+            t.to(device)
         t.eval()
         for q in t.parameters():
             q.requires_grad_(False)
