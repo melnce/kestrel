@@ -1844,7 +1844,8 @@ impl MatrixPolicy {
         }
     }
 
-    /// Throwaway: per world, net value and strong-judge value of the refined cells (in 1/1000).
+    /// Throwaway: per world, net value and small-search values of the refined cells (in 1/1000):
+    /// w2c8 own seat, w2c8 other seat, w1c8 own/other, w2c5 own/other, all as win chance of `me`.
     /// `C round rows cols worlds p.. q.. | net cells | judge cells`, cells ordered world, row, col.
     #[allow(clippy::too_many_arguments)]
     fn top2_cells(
@@ -1871,9 +1872,11 @@ impl MatrixPolicy {
             net: self.value.clone(),
             deck_info: self.deck_info,
             prior: self.prior.as_ref(),
-            sub_worlds: self.top2sw,
-            sub_cands: self.top2c,
+            sub_worlds: 2,
+            sub_cands: 8,
         };
+        let lctx1 = LeafSearchCtx { sub_worlds: 1, sub_cands: 8, net: self.value.clone(), ..lctx };
+        let lctx5 = LeafSearchCtx { sub_worlds: 2, sub_cands: 5, net: self.value.clone(), ..lctx };
         let empty: Plan = Vec::new();
         let (mut a, mut b) = (String::new(), String::new());
         let mil = |x: f32| (x * 1000.0).round() as i32;
@@ -1884,11 +1887,12 @@ impl MatrixPolicy {
                     let tp = theirs[w].get(tj).unwrap_or(&empty);
                     let old = payoffs[w][i][tj];
                     let leaf = crate::bot::score::resolve_leaf_state(&worlds[w], db, me, &mine[i], tp);
-                    let v = if leaf.phase != Phase::Plan {
-                        old
+                    let v: Vec<f32> = if leaf.phase != Phase::Plan {
+                        vec![old; 6]
                     } else {
-                        let jobs: Vec<LeafSearchJob<'_>> = (0..2)
-                            .map(|seat| LeafSearchJob {
+                        let jobs: Vec<LeafSearchJob<'_>> = [me, 1 - me]
+                            .iter()
+                            .map(|&seat| LeafSearchJob {
                                 world: w,
                                 mine: &mine[i],
                                 theirs: tp,
@@ -1896,11 +1900,18 @@ impl MatrixPolicy {
                                 seed: base ^ ((w as u64) << 8 | seat as u64),
                             })
                             .collect();
-                        let v = scorer.score_leaves(&lctx, &jobs);
-                        0.5 * (v[me] + 1.0 - v[1 - me])
+                        [&lctx, &lctx1, &lctx5]
+                            .iter()
+                            .flat_map(|c| {
+                                let v = scorer.score_leaves(c, &jobs);
+                                [v[0], 1.0 - v[1]]
+                            })
+                            .collect()
                     };
                     a += &format!(" {}", mil(old));
-                    b += &format!(" {}", mil(v));
+                    for x in v {
+                        b += &format!(" {}", mil(x));
+                    }
                 }
             }
         }
