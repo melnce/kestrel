@@ -1789,21 +1789,21 @@ mod tests {
         assert_eq!(
             net.kind,
             ArchKind::Set,
-            "sandbox sibA uses set architecture"
+            "sandbox sibD_big uses set architecture"
         );
         assert_eq!(
             net.layout_version, 4,
-            "sandbox sibA uses encoding layout v4 (full view)"
+            "sandbox sibD_big uses encoding layout v4 (full view)"
         );
         assert_eq!(
             net.residual_base,
             kestrel_engine::bot::eval::EvalVersion::V1,
-            "sibA residual_base"
+            "sibD_big residual_base"
         );
         assert_eq!(
             net.meta.get("full_view").and_then(|v| v.as_bool()),
             Some(true),
-            "sibA was trained --full-view"
+            "sibD_big was trained --full-view"
         );
         let spec_s = strongest_spec();
         assert!(
