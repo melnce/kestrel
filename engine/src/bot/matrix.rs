@@ -1694,6 +1694,154 @@ impl MatrixPolicy {
             nq[j] = sq[cj];
         }
         solved.q[0] = nq;
+        if std::env::var_os("TOP2_DIAG").is_some() {
+            self.top2_diag(db, me, worlds, mine, theirs, payoffs, solved, &rows, &cols, scorer);
+        }
+    }
+
+    /// Throwaway: strong-judge value of every plan against the final mix of the other side.
+    /// Worlds 0..top2w (used for the refine) = "A", the rest = "B" (fresh).
+    /// One field per plan: class (r = refined, c = candidate, x = extra) : p : net value : A in 2 worlds : A : B.
+    #[allow(clippy::too_many_arguments)]
+    fn top2_diag(
+        &mut self,
+        db: &CardDb,
+        me: usize,
+        worlds: &[State],
+        mine: &[Plan],
+        theirs: &[Vec<Plan>],
+        payoffs: &[Vec<Vec<f32>>],
+        solved: &Solved,
+        rows: &[usize],
+        cols: &[usize],
+        scorer: &dyn PairScorer,
+    ) {
+        let wa = self.top2w.min(worlds.len());
+        assert!(worlds.len() >= 2 * wa, "TOP2_DIAG needs worlds >= 2*top2w");
+        let mut xr = Rng::new(self.rng.clone().next_u64() ^ 0x5EED);
+        let mut all: Vec<Plan> = mine.to_vec();
+        for pl in candidates(&worlds[0], db, me, 96, &mut xr, &self.weights, None, self.order, 48, None, self.sat) {
+            if !all.contains(&pl) {
+                all.push(pl);
+            }
+        }
+        let top = |v: &[f32]| -> Vec<(usize, f32)> {
+            let mut ix: Vec<usize> = (0..v.len()).filter(|&i| v[i] > 0.03).collect();
+            ix.sort_by(|&a, &b| v[b].partial_cmp(&v[a]).unwrap());
+            ix.truncate(4);
+            let t: f32 = ix.iter().map(|&i| v[i]).sum();
+            ix.into_iter().map(|i| (i, v[i] / t)).collect()
+        };
+        let qs = top(&solved.q[0]);
+        let ps = top(&solved.p);
+        let empty: Plan = Vec::new();
+        let net = self.value.clone();
+        let weights = self.weights.clone();
+        let ctx = ScoreCtx { worlds, db, me, weights: &weights, net: net.as_deref() };
+        let net_ev: Vec<f32> = all
+            .iter()
+            .enumerate()
+            .map(|(i, pl)| {
+                if i < mine.len() {
+                    let mut e = 0.0;
+                    for (w, pay) in payoffs.iter().enumerate() {
+                        for &(j, x) in &qs {
+                            e += x * pay[i][j.min(theirs[w].len().saturating_sub(1))];
+                        }
+                    }
+                    e / worlds.len() as f32
+                } else {
+                    let mix: Vec<Vec<f32>> = theirs
+                        .iter()
+                        .map(|t| {
+                            let mut v = vec![0.0; t.len()];
+                            for &(j, x) in &qs {
+                                let k = j.min(t.len() - 1);
+                                v[k] += x;
+                            }
+                            v
+                        })
+                        .collect();
+                    expected_vs_q_per_world(scorer, &ctx, pl, theirs, &mix)
+                }
+            })
+            .collect();
+        let mut xs: Vec<usize> = (mine.len()..all.len()).collect();
+        xs.sort_by(|&a, &b| net_ev[b].partial_cmp(&net_ev[a]).unwrap());
+        xs.truncate(20);
+        let ours: Vec<usize> = (0..mine.len()).chain(xs).collect();
+        let pool = self.t2_pool.clone();
+        let base = xr.next_u64();
+        // value for me of one (own plan, opp column) cell in world w
+        let mut memo: std::collections::HashMap<(usize, usize, usize), f32> = Default::default();
+        let mut want: Vec<(usize, usize, usize)> = Vec::new();
+        for w in 0..2 * wa {
+            for &i in &ours {
+                for &(j, _) in &qs {
+                    want.push((w, i, j.min(theirs[w].len().saturating_sub(1))));
+                }
+            }
+            for &(i, _) in &ps {
+                for j in 0..solved.q[0].len() {
+                    want.push((w, i, j.min(theirs[w].len().saturating_sub(1))));
+                }
+            }
+        }
+        want.sort_unstable();
+        want.dedup();
+        let lctx = LeafSearchCtx {
+            worlds,
+            db,
+            me,
+            loc_pool: &pool,
+            weights: &self.weights,
+            net: self.value.clone(),
+            deck_info: self.deck_info,
+            prior: self.prior.as_ref(),
+            sub_worlds: self.top2sw,
+            sub_cands: self.top2c,
+        };
+        for &(w, i, j) in &want {
+            let tp = theirs[w].get(j).unwrap_or(&empty);
+            let leaf = crate::bot::score::resolve_leaf_state(&worlds[w], db, me, &all[i], tp);
+            let v = if leaf.phase != Phase::Plan {
+                crate::bot::leaf_value(&leaf, db, me, &self.weights, self.value.as_deref())
+            } else {
+                let jobs: Vec<LeafSearchJob<'_>> = (0..2)
+                    .map(|seat| LeafSearchJob {
+                        world: w,
+                        mine: &all[i],
+                        theirs: tp,
+                        seat,
+                        seed: base ^ ((w as u64) << 8 | seat as u64),
+                    })
+                    .collect();
+                let v = scorer.score_leaves(&lctx, &jobs);
+                0.5 * (v[me] + 1.0 - v[1 - me])
+            };
+            memo.insert((w, i, j), v);
+        }
+        let ev = |ws: std::ops::Range<usize>, f: &dyn Fn(usize) -> f32| {
+            let n = ws.len() as f32;
+            ws.map(f).sum::<f32>() / n
+        };
+        let cl = |w: usize, j: usize| j.min(theirs[w].len().saturating_sub(1));
+        let mut out = String::new();
+        for &i in &ours {
+            let f = |w: usize| qs.iter().map(|&(j, x)| x * memo[&(w, i, cl(w, j))]).sum::<f32>();
+            let c = if rows.contains(&i) { 'r' } else if i < mine.len() { 'c' } else { 'x' };
+            let p = if i < mine.len() { solved.p[i] } else { 0.0 };
+            out += &format!(" {c}:{p:.3}:{:.4}:{:.4}:{:.4}:{:.4}", net_ev[i], ev(0..2.min(wa), &f), ev(0..wa, &f), ev(wa..2 * wa, &f));
+        }
+        out += " |";
+        let a = pool_payoffs(payoffs);
+        for j in 0..solved.q[0].len() {
+            let f = |w: usize| ps.iter().map(|&(i, x)| x * memo[&(w, i, cl(w, j))]).sum::<f32>();
+            let nv: f32 = ps.iter().map(|&(i, x)| x * a[i][j]).sum();
+            let c = if cols.contains(&j) { 'r' } else { 'c' };
+            out += &format!(" {c}:{:.3}:{nv:.4}:{:.4}:{:.4}:{:.4}", solved.q[0][j], ev(0..2.min(wa), &f), ev(0..wa, &f), ev(wa..2 * wa, &f));
+        }
+        println!("D {} {}{}", worlds[0].round, want.len(), out);
     }
 
     fn oracle_round(

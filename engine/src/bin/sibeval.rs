@@ -1017,6 +1017,14 @@ fn teacher_noise_one(
     if st.phase != Phase::Plan || st.outcome.is_some() {
         return None;
     }
+    if std::env::var_os("TOP2_DIAG").is_some() {
+        let o = MatrixOptions::parse("oracle=2,worlds=16,cands=32,anchors=16,mutate=8,top2=5,top2w=8").unwrap();
+        let mut m = teacher_search_policy(rng.next_u64(), net);
+        m.apply_options(&o);
+        let seat = rng.below(2) as usize;
+        let _ = m.plan(&st, db, seat, loc_pool);
+        return Some((0.0, 0.0));
+    }
     let a = pa.plan(&st, db, 0, loc_pool);
     let mix_a = pa.last_mix()?;
     let b = pb.plan(&st, db, 1, loc_pool);
