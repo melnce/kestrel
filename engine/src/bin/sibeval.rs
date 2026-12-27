@@ -1017,8 +1017,9 @@ fn teacher_noise_one(
     if st.phase != Phase::Plan || st.outcome.is_some() {
         return None;
     }
-    if std::env::var_os("TOP2_DIAG").is_some() {
-        let o = MatrixOptions::parse("oracle=2,worlds=16,cands=32,anchors=16,mutate=8,top2=5,top2w=8").unwrap();
+    if std::env::var_os("TOP2_DIAG").is_some() || std::env::var_os("TOP2_CELLS").is_some() {
+        let w = if std::env::var_os("TOP2_CELLS").is_some() { 48 } else { 16 };
+        let o = MatrixOptions::parse(&format!("oracle=2,worlds={w},cands=32,anchors=16,mutate=8,top2=5,top2w=8")).unwrap();
         let mut m = teacher_search_policy(rng.next_u64(), net);
         m.apply_options(&o);
         let seat = rng.below(2) as usize;

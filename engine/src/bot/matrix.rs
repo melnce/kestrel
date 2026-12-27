@@ -1836,9 +1836,77 @@ impl MatrixPolicy {
             nq[j] = sq[cj];
         }
         solved.q[0] = nq;
+        if std::env::var_os("TOP2_CELLS").is_some() {
+            self.top2_cells(db, me, worlds, mine, theirs, payoffs, solved, &rows, &cols, scorer);
+        }
         if std::env::var_os("TOP2_DIAG").is_some() {
             self.top2_diag(db, me, worlds, mine, theirs, payoffs, solved, &rows, &cols, scorer);
         }
+    }
+
+    /// Throwaway: per world, net value and strong-judge value of the refined cells (in 1/1000).
+    /// `C round rows cols worlds p.. q.. | net cells | judge cells`, cells ordered world, row, col.
+    #[allow(clippy::too_many_arguments)]
+    fn top2_cells(
+        &self,
+        db: &CardDb,
+        me: usize,
+        worlds: &[State],
+        mine: &[Plan],
+        theirs: &[Vec<Plan>],
+        payoffs: &[Vec<Vec<f32>>],
+        solved: &Solved,
+        rows: &[usize],
+        cols: &[usize],
+        scorer: &dyn PairScorer,
+    ) {
+        let pool = self.t2_pool.clone();
+        let base = self.rng.clone().next_u64() ^ 0xCE11;
+        let lctx = LeafSearchCtx {
+            worlds,
+            db,
+            me,
+            loc_pool: &pool,
+            weights: &self.weights,
+            net: self.value.clone(),
+            deck_info: self.deck_info,
+            prior: self.prior.as_ref(),
+            sub_worlds: self.top2sw,
+            sub_cands: self.top2c,
+        };
+        let empty: Plan = Vec::new();
+        let (mut a, mut b) = (String::new(), String::new());
+        let mil = |x: f32| (x * 1000.0).round() as i32;
+        for w in 0..worlds.len() {
+            for &i in rows {
+                for &j in cols {
+                    let tj = theirs[w].len().saturating_sub(1).min(j);
+                    let tp = theirs[w].get(tj).unwrap_or(&empty);
+                    let old = payoffs[w][i][tj];
+                    let leaf = crate::bot::score::resolve_leaf_state(&worlds[w], db, me, &mine[i], tp);
+                    let v = if leaf.phase != Phase::Plan {
+                        old
+                    } else {
+                        let jobs: Vec<LeafSearchJob<'_>> = (0..2)
+                            .map(|seat| LeafSearchJob {
+                                world: w,
+                                mine: &mine[i],
+                                theirs: tp,
+                                seat,
+                                seed: base ^ ((w as u64) << 8 | seat as u64),
+                            })
+                            .collect();
+                        let v = scorer.score_leaves(&lctx, &jobs);
+                        0.5 * (v[me] + 1.0 - v[1 - me])
+                    };
+                    a += &format!(" {}", mil(old));
+                    b += &format!(" {}", mil(v));
+                }
+            }
+        }
+        let p: String = rows.iter().map(|&i| format!(" {}", mil(solved.p[i]))).collect();
+        let q: String = cols.iter().map(|&j| format!(" {}", mil(solved.q[0][j]))).collect();
+        println!("C {} {} {} {}{p}{q} |{a} |{b}", worlds[0].round, rows.len(), cols.len(), worlds.len());
     }
 
     /// Throwaway: strong-judge value of every plan against the final mix of the other side.
