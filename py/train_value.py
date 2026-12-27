@@ -54,6 +54,7 @@ from value_arch import (
     join_layout4_batch,
     load_init,
     log_loss,
+    load_net_json,
     logit_prob_t,
     is_set_kind,
     n_parameters,
@@ -2276,7 +2277,31 @@ def main() -> None:
         metavar="DIR",
         help="extra dirs that supply only sibling rows (their normal rows are excluded from the normal loss)",
     )
+    ap.add_argument(
+        "--distill",
+        nargs="+",
+        default=None,
+        metavar="NET",
+        help="teacher net.json files; train targets move towards the sigmoid of their mean logit",
+    )
+    ap.add_argument(
+        "--distill-w",
+        type=float,
+        default=0.5,
+        metavar="W",
+        help="teacher share of the normal-row target, 0..1 (default 0.5; only with --distill)",
+    )
+    ap.add_argument(
+        "--distill-sib-w",
+        type=float,
+        default=0.5,
+        metavar="W",
+        help="teacher share of the sibling-row target, 0..1 (default 0.5; only with --distill)",
+    )
     args = ap.parse_args()
+    for w in (args.distill_w, args.distill_sib_w):
+        if not 0.0 <= w <= 1.0:
+            ap.error("--distill-w and --distill-sib-w must be in [0, 1]")
     if args.sib_data:
         args.siblings = True
     apply_init_arch_defaults(args)
@@ -2495,12 +2520,38 @@ def main() -> None:
         )
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=args.weight_decay)
 
+    teachers = []
+    for tp in args.distill or []:
+        t = load_net_json(Path(tp), device, layout, len(vocab))
+        if t.residual:
+            refuse_residual_eval_mismatch(t.residual_base or EVAL_V1, data["eval"], tp)
+        t.eval()
+        for q in t.parameters():
+            q.requires_grad_(False)
+        teachers.append(t)
+    if teachers:
+        print(
+            f"distill {len(teachers)} teachers  w {args.distill_w}  sib-w {args.distill_sib_w}: "
+            + " ".join(args.distill)
+        )
+
+    def _soften(y, dense, ids, hand, w):
+        """Blend targets with the teachers. Validation always scores the plain targets."""
+        if not teachers or w == 0.0:
+            return y
+        with torch.no_grad():
+            z = sum(
+                logit_prob_t(t.predict_proba(dense, ids, hand_eval=hand)) for t in teachers
+            ) / len(teachers)
+            return (1.0 - w) * y + w * torch.sigmoid(z)
+
     def _sib_losses(batch):
         s_dense, s_ids, s_y, s_hand, s_root, s_seat, s_opp = batch
         s_dense = s_dense.to(device)
         s_ids = s_ids.to(device)
         s_y = s_y.to(device)
         s_hand = s_hand.to(device)
+        s_y = _soften(s_y, s_dense, s_ids, s_hand, args.distill_sib_w)
         logit = model(s_dense, s_ids, id_dropout=id_dropout)
         if residual:
             logit = logit + logit_prob_t(s_hand)
@@ -2527,6 +2578,7 @@ def main() -> None:
             ids = ids.to(device)
             y = y.to(device)
             hand = hand.to(device)
+            y = _soften(y, dense, ids, hand, args.distill_w)
             opt.zero_grad(set_to_none=True)
             logit = model(dense, ids, id_dropout=id_dropout)
             if residual:
@@ -2706,6 +2758,9 @@ def main() -> None:
         "sib_rank": sib_w2 if args.siblings else None,
         "sib_ratio": sib_ratio if args.siblings else None,
         "sib_data": [str(d) for d in sib_data_dirs] if sib_data_dirs else None,
+        "distill": args.distill,
+        "distill_w": args.distill_w if args.distill else None,
+        "distill_sib_w": args.distill_sib_w if args.distill else None,
         "sib_val_level": sib_val_level,
         "sib_val_rank": sib_val_rank,
         "sib_val_corr": sib_val_corr,
