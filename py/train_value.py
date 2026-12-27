@@ -2522,7 +2522,9 @@ def main() -> None:
 
     teachers = []
     for tp in args.distill or []:
-        t = load_net_json(Path(tp), device, layout, len(vocab))
+        # Building a net draws random numbers; keep the run's own random state.
+        with torch.random.fork_rng():
+            t = load_net_json(Path(tp), device, layout, len(vocab))
         if t.residual:
             refuse_residual_eval_mismatch(t.residual_base or EVAL_V1, data["eval"], tp)
         if uses_features(layout):
