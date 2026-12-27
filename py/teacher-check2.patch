@@ -1,0 +1,95 @@
+diff --git a/engine/src/bin/sibeval.rs b/engine/src/bin/sibeval.rs
+index a401f3b..2f0700e 100644
+--- a/engine/src/bin/sibeval.rs
++++ b/engine/src/bin/sibeval.rs
+@@ -1025,6 +1025,7 @@ fn teacher_noise_one(
+     let p1 = pick_sibling_plans(&b, &mix_b.0, 3, &mut rng)?;
+     let chance = rng.next_u64();
+     let share_seeds = [rng.next_u64(), rng.next_u64()];
++    let mut cols: Vec<usize> = Vec::new();
+     let mut leaves: Vec<State> = Vec::new();
+     for i in 0..p0.len() {
+         for j in 0..p1.len() {
+@@ -1035,48 +1036,47 @@ fn teacher_noise_one(
+                 continue;
+             }
+             leaves.push(leaf);
++            cols.push(j);
+         }
+     }
+     if leaves.len() < 2 {
+         return None;
+     }
+     let me = 0usize;
+-    let mut mean8 = vec![0.0f64; leaves.len()];
+-    for (li, leaf) in leaves.iter().enumerate() {
+-        let mut acc = 0.0f64;
+-        for r in 0..repeats {
+-            let s0 = seed
+-                ^ g.wrapping_mul(0xA24B_A94C)
+-                ^ ((li as u64 + 1) * 0x9E37)
+-                ^ ((r as u64 + 1) * 0xD1B5);
+-            let s1 = s0.rotate_left(17) ^ 0xC0FF_EE;
+-            let mut qa = teacher_search_policy(s0, net);
+-            let mut qb = teacher_search_policy(s1, net);
+-            let _ = qa.plan(leaf, db, 0, loc_pool);
+-            let _ = qb.plan(leaf, db, 1, loc_pool);
+-            acc += leaf_target(&qa, &qb, me) as f64;
++    let lv: Vec<State> = (0..leaves.len()).filter(|&k| cols[k] == cols[0]).map(|k| leaves[k].clone()).collect();
++    if lv.len() < 2 { return None; }
++    let w0 = kestrel_engine::bot::eval::EvalWeights::default();
++    let nv: Vec<f64> = lv.iter().map(|l| {
++        let a = kestrel_engine::bot::leaf_value(l, db, 0, &w0, Some(net.as_ref()));
++        let b = kestrel_engine::bot::leaf_value(l, db, 1, &w0, Some(net.as_ref()));
++        0.5 * (a as f64 + 1.0 - b as f64) }).collect();
++    let j = |v: &[f64]| v.iter().map(|x| format!("{x:.4}")).collect::<Vec<_>>().join(",");
++    let mut line = format!("T {g} {} {}", st.round, j(&nv));
++    let specs: [(&str, u64); 5] = [("worlds=2,cands=8", 8), ("worlds=2,cands=8", 32), ("worlds=4,cands=24,anchors=12", 8),
++        ("worlds=2,cands=8,top2=2,top2w=1", 8), ("worlds=2,cands=8,top2=3,top2w=2", 4)];
++    for (sp, reps) in specs.iter() {
++        let o = MatrixOptions::parse(sp).unwrap();
++        let t = Instant::now();
++        let mut out = Vec::new();
++        for l in &lv {
++            let mut acc = 0.0;
++            for r in 0..*reps {
++                let mk = |s: u64| { let mut m = teacher_search_policy(s, net); m.apply_options(&o); m };
++                let mut qa = mk(share_seeds[0].wrapping_add(r * 7919));
++                let mut qb = mk(share_seeds[1].wrapping_add(r * 7919));
++                let _ = qa.plan(l, db, 0, loc_pool);
++                let _ = qb.plan(l, db, 1, loc_pool);
++                acc += leaf_target(&qa, &qb, me) as f64;
++            }
++            out.push(acc / *reps as f64);
+         }
+-        mean8[li] = acc / repeats as f64;
+-    }
+-    // Advancing RNG: one policy pair walks the grid.
+-    let mut adv_a = teacher_search_policy(share_seeds[0], net);
+-    let mut adv_b = teacher_search_policy(share_seeds[1], net);
+-    let mut resid_adv = Vec::with_capacity(leaves.len());
+-    for (li, leaf) in leaves.iter().enumerate() {
+-        let _ = adv_a.plan(leaf, db, 0, loc_pool);
+-        let _ = adv_b.plan(leaf, db, 1, loc_pool);
+-        resid_adv.push(leaf_target(&adv_a, &adv_b, me) as f64 - mean8[li]);
++        line += &format!(" {}@{:.0}", j(&out), t.elapsed().as_secs_f64() * 1000.0 / lv.len() as f64);
+     }
+-    // Shared seeds: reseed to the same pair before every leaf.
+-    let mut sh_a = teacher_search_policy(share_seeds[0], net);
+-    let mut sh_b = teacher_search_policy(share_seeds[1], net);
+-    let mut resid_sh = Vec::with_capacity(leaves.len());
+-    for (li, leaf) in leaves.iter().enumerate() {
+-        sh_a.reseed(share_seeds[0]);
+-        sh_b.reseed(share_seeds[1]);
+-        let _ = sh_a.plan(leaf, db, 0, loc_pool);
+-        let _ = sh_b.plan(leaf, db, 1, loc_pool);
+-        resid_sh.push(leaf_target(&sh_a, &sh_b, me) as f64 - mean8[li]);
++    let ps: Vec<Vec<f32>> = lv.iter().map(|l| playout_leaf(l, db, loc_pool, me, repeats, net, chance ^ 0x77)).collect();
++    for h in 0..2 {
++        let v: Vec<f64> = ps.iter().map(|p| { let x: Vec<f64> = p.iter().skip(h).step_by(2).map(|&q| q as f64).collect(); x.iter().sum::<f64>() / x.len() as f64 }).collect();
++        line += &format!(" {}", j(&v));
+     }
+-    Some((sample_var(&resid_adv), sample_var(&resid_sh)))
++    println!("{line}");
++    Some((0.0, 0.0))
+ }
