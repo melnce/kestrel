@@ -192,6 +192,11 @@ pub struct ValueNet {
     id_leg: usize,
     /// Ensemble members. Empty for a single net.
     pub members: Vec<ValueNet>,
+    /// For ensemble member `i`: true when that member can reuse member `i-1`'s
+    /// encoded `Obs` (same `layout_version` and `vocab.strings`). Decided at
+    /// load so `leaf_score` does not compare vocab string lists on every leaf.
+    /// Empty for a single net. `reuse_obs[0]` is always false.
+    reuse_obs: Vec<bool>,
 }
 
 impl std::fmt::Debug for ValueNet {
@@ -292,7 +297,17 @@ impl ValueNet {
                 return Err(format!("nested ensemble at member {i}").into());
             }
         }
+        let reuse_obs: Vec<bool> = members
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                i > 0
+                    && m.layout_version == members[i - 1].layout_version
+                    && m.vocab.strings == members[i - 1].vocab.strings
+            })
+            .collect();
         let mut ens = members[0].clone();
+        ens.reuse_obs = reuse_obs;
         ens.members = members;
         Ok(ens)
     }
@@ -601,6 +616,7 @@ impl ValueNet {
             id_opp_gy,
             id_leg,
             members: Vec::new(),
+            reuse_obs: Vec::new(),
         })
     }
 
@@ -641,19 +657,28 @@ impl ValueNet {
         let mut sum = 0.0f32;
         let mut obs = Obs::default();
         let mut encoded = false;
+        // One hand-eval per distinct residual_base; logits are still added
+        // in member order so the mean stays bit-identical.
+        let mut residual_logit: [Option<f32>; 2] = [None, None];
         for i in 0..self.members.len() {
             let m = &self.members[i];
-            let reuse = encoded
-                && self.members[i - 1].layout_version == m.layout_version
-                && self.members[i - 1].vocab.strings == m.vocab.strings;
+            let reuse = encoded && self.reuse_obs.get(i).copied().unwrap_or(false);
             if !reuse {
                 encode_layout(st, db, me, &m.vocab, &mut obs, m.layout_version);
                 encoded = true;
             }
             let mut z = m.logit(&obs);
             if m.residual {
-                let h = crate::bot::eval::evaluate_weighted(st, db, me, &m.residual_base.weights());
-                z += logit_prob(h);
+                let slot = match m.residual_base {
+                    EvalVersion::V1 => 0,
+                    EvalVersion::V2 => 1,
+                };
+                let lp = *residual_logit[slot].get_or_insert_with(|| {
+                    let h =
+                        crate::bot::eval::evaluate_weighted(st, db, me, &m.residual_base.weights());
+                    logit_prob(h)
+                });
+                z += lp;
             }
             sum += z;
         }
@@ -1147,6 +1172,7 @@ impl ValueNet {
             id_opp_gy: id_opp_gy_for(layout),
             id_leg: id_leg_for(layout),
             members: Vec::new(),
+            reuse_obs: Vec::new(),
         })
     }
 

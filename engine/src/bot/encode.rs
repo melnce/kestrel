@@ -5,6 +5,7 @@
 //! (sampled worlds, never the real hidden state at search time). See
 //! `docs/value-net.md`. Layouts 1–3 stay bit-identical.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 use crate::bot::features::{
@@ -785,6 +786,26 @@ fn fill_own_hand(
     }
 }
 
+thread_local! {
+    /// Per-db `CardSynergy` table. Pure function of `CardDef`, so it does not
+    /// leak between nets or games; keyed by `CardDb::instance_id`.
+    static CARD_SYNERGY: RefCell<(u32, Vec<CardSynergy>)> = const { RefCell::new((0, Vec::new())) };
+}
+
+fn card_synergy(db: &CardDb, id: CardId) -> CardSynergy {
+    CARD_SYNERGY.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.0 != db.instance_id() || slot.1.len() != db.cards.len() {
+            slot.0 = db.instance_id();
+            slot.1 = db.cards.iter().map(CardSynergy::of).collect();
+        }
+        slot.1
+            .get(id as usize)
+            .copied()
+            .unwrap_or_else(|| CardSynergy::of(db.card(id)))
+    })
+}
+
 fn encode_synergy(st: &State, db: &CardDb, me: usize, opp: usize, dest: &mut [f32]) {
     debug_assert!(dest.len() >= SYNERGY_DENSE);
     let mut own_board_align = [0.0f32; N_ALIGN];
@@ -799,7 +820,7 @@ fn encode_synergy(st: &State, db: &CardDb, me: usize, opp: usize, dest: &mut [f3
     for l in 0..LOCATIONS {
         for s in 0..SPACES {
             if let Some(u) = &st.board[me][l][s] {
-                let syn = CardSynergy::of(db.card(u.card));
+                let syn = card_synergy(db, u.card);
                 own_board_align[syn.align] += 1.0;
                 for (i, on) in syn.board_trigs.iter().enumerate() {
                     if *on {
@@ -808,7 +829,7 @@ fn encode_synergy(st: &State, db: &CardDb, me: usize, opp: usize, dest: &mut [f3
                 }
             }
             if let Some(u) = &st.board[opp][l][s] {
-                let syn = CardSynergy::of(db.card(u.card));
+                let syn = card_synergy(db, u.card);
                 opp_board_align[syn.align] += 1.0;
                 for (i, on) in syn.board_trigs.iter().enumerate() {
                     if *on {
@@ -819,7 +840,7 @@ fn encode_synergy(st: &State, db: &CardDb, me: usize, opp: usize, dest: &mut [f3
         }
     }
     for h in &st.players[me].hand {
-        let syn = CardSynergy::of(db.card(h.card));
+        let syn = card_synergy(db, h.card);
         for (i, on) in syn.enablers.iter().enumerate() {
             if *on {
                 hand_enabler[i] += 1.0;
@@ -833,7 +854,7 @@ fn encode_synergy(st: &State, db: &CardDb, me: usize, opp: usize, dest: &mut [f3
     }
     for &id in &st.players[me].deck {
         let c = db.card(id);
-        let syn = CardSynergy::of(c);
+        let syn = card_synergy(db, id);
         deck_align[syn.align] += 1.0;
         match c.kind {
             Kind::Unit => deck_kind[0] += 1.0,
@@ -892,6 +913,18 @@ fn fill_sorted_multiset(cards: &[CardId], db: &CardDb, vocab: &Vocab, dest: &mut
             dest[i] = vocab.card(db, id);
         }
         dest[..cards.len()].sort_unstable();
+        return;
+    }
+    // Overflow is rare (gy > 40). Keep a stack buffer so the leaf encoder
+    // does not heap-allocate; fall back to Vec only past this cap.
+    const CAP: usize = 128;
+    if cards.len() <= CAP {
+        let mut buf = [0u16; CAP];
+        for (i, &id) in cards.iter().enumerate() {
+            buf[i] = vocab.card(db, id);
+        }
+        buf[..cards.len()].sort_unstable();
+        dest.copy_from_slice(&buf[..dest.len()]);
         return;
     }
     let mut v: Vec<u16> = cards.iter().map(|&id| vocab.card(db, id)).collect();

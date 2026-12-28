@@ -837,6 +837,113 @@ fn ensemble_two_nets_is_sigmoid_mean_logits_including_mixed_residual() {
     );
 }
 
+fn retarget_vocab(json: &str, vocab: &[&str]) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(json).unwrap();
+    v["vocab"] = serde_json::json!(vocab);
+    let n = vocab.len();
+    let e = v["arch"]["emb"].as_u64().unwrap() as usize;
+    let z = vec![vec![0.0f32; e]; n];
+    for key in [
+        "emb_board",
+        "emb_loc",
+        "emb_hand",
+        "emb_deck",
+        "emb_own_gy",
+        "emb_opp_gy",
+        "emb_leg",
+        "emb_opp_deck",
+    ] {
+        if v["weights"].get(key).is_some() {
+            v["weights"][key] = serde_json::json!(z.clone());
+        }
+    }
+    v.to_string()
+}
+
+fn assert_ensemble_mean_bits(
+    ens: &ValueNet,
+    a: &ValueNet,
+    b: &ValueNet,
+    db: &kestrel_engine::db::CardDb,
+    states: &[State],
+    label: &str,
+) {
+    assert_eq!(ens.members.len(), 2, "{label}");
+    let w = EvalWeights::default();
+    assert!(
+        states.len() >= 500,
+        "{label}: need 500 positions, got {}",
+        states.len()
+    );
+    let mut saw_diff = false;
+    for (i, st) in states.iter().enumerate() {
+        for me in 0..2 {
+            let z_a = member_logit(a, st, db, me);
+            let z_b = member_logit(b, st, db, me);
+            let want = sigmoid(0.5 * (z_a + z_b));
+            let got = leaf_value(st, db, me, &w, Some(ens));
+            assert_eq!(
+                got.to_bits(),
+                want.to_bits(),
+                "{label} state {i} me {me}: got {got} ({:#x}) want {want} ({:#x}) za={z_a} zb={z_b}",
+                got.to_bits(),
+                want.to_bits()
+            );
+            if (z_a - z_b).abs() > 1e-4 {
+                saw_diff = true;
+            }
+        }
+    }
+    assert!(
+        saw_diff,
+        "{label}: members must disagree on some state so the mean is observable"
+    );
+}
+
+#[test]
+fn ensemble_leaf_score_matches_member_mean_bits_same_and_different_vocab() {
+    let base = tiny_json(zeros_matrix(2, in_dim(2)), vec![0.0, 0.0], Vec::new());
+    let biased = perturb_output_bias(&base, 0.75);
+    let same = ValueNet::from_json(&ensemble_json(&[base.clone(), biased.clone()])).unwrap();
+    let a = ValueNet::from_json(&base).unwrap();
+    let b = ValueNet::from_json(&biased).unwrap();
+
+    let va = retarget_vocab(&base, &["", "<unknown>", "<unrevealed>", "king-arthur"]);
+    let vb = retarget_vocab(
+        &perturb_output_bias(&base, -0.4),
+        &["", "<unknown>", "<unrevealed>", "musketeer", "zz-extra"],
+    );
+    let diff = ValueNet::from_json(&ensemble_json(&[va.clone(), vb.clone()])).unwrap();
+    let da = ValueNet::from_json(&va).unwrap();
+    let db_net = ValueNet::from_json(&vb).unwrap();
+    assert_ne!(da.vocab.strings, db_net.vocab.strings);
+
+    let r1 = tiny_residual_json(Some("eval_v1"));
+    let r2 = perturb_output_bias(&tiny_residual_json(Some("eval_v2")), 0.35);
+    let mixed = ValueNet::from_json(&ensemble_json(&[r1.clone(), r2.clone()])).unwrap();
+    let ra = ValueNet::from_json(&r1).unwrap();
+    let rb = ValueNet::from_json(&r2).unwrap();
+    assert_ne!(ra.residual_base, rb.residual_base);
+
+    let r1b = perturb_output_bias(&tiny_residual_json(Some("eval_v1")), -0.5);
+    let same_res = ValueNet::from_json(&ensemble_json(&[r1.clone(), r1b.clone()])).unwrap();
+    let rb_same = ValueNet::from_json(&r1b).unwrap();
+    assert_eq!(ra.residual_base, rb_same.residual_base);
+
+    let (db, states) = datagen_style_states(500, 29);
+    assert_ensemble_mean_bits(&same, &a, &b, &db, &states, "same-vocab flat");
+    assert_ensemble_mean_bits(&diff, &da, &db_net, &db, &states, "different-vocab flat");
+    assert_ensemble_mean_bits(&mixed, &ra, &rb, &db, &states, "mixed residual_base");
+    assert_ensemble_mean_bits(
+        &same_res,
+        &ra,
+        &rb_same,
+        &db,
+        &states,
+        "same residual_base twice",
+    );
+}
+
 #[test]
 fn policy_spec_matrix_net_plus_paths_round_trip() {
     let s = "matrix-net:a.json+b.json@worlds=4";

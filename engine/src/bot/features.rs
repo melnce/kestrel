@@ -335,7 +335,7 @@ pub fn nonzero_features(names: &[String], feat: &[f32]) -> Vec<(String, f32)> {
 }
 
 /// Precomputed synergy bits for one card (encoder globals).
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct CardSynergy {
     pub align: usize,
     pub kind_unit: bool,

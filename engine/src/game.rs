@@ -833,17 +833,36 @@ fn view_is_empty_scan(db: &CardDb, st: &State) -> bool {
         return true;
     }
     let cards = &db.cards;
-    for p in 0..2 {
-        for l in 0..LOCATIONS {
-            for s in 0..SPACES {
-                if let Some(u) = st.board[p][l][s].as_ref() {
-                    if cards[u.card as usize].has_view_statics {
-                        return false;
-                    }
+    let b = &st.board;
+    // Same p/l/s order as the nested loops. Unrolled like `find_uid_hint`
+    // so the common miss is 18 compare-and-branch with no loop counter.
+    macro_rules! chk_unit {
+        ($p:expr, $l:expr, $s:expr) => {
+            if let Some(u) = b[$p][$l][$s].as_ref() {
+                if cards[u.card as usize].has_view_statics {
+                    return false;
                 }
             }
-        }
+        };
     }
+    chk_unit!(0, 0, 0);
+    chk_unit!(0, 0, 1);
+    chk_unit!(0, 0, 2);
+    chk_unit!(0, 1, 0);
+    chk_unit!(0, 1, 1);
+    chk_unit!(0, 1, 2);
+    chk_unit!(0, 2, 0);
+    chk_unit!(0, 2, 1);
+    chk_unit!(0, 2, 2);
+    chk_unit!(1, 0, 0);
+    chk_unit!(1, 0, 1);
+    chk_unit!(1, 0, 2);
+    chk_unit!(1, 1, 0);
+    chk_unit!(1, 1, 1);
+    chk_unit!(1, 1, 2);
+    chk_unit!(1, 2, 0);
+    chk_unit!(1, 2, 1);
+    chk_unit!(1, 2, 2);
     true
 }
 
