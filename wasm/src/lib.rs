@@ -37,7 +37,11 @@ const PAR_USES_LARGE_OPTS: bool = false;
 /// On after a paired test of `top2=5,top2w=3` vs today's options (538–461 /
 /// 1,000 games, ~+27 Elo). `top2w=8` vs `top2w=3` at the live setting:
 /// 1,983–1,815–2 over 3,800 games, ~+15 Elo [+4, +26], ~2.35× time/move.
-/// Combo (this string vs live): live-setting match pending.
+/// Combo (this string vs live sibD_big `worlds=8,top2w=8`): 1,514–1,386
+/// with 0 draws over 2,900 games, 1,450 pairs, pair score 0.5221 [0.5062,
+/// 0.5379], +15.3 Elo [+4.3, +26.4], about 2.2× native / about 2.3× browser.
+/// Pair alone vs sibD_big at worlds=4,cands=24,anchors=12, open lists, 8,000
+/// games: 4,090–3,905 with 5 draws, +8.0 Elo [+1.7, +14.4].
 /// With this flag on, every strongest plan uses [`STRONGEST_OPTS_TOP2`],
 /// including 0 helpers / no SharedArrayBuffer (inline in the bot worker).
 /// `?top2=0` turns top2 off; `?top2=1` forces it. Coach and mulligan stay on
