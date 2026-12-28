@@ -223,17 +223,17 @@ test("default top2 with 0, 2, 4 helpers and a non-isolated page; ?top2=0 never",
   await setHelpers(page, 0);
   const zero = await planAndStatus(page, snap, seed);
   expect(zero, logs.join("\n")).toMatchObject({ helpers: 0, mode: "inline" });
-  expect(zero.opts, "0 helpers default").toContain("top2=5,top2w=8");
+  expect(zero.opts, "0 helpers default").toContain("top2=5,top2w=24,top2sw=1");
 
   await setHelpers(page, 2);
   const two = await planAndStatus(page, snap, seed + 1);
   expect(two.helpers).toBe(2);
-  expect(two.opts, "2 helpers default").toContain("top2=5,top2w=8");
+  expect(two.opts, "2 helpers default").toContain("top2=5,top2w=24,top2sw=1");
 
   await setHelpers(page, 4);
   const four = await planAndStatus(page, snap, seed + 2);
   expect(four, logs.join("\n")).toMatchObject({ helpers: 4, mode: "par" });
-  expect(four.opts, "4 helpers default").toContain("top2=5,top2w=8");
+  expect(four.opts, "4 helpers default").toContain("top2=5,top2w=24,top2sw=1");
 
   await page.evaluate(() => {
     const u = new URL(location.href);
@@ -244,7 +244,7 @@ test("default top2 with 0, 2, 4 helpers and a non-isolated page; ?top2=0 never",
   const isolatedOff = await planAndStatus(page, snap, seed + 3);
   expect(isolatedOff.helpers).toBe(0);
   expect(isolatedOff.mode).toBe("inline");
-  expect(isolatedOff.opts, "non-isolated / ?par=0").toContain("top2=5,top2w=8");
+  expect(isolatedOff.opts, "non-isolated / ?par=0").toContain("top2=5,top2w=24,top2sw=1");
 
   await page.evaluate(() => {
     const u = new URL(location.href);
@@ -293,7 +293,7 @@ test("default options mix/value is identical with 0, 2, and 4 helpers", async ({
   expect(statuses[2], logs.join("\n")).toMatchObject({ helpers: 2, mode: "par" });
   expect(statuses[4], logs.join("\n")).toMatchObject({ helpers: 4, mode: "par" });
   for (const h of helpers) {
-    expect(statuses[h]!.opts, `helpers=${h}`).toContain("top2=5,top2w=8");
+    expect(statuses[h]!.opts, `helpers=${h}`).toContain("top2=5,top2w=24,top2sw=1");
   }
   const inline = byH[0]!;
   expect(inline.length).toBe(want);
@@ -367,7 +367,7 @@ test("hung helper still completes with top2; after 5 inline the pool is used aga
     },
     { snap, hangMs },
   );
-  expect(hung.opts).toContain("top2=5,top2w=8");
+  expect(hung.opts).toContain("top2=5,top2w=24,top2sw=1");
   expect(hung.dt).toBeGreaterThan(hangMs - 100);
   expect(hung.dt).toBeLessThan(hangMs + 60_000);
 
@@ -388,7 +388,7 @@ test("hung helper still completes with top2; after 5 inline the pool is used aga
     return { failCount: st.failCount, banned: st.banned, opts: st.opts };
   }, snap);
   expect(afterTwo.failCount).toBeGreaterThanOrEqual(2);
-  expect(afterTwo.opts).toContain("top2=5,top2w=8");
+  expect(afterTwo.opts).toContain("top2=5,top2w=24,top2sw=1");
 
   const cooldown = await page.evaluate(async (snap) => {
     const w = window as unknown as {
@@ -413,7 +413,7 @@ test("hung helper still completes with top2; after 5 inline the pool is used aga
   expect(cooldown.modes.every((m) => m === "inline")).toBe(true);
   expect(cooldown.retry.mode).toBe("par");
   expect(cooldown.retry.helpers).toBe(2);
-  expect(cooldown.retry.opts).toContain("top2=5,top2w=8");
+  expect(cooldown.retry.opts).toContain("top2=5,top2w=24,top2sw=1");
   expect(cooldown.retry.banned).toBe(false);
 });
 
