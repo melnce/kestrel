@@ -28,17 +28,24 @@ const APPLY_INFO_MASK: bool = true;
 const STRONGEST_OPTS: &str = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256";
 /// Larger search (~4× pairs). Off in this PR unless `?bigsearch=1` forces it.
 const STRONGEST_OPTS_PAR: &str = "oracle=2,worlds=16,cands=64,anchors=32,mutate=8,mull=256";
-/// Today's options plus a next-round refine of the top mix cells in all 8 worlds.
+/// Today's options plus a next-round refine of the top mix cells in all 24
+/// sampled worlds, one sub-world each (`top2sw=1`).
 const STRONGEST_OPTS_TOP2: &str =
-    "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=8";
+    "oracle=2,worlds=24,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=24,top2sw=1";
 /// Flip to true (one line) after the large setting's strength test finishes.
 const PAR_USES_LARGE_OPTS: bool = false;
 /// On after a paired test of `top2=5,top2w=3` vs today's options (538–461 /
 /// 1,000 games, ~+27 Elo). `top2w=8` vs `top2w=3` at the live setting:
 /// 1,983–1,815–2 over 3,800 games, ~+15 Elo [+4, +26], ~2.35× time/move.
+/// Combo (this string vs live sibD_big `worlds=8,top2w=8`): 1,514–1,386
+/// with 0 draws over 2,900 games, 1,450 pairs, pair score 0.5221 [0.5062,
+/// 0.5379], +15.3 Elo [+4.3, +26.4], about 2.2× native / about 2.3× browser.
+/// Pair alone vs sibD_big at worlds=4,cands=24,anchors=12, open lists, 8,000
+/// games: 4,090–3,905 with 5 draws, +8.0 Elo [+1.7, +14.4].
 /// With this flag on, every strongest plan uses [`STRONGEST_OPTS_TOP2`],
 /// including 0 helpers / no SharedArrayBuffer (inline in the bot worker).
-/// `?top2=0` turns top2 off; `?top2=1` forces it.
+/// `?top2=0` turns top2 off; `?top2=1` forces it. Coach and mulligan stay on
+/// [`STRONGEST_OPTS`].
 const PAR_USES_TOP2: bool = true;
 /// Large options need this many live helpers (plus the coordinator) when
 /// [`PAR_USES_LARGE_OPTS`] is on. `?bigsearch=1` bypasses the gate.
@@ -1226,6 +1233,34 @@ mod tests {
         LAST_SEARCH.with(|s| s.borrow().clone().unwrap_or_else(|| "null".into()))
     }
 
+    fn par_case_workers(n: usize) -> usize {
+        std::thread::available_parallelism()
+            .map(|p| p.get())
+            .unwrap_or(1)
+            .clamp(1, n.max(1))
+    }
+
+    /// Spread `n` cases over `available_parallelism()` workers. A panic in a
+    /// worker fails the test (`thread::scope`).
+    fn par_cases(n: usize, f: impl Fn(usize) + Sync) {
+        if n == 0 {
+            return;
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let workers = par_case_workers(n);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if i >= n {
+                        break;
+                    }
+                    f(i);
+                });
+            }
+        });
+    }
+
     #[test]
     fn clash_decks_in_bundle_and_sandbox_prior_excludes_them() {
         let b = bundle();
@@ -1771,8 +1806,10 @@ mod tests {
         );
         let t2 = PolicySpec::parse(&format!("matrix@{STRONGEST_OPTS_TOP2}")).unwrap();
         let t2o = t2.matrix_options().unwrap();
+        assert_eq!(t2o.worlds, Some(24));
         assert_eq!(t2o.top2, 5);
-        assert_eq!(t2o.top2w, 8);
+        assert_eq!(t2o.top2w, 24);
+        assert_eq!(t2o.top2sw, 1);
     }
 
     /// Sandbox ships `wasm/nets/strongest.json` at build time; a parse failure
@@ -1789,21 +1826,26 @@ mod tests {
         assert_eq!(
             net.kind,
             ArchKind::Set,
-            "sandbox sibD_big uses set architecture"
+            "sandbox ensemble uses set architecture"
         );
         assert_eq!(
             net.layout_version, 4,
-            "sandbox sibD_big uses encoding layout v4 (full view)"
+            "sandbox ensemble uses encoding layout v4 (full view)"
+        );
+        assert_eq!(
+            net.members.len(),
+            2,
+            "bundled net is sibD_big_rank + sibD_big_rank50"
         );
         assert_eq!(
             net.residual_base,
             kestrel_engine::bot::eval::EvalVersion::V1,
-            "sibD_big residual_base"
+            "ensemble residual_base (member 0)"
         );
         assert_eq!(
             net.meta.get("full_view").and_then(|v| v.as_bool()),
             Some(true),
-            "sibD_big was trained --full-view"
+            "ensemble members were trained --full-view"
         );
         let spec_s = strongest_spec();
         assert!(
@@ -2295,10 +2337,11 @@ mod tests {
         }
         assert_eq!(cases.len(), 30, "could not collect 30 mid-game states");
 
-        let mut matrix_ok = 0u32;
-        let mut greedy_ok = 0u32;
-        let mut strongest_ok = 0u32;
-        for (i, (g, hidden, seed)) in cases.iter().enumerate() {
+        let matrix_ok = std::sync::atomic::AtomicU32::new(0);
+        let greedy_ok = std::sync::atomic::AtomicU32::new(0);
+        let strongest_ok = std::sync::atomic::AtomicU32::new(0);
+        par_cases(cases.len(), |i| {
+            let (g, hidden, seed) = &cases[i];
             let plan_seed = 10_000 + *seed;
             let masked_a = mask_hidden(&g.state, 0, plan_seed);
             let masked_b = mask_hidden(hidden, 0, plan_seed);
@@ -2322,7 +2365,7 @@ mod tests {
             let pm_a = g.bot_plan("matrix", 0, plan_seed).unwrap();
             let pm_b = g2.bot_plan("matrix", 0, plan_seed).unwrap();
             if pm_a == pm_b {
-                matrix_ok += 1;
+                matrix_ok.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             } else {
                 eprintln!(
                     "matrix mismatch case {i} seed {seed}: {pm_a} vs {pm_b} (mask={APPLY_INFO_MASK})"
@@ -2331,7 +2374,7 @@ mod tests {
             let pg_a = g.bot_plan("greedy", 0, plan_seed).unwrap();
             let pg_b = g2.bot_plan("greedy", 0, plan_seed).unwrap();
             if pg_a == pg_b {
-                greedy_ok += 1;
+                greedy_ok.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             } else {
                 eprintln!(
                     "greedy mismatch case {i} seed {seed}: {pg_a} vs {pg_b} (mask={APPLY_INFO_MASK})"
@@ -2342,13 +2385,16 @@ mod tests {
             let ps_b = g2.bot_plan("strongest", 0, plan_seed).unwrap();
             let search_b = last_search_json();
             if ps_a == ps_b && search_a == search_b {
-                strongest_ok += 1;
+                strongest_ok.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             } else {
                 eprintln!(
                     "strongest mismatch case {i} seed {seed}: {ps_a} vs {ps_b} search {search_a} vs {search_b} (mask={APPLY_INFO_MASK})"
                 );
             }
-        }
+        });
+        let matrix_ok = matrix_ok.load(std::sync::atomic::Ordering::Relaxed);
+        let greedy_ok = greedy_ok.load(std::sync::atomic::Ordering::Relaxed);
+        let strongest_ok = strongest_ok.load(std::sync::atomic::Ordering::Relaxed);
         println!(
             "no-peek: matrix {matrix_ok}/30 identical, greedy {greedy_ok}/30 identical, strongest {strongest_ok}/30 identical (APPLY_INFO_MASK={APPLY_INFO_MASK})"
         );
@@ -2669,8 +2715,9 @@ mod tests {
         }
         assert_eq!(cases.len(), 30, "could not collect 30 mid-game states");
 
-        let mut ok = 0u32;
-        for (i, (g, hidden, seed)) in cases.iter().enumerate() {
+        let ok = std::sync::atomic::AtomicU32::new(0);
+        par_cases(cases.len(), |i| {
+            let (g, hidden, seed) = &cases[i];
             let plan_seed = 10_000 + *seed;
             let plan = g
                 .strongest_plan(0, plan_seed, Some(net.clone()), None)
@@ -2689,11 +2736,12 @@ mod tests {
             )
             .unwrap();
             if pa == pb {
-                ok += 1;
+                ok.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             } else {
                 eprintln!("strongest-with-net mismatch case {i} seed {seed}: {pa} vs {pb}");
             }
-        }
+        });
+        let ok = ok.load(std::sync::atomic::Ordering::Relaxed);
         println!("no-peek strongest-with-net: {ok}/30 identical");
         assert_eq!(ok, 30, "strongest-with-net no-peek {ok}/30");
     }
