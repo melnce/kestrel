@@ -307,15 +307,15 @@ test("Double Attack vs a unit plays two lunges and lists both combat steps", asy
   await expect(page.locator("#revealBar")).toBeVisible({ timeout: 10_000 });
 
   const labels = await page.locator("#stepList button").allTextContents();
-  const combat = labels.filter((t) => t.includes("combat L0 S0"));
+  const combat = labels.filter((t) => t.includes("combat L1 S1"));
   expect(combat).toHaveLength(2);
-  expect(combat[0]).toContain("combat L0 S0: Mulan (A) hits Cowardly Lion (B) for 2");
+  expect(combat[0]).toContain("combat L1 S1: Mulan (A) hits Cowardly Lion (B) for 2");
   expect(combat[0]).not.toContain("(Double Attack)");
-  expect(combat[1]).toContain("combat L0 S0 (Double Attack): Mulan (A) hits Cowardly Lion (B) for 2");
+  expect(combat[1]).toContain("combat L1 S1 (Double Attack): Mulan (A) hits Cowardly Lion (B) for 2");
   await expect(page.locator("#stepList")).toContainText("(Double Attack)");
 
-  const firstIdx = labels.findIndex((t) => t.includes("combat L0 S0:") && !t.includes("(Double Attack)"));
-  const secondIdx = labels.findIndex((t) => t.includes("combat L0 S0 (Double Attack)"));
+  const firstIdx = labels.findIndex((t) => t.includes("combat L1 S1:") && !t.includes("(Double Attack)"));
+  const secondIdx = labels.findIndex((t) => t.includes("combat L1 S1 (Double Attack)"));
   expect(firstIdx).toBeGreaterThanOrEqual(0);
   expect(secondIdx).toBe(firstIdx + 1);
 
