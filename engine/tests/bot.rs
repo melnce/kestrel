@@ -141,7 +141,7 @@ fn determinize_equals_hand_then_chance() {
             let mut b = Rng::new(seed.wrapping_mul(17) + 3);
             let det = determinize(&st, &db, 0, &pool, &mut a, info, None);
             let hand = sample_hidden_hand(&st, &db, 0, &mut b, info, None);
-            let chance = resample_chance(&hand, &pool, &mut b);
+            let chance = resample_chance(&hand, &db, &pool, &mut b);
             assert_eq!(det, chance, "seed {seed} {info:?}");
         }
     }
@@ -274,19 +274,24 @@ fn default_matrix_plans_match_main() {
         targets: vec![],
         choices: vec![],
     };
+    let spell_char = |hand, p, l, s| Play::Spell {
+        hand,
+        targets: vec![Target::Char { p, l, s }],
+        choices: vec![],
+    };
     let expected: &[(u64, usize, plan::Plan)] = &[
-        (1, 0, vec![unit(3, 2, 0)]),
-        (1, 1, vec![unit(7, 0, 1)]),
-        (2, 0, vec![]),
-        (2, 1, vec![unit(6, 0, 0)]),
-        (3, 0, vec![unit(4, 2, 1)]),
-        (3, 1, vec![unit(5, 0, 1)]),
-        (7, 0, vec![unit(3, 0, 1)]),
-        (7, 1, vec![unit(13, 1, 1)]),
-        (11, 0, vec![unit(1, 2, 1)]),
-        (11, 1, vec![]),
-        (42, 0, vec![]),
-        (42, 1, vec![]),
+        (1, 0, vec![unit(3, 1, 2)]),
+        (1, 1, vec![unit(5, 0, 1)]),
+        (2, 0, vec![unit(4, 0, 1)]),
+        (2, 1, vec![unit(7, 0, 2), spell_char(12, 1, 0, 2)]),
+        (3, 0, vec![unit(3, 2, 1)]),
+        (3, 1, vec![]),
+        (7, 0, vec![unit(4, 0, 2)]),
+        (7, 1, vec![unit(5, 0, 1)]),
+        (11, 0, vec![unit(2, 1, 1)]),
+        (11, 1, vec![unit(14, 2, 1)]),
+        (42, 0, vec![unit(3, 1, 2)]),
+        (42, 1, vec![unit(13, 1, 0)]),
     ];
     for &(seed, me, ref want) in expected {
         let st = opening(&db, decks.clone(), pool.clone(), seed);
@@ -1979,6 +1984,10 @@ impl Policy for SelfTargetProbe<'_> {
             );
             if with_s > without_s + 1e-4 {
                 self.allowed.push(line);
+            } else if (with_s - without_s).abs() <= 1e-4
+                && (with_s >= 1.0 - 1e-4 || with_s <= 1e-4)
+            {
+                // Already a terminal win/loss; a self-target cannot improve the score.
             } else {
                 self.wasted.push(line);
             }

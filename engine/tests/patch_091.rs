@@ -370,6 +370,84 @@ fn loc_enchanted_forest_one_random_keyword_seeded() {
     assert_eq!(granted[0], granted[1], "same seed grants the same keyword");
 }
 
+/// A42: Enchanted Forest picks uniformly among the 9 keywords the character
+/// does not already have (printed, granted, or from a static).
+#[test]
+fn loc_enchanted_forest_skips_keywords_the_character_already_has() {
+    let db = load_sets();
+    // Roo prints Move. Over many seeds the grant must always be one of the other 8.
+    for seed in 1u64..41 {
+        let mut st = setup(&db, 0, "loc-enchanted-forest");
+        st.rng = kestrel_engine::rng::Rng::new(seed);
+        let a = h(&db, &mut st, 0, "roo");
+        stun_blockers(&db, &mut st);
+        go(&db, &mut st, vec![pu(a, 0, 0)], vec![]);
+        let ks = forest_keywords(&traits(&db, &st, 0, 0, 0));
+        assert!(ks.contains(&"movable"), "seed {seed}: Roo keeps Move");
+        assert_eq!(ks.len(), 2, "seed {seed}: exactly one new keyword, got {ks:?}");
+        assert_ne!(ks.iter().filter(|k| **k != "movable").count(), 0);
+    }
+
+    // Don Quixote's static gives enemies Defender. A Mouse played here already
+    // has Defender from that aura, so Forest must not roll Defender.
+    for seed in 1u64..41 {
+        let mut st = setup(&db, 0, "loc-enchanted-forest");
+        st.rng = kestrel_engine::rng::Rng::new(seed);
+        put_named(&db, &mut st, 1, 0, 0, "don-quixote");
+        st.board[1][0][0].as_mut().unwrap().traits.stun = true;
+        let a = h(&db, &mut st, 0, "mouse");
+        stun_blockers(&db, &mut st);
+        go(&db, &mut st, vec![pu(a, 0, 1)], vec![]);
+        let t = traits(&db, &st, 0, 0, 1);
+        assert!(t.defender, "seed {seed}: static Defender is on");
+        let ks = forest_keywords(&t);
+        assert_eq!(ks.len(), 2, "seed {seed}: Defender + one new, got {ks:?}");
+    }
+}
+
+#[test]
+fn loc_enchanted_forest_grants_the_one_missing_keyword() {
+    let mut db = load_sets();
+    db.add_json(
+        r#"{"id":"eight-keywords","name":"Eight","kind":"unit","cost":1,"power":1,"health":8,"alignment":"neutral","text":"x",
+         "traits":{"firstStrike":true,"doubleAttack":true,"trample":true,"deathtouch":true,"defender":true,"rebirth":true,"movable":true,"snipe":1}}"#,
+    )
+    .unwrap();
+    db.finish();
+    let mut st = setup(&db, 0, "loc-enchanted-forest");
+    st.rng = kestrel_engine::rng::Rng::new(7);
+    st.players[0].mana = 10;
+    let a = h(&db, &mut st, 0, "eight-keywords");
+    stun_blockers(&db, &mut st);
+    go(&db, &mut st, vec![pu(a, 0, 0)], vec![]);
+    let t = traits(&db, &st, 0, 0, 0);
+    assert!(t.shield, "the only missing keyword of the 9 is Shield");
+    assert_eq!(forest_keywords(&t).len(), 9);
+}
+
+#[test]
+fn loc_enchanted_forest_does_nothing_when_the_character_has_all_nine() {
+    let mut db = load_sets();
+    db.add_json(
+        r#"{"id":"nine-keywords","name":"Nine","kind":"unit","cost":1,"power":1,"health":9,"alignment":"neutral","text":"x",
+         "traits":{"firstStrike":true,"doubleAttack":true,"trample":true,"deathtouch":true,"defender":true,"shield":true,"rebirth":true,"movable":true,"snipe":1}}"#,
+    )
+    .unwrap();
+    db.finish();
+    let mut st = setup(&db, 0, "loc-enchanted-forest");
+    st.rng = kestrel_engine::rng::Rng::new(7);
+    st.players[0].mana = 10;
+    let a = h(&db, &mut st, 0, "nine-keywords");
+    stun_blockers(&db, &mut st);
+    let rng_before = st.rng.state();
+    go(&db, &mut st, vec![pu(a, 0, 0)], vec![]);
+    let t = traits(&db, &st, 0, 0, 0);
+    assert_eq!(forest_keywords(&t).len(), 9, "still has all 9");
+    // Combat and other steps consume RNG; the Forest roll itself must not.
+    // A missing-all roll of below(0) would panic — reaching here is the check.
+    let _ = rng_before;
+}
+
 #[test]
 fn loc_nottingham_battlements_first_per_player() {
     let db = load_sets();

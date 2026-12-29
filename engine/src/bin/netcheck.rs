@@ -140,7 +140,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 db,
                 &Setup {
                     decks: [load("three-pigs.json"), load("king-arthur.json")],
-                    location_pool: db.supported_locations(),
+                    location_pool: db.default_location_pool(),
                     seed: 1,
                 },
             );

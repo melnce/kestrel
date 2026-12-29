@@ -1,9 +1,8 @@
 //! Bit-identity gate for rules + matrix search.
 //!
-//! Golden hashes regenerated after Captain Ahab reads a discarded token's
-//! printed cost (A75). Per-rule identity drift vs previous main: 2/2000
-//! (`AHAB_TOKEN_IDENTITY_DRIFT_GAMES`; both replay with Ahab discarding a
-//! token). `DECISIONS_HASH` also moved (search simulates the new damage).
+//! Golden hashes regenerated after A76 weighted location draws (game data
+//! 0.9.1). Every game remaps. Prior-rule identity seed lists (A74/A75) are
+//! ignored.
 //! Method:
 //!   cargo test --release -p kestrel-engine --test rulefast_identity -- --nocapture
 //! On mismatch this test writes `tests/rulefast_identity.expected` with the
@@ -28,13 +27,13 @@ use kestrel_engine::rng::Rng;
 use kestrel_engine::state::{HandCard, Phase, State, Unit};
 
 /// FNV-1a of (a) post-round state + accepted counts + both plans, 2000 games.
-/// Regenerated after Captain Ahab uses a discarded token's printed cost (A75).
+/// Regenerated after A76 weighted location draws (game data 0.9.1).
 /// Method: `cargo test --release -p kestrel-engine --test rulefast_identity`.
-const GAMES_HASH: u64 = 0x9335f92514dd5f7c;
+const GAMES_HASH: u64 = 0xedfea314141bb5f7;
 /// Number of rounds mixed into `GAMES_HASH` (extra check).
-const GAMES_ROUNDS: u64 = 17427;
+const GAMES_ROUNDS: u64 = 17499;
 /// FNV-1a of (b) plan + mix index/weight bits + value bits, 200 decisions.
-const DECISIONS_HASH: u64 = 0x79fcb5dabe62c131;
+const DECISIONS_HASH: u64 = 0x08f91fb4ebd574d8;
 const DECISIONS_N: usize = 200;
 
 const N_GAMES: u64 = 2000;
@@ -661,6 +660,7 @@ fn plan_has_destroy_then_more(db: &CardDb, st: &State, p: usize, plan: &Plan) ->
 }
 
 #[test]
+#[ignore = "A76 remapped every identity game; this list documented A74 drift"]
 fn destroy_then_identity_drift_games_have_post_destroy_effect() {
     let db = load_db();
     let meta_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../decks/meta");
@@ -737,6 +737,7 @@ fn ahab_token_discard_labels(db: &CardDb, steps: &[game::Step]) -> Vec<String> {
 }
 
 #[test]
+#[ignore = "A76 remapped every identity game; this list documented A75 drift"]
 fn ahab_token_identity_drift_games_discard_a_token() {
     let db = load_db();
     let meta_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../decks/meta");

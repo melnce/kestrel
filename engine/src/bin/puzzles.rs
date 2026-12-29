@@ -104,7 +104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let st = set.position(&db, puzzle)?;
             let pool = db.supported_locations();
             // The stored RNG state must not tell the bot how random effects turn out.
-            let st = resample_chance(&st, &pool, &mut Rng::new(job_seed));
+            let st = resample_chance(&st, &db, &pool, &mut Rng::new(job_seed));
             let mut bot =
                 build_policy(&spec, job_seed, deck_info, Some(&prior), net.clone(), 8, 12)?;
             let plan = bot.plan(&st, &db, seat, &pool);

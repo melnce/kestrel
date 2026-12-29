@@ -598,10 +598,11 @@ fn sha256_file(path: &std::path::Path) -> String {
     s.split_whitespace().next().unwrap_or("").to_string()
 }
 
-/// `--explore 0` npy columns (and report.json) match a main run at 1e0513d
-/// with the same args. Hashes captured from `./target/release/datagen` on
-/// main before this branch's play-loop change. shard.json is not compared:
-/// it gains `args.explore`.
+/// `--explore 0` npy columns (and report.json). Regenerated after A76 weighted
+/// location draws and 0.9.1 card data. `loc_features.npy` is unchanged (location
+/// encoder vocab/order). `card_features.npy` moved because Phantom/Blue Knight
+/// alignment and Gargoyle's trigger/text changed those two card vectors.
+/// shard.json is not compared: it gains `args.explore`.
 #[test]
 fn datagen_explore_zero_npy_matches_main_hashes() {
     let tmp = std::env::temp_dir().join(format!("kestrel-datagen-ex0-{}", std::process::id()));
@@ -611,55 +612,55 @@ fn datagen_explore_zero_npy_matches_main_hashes() {
     let expected = [
         (
             "dense.npy",
-            "d3f1072b49e431390422a0e2dd0776d853c392b1a7f50554f48a073e3ae6c679",
+            "69a654670d6fb21c8cedfedb9eaa3cfa492e3fd5146c10d2b6a9372ba1e754c8",
         ),
         (
             "ids.npy",
-            "a8be1719f6eabf2f859e6e86bed61519352f72c8ebc8c7320efb00270afb9e11",
+            "bb223c94af772e790553524cf64a020083e47a5d5f6a57bb2cd14dcb7bdc73e6",
         ),
         (
             "game_id.npy",
-            "b1fdcbb45993dd58f89e3766cefcd86dd5a7048fe4051574c496f617e1cc81f3",
+            "5adb2627352d05dc2cbd5b2e2aba93bd59b3fe84e88004207bd79a90d96c40a4",
         ),
         (
             "round.npy",
-            "c6e819fbd76de31405c83f6b3354e8fada2c7cc35fe7eb1716cb6c3a7bdd3b25",
+            "2a83df94b5e82a3374ce5fd6fe2523291da2428c19a19d0d3a9232744a903094",
         ),
         (
             "seat.npy",
-            "4db993ebc7961cbdfa67f8d88a1f4bb341e7a9402fffde9b715aa34219e3134d",
+            "144f16ebf5927ad5e06c1ef14e3c5f952993b9c094ffef95a39a513512694882",
         ),
         (
             "label.npy",
-            "079d841b963cf0f9cae5cc22a42141bf1b9a927cb9d6e2110de46decff98b1fa",
+            "5fdb2dc4e428437f1bb0411bccbd2b59f388e3820c3f8c1d03d2b4b5b21ecf05",
         ),
         (
             "hand_eval.npy",
-            "8ab2acd39369c84521c76a8223b2933bbd5242dfbf2b2a5c92a9e56cd9cd54b0",
+            "2210d9b7934e23267b094c3a690e6adfbbe78c638e0a51da5b615b19e94538e6",
         ),
         (
             "search_value.npy",
-            "086c3a5eb6c3a3b3b89ecd896ce0950debc2261dae57f9bb9b61225a384c3164",
+            "d71b58844586357d108db4b35d7e1d1b0dbf7962bfeca1caec6886217d59e0de",
         ),
         (
             "truncated.npy",
-            "9fe9d3eee35eb0c6162df794a636643f44d8fac323cc5d464f643114d1903b11",
+            "e2f297b8327c5562fcfcd7cdca8119469c57e06c50b406291227a4ca4c811c0c",
         ),
         (
             "deck_origin.npy",
-            "9fe9d3eee35eb0c6162df794a636643f44d8fac323cc5d464f643114d1903b11",
+            "e2f297b8327c5562fcfcd7cdca8119469c57e06c50b406291227a4ca4c811c0c",
         ),
         (
             "opp_origin.npy",
-            "9fe9d3eee35eb0c6162df794a636643f44d8fac323cc5d464f643114d1903b11",
+            "e2f297b8327c5562fcfcd7cdca8119469c57e06c50b406291227a4ca4c811c0c",
         ),
         (
             "package_assembled.npy",
-            "9fe9d3eee35eb0c6162df794a636643f44d8fac323cc5d464f643114d1903b11",
+            "e2f297b8327c5562fcfcd7cdca8119469c57e06c50b406291227a4ca4c811c0c",
         ),
         (
             "card_features.npy",
-            "15be6ac00ec72950eade1708398d7d5032a0e7e5806a2f2fd00b9e59c44ef3d3",
+            "f9c44e24a5a9b6bdb893710160fd82448c6668052861bbc3a2ed5034a1eb322f",
         ),
         (
             "loc_features.npy",
@@ -672,7 +673,7 @@ fn datagen_explore_zero_npy_matches_main_hashes() {
     }
     assert_eq!(
         sha256_file(&tmp.join("report.json")),
-        "6d124510c6cbed219d332693fe112c20cf32872725128554232305cab6dc7e02"
+        "c15be447fa8d7189659c475dbed8957c8ca56e337cb8ec3fb3ffc52c32255e31"
     );
     let explored = npy::read_u8_1d(shard.join("explored.npy")).unwrap();
     assert!(!explored.is_empty());

@@ -454,6 +454,57 @@ fn gargoyle_damages_characters_that_enter_here() {
     assert_eq!(unit(&st, 0, 0, 1).damage, 1);
 }
 
+/// A46: entering play is played / summoned / put from another zone. Moving in
+/// from another location does not count.
+#[test]
+fn gargoyle_does_not_damage_a_character_that_moves_in() {
+    let db = load_sets();
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "gargoyle");
+    let roo = put_named(&db, &mut st, 0, 1, 0, "roo");
+    resolve(&db, &mut st, &[Play::Move { unit: roo, l: 0, s: 1 }], &[]);
+    assert_eq!(st.find_uid(roo), Some((0, 0, 1)), "Roo moved into Gargoyle's location");
+    assert_eq!(unit(&st, 0, 0, 1).damage, 0, "moving in is not entering play");
+}
+
+#[test]
+fn gargoyle_damages_a_summoned_character() {
+    let db = load_sets();
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "gargoyle");
+    let anim = into_hand(&mut st, 0, cid(&db, "animate-object"));
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(anim, vec![Target::Space { l: 0, s: 1 }])],
+        &[],
+    );
+    let broom = cid(&db, "broomstick");
+    let on_board = st.board[0][0][1].as_ref().filter(|u| u.card == broom);
+    let in_gy = st.players[0].graveyard.contains(&broom);
+    assert!(
+        on_board.map(|u| u.damage) == Some(1) || (on_board.is_none() && in_gy),
+        "summoned Broomstick takes Gargoyle's 1 (on board dmg={:?}, gy={in_gy})",
+        on_board.map(|u| u.damage)
+    );
+}
+
+#[test]
+fn phantom_of_the_opera_is_evil() {
+    let db = load_sets();
+    let c = db.card(cid(&db, "phantom-of-the-opera"));
+    assert_eq!(c.alignment, kestrel_engine::card::Alignment::Evil);
+}
+
+#[test]
+fn blue_knight_is_neutral() {
+    let db = load_sets();
+    let c = db.card(cid(&db, "blue-knight"));
+    assert_eq!(c.alignment, kestrel_engine::card::Alignment::Neutral);
+}
+
 #[test]
 fn blue_knight_buffs_when_losing_here() {
     let db = load_sets();

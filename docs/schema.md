@@ -54,4 +54,4 @@ I read all 142 live collectibles, 24 tokens and 66 locations, and each one maps 
 
 - **"Ruin this location"** (Mothman): no source defines it. Assumed [A30]: the location loses its effect for the rest of the game.
 - **Mary's "Little Lambs everywhere"**: authored with `zones: [field, hand, deck, graveyard]`. Not checked in the client.
-- Location rarity is `unknown` for all but Sherwood Forest (Rare). Spawn weights are data, to be estimated from match logs.
+- Location rarity and ranked-pool flags come from game data 0.9.1. Spawn uses the A76 weights (common 530, rare 400, very rare 60, ultra rare 10).

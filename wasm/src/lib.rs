@@ -305,7 +305,7 @@ impl Inner {
         let b = parse_deck(deck_b)?;
         let ids_a = db.deck(&a).map_err(|e| e.to_string())?;
         let ids_b = db.deck(&b).map_err(|e| e.to_string())?;
-        let pool = db.supported_locations();
+        let pool = db.default_location_pool();
         if pool.is_empty() {
             return Err("no supported locations".into());
         }
@@ -348,7 +348,7 @@ impl Inner {
         Ok(Inner {
             state,
             rec,
-            loc_pool: db.supported_locations(),
+            loc_pool: db.default_location_pool(),
             deck_info: DeckInfo::Closed,
         })
     }
@@ -362,7 +362,7 @@ impl Inner {
         Ok(Inner {
             state,
             rec,
-            loc_pool: db.supported_locations(),
+            loc_pool: db.default_location_pool(),
             deck_info: DeckInfo::Closed,
         })
     }
