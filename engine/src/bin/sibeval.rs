@@ -91,7 +91,7 @@ fn gen(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     }
     let db = Arc::new(CardDb::load_dir(&cards)?);
     let vocab = Arc::new(Vocab::from_db(&db));
-    let loc_pool = Arc::new(db.supported_locations());
+    let loc_pool = Arc::new(db.default_location_pool());
     let starter = Arc::new(load_starter_decks(&db)?);
     let meta_pool = Arc::new(load_deck_pool(&db, &resolve_pool_dir(&deck_pool))?);
     let net = Arc::new(ValueNet::load_with_db(&net_path, Some(&db))?);
@@ -433,7 +433,7 @@ fn playout_leaf(
     for i in 0..k {
         let k_seed = seed.wrapping_add((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut rng = Rng::new(k_seed);
-        let mut st = resample_playout(leaf, loc_pool, &mut rng);
+        let mut st = resample_playout(leaf, db, loc_pool, &mut rng);
         let mut pa = MatrixPolicy::new(k_seed ^ 0xA11A);
         pa.deck_info = DeckInfo::Open;
         pa.worlds = 2;
@@ -857,7 +857,7 @@ fn teacher_noise(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         return Err("--repeats must be >= 2".into());
     }
     let db = Arc::new(CardDb::load_dir(&cards)?);
-    let loc_pool = Arc::new(db.supported_locations());
+    let loc_pool = Arc::new(db.default_location_pool());
     let starter = Arc::new(load_starter_decks(&db)?);
     let meta_pool = Arc::new(load_deck_pool(&db, &resolve_pool_dir(&deck_pool))?);
     let net = Arc::new(ValueNet::load_with_db(&net_path, Some(&db))?);

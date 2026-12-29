@@ -1,8 +1,13 @@
 //! Golden bits for `top2=5,top2w=3` on fixed decisions.
 //!
-//! Regenerated for bundled ensemble sibD_big_rank + sibD_big_rank50 (layout 4).
-//! Engine search code is unchanged; only `wasm/nets/strongest.json` changed, so
-//! the bits below are the same collector on the new leaf. Dump:
+//! Regenerated after A76 weighted location draws (game data 0.9.1).
+//! Uniform-draw proof (local `UNIFORM_LOCATION_DRAW = true`, not committed):
+//! origin/main FNV `0x7cf400e7b12de04a` does **not** reproduce — pigs vs
+//! Arthur have no Phantom/Blue Knight in the lists, but closed-prior worlds
+//! still sample those cards (alignment one-hots) and Forest can skip Roo's
+//! Move. Uniform-on FNV was `0x04b6a3c95dba5a23`. New hash is therefore
+//! items 1–3 plus A76, not a draw-function bug.
+//! Dump:
 //!   cargo test --release -p kestrel-engine --test top2_golden -- --nocapture dump_top2_golden
 
 use std::sync::Arc;
@@ -17,69 +22,70 @@ use kestrel_engine::state::State;
 const OPTS: &str = "oracle=2,worlds=4,cands=16,anchors=8,mutate=8,top2=5,top2w=3";
 const N: usize = 12;
 /// FNV-1a of plan JSON + mix JSON + p bits + v bits + rng, little-endian.
-/// Frozen for sibD_big_rank+sibD_big_rank50 (see module docs).
-/// Previous sibD_big hash was `0x1163e35199434b57`; sibA was `0x8d5a00f2cb03315c`.
-const FNV: u64 = 0x7cf400e7b12de04a;
+/// Frozen after A76 weighted location draws (game data 0.9.1).
+/// origin/main: `0x7cf400e7b12de04a`. Uniform-on in this code: `0x04b6a3c95dba5a23`
+/// (items 1–3; see file header). This value is A76 + items 1–3.
+const FNV: u64 = 0x74d9e00b58c4680c;
 const DECISIONS: [DecisionBits; N] = [
     DecisionBits {
-        v_bits: 0x3f2edf05,
-        rng: 0x71084c243bf7606c,
-        p_len: 7,
-    },
-    DecisionBits {
-        v_bits: 0x3f6692b7,
-        rng: 0x5647030e4c4f3426,
-        p_len: 14,
-    },
-    DecisionBits {
-        v_bits: 0x3f727b44,
-        rng: 0x9b1bb546fa899945,
-        p_len: 10,
-    },
-    DecisionBits {
-        v_bits: 0x3f7a76c9,
-        rng: 0xcecbd47d95fe535f,
-        p_len: 14,
-    },
-    DecisionBits {
-        v_bits: 0x3f7f504a,
-        rng: 0x0f76d46af63a0984,
+        v_bits: 0x3f255352,
+        rng: 0x60af40ca8f4be997,
         p_len: 13,
     },
     DecisionBits {
-        v_bits: 0x3f800000,
-        rng: 0xfdc91ff0e07de35a,
-        p_len: 10,
+        v_bits: 0x3f5008aa,
+        rng: 0x2f5660e9fdfa4005,
+        p_len: 13,
     },
     DecisionBits {
-        v_bits: 0x3f2c79ce,
-        rng: 0x31b8f7e33048dc98,
-        p_len: 11,
-    },
-    DecisionBits {
-        v_bits: 0x3f4dd0a4,
-        rng: 0xcc4489263c5f98d0,
-        p_len: 16,
-    },
-    DecisionBits {
-        v_bits: 0x3f5d774e,
-        rng: 0x4f9d07f7902e4d96,
-        p_len: 16,
-    },
-    DecisionBits {
-        v_bits: 0x3f7d1a46,
-        rng: 0xa5964d32512e5dba,
+        v_bits: 0x3f4ca8c7,
+        rng: 0x2a6126f649e15cdb,
         p_len: 17,
     },
     DecisionBits {
-        v_bits: 0x3f7ef8d4,
-        rng: 0x3def537d7a72276c,
+        v_bits: 0x3f5d3766,
+        rng: 0x07fa4f1fe8826bc8,
+        p_len: 15,
+    },
+    DecisionBits {
+        v_bits: 0x3f76269c,
+        rng: 0x21b4ace8fa692dcc,
+        p_len: 12,
+    },
+    DecisionBits {
+        v_bits: 0x3f7fcd54,
+        rng: 0x845b1506f4e0f4e8,
+        p_len: 22,
+    },
+    DecisionBits {
+        v_bits: 0x3f800000,
+        rng: 0xdc7b8d9670886b8a,
+        p_len: 21,
+    },
+    DecisionBits {
+        v_bits: 0x3f41f724,
+        rng: 0x5f183179c317813a,
+        p_len: 7,
+    },
+    DecisionBits {
+        v_bits: 0x3f614d81,
+        rng: 0xb6a88605504bf9be,
         p_len: 13,
     },
     DecisionBits {
-        v_bits: 0x3f381aa8,
-        rng: 0xdc1fcaab0e402087,
-        p_len: 7,
+        v_bits: 0x3f6213f3,
+        rng: 0xb96b35012191ea62,
+        p_len: 12,
+    },
+    DecisionBits {
+        v_bits: 0x3f65c034,
+        rng: 0x0bb891c56f5e3aa9,
+        p_len: 16,
+    },
+    DecisionBits {
+        v_bits: 0x3f7d3915,
+        rng: 0xa55ae98dd98727a8,
+        p_len: 11,
     },
 ];
 

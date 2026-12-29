@@ -1048,20 +1048,24 @@ mod tests {
         )
     }
 
-    /// Snapshots of `candidates(..., anchors=0)` on main, 2026-12-18, before
-    /// the anchors parameter. `anchors=0` must stay bit-identical.
+    /// Snapshots of `candidates(..., anchors=0)`. Remapped with A76 weighted
+    /// location draw (same seeds, different openings). `anchors=0` must stay
+    /// bit-identical across candidate-source refactors.
     #[test]
     fn candidates_anchors_zero_matches_main_snapshot() {
         const CASES: &[(u64, &str)] = &[
             (
                 1,
-                "[[], [Unit { hand: 3, l: 0, s: 0, targets: [], choices: [] }], [Unit { hand: 3, l: 2, s: 2, targets: [], choices: [] }], [Unit { hand: 3, l: 0, s: 2, targets: [], choices: [] }], [Unit { hand: 3, l: 1, s: 2, targets: [], choices: [] }], [Unit { hand: 3, l: 2, s: 0, targets: [], choices: [] }], [Unit { hand: 1, l: 0, s: 2, targets: [], choices: [] }], [Unit { hand: 1, l: 2, s: 0, targets: [], choices: [] }], [Unit { hand: 3, l: 1, s: 0, targets: [], choices: [] }], [Unit { hand: 1, l: 0, s: 0, targets: [], choices: [] }], [Unit { hand: 1, l: 2, s: 2, targets: [], choices: [] }], [Unit { hand: 1, l: 1, s: 2, targets: [], choices: [] }]]",
+                "[[], [Unit { hand: 3, l: 0, s: 0, targets: [], choices: [] }], [Unit { hand: 3, l: 2, s: 2, targets: [], choices: [] }], [Unit { hand: 3, l: 0, s: 2, targets: [], choices: [] }], [Unit { hand: 3, l: 1, s: 1, targets: [], choices: [] }], [Unit { hand: 3, l: 2, s: 1, targets: [], choices: [] }], [Spell { hand: 2, targets: [Char { p: 0, l: 1, s: 0 }], choices: [] }], [Spell { hand: 4, targets: [Char { p: 0, l: 1, s: 0 }], choices: [] }], [Spell { hand: 4, targets: [Char { p: 0, l: 2, s: 0 }], choices: [] }], [Unit { hand: 3, l: 1, s: 2, targets: [], choices: [] }], [Spell { hand: 2, targets: [Char { p: 0, l: 0, s: 1 }], choices: [] }], [Spell { hand: 2, targets: [Char { p: 0, l: 2, s: 0 }], choices: [] }]]",
             ),
             (
                 7,
-                "[[], [Unit { hand: 3, l: 0, s: 1, targets: [], choices: [] }], [Unit { hand: 4, l: 1, s: 1, targets: [], choices: [] }], [Unit { hand: 4, l: 2, s: 1, targets: [], choices: [] }], [Unit { hand: 3, l: 2, s: 1, targets: [], choices: [] }], [Unit { hand: 3, l: 0, s: 0, targets: [], choices: [] }], [Unit { hand: 3, l: 2, s: 0, targets: [], choices: [] }], [Unit { hand: 4, l: 0, s: 1, targets: [], choices: [] }], [Unit { hand: 4, l: 2, s: 0, targets: [], choices: [] }], [Unit { hand: 4, l: 1, s: 0, targets: [], choices: [] }], [Unit { hand: 3, l: 1, s: 1, targets: [], choices: [] }], [Unit { hand: 3, l: 1, s: 0, targets: [], choices: [] }]]",
+                "[[], [Unit { hand: 4, l: 0, s: 0, targets: [], choices: [] }], [Unit { hand: 4, l: 2, s: 1, targets: [], choices: [] }], [Unit { hand: 2, l: 0, s: 2, targets: [], choices: [] }], [Unit { hand: 2, l: 0, s: 0, targets: [], choices: [] }], [Unit { hand: 2, l: 2, s: 0, targets: [], choices: [] }], [Unit { hand: 4, l: 0, s: 2, targets: [], choices: [] }], [Unit { hand: 4, l: 1, s: 1, targets: [], choices: [] }], [Unit { hand: 4, l: 2, s: 0, targets: [], choices: [] }], [Unit { hand: 2, l: 2, s: 1, targets: [], choices: [] }], [Unit { hand: 4, l: 1, s: 0, targets: [], choices: [] }], [Unit { hand: 2, l: 1, s: 1, targets: [], choices: [] }]]",
             ),
-            (42, "[[]]"),
+            (
+                42,
+                "[[], [Unit { hand: 3, l: 0, s: 0, targets: [], choices: [] }], [Unit { hand: 3, l: 0, s: 1, targets: [], choices: [] }], [Unit { hand: 3, l: 1, s: 1, targets: [], choices: [] }], [Unit { hand: 3, l: 2, s: 2, targets: [], choices: [] }], [Spell { hand: 4, targets: [Char { p: 0, l: 1, s: 0 }], choices: [] }], [Spell { hand: 4, targets: [Char { p: 0, l: 2, s: 0 }], choices: [] }], [Spell { hand: 4, targets: [Char { p: 0, l: 0, s: 2 }], choices: [] }], [Unit { hand: 3, l: 1, s: 2, targets: [], choices: [] }], [Unit { hand: 3, l: 2, s: 1, targets: [], choices: [] }]]",
+            ),
         ];
         for &(seed, expected) in CASES {
             let (db, st) = load_opening(seed);
@@ -1183,52 +1187,54 @@ mod tests {
         let (got, _) = tagged(&st, &db, 1, 12, 0, CandExtra::default());
         assert_eq!(
             format!("{got:?}"),
-            "[[], [Unit { hand: 3, l: 0, s: 0, targets: [], choices: [] }], [Unit { hand: 3, l: 2, s: 2, targets: [], choices: [] }], [Unit { hand: 3, l: 0, s: 2, targets: [], choices: [] }], [Unit { hand: 3, l: 1, s: 2, targets: [], choices: [] }], [Unit { hand: 3, l: 2, s: 0, targets: [], choices: [] }], [Unit { hand: 1, l: 0, s: 2, targets: [], choices: [] }], [Unit { hand: 1, l: 2, s: 0, targets: [], choices: [] }], [Unit { hand: 3, l: 1, s: 0, targets: [], choices: [] }], [Unit { hand: 1, l: 0, s: 0, targets: [], choices: [] }], [Unit { hand: 1, l: 2, s: 2, targets: [], choices: [] }], [Unit { hand: 1, l: 1, s: 2, targets: [], choices: [] }]]"
+            "[[], [Unit { hand: 3, l: 0, s: 0, targets: [], choices: [] }], [Unit { hand: 3, l: 2, s: 2, targets: [], choices: [] }], [Unit { hand: 3, l: 0, s: 2, targets: [], choices: [] }], [Unit { hand: 3, l: 1, s: 1, targets: [], choices: [] }], [Unit { hand: 3, l: 2, s: 1, targets: [], choices: [] }], [Spell { hand: 2, targets: [Char { p: 0, l: 1, s: 0 }], choices: [] }], [Spell { hand: 4, targets: [Char { p: 0, l: 1, s: 0 }], choices: [] }], [Spell { hand: 4, targets: [Char { p: 0, l: 2, s: 0 }], choices: [] }], [Unit { hand: 3, l: 1, s: 2, targets: [], choices: [] }], [Spell { hand: 2, targets: [Char { p: 0, l: 0, s: 1 }], choices: [] }], [Spell { hand: 2, targets: [Char { p: 0, l: 2, s: 0 }], choices: [] }]]"
         );
     }
 
-    /// vsreply=4 on seed 1, n=24: every plan validates, no duplicates, and at
+    /// vsreply=4 on seed 2, n=24: every plan validates, no duplicates, and at
     /// least two rows are tagged `vsreply` (they were not already produced by
-    /// greedy/noisy). Set-difference vs extra=off is the wrong metric: extra=off
-    /// fills those slots with `random_plan`, which can coincide with a vs-reply
-    /// climb.
+    /// greedy/noisy). Seed 1's A76 opening collides those climbs with greedy
+    /// / noisy, so this uses seed 2. Set-difference vs extra=off is the wrong
+    /// metric: extra=off fills those slots with `random_plan`, which can
+    /// coincide with a vs-reply climb.
     #[test]
     fn vsreply_four_valid_unique_and_adds_plans() {
-        let (db, st) = load_opening(1);
+        let (db, st) = load_opening(2);
         let extra = CandExtra {
             vsreply: 4,
             ..CandExtra::default()
         };
-        let (plans, srcs) = tagged(&st, &db, 1, 24, 0, extra);
+        let (plans, srcs) = tagged(&st, &db, 2, 24, 0, extra);
         assert_eq!(plans.len(), srcs.len());
         assert_valid_unique(&st, &db, &plans);
         let n_vs = srcs.iter().filter(|s| **s == CandSource::VsReply).count();
         assert!(
             n_vs >= 2,
-            "expected ≥2 vsreply-tagged plans on seed 1; got {n_vs} srcs={srcs:?} plans={plans:?}"
+            "expected ≥2 vsreply-tagged plans on seed 2; got {n_vs} srcs={srcs:?} plans={plans:?}"
         );
-        let (base, base_src) = tagged(&st, &db, 1, 24, 0, CandExtra::default());
+        let (base, base_src) = tagged(&st, &db, 2, 24, 0, CandExtra::default());
         let prefix = srcs.iter().position(|s| *s == CandSource::VsReply).unwrap();
         assert_eq!(&plans[..prefix], &base[..prefix]);
         assert_eq!(&srcs[..prefix], &base_src[..prefix]);
     }
 
     /// holds=2: two climbs each exclude one of the greedy plan's first cards.
-    /// On seed 1 the greedy plan plays a unit, so at least one distinct hold
-    /// row exists (the climb that is not allowed to play that unit).
+    /// On seed 2 (A76 opening) the greedy plan plays a unit, so at least one
+    /// distinct hold row exists (the climb that is not allowed to play that
+    /// unit). Seed 1's remapped opening produced 0 distinct holds.
     #[test]
     fn holds_two_valid_unique_and_excludes_greedy_card() {
-        let (db, st) = load_opening(1);
+        let (db, st) = load_opening(2);
         let extra = CandExtra {
             holds: 2,
             ..CandExtra::default()
         };
-        let (plans, srcs) = tagged(&st, &db, 1, 24, 0, extra);
+        let (plans, srcs) = tagged(&st, &db, 2, 24, 0, extra);
         assert_valid_unique(&st, &db, &plans);
         let n_hold = srcs.iter().filter(|s| **s == CandSource::Holds).count();
         assert!(
             n_hold >= 1,
-            "expected ≥1 holds-tagged plan on seed 1; got {n_hold} srcs={srcs:?}"
+            "expected ≥1 holds-tagged plan on seed 2; got {n_hold} srcs={srcs:?}"
         );
         let greedy: Plan = plans
             .iter()
@@ -1254,18 +1260,18 @@ mod tests {
         );
     }
 
-    /// lanes=1: one climb per location. From an empty set, seed 1 yields 3
+    /// lanes=1: one climb per location. From an empty set, seed 2 yields 3
     /// distinct single-location plans (one unit placement per lane). Inserted
-    /// after greedy/noisy, two of those collide with already-found rows, so
+    /// after greedy/noisy, some collide with already-found rows, so
     /// `candidates_tagged` keeps ≥1 new `lanes` tag; every tagged lane plan
-    /// still uses only one location.
+    /// still uses only one location. Seed 1's A76 opening kept 0 new lanes.
     #[test]
     fn lanes_one_valid_unique_and_three_lane_plans() {
-        let (db, st) = load_opening(1);
+        let (db, st) = load_opening(2);
         let eval = EvalWeights::default();
         let mut isolated = Vec::new();
         let mut iso_src = Vec::new();
-        let mut rng = Rng::new(1);
+        let mut rng = Rng::new(2);
         let mut scorer = PassScore::new(&st, &db, &eval, None, true);
         push_lanes(
             &st,
@@ -1290,7 +1296,7 @@ mod tests {
             lanes: true,
             ..CandExtra::default()
         };
-        let (plans, srcs) = tagged(&st, &db, 1, 24, 0, extra);
+        let (plans, srcs) = tagged(&st, &db, 2, 24, 0, extra);
         assert_valid_unique(&st, &db, &plans);
         let lane_plans: Vec<&Plan> = plans
             .iter()

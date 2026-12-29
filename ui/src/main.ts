@@ -39,6 +39,7 @@ import {
   type HistoryRound,
 } from "./history.ts";
 import { emptyPick, ghostSpaces, highlights, nextPick, type PickState } from "./plan.ts";
+import { humanPlaces } from "./places.ts";
 import {
   animationsEnabled,
   animationsPref,
@@ -1229,7 +1230,7 @@ function fillStepList(
       shownCombat = true;
     }
     const cur = i === current ? ` class="current" aria-current="step"` : "";
-    bits.push(`<li><button type="button" data-step="${i}"${cur}>${i + 1}. ${esc(label)}</button></li>`);
+    bits.push(`<li><button type="button" data-step="${i}"${cur}>${i + 1}. ${esc(humanPlaces(label))}</button></li>`);
   }
   el.innerHTML = bits.join("");
 }
@@ -1278,7 +1279,7 @@ function showHistoryStep(): void {
   const steps = round.steps;
   const step = currentHistoryStep(gameHistory, historyCursor);
   $("revealBanner").textContent = revealBannerText(steps, historyCursor.stepIndex);
-  $("stepLabel").textContent = step ? step.label : "End of round";
+  $("stepLabel").textContent = step ? humanPlaces(step.label) : "End of round";
   $("stepCounter").textContent = steps.length ? `${historyCursor.stepIndex + 1} / ${steps.length}` : "0 / 0";
   ($("revealPrev") as HTMLButtonElement).disabled = atHistoryStart(gameHistory, historyCursor);
   const atEnd = atHistoryEnd(gameHistory, historyCursor);
@@ -1428,7 +1429,7 @@ function showRevealStep(): void {
   if (reveal.i >= steps.length) reveal.i = Math.max(0, steps.length - 1);
   const step = steps[reveal.i];
   $("revealBanner").textContent = revealBannerText(steps, reveal.i);
-  $("stepLabel").textContent = step ? step.label : "End of round";
+  $("stepLabel").textContent = step ? humanPlaces(step.label) : "End of round";
   $("stepCounter").textContent = steps.length ? `${reveal.i + 1} / ${steps.length}` : "0 / 0";
   ($("revealPrev") as HTMLButtonElement).disabled = reveal.i <= 0;
   ($("revealNext") as HTMLButtonElement).disabled = false;
@@ -1955,7 +1956,7 @@ function showReplayPlayback(): void {
   const step = currentHistoryStep(gameHistory, cursor);
   $("replayRevealBar").hidden = false;
   $("replayRevealBanner").textContent = revealBannerText(steps, replayPlayback.i);
-  $("replayStepLabel").textContent = step ? step.label : "End of round";
+  $("replayStepLabel").textContent = step ? humanPlaces(step.label) : "End of round";
   $("replayStepCounter").textContent = steps.length ? `${replayPlayback.i + 1} / ${steps.length}` : "0 / 0";
   ($("replayRevealPrev") as HTMLButtonElement).disabled = atHistoryStart(gameHistory, cursor);
   ($("replayRevealNext") as HTMLButtonElement).disabled = atHistoryEnd(gameHistory, cursor);

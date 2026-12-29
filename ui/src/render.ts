@@ -2,6 +2,7 @@ import { alignmentFaceChip, alignmentForId, alignmentTitle } from "./alignment.t
 import { artImgHtml } from "./art.ts";
 import { HEART_ICON, SWORD_ICON } from "./icons.ts";
 import { esc, FIELD_EXTRA_ICONS, formatCardText, hasOngoingTrigger, KEYWORD_ICONS, keywordSlug } from "./cardText.ts";
+import { laneName, placeName } from "./places.ts";
 import type { CardView, Catalog, CatalogCard, GameView, LocView, Plan, Traits, UnitView } from "./types.ts";
 import { handCards, handCount, playHandUid, traitBadges } from "./types.ts";
 import { describePlay, type DescribePlayOpts, type Highlight as HL } from "./plan.ts";
@@ -365,7 +366,7 @@ function barrierHtml(
   const hpBand = pct <= 25 ? "hp-low" : pct <= 50 ? "hp-mid" : "";
   return `<button type="button" class="barrier ${hl ? "highlight" : ""} ${ch ? "changed" : ""} ${b.respawned ? "respawned" : ""} ${b.shield ? "shielded" : ""} ${p === 0 ? "owner-a" : "owner-b"}"
         data-act="barrier" data-p="${p}" data-l="${l}"${barrierTip}
-        aria-label="${who} (${side}) barrier at L${l}: ${b.hp} of ${b.max} HP, ${resp}${shieldAria}${hl ? ". Legal barrier target" : ""}">
+        aria-label="${who} (${side}) barrier at ${laneName(l)}: ${b.hp} of ${b.max} HP, ${resp}${shieldAria}${hl ? ". Legal barrier target" : ""}">
         <span class="owner-tag" aria-hidden="true">${side}</span>
         <span class="hp-readout">${hpLabel}${b.respawned ? " <span class=\"respawn-mark\" title=\"respawned\">↺</span>" : ""}${shieldMark}</span>
         <span class="hp-track" aria-hidden="true"><span class="hp-fill ${hpBand}" style="width:${pct}%"></span></span>
@@ -392,8 +393,8 @@ export function renderBoard(
     const loc = view.locations[l]!;
     const used = locUsedMarkup(loc);
     const locBody = loc.revealed
-      ? `<span class="loc-heading"><span class="loc-tag" aria-hidden="true">L${l}</span><span class="card-name">${esc(loc.name ?? "Location")}</span>${used.tags}</span><span class="loc-text">${formatCardText(loc.text ?? "", { selfName: loc.name, cardNames })}</span>`
-      : `<span class="loc-heading"><span class="loc-tag" aria-hidden="true">L${l}</span><span class="card-name">Reveals in round ${l + 1}</span></span>`;
+      ? `<span class="loc-heading"><span class="loc-tag" aria-hidden="true">${laneName(l)}</span><span class="card-name">${esc(loc.name ?? "Location")}</span>${used.tags}</span><span class="loc-text">${formatCardText(loc.text ?? "", { selfName: loc.name, cardNames })}</span>`
+      : `<span class="loc-heading"><span class="loc-tag" aria-hidden="true">${laneName(l)}</span><span class="card-name">Reveals in round ${l + 1}</span></span>`;
     const spaces = (p: 0 | 1): string => {
       const bits: string[] = [];
       for (let s = 0; s < 3; s++) {
@@ -401,11 +402,11 @@ export function renderBoard(
         const hl = isHl(opts.highlights, "space", p, l, s);
         const ch = isChanged(changed, "space", p, l, s);
         const moved = movedFromOf(changed, p, l, s);
-        const movedNote = moved ? `moved from L${moved.l} S${moved.s}` : "";
+        const movedNote = moved ? `moved from ${placeName(moved.l, moved.s)}` : "";
         const ghost = p === opts.bottom ? opts.ghosts.find((g) => g.l === l && g.s === s) : undefined;
         const cls = [hl ? "highlight" : "", ch ? "changed" : "", ghost && !u ? "ghost" : ""].join(" ");
         const reason = hl?.reason ?? (ghost ? "Planned unit" : "Empty space");
-        const label = `${p === opts.bottom ? "Your" : "Opponent"} L${l} S${s}`;
+        const label = `${p === opts.bottom ? "Your" : "Opponent"} ${placeName(l, s)}`;
         const movedAttr = movedNote
           ? ` data-moved-from="L${moved!.l} S${moved!.s}" title="${esc(movedNote)}"`
           : "";
@@ -424,7 +425,7 @@ export function renderBoard(
           const who = p === opts.bottom ? "Your" : "Opponent";
           bits.push(
             `<button type="button" class="space card back ${p === 0 ? "owner-a" : "owner-b"} ${cls}" data-act="space" data-p="${p}" data-l="${l}" data-s="${s}"${movedAttr}
-              aria-label="${who} (${side}) L${l} S${s}. Face-down${movedNote ? `. ${movedNote}` : ""}">
+              aria-label="${who} (${side}) ${placeName(l, s)}. Face-down${movedNote ? `. ${movedNote}` : ""}">
               <span class="owner-tag" aria-hidden="true">${side}</span>
             </button>`,
           );

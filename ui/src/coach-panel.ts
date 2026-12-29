@@ -10,6 +10,7 @@ import {
   type CoachTurn,
   type CoachVerdict,
 } from "./coach.ts";
+import { laneName, placeName } from "./places.ts";
 import { esc } from "./render.ts";
 import type { Catalog, CatalogCard, GameView, Mode, Plan, Play, Target, UnitView } from "./types.ts";
 import { handCards } from "./types.ts";
@@ -252,27 +253,76 @@ function describeTarget(
   human: 0 | 1,
   rival: string,
 ): string {
-  if (t.t === "space") return `L${t.l} S${t.s}`;
+  if (t.t === "space") return `at ${placeName(t.l, t.s)}`;
   if (t.t === "barrier") {
     const whose = t.p === human ? "your" : rival;
-    return `on ${whose} L${t.l} barrier`;
+    return `on ${whose} ${laneName(t.l)} barrier`;
   }
   const u = unitAt(snap, view, t.p, t.l, t.s);
   const name = u ? cardName(u.id, cat, "a character", u.name) : "a character";
-  return `on ${name}, L${t.l}`;
+  return `on ${name}, ${placeName(t.l, t.s)}`;
 }
 
-function playDest(
+function findUidPlace(snap: Snap, view: GameView | null, uid: number): { l: number; s: number } | null {
+  if (view) {
+    for (const side of view.board) {
+      for (let l = 0; l < side.length; l++) {
+        const lane = side[l];
+        if (!lane) continue;
+        for (let s = 0; s < lane.length; s++) {
+          if (lane[s]?.uid === uid) return { l, s };
+        }
+      }
+    }
+  }
+  for (const side of snap.state?.board ?? []) {
+    for (let l = 0; l < (side ?? []).length; l++) {
+      const lane = side?.[l];
+      for (let s = 0; s < (lane ?? []).length; s++) {
+        if (lane?.[s]?.uid === uid) return { l, s };
+      }
+    }
+  }
+  return null;
+}
+
+/** Start-of-turn place, then any earlier play or move of this character in the same plan. */
+function lastKnownPlace(
+  uid: number,
+  prior: Play[],
+  snap: Snap,
+  view: GameView | null,
+): { l: number; s: number } | null {
+  let place = findUidPlace(snap, view, uid);
+  for (const prev of prior) {
+    if (prev.play === "unit" && prev.hand === uid) place = { l: prev.l, s: prev.s };
+    else if (prev.play === "move" && prev.unit === uid) place = { l: prev.l, s: prev.s };
+  }
+  return place;
+}
+
+function playCaption(
   p: Play,
+  prior: Play[],
   snap: Snap,
   view: GameView | null,
   cat: Catalog,
   human: 0 | 1,
   rival: string,
-): string {
-  if (p.play === "unit" || p.play === "move") return `L${p.l} S${p.s}`;
-  if (!p.targets.length) return "";
-  return p.targets.map((t) => describeTarget(t, snap, view, cat, human, rival)).join("; ");
+): { verb: "Played" | "Moved" | "Cast"; rest: string } {
+  const named = (t: Target): string => describeTarget(t, snap, view, cat, human, rival);
+  if (p.play === "unit") {
+    let rest = `to ${placeName(p.l, p.s)}`;
+    if (p.targets.length) rest += `, ${p.targets.map(named).join("; ")}`;
+    return { verb: "Played", rest };
+  }
+  if (p.play === "move") {
+    const from = lastKnownPlace(p.unit, prior, snap, view);
+    const to = placeName(p.l, p.s);
+    return { verb: "Moved", rest: from ? `from ${placeName(from.l, from.s)} to ${to}` : `to ${to}` };
+  }
+  if (!p.targets.length) return { verb: "Cast", rest: "" };
+  return { verb: "Cast", rest: p.targets.map(named).join("; ") };
 }
 
 function playUid(p: Play): number | null {
@@ -297,13 +347,16 @@ function miniCardHtml(
   human: 0 | 1,
   dimmed: boolean,
   rival: string,
+  prior: Play[],
 ): string {
   const uid = playUid(p);
   const found = uid != null ? findUid(snap, uid, view) : null;
   const id = found?.id ?? "";
   const card = id ? catalogCard(id, cat) : undefined;
   const name = found?.name ?? card?.name ?? (id || (uid != null ? `#${uid}` : "card"));
-  const dest = playDest(p, snap, view, cat, human, rival);
+  const { verb, rest } = playCaption(p, prior, snap, view, cat, human, rival);
+  const verbClass = verb === "Moved" ? "moved" : verb === "Cast" ? "cast" : "played";
+  const dest = `<span class="coach-play-dest"><span class="coach-play-verb ${verbClass}">${esc(verb)}</span>${rest ? ` ${esc(rest)}` : ""}</span>`;
   const art = artImgHtml(id, "coach-art");
   const hasArt = art ? "has-art" : "";
   const kind = found?.kind ?? card?.kind ?? "";
@@ -314,7 +367,7 @@ function miniCardHtml(
     <span class="coach-thumb">${art || `<span class="coach-thumb-fallback" aria-hidden="true"></span>`}</span>
     <span class="coach-play-copy">
       <span class="coach-play-name">${esc(name)}</span>
-      ${dest ? `<span class="coach-play-dest">${esc(dest)}</span>` : ""}
+      ${dest}
     </span>
   </div>`;
 }
@@ -335,7 +388,7 @@ export function planRowHtml(
   }
   const otherKeys = new Set(other.map(playKey));
   const cards = plan
-    .map((p) => miniCardHtml(p, snap, view, cat, human, otherKeys.has(playKey(p)), rival))
+    .map((p, i) => miniCardHtml(p, snap, view, cat, human, otherKeys.has(playKey(p)), rival, plan.slice(0, i)))
     .join("");
   return `<div class="coach-plan"><span class="coach-plan-label">${esc(label)}</span><div class="coach-play-row">${cards}</div></div>`;
 }

@@ -244,7 +244,7 @@ pub fn run(cfg: &DatagenConfig) -> Result<DatagenStats, Box<dyn std::error::Erro
     }
     let db = CardDb::load_dir(&cfg.cards)?;
     let vocab = Vocab::from_db(&db);
-    let loc_pool = db.supported_locations();
+    let loc_pool = db.default_location_pool();
     let starter = load_starter_decks(&db)?;
     let meta_pool = if cfg.deck_mix.is_some() {
         let dir = resolve_pool_dir(&cfg.deck_pool);

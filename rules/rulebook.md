@@ -93,7 +93,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 
 ## 9. Random choices
 
-9.1 Every "random" choice is uniform over the legal options at that moment (a random space = an empty space, not occupied by a unit or a face-down planned character; a random target = a legal target). A random summon with no empty space fails. [C] [A38] Location draws use rarity weights that Koin has not published; the engine takes them as data. [C][M]
+9.1 Every "random" choice is uniform over the legal options at that moment (a random space = an empty space, not occupied by a unit or a face-down planned character; a random target = a legal target). A random summon with no empty space fails. [C] [A38] Location draws: pick a rarity by weight among rarities that still have a location left in the remaining pool (common 530, rare 400, very rare 60, ultra rare 10), then a location of that rarity uniformly, without repeats inside a game. Unknown rarity counts as common. The default pool excludes locations with `inRankedPool: false`. ASSUMED. [A76] [game data 0.9.1]
 9.2 `chance` rolls with the game's seeded RNG (deterministic). ASSUMED. [A28]
 
 ## 10. Timing
@@ -104,7 +104,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.4 `damaged` / "When I'm damaged" / "When I take damage" fires even if that damage kills the unit. ASSUMED. [A21]
 10.5 `played` fires when a card is played from hand, not when it is summoned. `entersPlay` includes summons. `summoned` fires when an effect puts a character into play (tokens, Dr. Frank, Necromancer, Aladdin, Rebirth, …), not when it is played from hand. ASSUMED. [A22]
 10.17 While a Sandman is in play on your side, any of your spells whose printed cost is 1 or more cannot cost less than 1 after all reductions (Sandman's own, other units, hand cost deltas, Legendary discounts). A spell whose printed cost is 0 stays 0. The opponent's spells are not affected. ASSUMED. [A41]
-10.18 Enchanted Forest: "a random keyword" is uniform among the nine listed; Snipe means Snipe 1; a keyword the unit already has may be rolled again (no reroll). ASSUMED. [A42]
+10.18 Enchanted Forest: "a random keyword" is uniform among those of the nine listed that the character does not already have (printed, granted, or from a static effect); Snipe means Snipe 1; Move is the `movable` keyword. If the character already has all nine, nothing happens. ASSUMED. [A42] [game data 0.9.1]
 10.19 Nottingham Battlements: the first character each player plays from hand here (after the location is revealed) gets Snipe 2; if it already has Snipe N it ends with Snipe max(N, 2). ASSUMED. [A43]
 10.6 `beforeCombat` fires after both players' reveals, before combat, in priority order (same order as A7). ASSUMED. [A23]
 10.7 Discarding from a full-hand overdraw is not a discard: the card evaporates and on-discard triggers do not fire. [C] Recorded here as [A24].
@@ -120,9 +120,9 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 
 10.20 **Phantom of the Opera** survive-damage move is the Wicked Witch survive-damage move to the right, including the 8.x edge-crossing rule into the next location if that space is free; otherwise no move. ASSUMED. [A44]
 10.21 **Phantom's Mask** targets any character on either side and moves it to a uniformly random free space on its own side, any location except its current space (including other free spaces at the same location). No free space: nothing. Counts as a move. [live client 2026-12-23] [A45]
-10.22 **Gargoyle** "here" is Gargoyle's location. "Enters" is played, summoned, or moved into that location from another location, either side, not Gargoyle itself. 1 damage from Gargoyle as a unit source. Intra-location moves do not count as entering. ASSUMED. [A46]
+10.22 **Gargoyle** "here" is Gargoyle's location. "Enters play" is played, summoned, or put onto the board from another zone, either side, not Gargoyle itself. Moving in from another location does **not** count. 1 damage from Gargoyle as a unit source. ASSUMED. [A46] [game data 0.9.1]
 10.23 **Balor** deals damage equal to its current ⚔️ to any enemy unit that moves (own Move, spell, Jabberwock, Phantom's Mask, crossing, …), after the move. Planning-time Moves trigger it when the move resolves. ASSUMED. [A47]
-10.24 **Blue Knight** "losing here" means the opponent is `winningHere` at its location (A25): a broken original barrier is losing to an intact original regardless of HP, and otherwise strictly lower current HP. The +2⚔️/+2❤️ is a permanent buff checked each `beforeCombat`. Alignment Good. [live client 2026-12-23] [A48]
+10.24 **Blue Knight** "losing here" means the opponent is `winningHere` at its location (A25): a broken original barrier is losing to an intact original regardless of HP, and otherwise strictly lower current HP. The +2⚔️/+2❤️ is a permanent buff checked each `beforeCombat`. Alignment Neutral (the game gives it no alignment). [A48] [game data 0.9.1]
 10.25 **Moriarty**'s before-combat buff is true if any card (either side, anywhere) moved this round, even if that card later left play. Permanent buff per round it is true. ASSUMED. [A49]
 10.26 **Sherlock** On Reveal draws 2 if an enemy character was played from hand at its location this round and that character is still on the board (anywhere) when the On Reveal resolves, or a face-down enemy planned character occupies that location. "A card enters your hand" is any draw, named add-to-hand, or return-to-hand, including the 2 it draws (so On Reveal → +2/+2). Overdrawn cards that vanish (hand full) do not count (A24). ASSUMED. [A50]
 10.27 **Watson** after combat draws 1 if no enemy character was played at its location this round (the play happened, even if that character later left). ASSUMED. [A51]
@@ -142,7 +142,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.41 **Buffalo Bill** has Snipe 1. When you play (from hand) another character anywhere, 1 damage to the enemy barrier in that character's lane. ASSUMED. [A64]
 10.42 **Pied Piper** picks a uniformly random character card from the opponent's deck, removes it, and summons it under your control on a random free space on your side at Pied Piper's location (summoned, not played: no On Reveal). Nothing if the deck has no character or there is no free space (the card stays in their deck; space is checked first so a failed summon does not reveal a pick). The summoned card is public. ASSUMED. [A65]
 10.43 A card added to hand by a public effect (named `addToHand`, Glass Slipper / Billy Goat Gruff creates, returned cards) is known to the opponent in `State.known_hand`. Pied Piper's pick is public because it enters the board. ASSUMED. [A66]
-10.44 **Phantom of the Opera** alignment Neutral. ASSUMED. [A67]
+10.44 **Phantom of the Opera** alignment Evil. [A67] [game data 0.9.1]
 10.45 **Big Billy Goat Gruff** is a 7-cost 8⚔️/3❤️ Neutral token; not deckable; vanishes when it dies or is discarded (no graveyard card); a return to hand puts it in hand (A71). Same prevent-Defender-damage static as Li'l Billy. On Reveal destroys all enemies with Defender at its location, including Defender granted by a static (Don Quixote). Allies with Defender are not destroyed. [A68]
 
 ## Open questions
@@ -192,13 +192,13 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A39 | Character target on an own space reserved by an earlier planned unit | refers to that unit once it enters; tracks by uid (A8); fizzles if the unit never enters or is gone |
 | A40 | Temporary cards not played | discarded before combat with "discard before combat" cards; on-discard triggers fire (in-game tooltip; owner 2026-12-16) |
 | A41 | Sandman spell cost floor | own spells with printed cost ≥ 1 cannot go below 1 while an unsilenced own Sandman is in play; printed 0 stays 0; opponent unaffected |
-| A42 | Enchanted Forest random keyword | uniform among the 9; Snipe = Snipe 1; no reroll if already has the keyword |
+| A42 | Enchanted Forest random keyword | uniform among those of the 9 the character does not already have (printed, granted, or static); Snipe = Snipe 1; Move = `movable`; nothing if it has all 9 [game data 0.9.1] |
 | A43 | Nottingham Battlements Snipe 2 | first play from hand per player; existing Snipe N becomes max(N, 2) |
 | A44 | Phantom of the Opera survive-damage move | Wicked Witch move to the right, including 8.x edge-crossing |
 | A45 | Phantom's Mask destination | uniform random free space on its own side, any location except current space (including other free spaces at the same location); no free space = nothing; counts as a move [live client 2026-12-23] |
-| A46 | Gargoyle "enters here" | played, summoned, or moved in from another location, either side, not self; 1 damage from Gargoyle |
+| A46 | Gargoyle "enters play here" | played, summoned, or put from another zone, either side, not self; moving in from another location does not count; 1 damage from Gargoyle [game data 0.9.1] |
 | A47 | Balor on enemy move | damage = Balor's current ⚔️ after the move; planning Moves count when they resolve |
-| A48 | Blue Knight "losing here" | opponent `winningHere` (A25), including broken original = losing; permanent +2/+2 each beforeCombat; alignment Good [live client 2026-12-23] |
+| A48 | Blue Knight "losing here" | opponent `winningHere` (A25), including broken original = losing; permanent +2/+2 each beforeCombat; alignment Neutral [game data 0.9.1] |
 | A49 | Moriarty "any card moved this round" | either side, anywhere, even if the mover later left; permanent buff that round |
 | A50 | Sherlock On Reveal / enters hand | enemy played here this round and still on the board (or face-down here); own draws count for +1/+1; overdraw does not |
 | A51 | Watson after combat | draw 1 if no enemy was played at its location this round |
@@ -217,7 +217,7 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A64 | Buffalo Bill | Snipe 1; you play an ally anywhere → 1 to the enemy barrier in that lane |
 | A65 | Pied Piper | uniform random opponent-deck character, summoned (no On Reveal) on a random free space here on your side; check space first |
 | A66 | Public hand/deck knowledge | named add-to-hand and returns are `known_hand`; Pied Piper's pick is public on the board |
-| A67 | Phantom of the Opera alignment | Neutral |
+| A67 | Phantom of the Opera alignment | Evil [game data 0.9.1] |
 | A68 | Big Billy Goat Gruff token | 7-cost 8/3 Neutral, prevent Defender damage, On Reveal destroy enemies with Defender here (effective traits) |
 | A69 | On Reveal vs foreign auras | while a character's own On Reveal resolves, other sources' statics (auras, location statics, emblems) do not apply to it; own printed traits and own statics do; they apply as soon as On Reveal finishes (owner 2026-12-21) |
 | A70 | Planned cards leave the hand at reveal start | accepted Unit/Spell plays of both players leave the hand before the first `filled` check / planned Moves; they do not count toward the hand limit and cannot be discarded or selected as hand cards; a fizzle returns the card to the end of the hand with no `entersHand`; a full hand vanishes it; mid-reveal game end returns unresolved cards (ASSUMED, follows from A38); cards already played this round cannot be discarded by Genie or Captain Ahab (owner 2026-12-23) |
@@ -226,3 +226,4 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A73 | Planned card price is fixed at planning | each accepted Unit/Spell is priced once at set-aside with the same prices `plan::validate` used (own planned Moves applied, earlier card plays of the same plan not on the board) and that mana is deducted then; reveal does not re-price or check affordability; A8 no-space still refunds; mid-reveal game end returns unresolved cards without refunding their prepaid mana [live client 2026-12-23] |
 | A74 | Destroyed cost dies before the rest of the list | when `destroy` is not last in its effect list and a target is actually destroyed, settle that death (On Death + repeats, location death triggers, Rebirth, graveyard) before the next effect; later effects keep the destroyed card and original location from that moment (not a Rebirth replacement); last-in-list `destroy` and a miss keep today's order; Merlin / prophecy / Mirror repeats each run the same path; combat and damage deaths unchanged [live client 2026-12-23] |
 | A75 | Discarded token's printed cost | an effect that uses a discarded card's cost (Captain Ahab) still uses that printed cost when the card is a token that vanishes and leaves no graveyard card |
+| A76 | Location draw weights | pick rarity by weight among rarities still left in the pool (common 530, rare 400, very rare 60, ultra rare 10), then uniform within that rarity, no repeats; unknown rarity = common; default pool omits `inRankedPool: false` [game data 0.9.1] |

@@ -111,8 +111,9 @@ export function namesOf(hand: { name: string }[] | { count: number }): string[] 
   return Array.isArray(hand) ? hand.map((c) => c.name) : [];
 }
 
-/** Three-pigs vs king-arthur, keep-all: A's opening hand has two Bagheeras. */
-export const DUP_UNIT_SEED = "16";
+/** Three-pigs vs king-arthur, keep-all: A's opening hand has two Rumples.
+ * Remapped with A76 weighted location draws (was seed 16, two Bagheeras). */
+export const DUP_UNIT_SEED = "2";
 
 export async function duplicateUnitInHand(page: Page): Promise<{ cardId: string; secondUid: number }> {
   return page.evaluate(() => {

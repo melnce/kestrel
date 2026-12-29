@@ -188,10 +188,21 @@ impl CardDb {
         &self.locations[id as usize]
     }
 
-    /// Locations whose every ability the engine can run.
+    /// Locations whose every ability the engine can run (includes switched-off).
     pub fn supported_locations(&self) -> Vec<LocId> {
         (0..self.locations.len() as LocId)
             .filter(|&i| self.locations[i as usize].unsupported().is_none())
+            .collect()
+    }
+
+    /// Default random pool: supported locations that are in the game's main
+    /// ranked pool (`inRankedPool` not false).
+    pub fn default_location_pool(&self) -> Vec<LocId> {
+        (0..self.locations.len() as LocId)
+            .filter(|&i| {
+                let loc = &self.locations[i as usize];
+                loc.unsupported().is_none() && loc.in_ranked_pool
+            })
             .collect()
     }
 

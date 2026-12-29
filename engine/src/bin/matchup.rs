@@ -140,7 +140,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let a_spec = PolicySpec::parse(&a_name)?;
     let b_spec = PolicySpec::parse(&b_name)?;
     let db = Arc::new(CardDb::load_dir(&cards)?);
-    let loc_pool = Arc::new(db.supported_locations());
+    let loc_pool = Arc::new(db.default_location_pool());
     let pool_path = deck_pool.clone();
     let pool_decks: Option<Arc<Vec<Vec<u16>>>> = if let Some(dir) = deck_pool {
         let dir = resolve_pool_dir(&dir);
