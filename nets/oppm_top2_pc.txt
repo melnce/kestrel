@@ -1,0 +1,23 @@
+oppm inside top2 (test build a2ea5d5, not for merge). Net both sides ens_rank_rank50 (= wasm/nets/strongest.json, blob 41f9a5c5). closed, decks/meta, paired, 11 threads, 100 games per block.
+B = oracle=1,worlds=8,cands=16,anchors=8,mutate=8,top2=5,top2w=8,top2sw=1
+A = B + oppm=N,oppw=2,oppc=8
+stopped after 8 of 12 blocks (coordinator 2026-12-29 18:29Z: oppm=100 decided with the cloud games); block 9 (seed 14053) stopped mid-way, dropped
+seed  oppm  W/L/D (A first)  pairs  pair score [95%]          ms A / B   h
+14013    60  49/51/0             50  0.4900 [0.4187, 0.5613]  25128 / 19586  1.18
+14003   100  51/49/0             50  0.5100 [0.4387, 0.5813]  7510 / 19705  0.70
+14014    60  55/45/0             50  0.5500 [0.4696, 0.6304]  25528 / 19867  1.10
+14004   100  54/46/0             50  0.5400 [0.4723, 0.6077]  7351 / 19662  0.69
+14033    60  53/47/0             50  0.5300 [0.4591, 0.6009]  26661 / 20738  1.31
+14023   100  58/42/0             50  0.5800 [0.4899, 0.6701]  7576 / 20256  0.68
+14034    60  55/45/0             50  0.5500 [0.4604, 0.6396]  26206 / 20103  1.16
+14024   100  55/45/0             50  0.5500 [0.4648, 0.6352]  7430 / 19813  0.67
+top2pc_oppm60_pool pooled (top2pc_oppm60_s14013 + top2pc_oppm60_s14014 + top2pc_oppm60_s14033 + top2pc_oppm60_s14034)
+A 212  B 188  draws 0
+pair score 0.5300  95% [0.4908, 0.5692]  (blocks 0.4900, 0.5500, 0.5300, 0.5500)
+Elo 20.9  95% [-6.4, 48.4]
+plan ms mean A 25881  B 20073
+top2pc_oppm100_pool pooled (top2pc_oppm100_s14003 + top2pc_oppm100_s14004 + top2pc_oppm100_s14023 + top2pc_oppm100_s14024)
+A 218  B 182  draws 0
+pair score 0.5450  95% [0.5054, 0.5846]  (blocks 0.5100, 0.5400, 0.5800, 0.5500)
+Elo 31.4  95% [3.8, 59.3]
+plan ms mean A 7467  B 19859
