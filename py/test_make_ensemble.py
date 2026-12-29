@@ -45,8 +45,21 @@ def test_cli_writes_output(tmp_path: Path):
     pb.write_text(json.dumps(b))
     out = tmp_path / "out.json"
     main(["-o", str(out), str(pa), str(pb)])
-    got = json.loads(out.read_text())
+    text = out.read_text()
+    assert "\n " not in text
+    got = json.loads(text)
     assert got["ensemble"] == [a, b]
+
+
+def test_pretty_keeps_indent(tmp_path: Path):
+    a = _net("one")
+    pa = tmp_path / "one.json"
+    pa.write_text(json.dumps(a))
+    out = tmp_path / "out.json"
+    main(["--pretty", "-o", str(out), str(pa)])
+    text = out.read_text()
+    assert text.startswith("{\n  ")
+    assert json.loads(text)["ensemble"] == [a]
 
 
 def test_rejects_empty_and_nested(tmp_path: Path):

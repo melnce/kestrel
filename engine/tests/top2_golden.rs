@@ -1,8 +1,8 @@
 //! Golden bits for `top2=5,top2w=3` on fixed decisions.
 //!
-//! Regenerated for bundled net sibD_big (layout 4). Engine search code is unchanged;
-//! only `wasm/nets/strongest.json` changed, so the bits below are the same
-//! collector on the new leaf. Dump:
+//! Regenerated for bundled ensemble sibD_big_rank + sibD_big_rank50 (layout 4).
+//! Engine search code is unchanged; only `wasm/nets/strongest.json` changed, so
+//! the bits below are the same collector on the new leaf. Dump:
 //!   cargo test --release -p kestrel-engine --test top2_golden -- --nocapture dump_top2_golden
 
 use std::sync::Arc;
@@ -17,66 +17,67 @@ use kestrel_engine::state::State;
 const OPTS: &str = "oracle=2,worlds=4,cands=16,anchors=8,mutate=8,top2=5,top2w=3";
 const N: usize = 12;
 /// FNV-1a of plan JSON + mix JSON + p bits + v bits + rng, little-endian.
-/// Frozen for sibD_big (see module docs). Previous sibA hash was `0x8d5a00f2cb03315c`.
-const FNV: u64 = 0x1163e35199434b57;
+/// Frozen for sibD_big_rank+sibD_big_rank50 (see module docs).
+/// Previous sibD_big hash was `0x1163e35199434b57`; sibA was `0x8d5a00f2cb03315c`.
+const FNV: u64 = 0x7cf400e7b12de04a;
 const DECISIONS: [DecisionBits; N] = [
     DecisionBits {
-        v_bits: 0x3f2e3bc9,
+        v_bits: 0x3f2edf05,
         rng: 0x71084c243bf7606c,
         p_len: 7,
     },
     DecisionBits {
-        v_bits: 0x3f6825f3,
-        rng: 0xaf3e5ae9563c6b00,
+        v_bits: 0x3f6692b7,
+        rng: 0x5647030e4c4f3426,
+        p_len: 14,
+    },
+    DecisionBits {
+        v_bits: 0x3f727b44,
+        rng: 0x9b1bb546fa899945,
+        p_len: 10,
+    },
+    DecisionBits {
+        v_bits: 0x3f7a76c9,
+        rng: 0xcecbd47d95fe535f,
+        p_len: 14,
+    },
+    DecisionBits {
+        v_bits: 0x3f7f504a,
+        rng: 0x0f76d46af63a0984,
         p_len: 13,
     },
     DecisionBits {
-        v_bits: 0x3f740b69,
-        rng: 0x2fd42abed8c52f22,
-        p_len: 13,
+        v_bits: 0x3f800000,
+        rng: 0xfdc91ff0e07de35a,
+        p_len: 10,
     },
     DecisionBits {
-        v_bits: 0x3f5fc106,
-        rng: 0x805a6c310ae16cff,
-        p_len: 13,
-    },
-    DecisionBits {
-        v_bits: 0x3f79bb56,
-        rng: 0x6348e650fc92b32a,
-        p_len: 8,
-    },
-    DecisionBits {
-        v_bits: 0x3f2b2633,
+        v_bits: 0x3f2c79ce,
         rng: 0x31b8f7e33048dc98,
         p_len: 11,
     },
     DecisionBits {
-        v_bits: 0x3f4f9ab8,
+        v_bits: 0x3f4dd0a4,
         rng: 0xcc4489263c5f98d0,
         p_len: 16,
     },
     DecisionBits {
-        v_bits: 0x3f5ed2e0,
-        rng: 0x66b268970ca2b9ff,
+        v_bits: 0x3f5d774e,
+        rng: 0x4f9d07f7902e4d96,
         p_len: 16,
     },
     DecisionBits {
-        v_bits: 0x3f7e309d,
-        rng: 0xd229ff207de2ce2c,
-        p_len: 19,
+        v_bits: 0x3f7d1a46,
+        rng: 0xa5964d32512e5dba,
+        p_len: 17,
     },
     DecisionBits {
-        v_bits: 0x3f7dea5c,
-        rng: 0x873b75d501fa8098,
-        p_len: 21,
+        v_bits: 0x3f7ef8d4,
+        rng: 0x3def537d7a72276c,
+        p_len: 13,
     },
     DecisionBits {
-        v_bits: 0x3f7ffff3,
-        rng: 0xc7e675c2623636bd,
-        p_len: 14,
-    },
-    DecisionBits {
-        v_bits: 0x3f374400,
+        v_bits: 0x3f381aa8,
         rng: 0xdc1fcaab0e402087,
         p_len: 7,
     },
