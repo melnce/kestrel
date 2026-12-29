@@ -729,6 +729,8 @@ pub struct MatrixPolicy {
     pub top2mix: f32,
     /// Location pool captured on the first `plan` when `top2>0` (prototype).
     t2_pool: Vec<LocId>,
+    /// oppm: predicted plans, their probabilities, their net payoffs [world][row][plan].
+    om: Option<(Vec<Vec<Plan>>, Vec<Vec<f32>>, Vec<Vec<Vec<f32>>>)>,
     /// Neighbourhood search of the solved mix. `0` = off.
     pub mutate: usize,
     pub mutate_support: usize,
@@ -813,6 +815,7 @@ impl MatrixPolicy {
             top2sw: 2,
             top2mix: 1.0,
             t2_pool: Vec::new(),
+            om: None,
             mutate: 0,
             mutate_support: 4,
             mutate_cap: 128,
@@ -1854,6 +1857,7 @@ impl MatrixPolicy {
         solved.value = mix_value(&a, &p, &q);
         solved.p = p;
         solved.q = vec![q];
+        self.om = Some((plans, probs, pp));
     }
 
     fn top2_resolve(
@@ -1908,7 +1912,32 @@ impl MatrixPolicy {
         let empty: Plan = Vec::new();
         let mut jobs: Vec<LeafSearchJob<'_>> = Vec::new();
         let mut cells: Vec<(usize, usize, f32, bool)> = Vec::new();
-        for w in 0..wn {
+        let mut omq: Vec<f32> = Vec::new();
+        let om = self.om.take();
+        let lam = if om.is_some() { self.oppm as f32 / 100.0 } else { 0.0 };
+        let nc = cols.len();
+        if let Some((plans, probs, pp)) = om.as_ref() {
+            for w in 0..wn {
+                for (ri, &i) in rows.iter().enumerate() {
+                    for (j, tp) in plans[w].iter().enumerate() {
+                        if probs[w][j] < 0.08 {
+                            continue;
+                        }
+                        let leaf = crate::bot::score::resolve_leaf_state(&worlds[w], db, me, &mine[i], tp);
+                        let terminal = leaf.phase != Phase::Plan;
+                        cells.push((ri, nc + j, pp[w][i][j], terminal));
+                        omq.push(probs[w][j]);
+                        if terminal {
+                            continue;
+                        }
+                        for seat in 0..2 {
+                            jobs.push(LeafSearchJob { world: w, mine: &mine[i], theirs: tp, seat, seed: base ^ ((w as u64) << 8 | seat as u64) });
+                        }
+                    }
+                }
+            }
+        }
+        for w in 0..if lam >= 1.0 { 0 } else { wn } {
             for (ri, &i) in rows.iter().enumerate() {
                 for (cj, &j) in cols.iter().enumerate() {
                     let tj = theirs[w].len().saturating_sub(1).min(j);
@@ -1951,6 +1980,8 @@ impl MatrixPolicy {
             scorer.score_leaves(&lctx, &jobs)
         };
         let mut ji = 0usize;
+        let mut oi = 0usize;
+        let mut omr = vec![0.0f32; rows.len()];
         for (ri, cj, old, terminal) in cells {
             let v2 = if terminal {
                 old
@@ -1959,11 +1990,28 @@ impl MatrixPolicy {
                 ji += 2;
                 0.5 * (v[me] + 1.0 - v[1 - me])
             };
+            if cj >= nc {
+                omr[ri] += omq[oi] * mix * (v2 - old) / wn as f32;
+                oi += 1;
+                continue;
+            }
             sub[ri][cj] += mix * (v2 - old) / wn as f32;
         }
         for (ri, &i) in rows.iter().enumerate() {
             for (cj, &j) in cols.iter().enumerate() {
                 sub[ri][cj] += a[i][j];
+            }
+        }
+        if let Some((_, probs, pp)) = om.as_ref() {
+            for (ri, &i) in rows.iter().enumerate() {
+                let mut e = 0.0f32;
+                for w in 0..worlds.len() {
+                    e += probs[w].iter().enumerate().map(|(j, q)| q * pp[w][i][j]).sum::<f32>();
+                }
+                e = e / worlds.len() as f32 + omr[ri];
+                for x in sub[ri].iter_mut() {
+                    *x = (1.0 - lam) * *x + lam * e;
+                }
             }
         }
         let (sp, sq) = regret_matching(&sub, self.iters);
