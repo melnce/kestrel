@@ -43,6 +43,15 @@ type Kestrel = {
     leafMedian: number;
     omJobs: number;
     omMs: number;
+    maxJobs?: number;
+    maxIntern?: number;
+    maxJobsBytes?: number;
+    maxWorldsBytes?: number;
+    maxLeafJobs?: number;
+    maxLeafBytes?: number;
+    maxOmJobs?: number;
+    maxOmBytes?: number;
+    maxOmSlot?: number;
   }>;
 };
 

@@ -81,6 +81,15 @@ type BotResponse =
       leafMedian: number;
       omJobs: number;
       omMs: number;
+      maxJobs: number;
+      maxIntern: number;
+      maxJobsBytes: number;
+      maxWorldsBytes: number;
+      maxLeafJobs: number;
+      maxLeafBytes: number;
+      maxOmJobs: number;
+      maxOmBytes: number;
+      maxOmSlot: number;
     }
   | { id: number; ok: true; kind: "killed" }
   | { id: number; ok: false; error: string };
@@ -115,6 +124,15 @@ let accBatchSizes: number[] = [];
 let accLeafSizes: number[] = [];
 let accOmJobs = 0;
 let accOmMs = 0;
+let accMaxJobs = 0;
+let accMaxIntern = 0;
+let accMaxJobsBytes = 0;
+let accMaxWorldsBytes = 0;
+let accMaxLeafJobs = 0;
+let accMaxLeafBytes = 0;
+let accMaxOmJobs = 0;
+let accMaxOmBytes = 0;
+let accMaxOmSlot = 0;
 let lastRanOpts = "";
 
 const POOL_RETRY_INLINE = 5;
@@ -199,12 +217,30 @@ function recordPlanStats(): void {
       leafSizes?: number[];
       omJobs?: number;
       omMs?: number;
+      maxJobs?: number;
+      maxIntern?: number;
+      maxJobsBytes?: number;
+      maxWorldsBytes?: number;
+      maxLeafJobs?: number;
+      maxLeafBytes?: number;
+      maxOmJobs?: number;
+      maxOmBytes?: number;
+      maxOmSlot?: number;
     };
     accBatchCounts.push(s.batches ?? 0);
     if (Array.isArray(s.sizes)) accBatchSizes.push(...s.sizes);
     if (Array.isArray(s.leafSizes)) accLeafSizes.push(...s.leafSizes);
     accOmJobs += s.omJobs ?? 0;
     accOmMs += s.omMs ?? 0;
+    accMaxJobs = Math.max(accMaxJobs, s.maxJobs ?? 0);
+    accMaxIntern = Math.max(accMaxIntern, s.maxIntern ?? 0);
+    accMaxJobsBytes = Math.max(accMaxJobsBytes, s.maxJobsBytes ?? 0);
+    accMaxWorldsBytes = Math.max(accMaxWorldsBytes, s.maxWorldsBytes ?? 0);
+    accMaxLeafJobs = Math.max(accMaxLeafJobs, s.maxLeafJobs ?? 0);
+    accMaxLeafBytes = Math.max(accMaxLeafBytes, s.maxLeafBytes ?? 0);
+    accMaxOmJobs = Math.max(accMaxOmJobs, s.maxOmJobs ?? 0);
+    accMaxOmBytes = Math.max(accMaxOmBytes, s.maxOmBytes ?? 0);
+    accMaxOmSlot = Math.max(accMaxOmSlot, s.maxOmSlot ?? 0);
   } catch {
     /* stats are best-effort */
   }
@@ -552,6 +588,15 @@ workerScope.onmessage = (ev: MessageEvent<BotRequest>) => {
           leafMedian: median(accLeafSizes),
           omJobs: accOmJobs,
           omMs: accOmMs,
+          maxJobs: accMaxJobs,
+          maxIntern: accMaxIntern,
+          maxJobsBytes: accMaxJobsBytes,
+          maxWorldsBytes: accMaxWorldsBytes,
+          maxLeafJobs: accMaxLeafJobs,
+          maxLeafBytes: accMaxLeafBytes,
+          maxOmJobs: accMaxOmJobs,
+          maxOmBytes: accMaxOmBytes,
+          maxOmSlot: accMaxOmSlot,
         });
         return;
       }

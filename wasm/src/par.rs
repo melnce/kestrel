@@ -49,6 +49,15 @@ thread_local! {
     static STAT_LEAF: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     static STAT_OM: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     static STAT_OM_MS: Cell<f64> = const { Cell::new(0.0) };
+    static PEAK_JOBS: Cell<u32> = const { Cell::new(0) };
+    static PEAK_INTERN: Cell<u32> = const { Cell::new(0) };
+    static PEAK_JOBS_BYTES: Cell<u32> = const { Cell::new(0) };
+    static PEAK_WORLDS_BYTES: Cell<u32> = const { Cell::new(0) };
+    static PEAK_LEAF_JOBS: Cell<u32> = const { Cell::new(0) };
+    static PEAK_LEAF_BYTES: Cell<u32> = const { Cell::new(0) };
+    static PEAK_OM_JOBS: Cell<u32> = const { Cell::new(0) };
+    static PEAK_OM_BYTES: Cell<u32> = const { Cell::new(0) };
+    static PEAK_OM_SLOT: Cell<u32> = const { Cell::new(0) };
 }
 
 pub fn helpers() -> u32 {
@@ -105,7 +114,8 @@ pub fn set_search_skip_top2(skip: bool) {
     SKIP_TOP2.with(|c| c.set(skip));
 }
 
-/// `-1` clears the overlay; `0..=100` appends `oppm=P` to strongest opts.
+/// `-1` clears the overlay; `0..=100` replaces `oppm=` in strongest opts
+/// (`0` strips it).
 #[wasm_bindgen(js_name = setSearchOppm)]
 pub fn set_search_oppm(percent: i32) {
     OPPM.with(|c| c.set(percent));
@@ -247,7 +257,9 @@ fn score_encoded_om(blob: &OppJobsBlob, i: usize) -> Result<Vec<u8>, JsValue> {
                 oppc: blob.oppc,
             };
             let pred = predict_one(&ctx, &OppModelJob { world, seed });
-            Ok(encode_prediction(&pred))
+            let bytes = encode_prediction(&pred);
+            bump_peak(&PEAK_OM_SLOT, bytes.len() as u32);
+            Ok(bytes)
         })
     })
 }
@@ -383,6 +395,24 @@ struct BatchStats {
     om_jobs: u32,
     #[serde(rename = "omMs")]
     om_ms: f64,
+    #[serde(rename = "maxJobs")]
+    max_jobs: u32,
+    #[serde(rename = "maxIntern")]
+    max_intern: u32,
+    #[serde(rename = "maxJobsBytes")]
+    max_jobs_bytes: u32,
+    #[serde(rename = "maxWorldsBytes")]
+    max_worlds_bytes: u32,
+    #[serde(rename = "maxLeafJobs")]
+    max_leaf_jobs: u32,
+    #[serde(rename = "maxLeafBytes")]
+    max_leaf_bytes: u32,
+    #[serde(rename = "maxOmJobs")]
+    max_om_jobs: u32,
+    #[serde(rename = "maxOmBytes")]
+    max_om_bytes: u32,
+    #[serde(rename = "maxOmSlot")]
+    max_om_slot: u32,
 }
 
 #[wasm_bindgen(js_name = parTakeBatchStats)]
@@ -408,6 +438,15 @@ pub fn par_take_batch_stats() -> String {
             om_batches: om.len(),
             om_jobs,
             om_ms,
+            max_jobs: PEAK_JOBS.with(|c| c.get()),
+            max_intern: PEAK_INTERN.with(|c| c.get()),
+            max_jobs_bytes: PEAK_JOBS_BYTES.with(|c| c.get()),
+            max_worlds_bytes: PEAK_WORLDS_BYTES.with(|c| c.get()),
+            max_leaf_jobs: PEAK_LEAF_JOBS.with(|c| c.get()),
+            max_leaf_bytes: PEAK_LEAF_BYTES.with(|c| c.get()),
+            max_om_jobs: PEAK_OM_JOBS.with(|c| c.get()),
+            max_om_bytes: PEAK_OM_BYTES.with(|c| c.get()),
+            max_om_slot: PEAK_OM_SLOT.with(|c| c.get()),
         })
         .unwrap_or_else(|_| {
             "{\"batches\":0,\"jobs\":0,\"median\":0,\"sizes\":[],\"leafBatches\":0,\"leafJobs\":0,\"leafMedian\":0,\"leafSizes\":[],\"omBatches\":0,\"omJobs\":0,\"omMs\":0}".into()
@@ -433,11 +472,58 @@ fn record_batch(n: usize) {
     STAT_SIZES.with(|s| s.borrow_mut().push(n as u32));
 }
 
+fn bump_peak(slot: &'static std::thread::LocalKey<Cell<u32>>, v: u32) {
+    slot.with(|c| {
+        if v > c.get() {
+            c.set(v);
+        }
+    });
+}
+
+fn unique_plan_ptrs_pairs(jobs: &[ScoreJob<'_>]) -> u32 {
+    let mut v = Vec::new();
+    for j in jobs {
+        let a = j.mine as *const Plan as usize;
+        let b = j.theirs as *const Plan as usize;
+        if !v.contains(&a) {
+            v.push(a);
+        }
+        if !v.contains(&b) {
+            v.push(b);
+        }
+    }
+    v.len() as u32
+}
+
+fn unique_plan_ptrs_leaves(jobs: &[LeafSearchJob<'_>]) -> u32 {
+    let mut v = Vec::new();
+    for j in jobs {
+        let a = j.mine as *const Plan as usize;
+        let b = j.theirs as *const Plan as usize;
+        if !v.contains(&a) {
+            v.push(a);
+        }
+        if !v.contains(&b) {
+            v.push(b);
+        }
+    }
+    v.len() as u32
+}
+
 fn reset_decision() {
     STAT_SIZES.with(|s| s.borrow_mut().clear());
     STAT_LEAF.with(|s| s.borrow_mut().clear());
     STAT_OM.with(|s| s.borrow_mut().clear());
     STAT_OM_MS.with(|c| c.set(0.0));
+    PEAK_JOBS.with(|c| c.set(0));
+    PEAK_INTERN.with(|c| c.set(0));
+    PEAK_JOBS_BYTES.with(|c| c.set(0));
+    PEAK_WORLDS_BYTES.with(|c| c.set(0));
+    PEAK_LEAF_JOBS.with(|c| c.set(0));
+    PEAK_LEAF_BYTES.with(|c| c.set(0));
+    PEAK_OM_JOBS.with(|c| c.set(0));
+    PEAK_OM_BYTES.with(|c| c.set(0));
+    PEAK_OM_SLOT.with(|c| c.set(0));
     PLAN_TABLE.with(|t| t.borrow_mut().clear());
     JOBS.with(|c| *c.borrow_mut() = None);
     LEAF_BLOB.with(|c| *c.borrow_mut() = None);
@@ -498,7 +584,9 @@ fn om_read(i: u32) -> Option<Vec<u8>> {
         if v.is_null() || v.is_undefined() {
             return None;
         }
-        Some(Uint8Array::from(v).to_vec())
+        let bytes = Uint8Array::from(v).to_vec();
+        bump_peak(&PEAK_OM_SLOT, bytes.len() as u32);
+        Some(bytes)
     })
 }
 
@@ -514,6 +602,7 @@ impl PairScorer for WasmPairScorer {
             return;
         }
         let bytes = encode_worlds(ctx.worlds, ctx.me, ctx.weights, ctx.net.is_some(), id);
+        bump_peak(&PEAK_WORLDS_BYTES, bytes.len() as u32);
         let ok = BEGIN.with(|c| {
             let b = c.borrow();
             let Some(f) = b.as_ref() else {
@@ -529,12 +618,15 @@ impl PairScorer for WasmPairScorer {
 
     fn score_pairs(&self, ctx: &ScoreCtx<'_>, jobs: &[ScoreJob<'_>]) -> Vec<f32> {
         record_batch(jobs.len());
+        bump_peak(&PEAK_JOBS, jobs.len() as u32);
+        bump_peak(&PEAK_INTERN, unique_plan_ptrs_pairs(jobs));
         if !par_active() || jobs.is_empty() || jobs.len() <= SMALL_BATCH {
             return score_jobs_inline(ctx, jobs);
         }
         let n = jobs.len();
         let id = DECISION.with(|c| c.get());
         let bytes = encode_jobs(jobs, id);
+        bump_peak(&PEAK_JOBS_BYTES, bytes.len() as u32);
         let started = START.with(|c| {
             let b = c.borrow();
             let Some(f) = b.as_ref() else {
@@ -602,6 +694,8 @@ impl PairScorer for WasmPairScorer {
     fn score_leaves(&self, ctx: &LeafSearchCtx<'_>, jobs: &[LeafSearchJob<'_>]) -> Vec<f32> {
         record_batch(jobs.len());
         STAT_LEAF.with(|s| s.borrow_mut().push(jobs.len() as u32));
+        bump_peak(&PEAK_LEAF_JOBS, jobs.len() as u32);
+        bump_peak(&PEAK_INTERN, unique_plan_ptrs_leaves(jobs));
         if !par_active() || jobs.is_empty() {
             return score_leaves_inline(ctx, jobs);
         }
@@ -610,6 +704,7 @@ impl PairScorer for WasmPairScorer {
         let n_unique = groups.len();
         let id = DECISION.with(|c| c.get());
         let bytes = encode_leaf_jobs(jobs, ctx, id);
+        bump_peak(&PEAK_LEAF_BYTES, bytes.len() as u32);
         // Hang limit is owned by `HANG_MS` in `ui/src/par.ts` (awake time, not
         // a per-kind timeout).
         let spec = format!("{{\"kind\":\"leaf\",\"n\":{n},\"steal\":{n_unique},\"chunk\":1}}");
@@ -686,6 +781,7 @@ impl PairScorer for WasmPairScorer {
 
     fn predict_opp(&self, ctx: &OppModelCtx<'_>, jobs: &[OppModelJob]) -> Vec<OppPrediction> {
         STAT_OM.with(|s| s.borrow_mut().push(jobs.len() as u32));
+        bump_peak(&PEAK_OM_JOBS, jobs.len() as u32);
         #[cfg(target_arch = "wasm32")]
         let t0 = js_sys::Date::now();
         let out = predict_opp_par(ctx, jobs);
@@ -712,6 +808,7 @@ fn predict_opp_par(ctx: &OppModelCtx<'_>, jobs: &[OppModelJob]) -> Vec<OppPredic
     let n = jobs.len();
     let id = DECISION.with(|c| c.get());
     let bytes = encode_om_jobs(jobs, ctx, id);
+    bump_peak(&PEAK_OM_BYTES, bytes.len() as u32);
     let spec = format!("{{\"kind\":\"om\",\"n\":{n},\"steal\":{n},\"chunk\":1}}");
     let started = START.with(|c| {
         let b = c.borrow();
@@ -742,6 +839,7 @@ fn predict_opp_par(ctx: &OppModelCtx<'_>, jobs: &[OppModelJob]) -> Vec<OppPredic
         }
         let pred = predict_one(ctx, &jobs[u]);
         let blob = encode_prediction(&pred);
+        bump_peak(&PEAK_OM_SLOT, blob.len() as u32);
         om_write(u as u32, &blob);
         write_result(u as u32, 1.0);
         out[u] = Some(pred);

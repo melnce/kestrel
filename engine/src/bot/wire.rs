@@ -245,6 +245,9 @@ fn intern_plan_ptr(ptrs: &mut Vec<usize>, owned: &mut Vec<Plan>, p: &Plan) -> u1
         i as u16
     } else {
         let i = owned.len();
+        if i > u16::MAX as usize {
+            panic!("intern table has {i} plans; wire index is u16");
+        }
         ptrs.push(ptr);
         owned.push(p.clone());
         i as u16

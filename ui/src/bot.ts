@@ -30,6 +30,15 @@ type WorkerOk =
       leafMedian: number;
       omJobs: number;
       omMs: number;
+      maxJobs?: number;
+      maxIntern?: number;
+      maxJobsBytes?: number;
+      maxWorldsBytes?: number;
+      maxLeafJobs?: number;
+      maxLeafBytes?: number;
+      maxOmJobs?: number;
+      maxOmBytes?: number;
+      maxOmSlot?: number;
     }
   | { id: number; ok: true; kind: "killed" };
 type WorkerErr = { id: number; ok: false; error: string };
@@ -241,6 +250,15 @@ export async function workerParStatus(): Promise<{
   leafMedian: number;
   omJobs: number;
   omMs: number;
+  maxJobs?: number;
+  maxIntern?: number;
+  maxJobsBytes?: number;
+  maxWorldsBytes?: number;
+  maxLeafJobs?: number;
+  maxLeafBytes?: number;
+  maxOmJobs?: number;
+  maxOmBytes?: number;
+  maxOmSlot?: number;
 }> {
   const msg = await callWorker({ kind: "status" });
   if (msg.kind !== "status") throw new Error("expected status");

@@ -32,12 +32,12 @@ import {
   livePlaybackSteps,
   popLastRound,
   previousHistoryStep,
-  rebuildHistoryFromRecord,
   withRevealStart,
   REVEAL_START_LABEL,
   type HistoryCursor,
   type HistoryRound,
 } from "./history.ts";
+import { rebuildHistoryFromRecord } from "./history-rebuild.ts";
 import { emptyPick, ghostSpaces, highlights, nextPick, type PickState } from "./plan.ts";
 import { humanPlaces } from "./places.ts";
 import {
