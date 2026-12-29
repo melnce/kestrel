@@ -1233,6 +1233,34 @@ mod tests {
         LAST_SEARCH.with(|s| s.borrow().clone().unwrap_or_else(|| "null".into()))
     }
 
+    fn par_case_workers(n: usize) -> usize {
+        std::thread::available_parallelism()
+            .map(|p| p.get())
+            .unwrap_or(1)
+            .clamp(1, n.max(1))
+    }
+
+    /// Spread `n` cases over `available_parallelism()` workers. A panic in a
+    /// worker fails the test (`thread::scope`).
+    fn par_cases(n: usize, f: impl Fn(usize) + Sync) {
+        if n == 0 {
+            return;
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let workers = par_case_workers(n);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if i >= n {
+                        break;
+                    }
+                    f(i);
+                });
+            }
+        });
+    }
+
     #[test]
     fn clash_decks_in_bundle_and_sandbox_prior_excludes_them() {
         let b = bundle();
@@ -2309,10 +2337,11 @@ mod tests {
         }
         assert_eq!(cases.len(), 30, "could not collect 30 mid-game states");
 
-        let mut matrix_ok = 0u32;
-        let mut greedy_ok = 0u32;
-        let mut strongest_ok = 0u32;
-        for (i, (g, hidden, seed)) in cases.iter().enumerate() {
+        let matrix_ok = std::sync::atomic::AtomicU32::new(0);
+        let greedy_ok = std::sync::atomic::AtomicU32::new(0);
+        let strongest_ok = std::sync::atomic::AtomicU32::new(0);
+        par_cases(cases.len(), |i| {
+            let (g, hidden, seed) = &cases[i];
             let plan_seed = 10_000 + *seed;
             let masked_a = mask_hidden(&g.state, 0, plan_seed);
             let masked_b = mask_hidden(hidden, 0, plan_seed);
@@ -2336,7 +2365,7 @@ mod tests {
             let pm_a = g.bot_plan("matrix", 0, plan_seed).unwrap();
             let pm_b = g2.bot_plan("matrix", 0, plan_seed).unwrap();
             if pm_a == pm_b {
-                matrix_ok += 1;
+                matrix_ok.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             } else {
                 eprintln!(
                     "matrix mismatch case {i} seed {seed}: {pm_a} vs {pm_b} (mask={APPLY_INFO_MASK})"
@@ -2345,7 +2374,7 @@ mod tests {
             let pg_a = g.bot_plan("greedy", 0, plan_seed).unwrap();
             let pg_b = g2.bot_plan("greedy", 0, plan_seed).unwrap();
             if pg_a == pg_b {
-                greedy_ok += 1;
+                greedy_ok.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             } else {
                 eprintln!(
                     "greedy mismatch case {i} seed {seed}: {pg_a} vs {pg_b} (mask={APPLY_INFO_MASK})"
@@ -2356,13 +2385,16 @@ mod tests {
             let ps_b = g2.bot_plan("strongest", 0, plan_seed).unwrap();
             let search_b = last_search_json();
             if ps_a == ps_b && search_a == search_b {
-                strongest_ok += 1;
+                strongest_ok.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             } else {
                 eprintln!(
                     "strongest mismatch case {i} seed {seed}: {ps_a} vs {ps_b} search {search_a} vs {search_b} (mask={APPLY_INFO_MASK})"
                 );
             }
-        }
+        });
+        let matrix_ok = matrix_ok.load(std::sync::atomic::Ordering::Relaxed);
+        let greedy_ok = greedy_ok.load(std::sync::atomic::Ordering::Relaxed);
+        let strongest_ok = strongest_ok.load(std::sync::atomic::Ordering::Relaxed);
         println!(
             "no-peek: matrix {matrix_ok}/30 identical, greedy {greedy_ok}/30 identical, strongest {strongest_ok}/30 identical (APPLY_INFO_MASK={APPLY_INFO_MASK})"
         );
@@ -2683,8 +2715,9 @@ mod tests {
         }
         assert_eq!(cases.len(), 30, "could not collect 30 mid-game states");
 
-        let mut ok = 0u32;
-        for (i, (g, hidden, seed)) in cases.iter().enumerate() {
+        let ok = std::sync::atomic::AtomicU32::new(0);
+        par_cases(cases.len(), |i| {
+            let (g, hidden, seed) = &cases[i];
             let plan_seed = 10_000 + *seed;
             let plan = g
                 .strongest_plan(0, plan_seed, Some(net.clone()), None)
@@ -2703,11 +2736,12 @@ mod tests {
             )
             .unwrap();
             if pa == pb {
-                ok += 1;
+                ok.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             } else {
                 eprintln!("strongest-with-net mismatch case {i} seed {seed}: {pa} vs {pb}");
             }
-        }
+        });
+        let ok = ok.load(std::sync::atomic::Ordering::Relaxed);
         println!("no-peek strongest-with-net: {ok}/30 identical");
         assert_eq!(ok, 30, "strongest-with-net no-peek {ok}/30");
     }
