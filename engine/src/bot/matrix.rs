@@ -192,6 +192,10 @@ pub struct MatrixOptions {
     pub peekdeck: u32,
     /// Throwaway: re-split sampled worlds with the hand-reading model.
     pub handread: u32,
+    /// Test: percent weight of the opponent's predicted own mix (solved from their view).
+    pub oppm: u32,
+    pub oppw: usize,
+    pub oppc: usize,
     pub hands: usize,
     pub chance: usize,
     /// Repeat-enabler-before-spell candidate injection and prune reorder.
@@ -276,6 +280,9 @@ impl Default for MatrixOptions {
             peek: 0,
             peekdeck: 0,
             handread: 0,
+            oppm: 0,
+            oppw: 2,
+            oppc: 8,
             hands: 4,
             chance: 2,
             order: true,
@@ -339,6 +346,9 @@ impl MatrixOptions {
                 "oracle_support" => opts.oracle_support = parse_usize(k, v)?.max(1),
                 "rm_plus" => opts.rm_plus = parse_bool(k, v)?,
                 "purify" => opts.purify = Some(parse_f32(k, v)?),
+                "oppm" => opts.oppm = parse_usize(k, v)? as u32,
+                "oppw" => opts.oppw = parse_usize(k, v)?,
+                "oppc" => opts.oppc = parse_usize(k, v)?,
                 "handread" => opts.handread = parse_usize(k, v)? as u32,
                 "peek" => opts.peek = parse_usize(k, v)? as u32,
                 "peekdeck" => opts.peekdeck = parse_usize(k, v)? as u32,
@@ -444,6 +454,9 @@ impl fmt::Display for MatrixOptions {
         }
         if self.peek > 0 {
             parts.push(format!("peek={}", self.peek));
+        }
+        if self.oppm > 0 {
+            parts.push(format!("oppm={},oppw={},oppc={}", self.oppm, self.oppw, self.oppc));
         }
         if self.handread > 0 {
             parts.push(format!("handread={}", self.handread));
@@ -685,6 +698,10 @@ pub struct MatrixPolicy {
     pub peekdeck: u32,
     /// Throwaway: re-split sampled worlds with the hand-reading model.
     pub handread: u32,
+    /// Test: percent weight of the opponent's predicted own mix (solved from their view).
+    pub oppm: u32,
+    pub oppw: usize,
+    pub oppc: usize,
     pub hands: usize,
     pub chance: usize,
     pub order: bool,
@@ -772,6 +789,9 @@ impl MatrixPolicy {
             peek: 0,
             peekdeck: 0,
             handread: 0,
+            oppm: 0,
+            oppw: 2,
+            oppc: 8,
             hands: 4,
             chance: 2,
             order: true,
@@ -869,6 +889,9 @@ impl MatrixPolicy {
         self.peek = opts.peek;
         self.peekdeck = opts.peekdeck;
         self.handread = opts.handread;
+        self.oppm = opts.oppm;
+        self.oppw = opts.oppw;
+        self.oppc = opts.oppc;
         self.hands = opts.hands.max(1);
         self.chance = opts.chance.max(1);
         self.order = opts.order;
@@ -933,6 +956,9 @@ impl MatrixPolicy {
     }
 
     fn use_legacy_matrix(&self) -> bool {
+        if self.oppm > 0 {
+            return false;
+        }
         self.solve == Solve::Pooled && self.oracle_iters == 0 && self.mutate == 0 && self.top2 == 0
     }
 
@@ -1135,7 +1161,7 @@ impl Policy for MatrixPolicy {
     }
 
     fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Plan {
-        if self.top2 > 0 && self.t2_pool.is_empty() {
+        if (self.top2 > 0 || self.oppm > 0) && self.t2_pool.is_empty() {
             self.t2_pool = loc_pool.to_vec();
         }
         if let Some(msg) = layout4_value_for_candidates_error(
@@ -1711,6 +1737,9 @@ impl MatrixPolicy {
             self.last_mutate_delta = Some(solved.value - v_before_mu);
             self.last_mutate_mix = mutate_mix_mass(&sources, &solved.p);
         }
+        if self.oppm > 0 {
+            self.opp_model_resolve(db, me, worlds, &mine, &payoffs, &mut solved, scorer, ctx);
+        }
         if self.top2 > 0 {
             self.top2_resolve(
                 db,
@@ -1769,6 +1798,62 @@ impl MatrixPolicy {
             clock,
         );
         pruned
+    }
+
+    /// Predict each world's opponent from THEIR view (they do not see our hand),
+    /// then solve again with that prediction mixed into every column.
+    fn opp_model_resolve(
+        &mut self,
+        db: &CardDb,
+        me: usize,
+        worlds: &[State],
+        mine: &[Plan],
+        payoffs: &[Vec<Vec<f32>>],
+        solved: &mut Solved,
+        scorer: &dyn PairScorer,
+        ctx: &ScoreCtx<'_>,
+    ) {
+        let base = self.rng.next_u64();
+        let pool = self.t2_pool.clone();
+        let mut plans: Vec<Vec<Plan>> = Vec::with_capacity(worlds.len());
+        let mut probs: Vec<Vec<f32>> = Vec::with_capacity(worlds.len());
+        for (w, ws) in worlds.iter().enumerate() {
+            let mut m = MatrixPolicy::new(base ^ ((w as u64) << 8));
+            m.deck_info = self.deck_info;
+            m.prior = self.prior.clone();
+            m.weights = self.weights.clone();
+            m.value = self.value.clone();
+            m.worlds = self.oppw;
+            m.cands = self.oppc;
+            let pl = m.plan(ws, db, 1 - me, &pool);
+            let (ps, qs) = m.last_mix().unwrap_or((vec![pl], vec![1.0]));
+            let mut v: Vec<(Plan, f32)> = ps.into_iter().zip(qs).filter(|x| x.1 >= 0.03).collect();
+            if v.is_empty() {
+                v.push((Vec::new(), 1.0));
+            }
+            let t: f32 = v.iter().map(|x| x.1).sum();
+            probs.push(v.iter().map(|x| x.1 / t).collect());
+            plans.push(v.into_iter().map(|x| x.0).collect());
+        }
+        let pp = fill_payoffs(scorer, ctx, mine, &plans);
+        let lam = self.oppm as f32 / 100.0;
+        let mut a = pool_payoffs(payoffs);
+        for (i, row) in a.iter_mut().enumerate() {
+            let mut e = 0.0f32;
+            for w in 0..worlds.len() {
+                for (j, q) in probs[w].iter().enumerate() {
+                    e += q * pp[w][i][j];
+                }
+            }
+            e /= worlds.len() as f32;
+            for x in row.iter_mut() {
+                *x = (1.0 - lam) * *x + lam * e;
+            }
+        }
+        let (p, q) = regret_matching(&a, self.iters);
+        solved.value = mix_value(&a, &p, &q);
+        solved.p = p;
+        solved.q = vec![q];
     }
 
     fn top2_resolve(
