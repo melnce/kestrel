@@ -12,7 +12,7 @@ use kestrel_engine::db::{CardDb, CardId, LocId};
 use kestrel_engine::plan::Plan;
 use kestrel_engine::state::State;
 
-/// Live strongest without the `top2w=24` blow-up: same oracle/cands/mutate/mull
+/// Live strongest without the `top2w=64` blow-up: same oracle/cands/mutate/mull
 /// as `STRONGEST_OPTS`, `top2=5,top2w=3` as in `top2_golden`.
 const OPTS: &str = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=3";
 const GAMES: u64 = 100;

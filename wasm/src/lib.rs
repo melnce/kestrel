@@ -28,10 +28,10 @@ const APPLY_INFO_MASK: bool = true;
 const STRONGEST_OPTS: &str = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256";
 /// Larger search (~4× pairs). Off in this PR unless `?bigsearch=1` forces it.
 const STRONGEST_OPTS_PAR: &str = "oracle=2,worlds=16,cands=64,anchors=32,mutate=8,mull=256";
-/// Today's options plus a next-round refine of the top mix cells in all 24
-/// sampled worlds, one sub-world each (`top2sw=1`).
+/// Today's options plus a next-round refine of the top mix cells in all 64
+/// sampled worlds, one sub-world each (`top2sw=1`), with `oppm=100`.
 const STRONGEST_OPTS_TOP2: &str =
-    "oracle=2,worlds=24,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=24,top2sw=1";
+    "oracle=2,worlds=64,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=64,top2sw=1,oppm=100";
 /// Flip to true (one line) after the large setting's strength test finishes.
 const PAR_USES_LARGE_OPTS: bool = false;
 /// On after a paired test of `top2=5,top2w=3` vs today's options (538–461 /
@@ -45,8 +45,9 @@ const PAR_USES_LARGE_OPTS: bool = false;
 /// With this flag on, every strongest plan uses [`STRONGEST_OPTS_TOP2`],
 /// including 0 helpers / no SharedArrayBuffer (inline in the bot worker).
 /// `?top2=0` turns top2 off; `?top2=1` forces it. Coach and mulligan stay on
-/// [`STRONGEST_OPTS`]. `?oppm=P` (0..=100) appends `,oppm=P` and does not
-/// change this constant.
+/// [`STRONGEST_OPTS`]. `?oppm=P` (0..=100) replaces `oppm=` in the live
+/// string (or appends if missing). `?oppm=0` drops `oppm=` so the string
+/// plays without opponent-view mix.
 const PAR_USES_TOP2: bool = true;
 /// Large options need this many live helpers (plus the coordinator) when
 /// [`PAR_USES_LARGE_OPTS`] is on. `?bigsearch=1` bypasses the gate.
@@ -697,10 +698,40 @@ fn strongest_opts() -> String {
         par::helpers(),
         par::skip_top2(),
     );
-    match par::oppm_requested() {
-        Some(p) => format!("{base},oppm={p}"),
-        None => base.to_string(),
+    overlay_oppm(base, par::oppm_requested())
+}
+
+/// Apply `?oppm=P` to a live options string. Replaces an existing `oppm=`
+/// instead of appending a second one. `P=0` strips `oppm=` so the spec plays
+/// without opponent-view mix (`oppm=0` is bit-identical to omitted).
+fn overlay_oppm(base: &str, requested: Option<u32>) -> String {
+    let Some(p) = requested else {
+        return base.to_string();
+    };
+    if p == 0 {
+        return base
+            .split(',')
+            .filter(|k| !k.is_empty() && !k.starts_with("oppm="))
+            .collect::<Vec<_>>()
+            .join(",");
     }
+    let mut replaced = false;
+    let mut out: Vec<String> = Vec::new();
+    for k in base.split(',') {
+        if k.is_empty() {
+            continue;
+        }
+        if k.starts_with("oppm=") {
+            out.push(format!("oppm={p}"));
+            replaced = true;
+        } else {
+            out.push(k.to_string());
+        }
+    }
+    if !replaced {
+        out.push(format!("oppm={p}"));
+    }
+    out.join(",")
 }
 
 #[cfg(test)]
@@ -1836,25 +1867,77 @@ mod tests {
         );
         let t2 = PolicySpec::parse(&format!("matrix@{STRONGEST_OPTS_TOP2}")).unwrap();
         let t2o = t2.matrix_options().unwrap();
-        assert_eq!(t2o.worlds, Some(24));
+        assert_eq!(t2o.worlds, Some(64));
         assert_eq!(t2o.top2, 5);
-        assert_eq!(t2o.top2w, 24);
+        assert_eq!(t2o.top2w, 64);
         assert_eq!(t2o.top2sw, 1);
+        assert_eq!(t2o.oppm, 100);
         assert!(
-            !STRONGEST_OPTS_TOP2.contains("oppm="),
-            "STRONGEST_OPTS_TOP2 stays without oppm"
+            STRONGEST_OPTS_TOP2.contains("oppm=100"),
+            "STRONGEST_OPTS_TOP2 ships oppm=100"
+        );
+        assert_eq!(
+            STRONGEST_OPTS_TOP2.matches("oppm=").count(),
+            1,
+            "live string has one oppm="
         );
         par::set_search_oppm(60);
+        let with60 = strongest_opts();
         assert!(
-            strongest_opts().ends_with(",oppm=60"),
-            "query oppm appends to live opts: {}",
-            strongest_opts()
+            with60.contains("oppm=60"),
+            "query oppm replaces live opts: {with60}"
         );
+        assert!(
+            !with60.contains("oppm=100"),
+            "query must not leave a second oppm=: {with60}"
+        );
+        assert_eq!(with60.matches("oppm=").count(), 1, "{with60}");
+        par::set_search_oppm(0);
+        let with0 = strongest_opts();
+        assert!(
+            !with0.contains("oppm="),
+            "?oppm=0 plays without oppm=: {with0}"
+        );
+        let spec0 = PolicySpec::parse(&format!("matrix@{with0}")).unwrap();
+        assert_eq!(spec0.matrix_options().unwrap().oppm, 0);
         par::set_search_oppm(-1);
         assert!(
-            !strongest_opts().contains("oppm="),
-            "clearing oppm restores live opts"
+            strongest_opts().contains("oppm=100"),
+            "clearing the query restores live oppm=100: {}",
+            strongest_opts()
         );
+    }
+
+    #[test]
+    fn overlay_oppm_replaces_or_strips() {
+        assert_eq!(
+            overlay_oppm("oracle=2,oppm=100,mull=256", None),
+            "oracle=2,oppm=100,mull=256"
+        );
+        assert_eq!(
+            overlay_oppm("oracle=2,oppm=100,mull=256", Some(60)),
+            "oracle=2,oppm=60,mull=256"
+        );
+        assert_eq!(
+            overlay_oppm("oracle=2,oppm=100,mull=256", Some(0)),
+            "oracle=2,mull=256"
+        );
+        assert_eq!(
+            overlay_oppm("oracle=2,mull=256", Some(60)),
+            "oracle=2,mull=256,oppm=60"
+        );
+        assert_eq!(overlay_oppm("oracle=2,mull=256", Some(0)), "oracle=2,mull=256");
+        let stripped = overlay_oppm(STRONGEST_OPTS_TOP2, Some(0));
+        assert!(
+            !stripped.contains("oppm="),
+            "?oppm=0 must drop oppm= from live: {stripped}"
+        );
+        let spec = PolicySpec::parse(&format!("matrix@{stripped}")).unwrap();
+        assert_eq!(spec.matrix_options().unwrap().oppm, 0);
+        let replaced = overlay_oppm(STRONGEST_OPTS_TOP2, Some(40));
+        assert_eq!(replaced.matches("oppm=").count(), 1);
+        assert!(replaced.contains("oppm=40"));
+        assert!(!replaced.contains("oppm=100"));
     }
 
     /// Sandbox ships `wasm/nets/strongest.json` at build time; a parse failure
@@ -1871,26 +1954,26 @@ mod tests {
         assert_eq!(
             net.kind,
             ArchKind::Set,
-            "sandbox ensemble uses set architecture"
+            "sandbox net uses set architecture"
         );
         assert_eq!(
             net.layout_version, 4,
-            "sandbox ensemble uses encoding layout v4 (full view)"
+            "sandbox net uses encoding layout v4 (full view)"
         );
-        assert_eq!(
-            net.members.len(),
-            2,
-            "bundled net is sibD_big_rank + sibD_big_rank50"
+        assert!(
+            net.members.is_empty() || net.members.len() == 1,
+            "bundled net is the single sibD_dist member, got {}",
+            net.members.len()
         );
         assert_eq!(
             net.residual_base,
             kestrel_engine::bot::eval::EvalVersion::V1,
-            "ensemble residual_base (member 0)"
+            "sibD_dist residual_base"
         );
         assert_eq!(
             net.meta.get("full_view").and_then(|v| v.as_bool()),
             Some(true),
-            "ensemble members were trained --full-view"
+            "sibD_dist was trained --full-view"
         );
         let spec_s = strongest_spec();
         assert!(
