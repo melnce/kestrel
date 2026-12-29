@@ -1,6 +1,15 @@
 //! Golden bits for opponent-view mix (`oppm`) vs the prototype commit
 //! `a2ea5d51057fec4ea3f55eb61957095201bf29aa` (peek/handread off).
 //!
+//! Regenerated after A76 weighted location draws (game data 0.9.1).
+//! Uniform-draw proof (local `UNIFORM_LOCATION_DRAW = true`, card files from
+//! before PR #147 / `a4865d0`, not committed): all four short hashes and the
+//! 40-game `top2+oppm=100` hash matched the pre-0.9.1 pins
+//! (`0x647b987adf9a5d8f`, `0xa9993723c3fa3f28`, `0x3ec03fe25bbb65db`,
+//! `0x92571479c1c0fd2f`, and 40-game `0xe592346f13e3f2b5`). New hashes are
+//! therefore game data + A76, not a search-code bug. `top2_golden.rs` stays
+//! as on main.
+//!
 //! Forty games, same seeds as `top2_golden`: game `g` in 1..=40, play seed
 //! `400+g`, matrix seed `10_000+g`, random opponent `20_000+g`, 12 rounds.
 //! Dump:
@@ -21,16 +30,16 @@ const GAMES: u64 = 40;
 const N: usize = 12;
 
 /// FNV-1a of every matrix plan JSON + mix JSON + p bits + v bits + rng
-/// across the 40 games. Matched prototype `a2ea5d5` (peek/handread off).
-const FNV_OPPM_60: u64 = 0xb449240e5948973c;
-const FNV_OPPM_100: u64 = 0x2f893eda883a5fbe;
-const FNV_TOP2_OPPM_60: u64 = 0x9b66fd3107a222f3;
-const FNV_TOP2_OPPM_100: u64 = 0xe592346f13e3f2b5;
+/// across the 40 games. Frozen after A76 weighted location draws.
+const FNV_OPPM_60: u64 = 0xe1de7476d9c43665;
+const FNV_OPPM_100: u64 = 0xb3f7a71d7b55a564;
+const FNV_TOP2_OPPM_60: u64 = 0xb15a75ac9cea48a2;
+const FNV_TOP2_OPPM_100: u64 = 0x31487ea17179339c;
 /// First 12 decisions (CI). Dump: `--nocapture oppm_golden_short`.
-const FNV_SHORT_60: u64 = 0x647b987adf9a5d8f;
-const FNV_SHORT_100: u64 = 0xa9993723c3fa3f28;
-const FNV_SHORT_TOP2_60: u64 = 0x3ec03fe25bbb65db;
-const FNV_SHORT_TOP2_100: u64 = 0x92571479c1c0fd2f;
+const FNV_SHORT_60: u64 = 0xed18c70ff1263bec;
+const FNV_SHORT_100: u64 = 0x5ebdc08bcf761961;
+const FNV_SHORT_TOP2_60: u64 = 0x47b770b6bd2f46f7;
+const FNV_SHORT_TOP2_100: u64 = 0x5381ca5850ce9061;
 
 fn load() -> (CardDb, [Vec<CardId>; 2], Vec<LocId>) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
