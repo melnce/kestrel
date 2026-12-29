@@ -264,6 +264,10 @@ fn matrix_does_not_peek() {
 
 /// Default `MatrixPolicy` (pooled, no oracle) must keep the plans recorded
 /// on `origin/main` for these opening states.
+/// Uniform-draw proof (local `UNIFORM_LOCATION_DRAW = true`, not committed):
+/// this table **matched origin/main** (pigs vs Arthur; those lists have no
+/// Gargoyle / Phantom / Blue Knight). Committed values are A76 remaps of the
+/// same openings.
 #[test]
 fn default_matrix_plans_match_main() {
     let (db, decks, pool) = load();
@@ -2242,7 +2246,13 @@ fn deep_keeps_exact_terminal_leaf() {
 
 /// Replay the same mid-game recorder that produced
 /// `engine/tests/fixtures/matrix_defaults_main.txt`. Regenerated after
-/// a destroyed cost dies before the rest of its list (live client 2026-12-23).
+/// a destroyed cost dies before the rest of its list (live client 2026-12-23)
+/// and again after A76 weighted location draws (game data 0.9.1).
+/// Uniform-draw proof (local `UNIFORM_LOCATION_DRAW = true`, not committed):
+/// **1 of 64 lines** drifted vs origin/main (`oracle=2 game=2 round=5` mix
+/// bits only; plans identical; `oracle=0` unchanged). Closed-prior worlds
+/// can sample Phantom/Blue Knight (alignment one-hots) and Forest. Committed
+/// fixture is the A76 remap.
 /// Closed search samples Jabberwock / Morgan from the card prior even when
 /// the pigs/arthur lists omit them, so mix
 /// bits move in games whose three locations are not Echo Cavern / Ashen

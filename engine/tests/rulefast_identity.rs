@@ -3,6 +3,14 @@
 //! Golden hashes regenerated after A76 weighted location draws (game data
 //! 0.9.1). Every game remaps. Prior-rule identity seed lists (A74/A75) are
 //! ignored.
+//!
+//! Uniform-draw proof (local `UNIFORM_LOCATION_DRAW = true`, not committed):
+//! origin/main `GAMES_HASH=0x9335f92514dd5f7c` rounds=17427
+//! `DECISIONS_HASH=0x79fcb5dabe62c131` does **not** reproduce. Uniform-on in
+//! this code: `0xbd8043ae237594f9` / 17437 / `0x8a02392eda211978`. Mix uses
+//! `random_legal_deck`, so Gargoyle / Phantom / Blue Knight / Forest appear.
+//! 10 extra rounds = games lasting longer under items 1–3. New hashes are
+//! items 1–3 plus A76, not a draw-function bug.
 //! Method:
 //!   cargo test --release -p kestrel-engine --test rulefast_identity -- --nocapture
 //! On mismatch this test writes `tests/rulefast_identity.expected` with the
@@ -28,6 +36,7 @@ use kestrel_engine::state::{HandCard, Phase, State, Unit};
 
 /// FNV-1a of (a) post-round state + accepted counts + both plans, 2000 games.
 /// Regenerated after A76 weighted location draws (game data 0.9.1).
+/// origin/main `0x9335f92514dd5f7c`; uniform-on in this code `0xbd8043ae237594f9`.
 /// Method: `cargo test --release -p kestrel-engine --test rulefast_identity`.
 const GAMES_HASH: u64 = 0xedfea314141bb5f7;
 /// Number of rounds mixed into `GAMES_HASH` (extra check).

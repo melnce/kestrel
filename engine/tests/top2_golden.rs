@@ -1,6 +1,12 @@
 //! Golden bits for `top2=5,top2w=3` on fixed decisions.
 //!
 //! Regenerated after A76 weighted location draws (game data 0.9.1).
+//! Uniform-draw proof (local `UNIFORM_LOCATION_DRAW = true`, not committed):
+//! origin/main FNV `0x7cf400e7b12de04a` does **not** reproduce — pigs vs
+//! Arthur have no Phantom/Blue Knight in the lists, but closed-prior worlds
+//! still sample those cards (alignment one-hots) and Forest can skip Roo's
+//! Move. Uniform-on FNV was `0x04b6a3c95dba5a23`. New hash is therefore
+//! items 1–3 plus A76, not a draw-function bug.
 //! Dump:
 //!   cargo test --release -p kestrel-engine --test top2_golden -- --nocapture dump_top2_golden
 
@@ -17,7 +23,8 @@ const OPTS: &str = "oracle=2,worlds=4,cands=16,anchors=8,mutate=8,top2=5,top2w=3
 const N: usize = 12;
 /// FNV-1a of plan JSON + mix JSON + p bits + v bits + rng, little-endian.
 /// Frozen after A76 weighted location draws (game data 0.9.1).
-/// Previous sibD_big_rank+rank50 hash was `0x7cf400e7b12de04a`.
+/// origin/main: `0x7cf400e7b12de04a`. Uniform-on in this code: `0x04b6a3c95dba5a23`
+/// (items 1–3; see file header). This value is A76 + items 1–3.
 const FNV: u64 = 0x74d9e00b58c4680c;
 const DECISIONS: [DecisionBits; N] = [
     DecisionBits {

@@ -7,8 +7,9 @@ use std::time::Instant;
 
 use kestrel_engine::bot::encode::{
     encode, encode_layout, in_dim, in_dim_for, layout_json, layout_json_for, set_trunk_in_dim,
-    v3_inserted_x_cols, x_col_for_dense, Obs, DENSE_GLOBAL, DENSE_LEN, DENSE_LEN_V1, DENSE_LEN_V2,
-    IDS_LEN, LAYOUT_VERSION, LAYOUT_VERSION_V1, LAYOUT_VERSION_V2, SLOT_DENSE,
+    v3_inserted_x_cols, x_col_for_dense, Obs, Vocab, DENSE_GLOBAL, DENSE_LEN, DENSE_LEN_V1,
+    DENSE_LEN_V2, IDS_LEN, LAYOUT_VERSION, LAYOUT_VERSION_V1, LAYOUT_VERSION_V2,
+    LAYOUT_VERSION_V4, SLOT_DENSE, VOCAB_UNKNOWN,
 };
 use kestrel_engine::bot::features::FeatureLayout;
 use kestrel_engine::bot::net::{logit_prob, sigmoid, ArchKind, ValueNet};
@@ -1019,4 +1020,125 @@ fn netcheck_skips_ensemble_and_still_checks_a_single_net() {
         !single_out.status.success(),
         "single-net netcheck with empty data dir should still fail as before"
     );
+}
+
+/// Switched-off locations stay in the card db and in the net vocab; they only
+/// leave the random draw pool. Frozen sizes match `wasm/nets/strongest.json`
+/// as shipped (layout 4, f_card=320, f_loc=298, text_words=173, vocab=262
+/// including all 71 locations). Named from the 0.9.1 location-odds brief.
+#[test]
+fn bundled_strongest_keeps_switched_off_locations_in_vocab() {
+    const OFF: [&str; 5] = [
+        "loc-ashen-grove",
+        "loc-bandersnatch-burrow",
+        "loc-the-robbers-den",
+        "loc-training-dojo",
+        "loc-wonderland",
+    ];
+    let db = common::load_sets();
+    for id in OFF {
+        let loc = db.loc_id(id).unwrap_or_else(|_| panic!("{id} missing from card data"));
+        assert!(!db.location(loc).in_ranked_pool, "{id} is switched off");
+        assert!(
+            db.location(loc).unsupported().is_none(),
+            "{id} must still be engine-runnable"
+        );
+    }
+    let live = Vocab::from_db(&db);
+    for id in OFF {
+        let tok = live.get(id);
+        assert_ne!(tok, VOCAB_UNKNOWN, "live vocab maps {id} to <unknown>");
+        assert_eq!(live.strings[tok as usize], id);
+    }
+    assert_eq!(
+        live.strings.iter().filter(|s| s.starts_with("loc-")).count(),
+        71,
+        "all 71 locations stay in Vocab::from_db"
+    );
+
+    let layout = FeatureLayout::from_db(&db);
+    assert_eq!(layout.f_card(), 320, "card feature width");
+    assert_eq!(layout.f_loc(), 298, "location feature width");
+    assert_eq!(layout.text_words.len(), 173, "text vocab");
+
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../wasm/nets/strongest.json");
+    let raw = std::fs::read_to_string(&path).expect("read bundled strongest.json");
+    let file: serde_json::Value = serde_json::from_str(&raw).expect("parse strongest.json");
+    let file_members = file["ensemble"].as_array().expect("ensemble array");
+    assert_eq!(file_members.len(), 2);
+    for (i, m) in file_members.iter().enumerate() {
+        assert_eq!(m["encoding"]["layout_version"], 4, "file member {i} layout");
+        assert_eq!(m["encoding"]["dense_len"], 578, "file member {i} dense_len");
+        assert_eq!(m["encoding"]["ids_len"], 183, "file member {i} ids_len");
+        assert_eq!(m["arch"]["f_card"], 320, "file member {i} f_card");
+        assert_eq!(m["arch"]["f_loc"], 298, "file member {i} f_loc");
+        let vocab = m["vocab"].as_array().expect("vocab");
+        assert_eq!(vocab.len(), 262, "file member {i} vocab");
+        assert_eq!(
+            vocab
+                .iter()
+                .filter(|v| v.as_str().unwrap_or("").starts_with("loc-"))
+                .count(),
+            71,
+            "file member {i} loc- entries"
+        );
+        for id in OFF {
+            assert!(
+                vocab.iter().any(|v| v.as_str() == Some(id)),
+                "file member {i} missing {id}"
+            );
+        }
+        assert_eq!(
+            m["features"]["card"].as_array().map(|a| a.len()),
+            Some(320),
+            "file member {i} features.card"
+        );
+        assert_eq!(
+            m["features"]["loc"].as_array().map(|a| a.len()),
+            Some(298),
+            "file member {i} features.loc"
+        );
+    }
+
+    let net = ValueNet::load_with_db(&path, Some(&db)).expect("bundled strongest.json");
+    assert_eq!(net.layout_version, LAYOUT_VERSION_V4);
+    assert_eq!(net.dense_len(), 578);
+    assert_eq!(net.ids_len(), 183);
+    assert_eq!(net.vocab.len(), live.len());
+    assert_eq!(net.vocab.len(), 262);
+    let compiled = layout_json_for(LAYOUT_VERSION_V4);
+    assert_eq!(compiled["dense_len"], 578);
+    assert_eq!(compiled["ids_len"], 183);
+
+    for loc in &db.locations {
+        let tok = net.vocab.get(&loc.id);
+        assert_ne!(
+            tok, VOCAB_UNKNOWN,
+            "loaded net maps {} to <unknown>",
+            loc.id
+        );
+        assert_eq!(net.vocab.strings[tok as usize], loc.id);
+    }
+    for card in &db.cards {
+        let tok = net.vocab.get(&card.id);
+        assert_ne!(
+            tok, VOCAB_UNKNOWN,
+            "loaded net maps {} to <unknown>",
+            card.id
+        );
+    }
+    let members = if net.members.is_empty() {
+        vec![net.clone()]
+    } else {
+        net.members.clone()
+    };
+    assert_eq!(members.len(), 2);
+    for (i, m) in members.iter().enumerate() {
+        assert_eq!(m.dense_len(), 578, "member {i} dense_len");
+        assert_eq!(m.ids_len(), 183, "member {i} ids_len");
+        assert_eq!(m.vocab.len(), 262, "member {i} vocab");
+        for id in OFF {
+            assert_ne!(m.vocab.get(id), VOCAB_UNKNOWN, "member {i} {id}");
+        }
+    }
 }

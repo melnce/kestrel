@@ -6,9 +6,11 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use common::*;
+use kestrel_engine::bot::resample_chance;
 use kestrel_engine::card::Rarity;
 use kestrel_engine::db::CardDb;
 use kestrel_engine::game::{self, Setup};
+use kestrel_engine::rng::Rng;
 use kestrel_engine::state::LOCATIONS;
 
 fn dummy_decks(db: &CardDb) -> [Vec<u16>; 2] {
@@ -191,6 +193,76 @@ fn weighted_draw_ns_per_call_vs_uniform_swap_remove() {
         weighted_ns < 20_000,
         "weighted draw {weighted_ns} ns/call is too slow for the determinizer"
     );
+}
+
+/// Bot world sampling (`resample_chance` / determinizer) uses the same A76
+/// draw as `new_game`, on `default_location_pool`: weights, no switched-off
+/// location, no repeat of an already-revealed location.
+#[test]
+fn resample_chance_follows_weights_and_skips_revealed_and_switched_off() {
+    let db = load_sets();
+    let pool = db.default_location_pool();
+    let off: HashSet<_> = db
+        .locations
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| !l.in_ranked_pool)
+        .map(|(i, _)| i as u16)
+        .collect();
+    let revealed_id = db.loc_id("loc-open-meadow").unwrap();
+    assert!(pool.contains(&revealed_id));
+    assert_eq!(db.location(revealed_id).rarity, Rarity::Common);
+
+    let mut st = open(&db, pool.clone(), 1);
+    st.locations[0].id = revealed_id;
+    st.locations[0].revealed = true;
+    st.locations[1].revealed = false;
+    st.locations[2].revealed = false;
+
+    const N: usize = 20_000;
+    let mut n_common = 0usize;
+    let mut n_rare = 0usize;
+    let mut n_vr = 0usize;
+    let mut n_ur = 0usize;
+    for seed in 1u64..=N as u64 {
+        let mut rng = Rng::new(seed);
+        let out = resample_chance(&st, &db, &pool, &mut rng);
+        assert_eq!(out.locations[0].id, revealed_id, "seed {seed}: revealed kept");
+        assert!(out.locations[0].revealed);
+        let a = out.locations[1].id;
+        let b = out.locations[2].id;
+        assert_ne!(a, revealed_id, "seed {seed}: redraw repeats revealed");
+        assert_ne!(b, revealed_id, "seed {seed}: redraw repeats revealed");
+        assert_ne!(a, b, "seed {seed}: two redraws collided");
+        assert!(!off.contains(&a), "seed {seed}: switched-off {a}");
+        assert!(!off.contains(&b), "seed {seed}: switched-off {b}");
+        match db.location(a).rarity {
+            Rarity::Common | Rarity::Unknown => n_common += 1,
+            Rarity::Rare => n_rare += 1,
+            Rarity::VeryRare => n_vr += 1,
+            Rarity::UltraRare => n_ur += 1,
+        }
+    }
+    let pct = |n| 100.0 * n as f64 / N as f64;
+    let c = pct(n_common);
+    let r = pct(n_rare);
+    let v = pct(n_vr);
+    let u = pct(n_ur);
+    assert!((50.0..=56.0).contains(&c), "common first-redraw {c:.2}%");
+    assert!((37.0..=43.0).contains(&r), "rare first-redraw {r:.2}%");
+    assert!((4.0..=8.0).contains(&v), "very-rare first-redraw {v:.2}%");
+    assert!((0.5..=1.5).contains(&u), "ultra-rare first-redraw {u:.2}%");
+
+    st.locations[1].id = db.loc_id("loc-the-well").unwrap();
+    st.locations[1].revealed = true;
+    let mut rng = Rng::new(99);
+    let out = resample_chance(&st, &db, &pool, &mut rng);
+    let drawn = out.locations[2].id;
+    assert_eq!(out.locations[0].id, revealed_id);
+    assert_eq!(out.locations[1].id, st.locations[1].id);
+    assert_ne!(drawn, revealed_id);
+    assert_ne!(drawn, st.locations[1].id);
+    assert!(!off.contains(&drawn));
 }
 
 #[test]

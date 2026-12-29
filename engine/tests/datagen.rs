@@ -599,10 +599,12 @@ fn sha256_file(path: &std::path::Path) -> String {
 }
 
 /// `--explore 0` npy columns (and report.json). Regenerated after A76 weighted
-/// location draws and 0.9.1 card data. `loc_features.npy` is unchanged (location
-/// encoder vocab/order). `card_features.npy` moved because Phantom/Blue Knight
-/// alignment and Gargoyle's trigger/text changed those two card vectors.
-/// shard.json is not compared: it gains `args.explore`.
+/// location draws and 0.9.1 card data. Uniform-draw proof: `loc_features.npy`
+/// hash `d9d3f26aa9e1169388329dc69ea5e3219b3b19eb855e974c81a29c0f589e9876`
+/// is **identical** to origin/main (location encoder vocab/order, including
+/// the five switched-off locations). `card_features.npy` moved because
+/// Phantom/Blue Knight alignment and Gargoyle's trigger/text changed those
+/// two card vectors. shard.json is not compared: it gains `args.explore`.
 #[test]
 fn datagen_explore_zero_npy_matches_main_hashes() {
     let tmp = std::env::temp_dir().join(format!("kestrel-datagen-ex0-{}", std::process::id()));

@@ -15,8 +15,14 @@ use kestrel_engine::state::{Phase, State};
 /// FNV-1a of `snapshot::save` for each seed `0..300`.
 /// Regenerated after A76 weighted location draws (game data 0.9.1). Every seed
 /// remaps because rarity selection consumes RNG before the uniform pick.
-/// Dump: `tests/statics_exactness.expected`. Prior-rule seed lists (A73/A74
-/// / copy-reveal) no longer apply to these seeds and are ignored.
+/// Uniform-draw proof (local `UNIFORM_LOCATION_DRAW = true`, not committed):
+/// `full_pool_games_match_origin_main_hashes` matched origin/main on **282/300**
+/// seeds. The 18 drifts `[3, 32, 34, 38, 48, 53, 69, 73, 77, 85, 88, 114, 117,
+/// 139, 154, 172, 216, 270]` all had Enchanted Forest and/or Gargoyle /
+/// Phantom / Blue Knight on the board, in hand, or in the graveyard — items
+/// 1–3, not the draw. Dump: `tests/statics_exactness.expected`. Prior-rule
+/// seed lists (A73/A74 / copy-reveal) no longer apply to these seeds and are
+/// ignored.
 const EXPECTED: [u64; 300] = [
     0x02162458f4ce0f5e,
     0xbf95b3b29a592026,
