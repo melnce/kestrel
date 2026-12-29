@@ -52,6 +52,7 @@ type Kestrel = {
     opts: string;
     failCount: number;
     banned: boolean;
+    leafJobs: number;
     omJobs: number;
     omMs: number;
   }>;
@@ -125,10 +126,62 @@ async function collectSnaps(
   }, { want });
 }
 
+async function collectMidgameSnap(
+  page: Page,
+): Promise<{ snap: string; seed: number; round: number }> {
+  return page.evaluate(async () => {
+    const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
+    const cat = k.catalog;
+    const deckJson = (d: (typeof cat.decks)[0]) =>
+      JSON.stringify({ name: d.name, legendary: d.legendary, cards: d.cards });
+    const da = deckJson(cat.decks.find((d) => d.name.toLowerCase().includes("pigs")) ?? cat.decks[0]!);
+    const db = deckJson(
+      cat.decks.find((d) => d.name.toLowerCase().includes("arthur")) ?? cat.decks[1] ?? cat.decks[0]!,
+    );
+    const newGame = (s: number) => {
+      const g = new k.Game(String(s), da, db);
+      g.setDeckInfo("closed");
+      for (let p = 0; p < 2; p++) {
+        try {
+          g.mulligan(p, g.botMulligan("greedy", p, s + p));
+        } catch {
+          g.mulligan(p, 0);
+        }
+      }
+      return g;
+    };
+    for (let gameSeed = 11; gameSeed < 80; gameSeed += 2) {
+      const g = newGame(gameSeed);
+      let steps = 0;
+      while (steps < 10) {
+        const v = JSON.parse(g.view(0)) as { phase: string; round: number };
+        if (v.phase !== "Plan") break;
+        if (v.round >= 3) {
+          const out = { snap: g.snapshot(), seed: gameSeed * 1000 + v.round, round: v.round };
+          g.free();
+          return out;
+        }
+        const pa = g.botPlan("greedy", 0, gameSeed * 1000 + steps);
+        const pb = g.botPlan("greedy", 1, gameSeed * 1000 + steps + 9);
+        g.resolve(pa, pb);
+        steps += 1;
+      }
+      g.free();
+    }
+    throw new Error("no mid-round Plan snapshot");
+  });
+}
+
 async function setHelpers(page: Page, n: number): Promise<void> {
   await page.evaluate((h) => {
     (window as unknown as { __kestrelHelpers?: number }).__kestrelHelpers = h;
   }, n);
+}
+
+async function setOppm(page: Page, p: number): Promise<void> {
+  await page.evaluate((oppm) => {
+    (window as unknown as { __kestrelOppm?: number }).__kestrelOppm = oppm;
+  }, p);
 }
 
 test("oppm mix/value is identical with 0, 2, 4, and 8 helpers", async ({ page }) => {
@@ -181,6 +234,56 @@ test("oppm mix/value is identical with 0, 2, 4, and 8 helpers", async ({ page })
       expect(got[i]!.vBits, `helpers=${h} decision ${i} vBits`).toEqual(inline[i]!.vBits);
     }
   }
+});
+
+test("strongest+oppm=100 mix/value is identical with 0 and 4 helpers on a mid-round snapshot", async ({
+  page,
+}) => {
+  test.setTimeout(420_000);
+  const logs: string[] = [];
+  page.on("console", (msg) => logs.push(`${msg.type()}: ${msg.text()}`));
+  await boot(page);
+  const mid = await collectMidgameSnap(page);
+  expect(mid.round, "need a middle round").toBeGreaterThanOrEqual(3);
+  await setOppm(page, 100);
+  const byH: Record<number, SearchDecision> = {};
+  const statuses: Record<
+    number,
+    { helpers: number; mode: string; opts: string; omJobs: number; leafJobs: number }
+  > = {};
+  for (const h of [0, 4]) {
+    await setHelpers(page, h);
+    byH[h] = await page.evaluate(
+      async ({ snap, seed }) => {
+        const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
+        return k.workerPlanDecision(snap, "strongest", 0, seed, "closed");
+      },
+      { snap: mid.snap, seed: mid.seed },
+    );
+    statuses[h] = await page.evaluate(async () => {
+      const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
+      const st = await k.workerParStatus();
+      return {
+        helpers: st.helpers,
+        mode: st.mode,
+        opts: st.opts,
+        omJobs: st.omJobs,
+        leafJobs: st.leafJobs,
+      };
+    });
+  }
+  expect(statuses[0], logs.join("\n")).toMatchObject({ helpers: 0, mode: "inline" });
+  expect(statuses[4], logs.join("\n")).toMatchObject({ helpers: 4, mode: "par" });
+  expect(statuses[4]!.opts).toContain("oppm=100");
+  expect(statuses[4]!.opts).toContain("top2=5,top2w=24,top2sw=1");
+  expect(statuses[4]!.omJobs, "helpers=4 omJobs").toBeGreaterThan(0);
+  expect(statuses[4]!.leafJobs, "helpers=4 leafJobs").toBeGreaterThan(0);
+  const inline = byH[0]!;
+  const par = byH[4]!;
+  expect(par.plan, "plan").toEqual(inline.plan);
+  expect(par.mix, "mix").toEqual(inline.mix);
+  expect(par.pBits, "pBits").toEqual(inline.pBits);
+  expect(par.vBits, "vBits").toEqual(inline.vBits);
 });
 
 test("?oppm=60 appends to live strongest options", async ({ page }) => {
