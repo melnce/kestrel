@@ -57,6 +57,8 @@ const MIN_HELPERS_LARGE: u32 = 4;
 const USE_WEIGHTED_PRIOR: bool = false;
 
 mod coach;
+#[doc(hidden)]
+pub mod ladder;
 mod par;
 mod puzzles;
 

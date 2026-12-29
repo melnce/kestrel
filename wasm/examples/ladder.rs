@@ -1,0 +1,1 @@
+fn main(){let a:Vec<String>=std::env::args().collect();let n=|i:usize,d:u32|a.get(i).and_then(|x|x.parse().ok()).unwrap_or(d);kestrel_wasm::ladder::run(&a[1],n(2,0),n(3,96),a.get(4).and_then(|x|x.parse().ok()));}
