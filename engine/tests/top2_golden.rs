@@ -1,12 +1,7 @@
 //! Golden bits for `top2=5,top2w=3` on fixed decisions.
 //!
-//! Regenerated after A76 weighted location draws (game data 0.9.1).
-//! Uniform-draw proof (local `UNIFORM_LOCATION_DRAW = true`, not committed):
-//! origin/main FNV `0x7cf400e7b12de04a` does **not** reproduce — pigs vs
-//! Arthur have no Phantom/Blue Knight in the lists, but closed-prior worlds
-//! still sample those cards (alignment one-hots) and Forest can skip Roo's
-//! Move. Uniform-on FNV was `0x04b6a3c95dba5a23`. New hash is therefore
-//! items 1–3 plus A76, not a draw-function bug.
+//! Regenerated after bundling `sibD_dist` (`2ca5d7b`). Engine and options
+//! unchanged; only the leaf net moved. Previous A76 pin: `0x74d9e00b58c4680c`.
 //! Dump:
 //!   cargo test --release -p kestrel-engine --test top2_golden -- --nocapture dump_top2_golden
 
@@ -22,70 +17,68 @@ use kestrel_engine::state::State;
 const OPTS: &str = "oracle=2,worlds=4,cands=16,anchors=8,mutate=8,top2=5,top2w=3";
 const N: usize = 12;
 /// FNV-1a of plan JSON + mix JSON + p bits + v bits + rng, little-endian.
-/// Frozen after A76 weighted location draws (game data 0.9.1).
-/// origin/main: `0x7cf400e7b12de04a`. Uniform-on in this code: `0x04b6a3c95dba5a23`
-/// (items 1–3; see file header). This value is A76 + items 1–3.
-const FNV: u64 = 0x74d9e00b58c4680c;
+/// Frozen after bundling sibD_dist (`2ca5d7b`). Previous A76 pin: `0x74d9e00b58c4680c`.
+const FNV: u64 = 0x165b4293d8d0ffab;
 const DECISIONS: [DecisionBits; N] = [
     DecisionBits {
-        v_bits: 0x3f255352,
+        v_bits: 0x3f2502d8,
         rng: 0x60af40ca8f4be997,
         p_len: 13,
     },
     DecisionBits {
-        v_bits: 0x3f5008aa,
-        rng: 0x2f5660e9fdfa4005,
+        v_bits: 0x3f553c5f,
+        rng: 0xb6787a0400d04fb1,
         p_len: 13,
     },
     DecisionBits {
-        v_bits: 0x3f4ca8c7,
-        rng: 0x2a6126f649e15cdb,
-        p_len: 17,
+        v_bits: 0x3f64f2aa,
+        rng: 0x583e2a61b77af09a,
+        p_len: 13,
     },
     DecisionBits {
-        v_bits: 0x3f5d3766,
-        rng: 0x07fa4f1fe8826bc8,
-        p_len: 15,
+        v_bits: 0x3f65a3e7,
+        rng: 0xe7e3b413a5ca0844,
+        p_len: 14,
     },
     DecisionBits {
-        v_bits: 0x3f76269c,
-        rng: 0x21b4ace8fa692dcc,
-        p_len: 12,
+        v_bits: 0x3f691987,
+        rng: 0x27e0de2adbbf2542,
+        p_len: 16,
     },
     DecisionBits {
-        v_bits: 0x3f7fcd54,
-        rng: 0x845b1506f4e0f4e8,
+        v_bits: 0x3f7ae11e,
+        rng: 0xc2cc877086cd358e,
         p_len: 22,
     },
     DecisionBits {
-        v_bits: 0x3f800000,
-        rng: 0xdc7b8d9670886b8a,
-        p_len: 21,
+        v_bits: 0x3f7ff878,
+        rng: 0x75690cfcc4ee3c69,
+        p_len: 22,
     },
     DecisionBits {
-        v_bits: 0x3f41f724,
+        v_bits: 0x3f42e419,
         rng: 0x5f183179c317813a,
         p_len: 7,
     },
     DecisionBits {
-        v_bits: 0x3f614d81,
+        v_bits: 0x3f608783,
         rng: 0xb6a88605504bf9be,
         p_len: 13,
     },
     DecisionBits {
-        v_bits: 0x3f6213f3,
-        rng: 0xb96b35012191ea62,
-        p_len: 12,
+        v_bits: 0x3f641cd1,
+        rng: 0xc0f311ef57751426,
+        p_len: 15,
     },
     DecisionBits {
-        v_bits: 0x3f65c034,
-        rng: 0x0bb891c56f5e3aa9,
-        p_len: 16,
+        v_bits: 0x3f639162,
+        rng: 0x935874b44cff3972,
+        p_len: 18,
     },
     DecisionBits {
-        v_bits: 0x3f7d3915,
-        rng: 0xa55ae98dd98727a8,
-        p_len: 11,
+        v_bits: 0x3f79b131,
+        rng: 0x0e0fd11b79814b31,
+        p_len: 15,
     },
 ];
 

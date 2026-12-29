@@ -175,11 +175,18 @@ fn compact_fixture_weights_and_scores_bit_identical() {
 
 #[test]
 fn bundled_compact_matches_verbose_ensemble() {
-    let verbose = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/ensemble-verbose.json");
+    let verbose = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/sibD_dist-src.json");
+    let verbose_legacy =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/ensemble-verbose.json");
     let compact = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../wasm/nets/strongest.json");
+    let verbose = if verbose.is_file() {
+        verbose
+    } else {
+        verbose_legacy
+    };
     if !verbose.is_file() {
         eprintln!(
-            "skip bundled compact proof: {} missing (write with make_ensemble.py --pretty)",
+            "skip bundled compact proof: {} missing (git show 2ca5d7b:nets/sibD_dist.json)",
             verbose.display()
         );
         return;

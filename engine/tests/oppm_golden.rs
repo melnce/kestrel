@@ -1,14 +1,10 @@
 //! Golden bits for opponent-view mix (`oppm`) vs the prototype commit
 //! `a2ea5d51057fec4ea3f55eb61957095201bf29aa` (peek/handread off).
 //!
-//! Regenerated after A76 weighted location draws (game data 0.9.1).
-//! Uniform-draw proof (local `UNIFORM_LOCATION_DRAW = true`, card files from
-//! before PR #147 / `a4865d0`, not committed): all four short hashes and the
-//! 40-game `top2+oppm=100` hash matched the pre-0.9.1 pins
-//! (`0x647b987adf9a5d8f`, `0xa9993723c3fa3f28`, `0x3ec03fe25bbb65db`,
-//! `0x92571479c1c0fd2f`, and 40-game `0xe592346f13e3f2b5`). New hashes are
-//! therefore game data + A76, not a search-code bug. `top2_golden.rs` stays
-//! as on main.
+//! Regenerated after bundling `sibD_dist` (`2ca5d7b`). Engine search options
+//! unchanged; only the leaf net moved. Previous A76 pins (game data 0.9.1):
+//! shorts `0xed18c70ff1263bec` / `0x5ebdc08bcf761961` / `0x47b770b6bd2f46f7` /
+//! `0x5381ca5850ce9061`.
 //!
 //! Forty games, same seeds as `top2_golden`: game `g` in 1..=40, play seed
 //! `400+g`, matrix seed `10_000+g`, random opponent `20_000+g`, 12 rounds.
@@ -30,16 +26,16 @@ const GAMES: u64 = 40;
 const N: usize = 12;
 
 /// FNV-1a of every matrix plan JSON + mix JSON + p bits + v bits + rng
-/// across the 40 games. Frozen after A76 weighted location draws.
-const FNV_OPPM_60: u64 = 0xe1de7476d9c43665;
-const FNV_OPPM_100: u64 = 0xb3f7a71d7b55a564;
-const FNV_TOP2_OPPM_60: u64 = 0xb15a75ac9cea48a2;
-const FNV_TOP2_OPPM_100: u64 = 0x31487ea17179339c;
+/// across the 40 games. Frozen after bundling sibD_dist (`2ca5d7b`).
+const FNV_OPPM_60: u64 = 0x613944f2ceb07ca1;
+const FNV_OPPM_100: u64 = 0xc5cb6431f85c7fbc;
+const FNV_TOP2_OPPM_60: u64 = 0x4f8b6b830a753aac;
+const FNV_TOP2_OPPM_100: u64 = 0x9c898c052b41a288;
 /// First 12 decisions (CI). Dump: `--nocapture oppm_golden_short`.
-const FNV_SHORT_60: u64 = 0xed18c70ff1263bec;
-const FNV_SHORT_100: u64 = 0x5ebdc08bcf761961;
-const FNV_SHORT_TOP2_60: u64 = 0x47b770b6bd2f46f7;
-const FNV_SHORT_TOP2_100: u64 = 0x5381ca5850ce9061;
+const FNV_SHORT_60: u64 = 0x7cd4e9f892fef7b7;
+const FNV_SHORT_100: u64 = 0xcf6d4947e7dd6380;
+const FNV_SHORT_TOP2_60: u64 = 0x0b7458b8040e3c96;
+const FNV_SHORT_TOP2_100: u64 = 0x10b80298dc2962e1;
 
 fn load() -> (CardDb, [Vec<CardId>; 2], Vec<LocId>) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");

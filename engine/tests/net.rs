@@ -1064,9 +1064,17 @@ fn bundled_strongest_keeps_switched_off_locations_in_vocab() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../wasm/nets/strongest.json");
     let raw = std::fs::read_to_string(&path).expect("read bundled strongest.json");
     let file: serde_json::Value = serde_json::from_str(&raw).expect("parse strongest.json");
-    let file_members = file["ensemble"].as_array().expect("ensemble array");
-    assert_eq!(file_members.len(), 2);
-    for (i, m) in file_members.iter().enumerate() {
+    let file_owned: Vec<serde_json::Value> = if let Some(arr) = file.get("ensemble").and_then(|v| v.as_array()) {
+        arr.clone()
+    } else {
+        vec![file.clone()]
+    };
+    assert_eq!(
+        file_owned.len(),
+        1,
+        "bundled net is the single sibD_dist member"
+    );
+    for (i, m) in file_owned.iter().enumerate() {
         assert_eq!(m["encoding"]["layout_version"], 4, "file member {i} layout");
         assert_eq!(m["encoding"]["dense_len"], 578, "file member {i} dense_len");
         assert_eq!(m["encoding"]["ids_len"], 183, "file member {i} ids_len");
@@ -1132,7 +1140,11 @@ fn bundled_strongest_keeps_switched_off_locations_in_vocab() {
     } else {
         net.members.clone()
     };
-    assert_eq!(members.len(), 2);
+    assert_eq!(
+        members.len(),
+        1,
+        "bundled net is the single sibD_dist member"
+    );
     for (i, m) in members.iter().enumerate() {
         assert_eq!(m.dense_len(), 578, "member {i} dense_len");
         assert_eq!(m.ids_len(), 183, "member {i} ids_len");
