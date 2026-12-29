@@ -190,6 +190,8 @@ pub struct MatrixOptions {
     pub peek: u32,
     /// Throwaway ceiling test: percent of worlds that keep the TRUE decklist (split unknown).
     pub peekdeck: u32,
+    /// Throwaway: re-split sampled worlds with the hand-reading model.
+    pub handread: u32,
     pub hands: usize,
     pub chance: usize,
     /// Repeat-enabler-before-spell candidate injection and prune reorder.
@@ -273,6 +275,7 @@ impl Default for MatrixOptions {
             purify: None,
             peek: 0,
             peekdeck: 0,
+            handread: 0,
             hands: 4,
             chance: 2,
             order: true,
@@ -336,6 +339,7 @@ impl MatrixOptions {
                 "oracle_support" => opts.oracle_support = parse_usize(k, v)?.max(1),
                 "rm_plus" => opts.rm_plus = parse_bool(k, v)?,
                 "purify" => opts.purify = Some(parse_f32(k, v)?),
+                "handread" => opts.handread = parse_usize(k, v)? as u32,
                 "peek" => opts.peek = parse_usize(k, v)? as u32,
                 "peekdeck" => opts.peekdeck = parse_usize(k, v)? as u32,
                 "worlds" => opts.worlds = Some(parse_usize(k, v)?.max(1)),
@@ -440,6 +444,9 @@ impl fmt::Display for MatrixOptions {
         }
         if self.peek > 0 {
             parts.push(format!("peek={}", self.peek));
+        }
+        if self.handread > 0 {
+            parts.push(format!("handread={}", self.handread));
         }
         if self.peekdeck > 0 {
             parts.push(format!("peekdeck={}", self.peekdeck));
@@ -676,6 +683,8 @@ pub struct MatrixPolicy {
     pub peek: u32,
     /// Throwaway ceiling test: percent of worlds that keep the TRUE decklist (split unknown).
     pub peekdeck: u32,
+    /// Throwaway: re-split sampled worlds with the hand-reading model.
+    pub handread: u32,
     pub hands: usize,
     pub chance: usize,
     pub order: bool,
@@ -762,6 +771,7 @@ impl MatrixPolicy {
             purify: None,
             peek: 0,
             peekdeck: 0,
+            handread: 0,
             hands: 4,
             chance: 2,
             order: true,
@@ -858,6 +868,7 @@ impl MatrixPolicy {
         self.purify = opts.purify;
         self.peek = opts.peek;
         self.peekdeck = opts.peekdeck;
+        self.handread = opts.handread;
         self.hands = opts.hands.max(1);
         self.chance = opts.chance.max(1);
         self.order = opts.order;
@@ -1218,6 +1229,13 @@ impl Policy for MatrixPolicy {
                     self.deck_info,
                     prior,
                 ));
+                if self.handread > 0 {
+                    let w = worlds.last_mut().unwrap();
+                    let h0 = crate::bot::handread::hits(w, st, 1 - me);
+                    if self.handread < 2 { crate::bot::handread::resplit(w, st, 1 - me, &mut self.rng); }
+                    let h1 = crate::bot::handread::hits(w, st, 1 - me);
+                    if std::env::var_os("HANDHITS").is_some() { println!("X {} {} {} {}", st.round, h0.0, h1.0, h0.1); }
+                }
             }
         }
         clock.add(PHASE_DET, t_det);

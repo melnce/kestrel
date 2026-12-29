@@ -4,6 +4,7 @@ pub mod candidates;
 pub mod datagen;
 pub mod decks;
 pub mod determinize;
+pub mod handread;
 pub mod encode;
 pub mod eval;
 pub mod features;

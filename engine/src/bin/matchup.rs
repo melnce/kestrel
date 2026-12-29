@@ -584,6 +584,7 @@ fn run_one(
         prophecy,
         piggy,
     };
+    DUMP_G.with(|x| x.set(g));
     let a_is_p0 = g % 2 == 0;
     let deal = deal_seed(seed, g, pairing);
     let (_, r) = if a_is_p0 {
@@ -690,6 +691,86 @@ struct Timed<'a> {
     piggy: Option<u16>,
 }
 
+thread_local! { static DUMP_G: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+
+fn hand_seen(st: &State, db: &CardDb, me: usize, plan: &Plan) {
+    use kestrel_engine::plan::{legal_plays, Play, PlanState};
+    let mut ps = PlanState::new(st, me);
+    let start = ps.clone();
+    for x in plan { ps.apply(st, db, me, x); }
+    let pl = &st.players[me];
+    if pl.hand.is_empty() { return; }
+    let mut hyp = st.clone();
+    hyp.players[me].hand.clear();
+    let n = db.cards.len();
+    for id in 0..n {
+        let mut h = pl.hand[0].clone();
+        h.uid = 4_000_000 + id as u32; h.card = id as u16; h.cost_delta = 0;
+        hyp.players[me].hand.push(h);
+    }
+    let mut card = vec![(0u8, 0i32); n];
+    for (bit, q) in [(1u8, &start), (2u8, &ps)] {
+        for x in legal_plays(&hyp, db, me, q) {
+            if let Play::Unit { hand, .. } | Play::Spell { hand, .. } = x { if hand >= 4_000_000 { card[(hand - 4_000_000) as usize].0 |= bit; } }
+        }
+    }
+    for id in 0..n { card[id].1 = kestrel_engine::game::card_cost(&hyp, db, me, &hyp.players[me].hand[id]); }
+    kestrel_engine::bot::handread::SEEN.with(|s| {
+        let v = &mut s.borrow_mut()[me];
+        if st.round <= 1 { v.clear(); }
+        let mut hist = v.last().map(|x| x.hist.clone()).unwrap_or_default();
+        hist.push((start.mana_left, ps.mana_left));
+        let held = pl.hand.iter().filter(|h| !ps.used_hand.contains(&h.uid)).map(|h| h.uid).collect();
+        if v.len() > 1 { v.remove(0); }
+        v.push(kestrel_engine::bot::handread::Seen { round: st.round, hist, held, card });
+    });
+}
+
+/// Throwaway: hand, leftover mana and castability per round, for the hand-reading study.
+fn hand_dump(st: &State, db: &CardDb, me: usize, plan: &Plan) {
+    use kestrel_engine::plan::{legal_plays, Play, PlanState};
+    use kestrel_engine::state::HandCard;
+    let mut ps = PlanState::new(st, me);
+    let start = ps.clone();
+    for x in plan {
+        ps.apply(st, db, me, x);
+    }
+    let pl = &st.players[me];
+    let mut ids: Vec<u16> = pl.hand.iter().map(|h| h.card).chain(pl.deck.iter().copied()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut hyp = st.clone();
+    hyp.players[me].hand.clear();
+    for (k, &id) in ids.iter().enumerate() {
+        let mut h: HandCard = match pl.hand.first() { Some(h) => h.clone(), None => return };
+        h.uid = 4_000_000 + k as u32;
+        h.card = id;
+        h.cost_delta = 0;
+        hyp.players[me].hand.push(h);
+    }
+    let can = |ps: &PlanState| {
+        let mut v = vec![false; ids.len()];
+        for x in legal_plays(&hyp, db, me, ps) {
+            if let Play::Unit { hand, .. } | Play::Spell { hand, .. } = x {
+                if hand >= 4_000_000 { v[(hand - 4_000_000) as usize] = true; }
+            }
+        }
+        v
+    };
+    let (c0, c1) = (can(&start), can(&ps));
+    let mut l = format!("H {} {} {} {} {} |", DUMP_G.with(|g| g.get()), st.round, me, start.mana_left, ps.mana_left);
+    for h in &pl.hand {
+        let known = !kestrel_engine::bot::hidden::unknown_hand_card(st, me, h);
+        l += &format!(" {}:{}:{}:{}", h.uid, h.card, known as u8, ps.used_hand.contains(&h.uid) as u8);
+    }
+    l += " |";
+    for (k, id) in ids.iter().enumerate() {
+        l += &format!(" {}:{}:{}:{}", id, pl.deck.iter().filter(|&&d| d == *id).count(), c0[k] as u8 + 2 * c1[k] as u8,
+            kestrel_engine::game::card_cost(&hyp, db, me, &hyp.players[me].hand[k]));
+    }
+    println!("{l}");
+}
+
 impl Policy for Timed<'_> {
     fn name(&self) -> String {
         self.inner.name()
@@ -713,6 +794,12 @@ impl Policy for Timed<'_> {
         let t = Instant::now();
         let p = self.inner.plan(st, db, me, loc_pool);
         self.times.push(t.elapsed().as_secs_f64() * 1000.0);
+        if std::env::var_os("HANDREAD").is_some() {
+            hand_seen(st, db, me, &p);
+        }
+        if std::env::var_os("HANDDUMP").is_some() {
+            hand_dump(st, db, me, &p);
+        }
         if let Some(stats) = self.stats.as_mut() {
             if plan_plays(&p, st, me, self.prophecy) {
                 stats.prophecy_plays += 1;
