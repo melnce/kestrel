@@ -3,10 +3,15 @@
 mod common;
 
 use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use common::*;
-use kestrel_engine::bot::resample_chance;
+use kestrel_engine::bot::{
+    decode_om_jobs, encode_om_jobs, resample_chance, DeckInfo, EvalWeights, InlineScorer,
+    MatrixOptions, MatrixPolicy, OppModelCtx, OppModelJob, OppPrediction, PairScorer, Policy,
+    ScoreCtx, ScoreJob,
+};
 use kestrel_engine::card::Rarity;
 use kestrel_engine::db::CardDb;
 use kestrel_engine::game::{self, Setup};
@@ -271,4 +276,121 @@ fn switched_off_location_works_when_chosen_explicitly() {
     let wonder = db.loc_id("loc-wonderland").unwrap();
     let st = open(&db, vec![wonder; 3], 11);
     assert!(st.locations.iter().all(|l| l.id == wonder));
+}
+
+/// Nested opponent search (`predict_one` / `MatrixPolicy::plan` from the
+/// opponent's seat) redraws unrevealed locations through
+/// `resample_chance(st, db, loc_pool)` → [`game::draw_location_from_pool`]
+/// (A76). The loc_pool is the parent's `t2_pool`, captured from the `plan`
+/// argument — the same slice `new_game` and the parent determinizer use
+/// (`db.default_location_pool()` in the sandbox / matchup). Helpers receive
+/// that pool via `encode_om_jobs`.
+#[test]
+fn oppm_nested_search_uses_parent_pool_and_a76_weights() {
+    struct PoolSpy {
+        inner: InlineScorer,
+        seen: Mutex<Option<Vec<u16>>>,
+    }
+    impl PairScorer for PoolSpy {
+        fn score_pairs(&self, ctx: &ScoreCtx<'_>, jobs: &[ScoreJob<'_>]) -> Vec<f32> {
+            self.inner.score_pairs(ctx, jobs)
+        }
+        fn predict_opp(&self, ctx: &OppModelCtx<'_>, jobs: &[OppModelJob]) -> Vec<OppPrediction> {
+            *self.seen.lock().unwrap() = Some(ctx.loc_pool.to_vec());
+            self.inner.predict_opp(ctx, jobs)
+        }
+    }
+
+    let db = load_sets();
+    let pool = db.default_location_pool();
+    let off: HashSet<_> = db
+        .locations
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| !l.in_ranked_pool)
+        .map(|(i, _)| i as u16)
+        .collect();
+    assert_eq!(pool.len(), 66);
+    assert!(pool.iter().all(|id| !off.contains(id)));
+
+    let mut st = open(&db, pool.clone(), 1);
+    game::mulligan(&db, &mut st, 0, 0);
+    game::mulligan(&db, &mut st, 1, 0);
+    let spy = Arc::new(PoolSpy {
+        inner: InlineScorer,
+        seen: Mutex::new(None),
+    });
+    let mut m = MatrixPolicy::new(11);
+    m.deterministic = true;
+    m.apply_options(&MatrixOptions::parse("oppm=100,oppw=2,oppc=4").unwrap());
+    m.set_scorer(spy.clone());
+    let _ = m.plan(&st, &db, 0, &pool);
+    let seen = spy
+        .seen
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("oppm nested search must call predict_opp");
+    assert_eq!(
+        seen, pool,
+        "nested search loc_pool must be the parent's t2_pool (default_location_pool)"
+    );
+    assert_ne!(seen, db.supported_locations());
+
+    let weights = EvalWeights::v2();
+    {
+        let ctx = OppModelCtx {
+            worlds: std::slice::from_ref(&st),
+            db: &db,
+            opp: 1,
+            loc_pool: &pool,
+            weights: &weights,
+            net: None,
+            deck_info: DeckInfo::Closed,
+            prior: None,
+            oppw: 2,
+            oppc: 4,
+        };
+        let bytes = encode_om_jobs(&[OppModelJob { world: 0, seed: 7 }], &ctx, 1);
+        let blob = decode_om_jobs(&bytes).expect("om jobs");
+        assert_eq!(blob.loc_pool, pool, "helpers must receive the same loc_pool");
+    }
+
+    // Nested `plan` redraws through `resample_chance` + A76 on that pool:
+    // no switched-off location, rarity shares of the first redraw match
+    // `new_game` / the parent determinizer.
+    st.locations[0].revealed = true;
+    st.locations[1].revealed = false;
+    st.locations[2].revealed = false;
+    const N: usize = 8_000;
+    let mut n_common = 0usize;
+    let mut n_rare = 0usize;
+    let mut n_vr = 0usize;
+    let mut n_ur = 0usize;
+    for seed in 1u64..=N as u64 {
+        let mut rng = Rng::new(seed);
+        let out = resample_chance(&st, &db, &pool, &mut rng);
+        let a = out.locations[1].id;
+        let b = out.locations[2].id;
+        assert!(!off.contains(&a), "seed {seed}: nested redraw switched-off {a}");
+        assert!(!off.contains(&b), "seed {seed}: nested redraw switched-off {b}");
+        assert_ne!(a, b);
+        assert_ne!(a, out.locations[0].id);
+        assert_ne!(b, out.locations[0].id);
+        match db.location(a).rarity {
+            Rarity::Common | Rarity::Unknown => n_common += 1,
+            Rarity::Rare => n_rare += 1,
+            Rarity::VeryRare => n_vr += 1,
+            Rarity::UltraRare => n_ur += 1,
+        }
+    }
+    let pct = |n| 100.0 * n as f64 / N as f64;
+    let c = pct(n_common);
+    let r = pct(n_rare);
+    let v = pct(n_vr);
+    let u = pct(n_ur);
+    assert!((50.0..=56.0).contains(&c), "nested common {c:.2}%");
+    assert!((37.0..=43.0).contains(&r), "nested rare {r:.2}%");
+    assert!((4.0..=8.0).contains(&v), "nested very-rare {v:.2}%");
+    assert!((0.5..=1.5).contains(&u), "nested ultra-rare {u:.2}%");
 }
