@@ -1,3 +1,4 @@
+import { laneName, placeName } from "./places.ts";
 import type { Play, Plan, Target } from "./types.ts";
 import { playHandUid } from "./types.ts";
 
@@ -162,12 +163,12 @@ export type DescribePlayOpts = {
 function describeBarrier(p: number, l: number, acting?: number): string {
   const side =
     acting == null ? (p === 0 ? "A" : "B") : p === acting ? "your" : "enemy";
-  return `${side} barrier at L${l}`;
+  return `${side} barrier at ${laneName(l)}`;
 }
 
 export function describeTarget(t: Target, nameOf: (uid: number) => string, opts?: DescribePlayOpts): string {
   if (t.t === "barrier") return describeBarrier(t.p, t.l, opts?.acting);
-  if (t.t === "space") return `L${t.l} S${t.s}`;
+  if (t.t === "space") return placeName(t.l, t.s);
   const seen = opts?.nameChar?.(t.p, t.l, t.s);
   if (seen) return seen;
   if (opts?.prior) {
@@ -177,14 +178,14 @@ export function describeTarget(t: Target, nameOf: (uid: number) => string, opts?
       }
     }
   }
-  return `L${t.l} S${t.s}`;
+  return placeName(t.l, t.s);
 }
 
 export function describePlay(p: Play, nameOf: (uid: number) => string, opts?: DescribePlayOpts): string {
   let base: string;
-  if (p.play === "unit") base = `Play ${nameOf(p.hand)} at L${p.l} S${p.s}`;
+  if (p.play === "unit") base = `Play ${nameOf(p.hand)} at ${placeName(p.l, p.s)}`;
   else if (p.play === "spell") base = `Cast ${nameOf(p.hand)}`;
-  else return `Move ${nameOf(p.unit)} to L${p.l} S${p.s}`;
+  else return `Move ${nameOf(p.unit)} to ${placeName(p.l, p.s)}`;
   const targets = p.targets;
   if (!targets.length) return base;
   const names = targets.map((t) => describeTarget(t, nameOf, opts));

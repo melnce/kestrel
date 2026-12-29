@@ -20,23 +20,23 @@ test("describePlay names character, barrier, space, and several targets", () => 
     p === 1 && l === 1 && s === 0 ? "Boogeyman" : null;
 
   expect(describePlay(unitPlay(1, 0, 2, [{ t: "char", p: 1, l: 1, s: 0 }]), nameOf, { acting: 0, nameChar })).toBe(
-    "Play Captain Ahab at L0 S2 → Boogeyman",
+    "Play Captain Ahab at L1 S3 → Boogeyman",
   );
   expect(
     describePlay(spellPlay(2, [{ t: "char", p: 1, l: 1, s: 0 }]), nameOf, { acting: 0, nameChar }),
   ).toBe("Cast Axe Throw → Boogeyman");
   expect(
     describePlay(spellPlay(3, [{ t: "barrier", p: 1, l: 2 }]), nameOf, { acting: 0 }),
-  ).toBe("Cast Lightning Strike → enemy barrier at L2");
+  ).toBe("Cast Lightning Strike → enemy barrier at L3");
   expect(describePlay(spellPlay(3, [{ t: "barrier", p: 0, l: 0 }]), nameOf, { acting: 0 })).toBe(
-    "Cast Lightning Strike → your barrier at L0",
+    "Cast Lightning Strike → your barrier at L1",
   );
   expect(
     describePlay(spellPlay(5, [{ t: "char", p: 0, l: 0, s: 0 }, { t: "space", l: 1, s: 2 }]), nameOf, {
       acting: 0,
       nameChar: (p, l, s) => (p === 0 && l === 0 && s === 0 ? "Musketeer" : null),
     }),
-  ).toBe("Cast En Passant → Musketeer, L1 S2");
+  ).toBe("Cast En Passant → Musketeer, L2 S3");
 });
 
 test("describePlay names an own unit planned earlier and does not leak a hidden name", () => {
@@ -50,7 +50,7 @@ test("describePlay names an own unit planned earlier and does not leak a hidden 
       acting: 0,
       nameChar: () => null,
     }),
-  ).toBe("Cast Axe Throw → L2 S0");
+  ).toBe("Cast Axe Throw → L3 S1");
   expect(
     describePlay(spellPlay(2, [{ t: "char", p: 1, l: 2, s: 0 }]), nameOf, {
       acting: 0,

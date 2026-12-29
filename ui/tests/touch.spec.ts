@@ -85,7 +85,7 @@ for (const [name, viewport] of [
       const space = page.locator("#board .space.empty[data-p='0'][data-l='1'][data-s='1']");
       await drag(page, await centre(card), await centre(space));
       await expect(page.locator("#planList .plan-item")).toHaveCount(1);
-      await expect(page.locator("#planList")).toContainText(`${cardName} at L1 S1`);
+      await expect(page.locator("#planList")).toContainText(`${cardName} at L2 S2`);
       await expect(page.locator("#dragGhost")).toHaveCount(0);
       await expect(page.locator("#cardTip")).toBeHidden();
     });
@@ -182,5 +182,5 @@ test("dragging works with a mouse too, and tapping the picked card again drops t
   await page.mouse.move(to.x, to.y, { steps: 8 });
   await expect(page.locator("#dragGhost")).toBeVisible();
   await page.mouse.up();
-  await expect(page.locator("#planList")).toContainText("at L2 S0");
+  await expect(page.locator("#planList")).toContainText("at L3 S1");
 });
