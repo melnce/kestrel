@@ -16,7 +16,13 @@ export type Summary = {
   queue: string | null;
   mySeat: number;
   myDeck: string | null;
-  legendaries: (string | null)[];
+  /** Avatars by seat. Cosmetic: they need not match the deck's Legendary. */
+  avatars: (string | null)[];
+  myLegendary: string | null;
+  /** Known only from a revealed Legendary or a Game Start summon, otherwise null. */
+  oppLegendary: string | null;
+  /** The opponent holds one card more than usual in round 1 (a Game Start that adds a card). */
+  oppStartedWithExtraCard: boolean | null;
   myCards: string[];
   oppRevealed: string[];
   outcome: string | null;
@@ -65,6 +71,9 @@ export function parseLog(text: string): Obj[] | null {
   if (!match || (match.localSeat !== 0 && match.localSeat !== 1)) return null;
   return events;
 }
+
+// Tokens that a Legendary's Game Start summons.
+const GAME_START: Record<string, string> = { Zombie: "C00042_SC", "Little Pig": "C00046_MC" };
 
 // Fields of a player entry that identify a person. Nested objects (deck, commander) stay.
 const PERSONAL = /name|tag|account|user|steam|avatar|email|^id$|id$/i;
@@ -121,6 +130,11 @@ function cardKey(card: unknown): string | null {
   return k ? k.split("_V")[0] : null;
 }
 
+/** In-client ids of Legendaries end in MC (character) or SC (spell). */
+function isLegendary(key: string): boolean {
+  return /_[MS]C$/.test(key);
+}
+
 export function summarize(events: Obj[]): Summary {
   const match = events.find((e) => e.t === "match") as Obj;
   const mySeat = match.localSeat as number;
@@ -128,7 +142,10 @@ export function summarize(events: Obj[]): Summary {
     queue: str(match.queue),
     mySeat,
     myDeck: null,
-    legendaries: [null, null],
+    avatars: [null, null],
+    myLegendary: null,
+    oppLegendary: null,
+    oppStartedWithExtraCard: null,
     myCards: [],
     oppRevealed: [],
     outcome: null,
@@ -140,21 +157,35 @@ export function summarize(events: Obj[]): Summary {
   };
   for (const p of Array.isArray(match.players) ? match.players : []) {
     if (!isObj(p) || (p.seat !== 0 && p.seat !== 1)) continue;
-    if (isObj(p.commander)) s.legendaries[p.seat] = str(p.commander.name) ?? cardKey(p.commander);
+    if (isObj(p.commander)) s.avatars[p.seat] = str(p.commander.name) ?? cardKey(p.commander);
     if (p.seat === mySeat && isObj(p.deck)) {
       s.myDeck = str(p.deck.name);
       const cards = Array.isArray(p.deck.cards) ? p.deck.cards : [];
-      s.myCards = cards.map(cardKey).filter((k): k is string => k !== null);
+      // The list also holds a "Tower" entry, which is no card.
+      s.myCards = cards.map(cardKey).filter((k): k is string => k !== null && CONTENT.test(k));
+      s.myLegendary = s.myCards.find(isLegendary) ?? null;
     }
   }
   const seen = new Set<string>();
+  const opp = 1 - mySeat;
+  let started = false; // the first location ends the Game Start step
   for (const e of events) {
     const t = e.t as string;
     s.eventTypes[t] = (s.eventTypes[t] ?? 0) + 1;
     if (typeof e.round === "number") s.rounds = Math.max(s.rounds, e.round);
-    if (t === "reveal" && e.seat === 1 - mySeat) {
+    if (t === "reveal" && e.seat === opp) {
       const k = cardKey(e.card);
-      if (k) seen.add(k);
+      if (k) {
+        seen.add(k);
+        if (isLegendary(k)) s.oppLegendary = k;
+      }
+    }
+    if (t === "location") started = true;
+    if (t === "summon" && !started && e.seat === opp && isObj(e.card)) {
+      s.oppLegendary ??= GAME_START[str(e.card.name) ?? ""] ?? null;
+    }
+    if (t === "phase" && e.phase === "placement" && e.round === 1 && Array.isArray(e.hand)) {
+      s.oppStartedWithExtraCard = typeof e.hand[opp] === "number" ? e.hand[opp] > 5 : null;
     }
     if (t === "end") {
       s.complete = true;
@@ -187,7 +218,7 @@ export function createHandlers(store: BlobStore): {
     const match = raw.find((e) => e.t === "match") as Obj;
     const id = hash(str(match.logId) ?? JSON.stringify(match));
     const events = scrub(raw);
-    const stored = { v: 1, id, receivedAt: new Date().toISOString(), summary: summarize(events), events };
+    const stored = { v: 1, id, receivedAt: new Date().toISOString(), events };
     try {
       await store.put(`${prefix()}${id}.json`, JSON.stringify(stored), {
         access: "private",
@@ -208,7 +239,8 @@ export function createHandlers(store: BlobStore): {
       if (id != null) {
         if (!ID_RE.test(id)) return json(400, { error: "invalid id" });
         const found = await read(`${prefix()}${id}.json`);
-        return found == null ? json(404, { error: "not found" }) : json(200, found);
+        if (!isObj(found)) return json(404, { error: "not found" });
+        return json(200, { ...found, summary: summarize(found.events as Obj[]) });
       }
       const n = Number(url.searchParams.get("limit") ?? "20");
       if (!Number.isInteger(n) || n < 1) return json(400, { error: "invalid limit" });
@@ -221,7 +253,8 @@ export function createHandlers(store: BlobStore): {
       } while (cursor);
       blobs.sort((a, b) => b.uploadedAt.getTime() - a.uploadedAt.getTime());
       const top = await Promise.all(blobs.slice(0, Math.min(100, n)).map((b) => read(b.pathname)));
-      const matches = top.filter(isObj).map(({ events: _events, ...rest }) => rest);
+      // Summaries are made on read, so games saved by an older version get new fields too.
+      const matches = top.filter(isObj).map(({ events, ...rest }) => ({ ...rest, summary: summarize(events as Obj[]) }));
       return json(200, { total: blobs.length, matches });
     } catch {
       return storageFail();
