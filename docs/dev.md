@@ -119,5 +119,5 @@ Native vs the post-work-stealing generic binary is about **1%** wall / **1%** pl
 
 `api/matches.ts` removes player names and account ids before saving, hashes the log id, and stores `matches/<VERCEL_ENV>/<id>.json` in the private Blob store. Sending the same match again replaces it.
 
-- `GET /api/matches?limit=N`: newest first, `{ total, matches }`, each with a `summary` (queue, Legendaries, my deck, opponent's revealed cards, result), without `events` (default 20, max 100).
+- `GET /api/matches?limit=N`: newest first, `{ total, matches }`, each with a `summary` (queue, my deck and Legendary, the opponent's Legendary where the log proves it, their revealed cards, result). The log's `commander` is only the avatar, without `events` (default 20, max 100).
 - `GET /api/matches?id=<id>`: everything, including the full event list.

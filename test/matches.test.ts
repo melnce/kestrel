@@ -6,9 +6,13 @@ const LOG = [
   { t: "match", logId: "Chris Q_vs_Bear_1", queue: "Ranked", localSeat: 1, players: [
     { seat: 0, name: "Bear", playerId: 778899, commanderId: "H0008", rank: "Mythic", commander: { key: "H0008", name: "Three Little Pigs" } },
     { seat: 1, name: "Chris Q", playerId: "acc-4711", rank: "Mythic", commander: { key: "H0002", name: "Legion" },
-      deck: { name: "Zombies", cards: [{ key: "C00065_MC_V00000" }, { key: "C00012_SB_V00001" }] } } ] },
+      deck: { name: "Zombies", cards: [{ key: "C00065_MB_V00000" }, { key: "C00012_SB_V00001" }, { key: "C00042_SC_V00000" }, { key: "Tower" }] } } ] },
   { t: "mulligan", seat: 1, cards: [{ id: 31, base: "C00012_SB", name: "Freeze" }] },
-  { t: "phase", round: 1, hand: [4, 4], mana: [2, 2] },
+  { t: "phase", round: 1, phase: "round_begin", hand: [4, 4] },
+  { t: "summon", seat: 0, card: { id: 40, base: "C00200_MB", name: "Little Pig" }, from: "created" },
+  { t: "location", index: 0, key: "LN0011", name: "Sherwood Forest" },
+  { t: "summon", seat: 0, card: { id: 41, base: "C00041_MB", name: "Zombie" }, from: "created" },
+  { t: "phase", round: 1, phase: "placement", hand: [5, 5], mana: [2, 2] },
   { t: "reveal", seat: 0, card: { id: 3, base: "C00100_MB", name: "Bear" }, pos: { location: 0, space: 1 } },
   { t: "phase", round: 2 },
   { t: "reveal", seat: 0, card: { id: 4, key: "C00100_MB_V00002", name: "Bear" } },
@@ -44,14 +48,17 @@ test("names and ids are gone, cards with the same name stay", () => {
   assert.equal(players[0].name, "player0");
   assert.equal(players[0].commander.name, "Three Little Pigs");
   assert.equal((players[0].commander as { key?: string }).key, "H0008");
-  assert.equal((events[3].card as { name: string }).name, "Bear");
-  assert.equal(events[6].text, "player1 says hi");
+  assert.equal((events[7].card as { name: string }).name, "Bear");
+  assert.equal(events[10].text, "player1 says hi");
 });
 
 test("summary", () => {
   const s = summarize(scrub(parseLog(LOG)!));
-  assert.deepEqual(s.legendaries, ["Three Little Pigs", "Legion"]);
-  assert.deepEqual(s.myCards, ["C00065_MC", "C00012_SB"]);
+  assert.deepEqual(s.avatars, ["Three Little Pigs", "Legion"]);
+  assert.equal(s.oppLegendary, "C00046_MC");
+  assert.equal(s.myLegendary, "C00042_SC");
+  assert.equal(s.oppStartedWithExtraCard, false);
+  assert.deepEqual(s.myCards, ["C00065_MB", "C00012_SB", "C00042_SC"]);
   assert.deepEqual(s.oppRevealed, ["C00100_MB"]);
   assert.equal(s.myDeck, "Zombies");
   assert.deepEqual([s.queue, s.outcome, s.reason, s.rounds, s.complete], ["Ranked", "Win", "Concede", 2, true]);
@@ -69,7 +76,7 @@ test("post, repeat, list and read", async () => {
   assert.equal(listed.matches[0].id, first.id);
   assert.ok(!("events" in listed.matches[0]));
   const full = await (await h.GET(fetchUrl(`?id=${first.id}`))).json() as { events: unknown[] };
-  assert.equal(full.events.length, 9);
+  assert.equal(full.events.length, 13);
 });
 
 test("a log cut off in its last line is kept, marked incomplete", async () => {
