@@ -186,6 +186,10 @@ pub struct MatrixOptions {
     pub oracle_support: usize,
     pub rm_plus: bool,
     pub purify: Option<f32>,
+    /// Throwaway ceiling test: percent of worlds that keep the TRUE hidden hand.
+    pub peek: u32,
+    /// Throwaway ceiling test: percent of worlds that keep the TRUE decklist (split unknown).
+    pub peekdeck: u32,
     pub hands: usize,
     pub chance: usize,
     /// Repeat-enabler-before-spell candidate injection and prune reorder.
@@ -267,6 +271,8 @@ impl Default for MatrixOptions {
             oracle_support: 4,
             rm_plus: false,
             purify: None,
+            peek: 0,
+            peekdeck: 0,
             hands: 4,
             chance: 2,
             order: true,
@@ -330,6 +336,8 @@ impl MatrixOptions {
                 "oracle_support" => opts.oracle_support = parse_usize(k, v)?.max(1),
                 "rm_plus" => opts.rm_plus = parse_bool(k, v)?,
                 "purify" => opts.purify = Some(parse_f32(k, v)?),
+                "peek" => opts.peek = parse_usize(k, v)? as u32,
+                "peekdeck" => opts.peekdeck = parse_usize(k, v)? as u32,
                 "worlds" => opts.worlds = Some(parse_usize(k, v)?.max(1)),
                 "cands" => opts.cands = Some(parse_usize(k, v)?.max(1)),
                 "hands" => opts.hands = parse_usize(k, v)?.max(1),
@@ -429,6 +437,12 @@ impl fmt::Display for MatrixOptions {
         }
         if self.rm_plus {
             parts.push("rm_plus=1".into());
+        }
+        if self.peek > 0 {
+            parts.push(format!("peek={}", self.peek));
+        }
+        if self.peekdeck > 0 {
+            parts.push(format!("peekdeck={}", self.peekdeck));
         }
         if let Some(x) = self.purify {
             parts.push(format!("purify={x}"));
@@ -658,6 +672,10 @@ pub struct MatrixPolicy {
     pub oracle_support: usize,
     pub rm_plus: bool,
     pub purify: Option<f32>,
+    /// Throwaway ceiling test: percent of worlds that keep the TRUE hidden hand.
+    pub peek: u32,
+    /// Throwaway ceiling test: percent of worlds that keep the TRUE decklist (split unknown).
+    pub peekdeck: u32,
     pub hands: usize,
     pub chance: usize,
     pub order: bool,
@@ -742,6 +760,8 @@ impl MatrixPolicy {
             oracle_support: 4,
             rm_plus: false,
             purify: None,
+            peek: 0,
+            peekdeck: 0,
             hands: 4,
             chance: 2,
             order: true,
@@ -836,6 +856,8 @@ impl MatrixPolicy {
         self.oracle_support = opts.oracle_support.max(1);
         self.rm_plus = opts.rm_plus;
         self.purify = opts.purify;
+        self.peek = opts.peek;
+        self.peekdeck = opts.peekdeck;
         self.hands = opts.hands.max(1);
         self.chance = opts.chance.max(1);
         self.order = opts.order;
@@ -1171,6 +1193,22 @@ impl Policy for MatrixPolicy {
             let worlds_n = self.worlds.max(1);
             worlds.reserve(worlds_n);
             for _ in 0..worlds_n {
+                if self.peek > 0 && self.rng.chance(self.peek) {
+                    // Cheats on purpose: true hand and deck cards, deck order redrawn.
+                    let mut h = st.clone();
+                    let d = &mut h.players[1 - me].deck;
+                    for a in (1..d.len()).rev() {
+                        let b = self.rng.below(a + 1);
+                        d.swap(a, b);
+                    }
+                    worlds.push(resample_chance(&h, loc_pool, &mut self.rng));
+                    continue;
+                }
+                if self.peekdeck > 0 && self.rng.chance(self.peekdeck) {
+                    let h = sample_hidden_hand(st, db, me, &mut self.rng, DeckInfo::Open, None);
+                    worlds.push(resample_chance(&h, loc_pool, &mut self.rng));
+                    continue;
+                }
                 worlds.push(determinize(
                     st,
                     db,
