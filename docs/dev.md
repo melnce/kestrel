@@ -112,3 +112,12 @@ cargo run --release --bin matchup -- --a matrix --b greedy --games 200 --seed 3 
 | work-stealing + `RUSTFLAGS="-C target-cpu=native"` | **24.749 s** | 48.77 ms |
 
 Native vs the post-work-stealing generic binary is about **1%** wall / **1%** plan ms — below the 10% bar to commit `[target.'cfg(not(target_arch = "wasm32"))'] rustflags = ["-C", "target-cpu=native"]`. Game counts matched the generic run (A 139 / B 61). Matrix-net was not re-timed (no smoke net in this change).
+
+## Match tracker for the real game
+
+`ui/public/tracker/tracker.ps1` runs on the Windows PC where Origins TCG is played. Install with `irm https://kestrel-six-kappa.vercel.app/tracker/tracker.ps1 | iex`, remove with `-Uninstall` (see the file header). It switches on the match log the game itself writes (`[MatchLog]` in `CompanionFiles.ini`, files in `MatchLog/*.jsonl` next to it), then sends each finished log to `POST /api/matches`.
+
+`api/matches.ts` removes player names and account ids before saving, hashes the log id, and stores `matches/<VERCEL_ENV>/<id>.json` in the private Blob store. Sending the same match again replaces it.
+
+- `GET /api/matches?limit=N`: newest first, `{ total, matches }`, each with a `summary` (queue, Legendaries, my deck, opponent's revealed cards, result), without `events` (default 20, max 100).
+- `GET /api/matches?id=<id>`: everything, including the full event list.
