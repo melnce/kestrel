@@ -47,17 +47,21 @@ declare module "../pkg/kestrel_wasm.js" {
   export function setSearchPar(helpers: number, large: boolean, enabled: boolean): void;
   export function setSearchTop2(top2: boolean): void;
   export function setSearchSkipTop2(skip: boolean): void;
+  export function setSearchOppm(percent: number): void;
   export function setParHooks(
     begin: Function,
     start: Function,
     wait: Function,
     stealNext: Function,
     writeResult: Function,
+    omXfer: Function,
   ): void;
   export function parSetWorlds(bytes: Uint8Array): void;
   export function parLoadJobs(bytes: Uint8Array): number;
   export function parLoadLeafJobs(bytes: Uint8Array): number;
+  export function parLoadOppJobs(bytes: Uint8Array): number;
   export function parScoreOneLeaf(i: number): Float32Array;
+  export function parScoreOneOpp(i: number): Uint8Array;
   export function parScoreRange(start: number, end: number): Float32Array;
   export function parTakeBatchStats(): string;
 }

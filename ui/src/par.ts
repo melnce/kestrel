@@ -3,6 +3,8 @@
 export const CHUNK = 8;
 /** Leaf searches steal one unique (world, plan, plan) at a time. */
 export const LEAF_CHUNK = 1;
+/** Max encoded opponent-mix blob per world (plans + probabilities). */
+export const OM_SLOT = 32_768;
 
 /**
  * Awake-time hang limit. A batch (or worlds handshake) is hung only after this
@@ -43,6 +45,7 @@ export function parseParFlags(search: string): {
   large: boolean;
   top2: boolean;
   top2Off: boolean;
+  oppm?: number;
   forceOff: boolean;
   blockHelpers: boolean;
 } {
@@ -50,11 +53,18 @@ export function parseParFlags(search: string): {
   const helpersRaw = q.get("helpers");
   const helpers = helpersRaw != null ? Number(helpersRaw) : undefined;
   const top2Raw = q.get("top2");
+  const oppmRaw = q.get("oppm");
+  const oppmNum = oppmRaw != null ? Number(oppmRaw) : undefined;
+  const oppm =
+    oppmNum != null && Number.isFinite(oppmNum) && oppmNum >= 0 && oppmNum <= 100
+      ? Math.floor(oppmNum)
+      : undefined;
   return {
     helpers: helpers != null && Number.isFinite(helpers) ? helpers : undefined,
     large: q.get("bigsearch") === "1" || q.get("bigsearch") === "true",
     top2: top2Raw === "1" || top2Raw === "true",
     top2Off: top2Raw === "0" || top2Raw === "false",
+    oppm,
     forceOff: q.get("par") === "0" || q.get("par") === "off",
     blockHelpers: q.get("par") === "block",
   };
@@ -194,6 +204,83 @@ export function stealLoopLeaves(
     for (let k = 0; k < n; k++) {
       write(Number(packed[1 + 2 * k]), Number(packed[2 + 2 * k]));
     }
+    Atomics.add(ia, OFF.completed, 1);
+  }
+  if (Atomics.sub(ia, OFF.remaining, 1) === 1) {
+    Atomics.store(ia, OFF.done, 1);
+    Atomics.notify(ia, OFF.done);
+  }
+}
+
+export function omPayloadStart(nJobs: number): number {
+  const raw = HEADER_INTS * 4 + nJobs * 4 + nJobs;
+  return raw + ((4 - (raw % 4)) % 4);
+}
+
+export function allocOmSab(nJobs: number): {
+  sab: SharedArrayBuffer;
+  ia: Int32Array;
+  results: Float32Array;
+  filled: Uint8Array;
+  payload: Uint8Array;
+  slot: number;
+} {
+  const start = omPayloadStart(nJobs);
+  const slot = OM_SLOT;
+  const sab = new SharedArrayBuffer(start + nJobs * slot);
+  const ia = new Int32Array(sab, 0, HEADER_INTS);
+  const results = new Float32Array(sab, HEADER_INTS * 4, nJobs);
+  const filled = new Uint8Array(sab, HEADER_INTS * 4 + nJobs * 4, nJobs);
+  const payload = new Uint8Array(sab, start, nJobs * slot);
+  ia[OFF.nJobs] = nJobs;
+  ia[OFF.chunk] = 1;
+  return { sab, ia, results, filled, payload, slot };
+}
+
+export function writeOmSlot(
+  payload: Uint8Array,
+  slot: number,
+  i: number,
+  bytes: Uint8Array,
+): boolean {
+  if (i < 0 || 4 + bytes.length > slot) return false;
+  const view = payload.subarray(i * slot, (i + 1) * slot);
+  const len = bytes.length;
+  view[0] = len & 255;
+  view[1] = (len >>> 8) & 255;
+  view[2] = (len >>> 16) & 255;
+  view[3] = (len >>> 24) & 255;
+  view.set(bytes, 4);
+  return true;
+}
+
+export function readOmSlot(payload: Uint8Array, slot: number, i: number): Uint8Array | null {
+  const view = payload.subarray(i * slot, (i + 1) * slot);
+  const len = view[0]! | (view[1]! << 8) | (view[2]! << 16) | (view[3]! << 24);
+  if (len <= 0 || 4 + len > slot) return null;
+  return view.slice(4, 4 + len);
+}
+
+/** Steal one opponent-model world at a time. `scoreOm(i)` returns encoded mix bytes. */
+export function stealLoopOm(
+  ia: Int32Array,
+  payload: Uint8Array,
+  slot: number,
+  scoreOm: (i: number) => Uint8Array | number[],
+  write: (i: number, v: number) => void,
+): void {
+  const end = Atomics.load(ia, OFF.jobEnd);
+  while (Atomics.load(ia, OFF.die) === 0) {
+    const i = Atomics.add(ia, OFF.next, 1);
+    if (i >= end) break;
+    const bytes = scoreOm(i);
+    const u8 = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes);
+    if (!writeOmSlot(payload, slot, i, u8)) {
+      Atomics.store(ia, OFF.error, 1);
+      Atomics.store(ia, OFF.die, 1);
+      break;
+    }
+    write(i, 1);
     Atomics.add(ia, OFF.completed, 1);
   }
   if (Atomics.sub(ia, OFF.remaining, 1) === 1) {

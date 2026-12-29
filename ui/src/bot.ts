@@ -28,6 +28,8 @@ type WorkerOk =
       decisions: number;
       leafJobs: number;
       leafMedian: number;
+      omJobs: number;
+      omMs: number;
     }
   | { id: number; ok: true; kind: "killed" };
 type WorkerErr = { id: number; ok: false; error: string };
@@ -63,10 +65,13 @@ function parFields(): {
   large: boolean;
   top2: boolean;
   top2Off: boolean;
+  oppm?: number;
   forceOff: boolean;
   blockHelpers: boolean;
   hangWorlds: boolean;
   failWorlds: boolean;
+  hangOm: boolean;
+  failOm: boolean;
   hangMs?: number;
 } {
   const flags = parseParFlags(typeof location !== "undefined" ? location.search : "");
@@ -75,20 +80,30 @@ function parFields(): {
     __kestrelHelpers?: number;
     __kestrelHangWorlds?: boolean;
     __kestrelFailWorlds?: boolean;
+    __kestrelHangOm?: boolean;
+    __kestrelFailOm?: boolean;
     __kestrelTop2?: boolean;
+    __kestrelOppm?: number;
     __kestrelHangMs?: number;
   };
   const top2 = flags.top2 || !!w.__kestrelTop2;
   const hangMs = w.__kestrelHangMs;
+  const oppm =
+    typeof w.__kestrelOppm === "number" && Number.isFinite(w.__kestrelOppm)
+      ? w.__kestrelOppm
+      : flags.oppm;
   return {
     helpers: w.__kestrelHelpers ?? flags.helpers,
     large: flags.large,
     top2,
     top2Off: flags.top2Off && !top2,
+    oppm,
     forceOff: flags.forceOff,
     blockHelpers: flags.blockHelpers || !!w.__kestrelBlockHelpers,
     hangWorlds: !!w.__kestrelHangWorlds,
     failWorlds: !!w.__kestrelFailWorlds,
+    hangOm: !!w.__kestrelHangOm,
+    failOm: !!w.__kestrelFailOm,
     hangMs: typeof hangMs === "number" && Number.isFinite(hangMs) ? hangMs : undefined,
   };
 }
@@ -224,6 +239,8 @@ export async function workerParStatus(): Promise<{
   decisions: number;
   leafJobs: number;
   leafMedian: number;
+  omJobs: number;
+  omMs: number;
 }> {
   const msg = await callWorker({ kind: "status" });
   if (msg.kind !== "status") throw new Error("expected status");

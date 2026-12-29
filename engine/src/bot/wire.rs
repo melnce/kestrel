@@ -8,7 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::bot::eval::EvalWeights;
 use crate::bot::hidden::{DeckInfo, OppPrior};
-use crate::bot::score::{group_leaf_jobs, LeafSearchCtx, LeafSearchJob, ScoreJob};
+use crate::bot::score::{
+    group_leaf_jobs, LeafSearchCtx, LeafSearchJob, OppModelCtx, OppModelJob, OppPrediction,
+    ScoreJob,
+};
 use crate::db::{CardId, LocId};
 use crate::plan::Plan;
 use crate::state::{HandCard, State, TriggerBook, Uid};
@@ -16,6 +19,7 @@ use crate::state::{HandCard, State, TriggerBook, Uid};
 const WORLD_MAGIC: &[u8; 4] = b"KWD2";
 const JOBS_MAGIC: &[u8; 4] = b"KJP2";
 const LEAF_MAGIC: &[u8; 4] = b"KLJ1";
+const OM_MAGIC: &[u8; 4] = b"KOM1";
 
 /// Overlay of fields `State`'s serde skips, plus the snapshotted body.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -551,4 +555,114 @@ pub fn decode_leaf_jobs(bytes: &[u8]) -> Result<LeafJobsBlob, String> {
         leaves,
         n_jobs,
     })
+}
+
+/// Owned opponent-model batch after decode.
+pub struct OppJobsBlob {
+    pub decision_id: u32,
+    pub opp: usize,
+    pub oppw: usize,
+    pub oppc: usize,
+    pub deck_info: DeckInfo,
+    pub loc_pool: Vec<LocId>,
+    pub prior: Option<OppPrior>,
+    pub jobs: Vec<(usize, u64)>,
+}
+
+pub fn is_om_jobs(bytes: &[u8]) -> bool {
+    bytes.len() >= 4 && &bytes[0..4] == OM_MAGIC
+}
+
+/// Encode one nested search per sampled world (seed + opp-seat options).
+pub fn encode_om_jobs(jobs: &[OppModelJob], ctx: &OppModelCtx<'_>, decision_id: u32) -> Vec<u8> {
+    let mut buf = Vec::new();
+    buf.extend_from_slice(OM_MAGIC);
+    put_u32(&mut buf, decision_id);
+    buf.push(ctx.opp as u8);
+    put_u16(&mut buf, ctx.oppw as u16);
+    put_u16(&mut buf, ctx.oppc as u16);
+    buf.push(match ctx.deck_info {
+        DeckInfo::Open => 0,
+        DeckInfo::Closed => 1,
+    });
+    put_ids(&mut buf, ctx.loc_pool);
+    encode_prior(&mut buf, ctx.prior);
+    put_u32(&mut buf, jobs.len() as u32);
+    for j in jobs {
+        put_u16(&mut buf, j.world as u16);
+        put_u64(&mut buf, j.seed);
+    }
+    buf
+}
+
+pub fn decode_om_jobs(bytes: &[u8]) -> Result<OppJobsBlob, String> {
+    if bytes.len() < 12 || &bytes[0..4] != OM_MAGIC {
+        return Err("om jobs: bad magic".into());
+    }
+    let mut i = 4;
+    let decision_id = get_u32(bytes, &mut i)?;
+    if i >= bytes.len() {
+        return Err("truncated opp".into());
+    }
+    let opp = bytes[i] as usize;
+    i += 1;
+    let oppw = get_u16(bytes, &mut i)? as usize;
+    let oppc = get_u16(bytes, &mut i)? as usize;
+    if i >= bytes.len() {
+        return Err("truncated deck_info".into());
+    }
+    let deck_info = match bytes[i] {
+        0 => DeckInfo::Open,
+        1 => DeckInfo::Closed,
+        other => return Err(format!("om jobs: deck_info {other}")),
+    };
+    i += 1;
+    let loc_pool = get_ids(bytes, &mut i)?;
+    let prior = decode_prior(bytes, &mut i)?;
+    let n = get_u32(bytes, &mut i)? as usize;
+    let mut jobs = Vec::with_capacity(n);
+    for _ in 0..n {
+        let world = get_u16(bytes, &mut i)? as usize;
+        let seed = get_u64(bytes, &mut i)?;
+        jobs.push((world, seed));
+    }
+    Ok(OppJobsBlob {
+        decision_id,
+        opp,
+        oppw,
+        oppc,
+        deck_info,
+        loc_pool,
+        prior,
+        jobs,
+    })
+}
+
+/// Length-prefixed plans plus little-endian f32 probabilities.
+pub fn encode_prediction(pred: &OppPrediction) -> Vec<u8> {
+    let mut buf = Vec::new();
+    put_u32(&mut buf, pred.plans.len() as u32);
+    for (p, q) in pred.plans.iter().zip(&pred.probs) {
+        let json = serde_json::to_vec(p).expect("plan json");
+        put_u32(&mut buf, json.len() as u32);
+        buf.extend_from_slice(&json);
+        buf.extend_from_slice(&q.to_le_bytes());
+    }
+    buf
+}
+
+pub fn decode_prediction(bytes: &[u8]) -> Result<OppPrediction, String> {
+    let mut i = 0;
+    let n = get_u32(bytes, &mut i)? as usize;
+    let mut plans = Vec::with_capacity(n);
+    let mut probs = Vec::with_capacity(n);
+    for _ in 0..n {
+        let len = get_u32(bytes, &mut i)? as usize;
+        let blob = get_slice(bytes, &mut i, len)?;
+        let p: Plan = serde_json::from_slice(blob).map_err(|e| format!("om plan: {e}"))?;
+        plans.push(p);
+        let raw = get_slice(bytes, &mut i, 4)?;
+        probs.push(f32::from_le_bytes(raw.try_into().unwrap()));
+    }
+    Ok(OppPrediction { plans, probs })
 }

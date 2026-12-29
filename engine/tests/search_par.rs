@@ -383,6 +383,55 @@ fn wire_round_trip_scores_the_same_plans() {
 }
 
 #[test]
+fn oppm_zero_bit_identical_to_absent() {
+    let (db, decks, pool) = load();
+    let net = bundled_net(&db);
+    let a = "oracle=2,worlds=4,cands=16,anchors=8,mutate=8,top2=5,top2w=3";
+    let b = "oracle=2,worlds=4,cands=16,anchors=8,mutate=8,top2=5,top2w=3,oppm=0";
+    let da = collect(&db, decks.clone(), &pool, a, net.clone(), None, 1, 12);
+    let dbits = collect(&db, decks, &pool, b, net, None, 1, 12);
+    assert_same("oppm=0 vs omitted", &da, &dbits);
+}
+
+#[test]
+fn oppm_parallel_search_bit_identical_to_inline() {
+    let (db, decks, pool) = load();
+    let net = bundled_net(&db);
+    let opts = "oracle=1,worlds=2,cands=8,anchors=4,mutate=2,oppm=60,oppw=1,oppc=4";
+    for deck_info in [DeckInfo::Closed, DeckInfo::Open] {
+        let inline = collect_info(
+            &db,
+            decks.clone(),
+            &pool,
+            opts,
+            net.clone(),
+            None,
+            1,
+            8,
+            deck_info,
+        );
+        for threads in [1usize, 4] {
+            let par = collect_info(
+                &db,
+                decks.clone(),
+                &pool,
+                opts,
+                net.clone(),
+                Some(Arc::new(ThreadScorer::new(threads))),
+                threads,
+                8,
+                deck_info,
+            );
+            assert_same(
+                &format!("{opts} {deck_info:?} threads={threads}"),
+                &inline,
+                &par,
+            );
+        }
+    }
+}
+
+#[test]
 fn top2_parallel_search_bit_identical_to_inline() {
     let (db, decks, pool) = load();
     let net = bundled_net(&db);
@@ -472,4 +521,55 @@ fn swap_two_leaf_results_breaks_identity() {
         inline, swapped,
         "swapping two leaf results must change plan/mix/value/rng"
     );
+}
+
+#[test]
+fn om_jobs_and_prediction_round_trip() {
+    use kestrel_engine::bot::{
+        decode_om_jobs, decode_prediction, encode_om_jobs, encode_prediction, OppModelCtx,
+        OppModelJob, OppPrediction,
+    };
+    let (db, decks, pool) = load();
+    let mut st = game::new_game(
+        &db,
+        &Setup {
+            decks,
+            location_pool: pool.clone(),
+            seed: 3,
+        },
+    );
+    game::mulligan(&db, &mut st, 0, 0);
+    game::mulligan(&db, &mut st, 1, 0);
+    let worlds = vec![st.clone(), st];
+    let jobs = vec![
+        OppModelJob { world: 0, seed: 11 },
+        OppModelJob { world: 1, seed: 22 },
+    ];
+    let weights = EvalWeights::v2();
+    let ctx = OppModelCtx {
+        worlds: &worlds,
+        db: &db,
+        opp: 1,
+        loc_pool: &pool,
+        weights: &weights,
+        net: None,
+        deck_info: DeckInfo::Closed,
+        prior: None,
+        oppw: 2,
+        oppc: 8,
+    };
+    let bytes = encode_om_jobs(&jobs, &ctx, 9);
+    let blob = decode_om_jobs(&bytes).expect("om jobs");
+    assert_eq!(blob.decision_id, 9);
+    assert_eq!(blob.opp, 1);
+    assert_eq!(blob.oppw, 2);
+    assert_eq!(blob.oppc, 8);
+    assert_eq!(blob.jobs, vec![(0, 11), (1, 22)]);
+    let pred = OppPrediction {
+        plans: vec![Vec::new(), vec![]],
+        probs: vec![0.25, 0.75],
+    };
+    let enc = encode_prediction(&pred);
+    let back = decode_prediction(&enc).expect("pred");
+    assert_eq!(back, pred);
 }

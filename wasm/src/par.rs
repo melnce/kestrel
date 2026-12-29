@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use js_sys::{Float32Array, Function, Uint8Array};
 use kestrel_engine::bot::{
-    decode_jobs, decode_leaf_jobs, decode_worlds, encode_jobs, encode_leaf_jobs, encode_worlds,
-    leaf_subsearch_value, leaf_value, payoff_me, resolve_leaf_state, score_jobs_inline,
-    score_leaves_inline, EvalWeights, LeafJobsBlob, LeafSearchCtx, LeafSearchJob, PairScorer,
-    ScoreCtx, ScoreJob, WorldsBlob,
+    decode_jobs, decode_leaf_jobs, decode_om_jobs, decode_prediction, decode_worlds, encode_jobs,
+    encode_leaf_jobs, encode_om_jobs, encode_prediction, encode_worlds, leaf_subsearch_value,
+    leaf_value, payoff_me, predict_one, predict_opp_inline, resolve_leaf_state, score_jobs_inline,
+    score_leaves_inline, EvalWeights, LeafJobsBlob, LeafSearchCtx, LeafSearchJob, OppJobsBlob,
+    OppModelCtx, OppModelJob, OppPrediction, PairScorer, ScoreCtx, ScoreJob, WorldsBlob,
 };
 use kestrel_engine::plan::Plan;
 use kestrel_engine::state::{Phase, State};
@@ -27,12 +28,14 @@ thread_local! {
     static LARGE: Cell<bool> = const { Cell::new(false) };
     static TOP2: Cell<bool> = const { Cell::new(false) };
     static SKIP_TOP2: Cell<bool> = const { Cell::new(false) };
+    static OPPM: Cell<i32> = const { Cell::new(-1) };
     static ENABLED: Cell<bool> = const { Cell::new(false) };
     static BEGIN: RefCell<Option<Function>> = const { RefCell::new(None) };
     static START: RefCell<Option<Function>> = const { RefCell::new(None) };
     static WAIT: RefCell<Option<Function>> = const { RefCell::new(None) };
     static STEAL: RefCell<Option<Function>> = const { RefCell::new(None) };
     static WRITE: RefCell<Option<Function>> = const { RefCell::new(None) };
+    static OM_XFER: RefCell<Option<Function>> = const { RefCell::new(None) };
     static WORLDS: RefCell<Vec<State>> = const { RefCell::new(Vec::new()) };
     static ME: Cell<usize> = const { Cell::new(0) };
     static WEIGHTS: RefCell<EvalWeights> = RefCell::new(EvalWeights::v2());
@@ -41,8 +44,11 @@ thread_local! {
     static PLAN_TABLE: RefCell<Vec<Plan>> = const { RefCell::new(Vec::new()) };
     static JOBS: RefCell<Option<Vec<(usize, usize, usize)>>> = const { RefCell::new(None) };
     static LEAF_BLOB: RefCell<Option<LeafJobsBlob>> = const { RefCell::new(None) };
+    static OM_BLOB: RefCell<Option<OppJobsBlob>> = const { RefCell::new(None) };
     static STAT_SIZES: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     static STAT_LEAF: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    static STAT_OM: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    static STAT_OM_MS: Cell<f64> = const { Cell::new(0.0) };
 }
 
 pub fn helpers() -> u32 {
@@ -59,6 +65,16 @@ pub fn top2_requested() -> bool {
 
 pub fn skip_top2() -> bool {
     SKIP_TOP2.with(|c| c.get())
+}
+
+/// `Some(0..=100)` when `?oppm=` was set; `None` leaves strongest opts unchanged.
+pub fn oppm_requested() -> Option<u32> {
+    let v = OPPM.with(|c| c.get());
+    if (0..=100).contains(&v) {
+        Some(v as u32)
+    } else {
+        None
+    }
 }
 
 pub fn par_active() -> bool {
@@ -89,8 +105,15 @@ pub fn set_search_skip_top2(skip: bool) {
     SKIP_TOP2.with(|c| c.set(skip));
 }
 
+/// `-1` clears the overlay; `0..=100` appends `oppm=P` to strongest opts.
+#[wasm_bindgen(js_name = setSearchOppm)]
+pub fn set_search_oppm(percent: i32) {
+    OPPM.with(|c| c.set(percent));
+}
+
 /// JS hooks: begin(worldsU8) -> bool, start(jobsU8, nJobs) -> bool,
-/// wait() -> Float32Array | null, stealNext() -> i32, write(i, v).
+/// wait() -> Float32Array | null, stealNext() -> i32, write(i, v),
+/// omXfer(i, bytes?) -> Uint8Array | null.
 #[wasm_bindgen(js_name = setParHooks)]
 pub fn set_par_hooks(
     begin: &Function,
@@ -98,12 +121,14 @@ pub fn set_par_hooks(
     wait: &Function,
     steal: &Function,
     write: &Function,
+    om_xfer: &Function,
 ) {
     BEGIN.with(|c| *c.borrow_mut() = Some(begin.clone()));
     START.with(|c| *c.borrow_mut() = Some(start.clone()));
     WAIT.with(|c| *c.borrow_mut() = Some(wait.clone()));
     STEAL.with(|c| *c.borrow_mut() = Some(steal.clone()));
     WRITE.with(|c| *c.borrow_mut() = Some(write.clone()));
+    OM_XFER.with(|c| *c.borrow_mut() = Some(om_xfer.clone()));
 }
 
 #[wasm_bindgen(js_name = parSetWorlds)]
@@ -113,6 +138,7 @@ pub fn par_set_worlds(bytes: &[u8]) -> Result<(), JsValue> {
     PLAN_TABLE.with(|t| t.borrow_mut().clear());
     JOBS.with(|c| *c.borrow_mut() = None);
     LEAF_BLOB.with(|c| *c.borrow_mut() = None);
+    OM_BLOB.with(|c| *c.borrow_mut() = None);
     Ok(())
 }
 
@@ -161,6 +187,69 @@ pub fn par_load_leaf_jobs(bytes: &[u8]) -> Result<u32, JsValue> {
     let n = blob.leaves.len() as u32;
     LEAF_BLOB.with(|c| *c.borrow_mut() = Some(blob));
     Ok(n)
+}
+
+#[wasm_bindgen(js_name = parLoadOppJobs)]
+pub fn par_load_opp_jobs(bytes: &[u8]) -> Result<u32, JsValue> {
+    let blob = decode_om_jobs(bytes).map_err(|e| JsValue::from_str(&e))?;
+    let want = DECISION.with(|c| c.get());
+    if blob.decision_id != want {
+        return Err(JsValue::from_str("par: decision id"));
+    }
+    let nworlds = WORLDS.with(|w| w.borrow().len());
+    for &(world, _) in &blob.jobs {
+        if world >= nworlds {
+            return Err(JsValue::from_str("par: om world"));
+        }
+    }
+    let n = blob.jobs.len() as u32;
+    OM_BLOB.with(|c| *c.borrow_mut() = Some(blob));
+    Ok(n)
+}
+
+/// Encoded [`OppPrediction`] for job `i`.
+#[wasm_bindgen(js_name = parScoreOneOpp)]
+pub fn par_score_one_opp(i: u32) -> Result<Vec<u8>, JsValue> {
+    OM_BLOB.with(|slot| {
+        let borrow = slot.borrow();
+        let blob = borrow
+            .as_ref()
+            .ok_or_else(|| JsValue::from_str("par: no om jobs"))?;
+        let i = i as usize;
+        if i >= blob.jobs.len() {
+            return Err(JsValue::from_str("par: om index"));
+        }
+        score_encoded_om(blob, i)
+    })
+}
+
+fn score_encoded_om(blob: &OppJobsBlob, i: usize) -> Result<Vec<u8>, JsValue> {
+    WORLDS.with(|ws| {
+        let worlds = ws.borrow();
+        let use_net = USE_NET.with(|c| c.get());
+        let net = if use_net { strongest_net() } else { None };
+        WEIGHTS.with(|w| {
+            let weights = w.borrow();
+            let (world, seed) = blob.jobs[i];
+            if world >= worlds.len() {
+                return Err(JsValue::from_str("par: om world"));
+            }
+            let ctx = OppModelCtx {
+                worlds: &worlds,
+                db: db(),
+                opp: blob.opp,
+                loc_pool: &blob.loc_pool,
+                weights: &weights,
+                net,
+                deck_info: blob.deck_info,
+                prior: blob.prior.as_ref(),
+                oppw: blob.oppw,
+                oppc: blob.oppc,
+            };
+            let pred = predict_one(&ctx, &OppModelJob { world, seed });
+            Ok(encode_prediction(&pred))
+        })
+    })
 }
 
 /// Packed `[nSeats, out0, v0, out1, v1, …]` for unique leaf `i`.
@@ -288,6 +377,12 @@ struct BatchStats {
     leaf_median: u32,
     #[serde(rename = "leafSizes")]
     leaf_sizes: Vec<u32>,
+    #[serde(rename = "omBatches")]
+    om_batches: usize,
+    #[serde(rename = "omJobs")]
+    om_jobs: u32,
+    #[serde(rename = "omMs")]
+    om_ms: f64,
 }
 
 #[wasm_bindgen(js_name = parTakeBatchStats)]
@@ -298,6 +393,9 @@ pub fn par_take_batch_stats() -> String {
         let median = median_u32(&sizes);
         let leaf = STAT_LEAF.with(|s| s.borrow().clone());
         let leaf_jobs: u32 = leaf.iter().sum();
+        let om = STAT_OM.with(|s| s.borrow().clone());
+        let om_jobs: u32 = om.iter().sum();
+        let om_ms = STAT_OM_MS.with(|c| c.get());
         serde_json::to_string(&BatchStats {
             batches: sizes.len(),
             jobs,
@@ -307,9 +405,12 @@ pub fn par_take_batch_stats() -> String {
             leaf_jobs,
             leaf_median: median_u32(&leaf),
             leaf_sizes: leaf,
+            om_batches: om.len(),
+            om_jobs,
+            om_ms,
         })
         .unwrap_or_else(|_| {
-            "{\"batches\":0,\"jobs\":0,\"median\":0,\"sizes\":[],\"leafBatches\":0,\"leafJobs\":0,\"leafMedian\":0,\"leafSizes\":[]}".into()
+            "{\"batches\":0,\"jobs\":0,\"median\":0,\"sizes\":[],\"leafBatches\":0,\"leafJobs\":0,\"leafMedian\":0,\"leafSizes\":[],\"omBatches\":0,\"omJobs\":0,\"omMs\":0}".into()
         })
     })
 }
@@ -335,9 +436,12 @@ fn record_batch(n: usize) {
 fn reset_decision() {
     STAT_SIZES.with(|s| s.borrow_mut().clear());
     STAT_LEAF.with(|s| s.borrow_mut().clear());
+    STAT_OM.with(|s| s.borrow_mut().clear());
+    STAT_OM_MS.with(|c| c.set(0.0));
     PLAN_TABLE.with(|t| t.borrow_mut().clear());
     JOBS.with(|c| *c.borrow_mut() = None);
     LEAF_BLOB.with(|c| *c.borrow_mut() = None);
+    OM_BLOB.with(|c| *c.borrow_mut() = None);
 }
 
 fn js_truthy(v: Result<JsValue, JsValue>) -> bool {
@@ -374,6 +478,28 @@ fn write_result(i: u32, v: f32) {
             let _ = f.call2(&JsValue::UNDEFINED, &JsValue::from(i), &JsValue::from(v));
         }
     });
+}
+
+fn om_write(i: u32, bytes: &[u8]) {
+    OM_XFER.with(|c| {
+        let b = c.borrow();
+        if let Some(f) = b.as_ref() {
+            let arr = Uint8Array::from(bytes);
+            let _ = f.call2(&JsValue::UNDEFINED, &JsValue::from(i), &arr);
+        }
+    });
+}
+
+fn om_read(i: u32) -> Option<Vec<u8>> {
+    OM_XFER.with(|c| {
+        let b = c.borrow();
+        let f = b.as_ref()?;
+        let v = f.call1(&JsValue::UNDEFINED, &JsValue::from(i)).ok()?;
+        if v.is_null() || v.is_undefined() {
+            return None;
+        }
+        Some(Uint8Array::from(v).to_vec())
+    })
 }
 
 impl PairScorer for WasmPairScorer {
@@ -558,7 +684,98 @@ impl PairScorer for WasmPairScorer {
         }
     }
 
+    fn predict_opp(&self, ctx: &OppModelCtx<'_>, jobs: &[OppModelJob]) -> Vec<OppPrediction> {
+        STAT_OM.with(|s| s.borrow_mut().push(jobs.len() as u32));
+        #[cfg(target_arch = "wasm32")]
+        let t0 = js_sys::Date::now();
+        let out = predict_opp_par(ctx, jobs);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let ms = js_sys::Date::now() - t0;
+            STAT_OM_MS.with(|c| c.set(c.get() + ms));
+            kestrel_engine::bot::set_last_predict_ms(ms);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            STAT_OM_MS.with(|c| c.set(c.get() + kestrel_engine::bot::last_predict_ms()));
+        }
+        out
+    }
+
     fn end(&self) {}
+}
+
+fn predict_opp_par(ctx: &OppModelCtx<'_>, jobs: &[OppModelJob]) -> Vec<OppPrediction> {
+    if !par_active() || jobs.is_empty() {
+        return predict_opp_inline(ctx, jobs);
+    }
+    let n = jobs.len();
+    let id = DECISION.with(|c| c.get());
+    let bytes = encode_om_jobs(jobs, ctx, id);
+    let spec = format!("{{\"kind\":\"om\",\"n\":{n},\"steal\":{n},\"chunk\":1}}");
+    let started = START.with(|c| {
+        let b = c.borrow();
+        let Some(f) = b.as_ref() else {
+            return false;
+        };
+        let arr = Uint8Array::from(bytes.as_slice());
+        js_truthy(f.call3(
+            &JsValue::UNDEFINED,
+            &arr,
+            &JsValue::from(n as u32),
+            &JsValue::from_str(&spec),
+        ))
+    });
+    if !started {
+        disable_par();
+        return predict_opp_inline(ctx, jobs);
+    }
+    let mut out: Vec<Option<OppPrediction>> = (0..n).map(|_| None).collect();
+    loop {
+        let i = steal_next();
+        if i < 0 {
+            break;
+        }
+        let u = i as usize;
+        if u >= n {
+            break;
+        }
+        let pred = predict_one(ctx, &jobs[u]);
+        let blob = encode_prediction(&pred);
+        om_write(u as u32, &blob);
+        write_result(u as u32, 1.0);
+        out[u] = Some(pred);
+    }
+    let rest = WAIT.with(|c| {
+        let b = c.borrow();
+        let f = b.as_ref()?;
+        let v = f.call0(&JsValue::UNDEFINED).ok()?;
+        if v.is_null() || v.is_undefined() {
+            return None;
+        }
+        Some(Float32Array::from(v))
+    });
+    match rest {
+        Some(arr) if arr.length() as usize == n => {
+            for i in 0..n {
+                if out[i].is_none() {
+                    match om_read(i as u32).and_then(|b| decode_prediction(&b).ok()) {
+                        Some(p) => out[i] = Some(p),
+                        None => {
+                            disable_par();
+                            return predict_opp_inline(ctx, jobs);
+                        }
+                    }
+                }
+            }
+            let _ = arr;
+            out.into_iter().map(|p| p.expect("om slot")).collect()
+        }
+        _ => {
+            disable_par();
+            predict_opp_inline(ctx, jobs)
+        }
+    }
 }
 
 fn score_leaf_group_local(

@@ -17,7 +17,8 @@ use crate::bot::net::ValueNet;
 use crate::bot::pnet::PolicyNet;
 use crate::bot::score::payoff_me;
 use crate::bot::score::{
-    inline_scorer, LeafSearchCtx, LeafSearchJob, PairScorer, ScoreCtx, ScoreJob, ThreadScorer,
+    inline_scorer, last_predict_ms, LeafSearchCtx, LeafSearchJob, OppModelCtx, OppModelJob,
+    PairScorer, ScoreCtx, ScoreJob, ThreadScorer,
 };
 use crate::bot::{
     argmax, leaf_value, mulligan_cost_over, resolve_leaf, sample_discrete, unique_mulligan_masks,
@@ -230,6 +231,13 @@ pub struct MatrixOptions {
     pub top2sw: usize,
     /// Blend `A ← A + mix·(v₂−A)` on the refined cells. Default `1.0`.
     pub top2mix: f32,
+    /// Percent weight of the opponent's predicted own mix (0–100). Default 0
+    /// (off). The nested search does not see our real hand.
+    pub oppm: u32,
+    /// Worlds inside each opponent-view prediction. Default 2.
+    pub oppw: usize,
+    /// Candidates per seat in each opponent-view prediction. Default 8.
+    pub oppc: usize,
     /// After the oracle rounds, search the neighbourhood of the solved mix
     /// and add up to this many improving rows (and columns). `0` is off.
     /// Only `solve=pooled`.
@@ -286,6 +294,9 @@ impl Default for MatrixOptions {
             top2c: 8,
             top2sw: 2,
             top2mix: 1.0,
+            oppm: 0,
+            oppw: 2,
+            oppc: 8,
             mutate: 0,
             mutate_support: 4,
             mutate_cap: 128,
@@ -356,6 +367,15 @@ impl MatrixOptions {
                 "top2c" => opts.top2c = parse_usize(k, v)?,
                 "top2sw" => opts.top2sw = parse_usize(k, v)?,
                 "top2mix" => opts.top2mix = parse_f32(k, v)?,
+                "oppm" => {
+                    let x = parse_usize(k, v)?;
+                    if x > 100 {
+                        return Err(format!("matrix option oppm={x}: want 0..=100"));
+                    }
+                    opts.oppm = x as u32;
+                }
+                "oppw" => opts.oppw = parse_usize(k, v)?,
+                "oppc" => opts.oppc = parse_usize(k, v)?,
                 "mutate" => opts.mutate = parse_usize(k, v)?,
                 "mutate_support" => opts.mutate_support = parse_usize(k, v)?.max(1),
                 "mutate_cap" => opts.mutate_cap = parse_usize(k, v)?,
@@ -468,6 +488,15 @@ impl fmt::Display for MatrixOptions {
         }
         if self.top2mix != 1.0 {
             parts.push(format!("top2mix={}", self.top2mix));
+        }
+        if self.oppm != 0 {
+            parts.push(format!("oppm={}", self.oppm));
+        }
+        if self.oppw != 2 {
+            parts.push(format!("oppw={}", self.oppw));
+        }
+        if self.oppc != 8 {
+            parts.push(format!("oppc={}", self.oppc));
         }
         if self.mutate != 0 {
             parts.push(format!("mutate={}", self.mutate));
@@ -635,6 +664,14 @@ impl Cstats {
     }
 }
 
+/// Predicted opponent mix of one sampled world, plus net payoffs `[row][plan]`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OppModel {
+    pub plans: Vec<Vec<Plan>>,
+    pub probs: Vec<Vec<f32>>,
+    pub payoffs: Vec<Vec<Vec<f32>>>,
+}
+
 /// Per-round matrix bot. Defaults: 8 worlds, 12 candidates, 2000 CFR iterations.
 /// `deck_info` defaults to `Closed` (ladder); `prior` is filled from the card
 /// db on the first `plan`/`mulligan` if unset. `OppPrior` is only used in Closed.
@@ -683,8 +720,16 @@ pub struct MatrixPolicy {
     pub top2c: usize,
     pub top2sw: usize,
     pub top2mix: f32,
-    /// Location pool captured on the first `plan` when `top2>0` (prototype).
+    /// Percent weight of the opponent-view mix. Default 0 (off).
+    pub oppm: u32,
+    pub oppw: usize,
+    pub oppc: usize,
+    /// Location pool captured on the first `plan` when `top2>0` or `oppm>0`.
     t2_pool: Vec<LocId>,
+    /// Last opponent-view prediction (plans, mix, payoffs) for tests / top2.
+    om: Option<OppModel>,
+    /// Wall ms of the last opponent-view prediction batch (`0` if off).
+    last_om_ms: f64,
     /// Neighbourhood search of the solved mix. `0` = off.
     pub mutate: usize,
     pub mutate_support: usize,
@@ -762,7 +807,12 @@ impl MatrixPolicy {
             top2c: 8,
             top2sw: 2,
             top2mix: 1.0,
+            oppm: 0,
+            oppw: 2,
+            oppc: 8,
             t2_pool: Vec::new(),
+            om: None,
+            last_om_ms: 0.0,
             mutate: 0,
             mutate_support: 4,
             mutate_cap: 128,
@@ -867,6 +917,9 @@ impl MatrixPolicy {
         self.top2c = opts.top2c;
         self.top2sw = opts.top2sw;
         self.top2mix = opts.top2mix;
+        self.oppm = opts.oppm;
+        self.oppw = opts.oppw;
+        self.oppc = opts.oppc;
         self.mutate = opts.mutate;
         self.mutate_support = opts.mutate_support.max(1);
         self.mutate_cap = opts.mutate_cap;
@@ -900,7 +953,21 @@ impl MatrixPolicy {
     }
 
     fn use_legacy_matrix(&self) -> bool {
-        self.solve == Solve::Pooled && self.oracle_iters == 0 && self.mutate == 0 && self.top2 == 0
+        self.oppm == 0
+            && self.solve == Solve::Pooled
+            && self.oracle_iters == 0
+            && self.mutate == 0
+            && self.top2 == 0
+    }
+
+    /// Predicted opponent mixes of the last `plan` (`None` when `oppm=0`).
+    pub fn last_om_mix(&self) -> Option<&OppModel> {
+        self.om.as_ref()
+    }
+
+    /// Wall milliseconds of the last opponent-view prediction batch.
+    pub fn last_om_ms(&self) -> f64 {
+        self.last_om_ms
     }
 
     /// Rows added by the last `mutate` pass. `0` when `mutate=0`.
@@ -1102,9 +1169,11 @@ impl Policy for MatrixPolicy {
     }
 
     fn plan(&mut self, st: &State, db: &CardDb, me: usize, loc_pool: &[LocId]) -> Plan {
-        if self.top2 > 0 && self.t2_pool.is_empty() {
+        if (self.top2 > 0 || self.oppm > 0) && self.t2_pool.is_empty() {
             self.t2_pool = loc_pool.to_vec();
         }
+        self.om = None;
+        self.last_om_ms = 0.0;
         if let Some(msg) = layout4_value_for_candidates_error(
             self.value_for_candidates,
             self.value.as_ref().map(|n| n.layout_version),
@@ -1655,6 +1724,9 @@ impl MatrixPolicy {
             self.last_mutate_delta = Some(solved.value - v_before_mu);
             self.last_mutate_mix = mutate_mix_mass(&sources, &solved.p);
         }
+        if self.oppm > 0 {
+            self.opp_model_resolve(db, me, worlds, &mine, &payoffs, &mut solved, scorer, ctx);
+        }
         if self.top2 > 0 {
             self.top2_resolve(
                 db,
@@ -1715,6 +1787,73 @@ impl MatrixPolicy {
         pruned
     }
 
+    /// Predict each world's opponent from their view (they do not see our
+    /// hand), then blend that prediction into every column.
+    fn opp_model_resolve(
+        &mut self,
+        db: &CardDb,
+        me: usize,
+        worlds: &[State],
+        mine: &[Plan],
+        payoffs: &[Vec<Vec<f32>>],
+        solved: &mut Solved,
+        scorer: &dyn PairScorer,
+        ctx: &ScoreCtx<'_>,
+    ) {
+        let base = self.rng.next_u64();
+        let pool = self.t2_pool.clone();
+        let jobs: Vec<OppModelJob> = (0..worlds.len())
+            .map(|w| OppModelJob {
+                world: w,
+                seed: base ^ ((w as u64) << 8),
+            })
+            .collect();
+        let om_ctx = OppModelCtx {
+            worlds,
+            db,
+            opp: 1 - me,
+            loc_pool: &pool,
+            weights: &self.weights,
+            net: self.value.clone(),
+            deck_info: self.deck_info,
+            prior: self.prior.as_ref(),
+            oppw: self.oppw,
+            oppc: self.oppc,
+        };
+        let preds = scorer.predict_opp(&om_ctx, &jobs);
+        self.last_om_ms = last_predict_ms();
+        let mut plans = Vec::with_capacity(preds.len());
+        let mut probs = Vec::with_capacity(preds.len());
+        for p in preds {
+            plans.push(p.plans);
+            probs.push(p.probs);
+        }
+        let pp = fill_payoffs(scorer, ctx, mine, &plans);
+        let lam = self.oppm as f32 / 100.0;
+        let mut a = pool_payoffs(payoffs);
+        for (i, row) in a.iter_mut().enumerate() {
+            let mut e = 0.0f32;
+            for w in 0..worlds.len() {
+                for (j, q) in probs[w].iter().enumerate() {
+                    e += q * pp[w][i][j];
+                }
+            }
+            e /= worlds.len() as f32;
+            for x in row.iter_mut() {
+                *x = (1.0 - lam) * *x + lam * e;
+            }
+        }
+        let (p, q) = regret_matching(&a, self.iters);
+        solved.value = mix_value(&a, &p, &q);
+        solved.p = p;
+        solved.q = vec![q];
+        self.om = Some(OppModel {
+            plans,
+            probs,
+            payoffs: pp,
+        });
+    }
+
     fn top2_resolve(
         &mut self,
         db: &CardDb,
@@ -1765,9 +1904,46 @@ impl MatrixPolicy {
         let mut sub = vec![vec![0.0f32; cols.len()]; rows.len()];
         let base = self.rng.next_u64();
         let empty: Plan = Vec::new();
+        let om = self.om.take();
+        let lam = if om.is_some() {
+            self.oppm as f32 / 100.0
+        } else {
+            0.0
+        };
+        let nc = cols.len();
         let mut jobs: Vec<LeafSearchJob<'_>> = Vec::new();
         let mut cells: Vec<(usize, usize, f32, bool)> = Vec::new();
-        for w in 0..wn {
+        let mut omq: Vec<f32> = Vec::new();
+        if let Some(om) = om.as_ref() {
+            for w in 0..wn {
+                for (ri, &i) in rows.iter().enumerate() {
+                    for (j, tp) in om.plans[w].iter().enumerate() {
+                        if om.probs[w][j] < 0.08 {
+                            continue;
+                        }
+                        let leaf =
+                            crate::bot::score::resolve_leaf_state(&worlds[w], db, me, &mine[i], tp);
+                        let terminal = leaf.phase != Phase::Plan;
+                        cells.push((ri, nc + j, om.payoffs[w][i][j], terminal));
+                        omq.push(om.probs[w][j]);
+                        if terminal {
+                            continue;
+                        }
+                        for seat in 0..2 {
+                            jobs.push(LeafSearchJob {
+                                world: w,
+                                mine: &mine[i],
+                                theirs: tp,
+                                seat,
+                                seed: base ^ ((w as u64) << 8 | seat as u64),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        let rank_wn = if lam >= 1.0 { 0 } else { wn };
+        for w in 0..rank_wn {
             for (ri, &i) in rows.iter().enumerate() {
                 for (cj, &j) in cols.iter().enumerate() {
                     let tj = theirs[w].len().saturating_sub(1).min(j);
@@ -1809,7 +1985,10 @@ impl MatrixPolicy {
             };
             scorer.score_leaves(&lctx, &jobs)
         };
+        drop(jobs);
         let mut ji = 0usize;
+        let mut oi = 0usize;
+        let mut omr = vec![0.0f32; rows.len()];
         for (ri, cj, old, terminal) in cells {
             let v2 = if terminal {
                 old
@@ -1818,11 +1997,32 @@ impl MatrixPolicy {
                 ji += 2;
                 0.5 * (v[me] + 1.0 - v[1 - me])
             };
+            if cj >= nc {
+                omr[ri] += omq[oi] * mix * (v2 - old) / wn as f32;
+                oi += 1;
+                continue;
+            }
             sub[ri][cj] += mix * (v2 - old) / wn as f32;
         }
         for (ri, &i) in rows.iter().enumerate() {
             for (cj, &j) in cols.iter().enumerate() {
                 sub[ri][cj] += a[i][j];
+            }
+        }
+        if let Some(om) = om.as_ref() {
+            for (ri, &i) in rows.iter().enumerate() {
+                let mut e = 0.0f32;
+                for w in 0..worlds.len() {
+                    e += om.probs[w]
+                        .iter()
+                        .enumerate()
+                        .map(|(j, q)| q * om.payoffs[w][i][j])
+                        .sum::<f32>();
+                }
+                e = e / worlds.len() as f32 + omr[ri];
+                for x in sub[ri].iter_mut() {
+                    *x = (1.0 - lam) * *x + lam * e;
+                }
             }
         }
         let (sp, sq) = regret_matching(&sub, self.iters);
@@ -1836,6 +2036,7 @@ impl MatrixPolicy {
             nq[j] = sq[cj];
         }
         solved.q[0] = nq;
+        self.om = om;
     }
 
     fn oracle_round(
@@ -3512,6 +3713,10 @@ mod tests {
             "top2=5,top2w=4",
             "top2=5,top2w=4,top2c=6,top2sw=3,top2mix=0.5",
             "oracle=2,worlds=8,cands=32,mull=256,top2=5,mutate=8,anchors=16",
+            "oppm=60",
+            "oppm=100,oppw=4",
+            "oppm=60,oppw=4,oppc=6",
+            "oracle=1,worlds=4,cands=12,oppm=60,mutate=8,anchors=6",
             "mutate=8",
             "mutate=8,mutate_support=2,mutate_cap=10",
             "mutate=8,mutate_opp=0",
@@ -3579,6 +3784,17 @@ mod tests {
         assert!(e.contains("solve=world"), "{e}");
         let e = MatrixOptions::parse("deep=6,top2=5").unwrap_err();
         assert!(e.contains("deep=0") && e.contains("top2=5"), "{e}");
+        let om = MatrixOptions::parse("oppm=60").unwrap();
+        assert_eq!(om.oppm, 60);
+        assert_eq!(om.oppw, 2);
+        assert_eq!(om.oppc, 8);
+        assert_eq!(om.to_string(), "oppm=60");
+        let omw = MatrixOptions::parse("oppm=60,oppw=4,oppc=6").unwrap();
+        assert_eq!(omw.oppw, 4);
+        assert_eq!(omw.oppc, 6);
+        assert_eq!(omw.to_string(), "oppm=60,oppw=4,oppc=6");
+        let e = MatrixOptions::parse("oppm=101").unwrap_err();
+        assert!(e.contains("0..=100"), "{e}");
         let m = MatrixOptions::parse("mutate=8").unwrap();
         assert_eq!(m.mutate, 8);
         assert_eq!(m.mutate_support, 4);

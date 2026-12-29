@@ -45,7 +45,8 @@ const PAR_USES_LARGE_OPTS: bool = false;
 /// With this flag on, every strongest plan uses [`STRONGEST_OPTS_TOP2`],
 /// including 0 helpers / no SharedArrayBuffer (inline in the bot worker).
 /// `?top2=0` turns top2 off; `?top2=1` forces it. Coach and mulligan stay on
-/// [`STRONGEST_OPTS`].
+/// [`STRONGEST_OPTS`]. `?oppm=P` (0..=100) appends `,oppm=P` and does not
+/// change this constant.
 const PAR_USES_TOP2: bool = true;
 /// Large options need this many live helpers (plus the coordinator) when
 /// [`PAR_USES_LARGE_OPTS`] is on. `?bigsearch=1` bypasses the gate.
@@ -511,7 +512,24 @@ impl Inner {
                 }
             }
             "strongest" => self.strongest_play_plan(p, seed, strongest_net(), strongest_pnet())?,
-            other => return Err(format!("unknown policy {other}")),
+            other => {
+                let spec =
+                    PolicySpec::parse(other).map_err(|_| format!("unknown policy {other}"))?;
+                let PolicySpec::Matrix(opts) = spec else {
+                    return Err(format!("unknown policy {other}"));
+                };
+                let st = policy_state(&self.state, p, seed, self.deck_info);
+                let mut pol = MatrixPolicy::new(seed);
+                pol.deck_info = self.deck_info;
+                pol.apply_options(&opts);
+                if self.deck_info == DeckInfo::Closed {
+                    pol = pol.with_prior(sandbox_prior().clone());
+                }
+                pol.set_scorer(par::wasm_scorer());
+                let plan = pol.plan(&st, db(), p, &self.loc_pool);
+                remember_search(&pol, &plan);
+                plan
+            }
         };
         serde_json::to_string(&plan).map_err(|e| e.to_string())
     }
@@ -533,7 +551,7 @@ impl Inner {
         net: Option<Arc<ValueNet>>,
         pnet: Option<Arc<PolicyNet>>,
     ) -> Result<Plan, String> {
-        self.strongest_plan_with(p, seed, net, pnet, strongest_opts())
+        self.strongest_plan_with(p, seed, net, pnet, &strongest_opts())
     }
 
     fn strongest_plan_with(
@@ -669,8 +687,8 @@ fn choose_strongest_opts(
     STRONGEST_OPTS
 }
 
-fn strongest_opts() -> &'static str {
-    choose_strongest_opts(
+fn strongest_opts() -> String {
+    let base = choose_strongest_opts(
         PAR_USES_LARGE_OPTS,
         par::large_requested(),
         PAR_USES_TOP2,
@@ -678,7 +696,11 @@ fn strongest_opts() -> &'static str {
         par::par_active(),
         par::helpers(),
         par::skip_top2(),
-    )
+    );
+    match par::oppm_requested() {
+        Some(p) => format!("{base},oppm={p}"),
+        None => base.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -694,7 +716,7 @@ fn strongest_spec_for(has_net: bool) -> String {
 /// Options string the sandbox strongest bot will use (for the worker log line).
 #[wasm_bindgen(js_name = strongestOpts)]
 pub fn strongest_opts_js() -> String {
-    strongest_opts().to_string()
+    strongest_opts()
 }
 
 pub(crate) fn policy_state(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> State {
@@ -1759,7 +1781,15 @@ mod tests {
             "large flag without helpers stays on today's options"
         );
         assert_eq!(
-            choose_strongest_opts(true, false, false, false, true, MIN_HELPERS_LARGE - 1, false),
+            choose_strongest_opts(
+                true,
+                false,
+                false,
+                false,
+                true,
+                MIN_HELPERS_LARGE - 1,
+                false
+            ),
             STRONGEST_OPTS
         );
         assert_eq!(
@@ -1810,6 +1840,21 @@ mod tests {
         assert_eq!(t2o.top2, 5);
         assert_eq!(t2o.top2w, 24);
         assert_eq!(t2o.top2sw, 1);
+        assert!(
+            !STRONGEST_OPTS_TOP2.contains("oppm="),
+            "STRONGEST_OPTS_TOP2 stays without oppm"
+        );
+        par::set_search_oppm(60);
+        assert!(
+            strongest_opts().ends_with(",oppm=60"),
+            "query oppm appends to live opts: {}",
+            strongest_opts()
+        );
+        par::set_search_oppm(-1);
+        assert!(
+            !strongest_opts().contains("oppm="),
+            "clearing oppm restores live opts"
+        );
     }
 
     /// Sandbox ships `wasm/nets/strongest.json` at build time; a parse failure
@@ -2410,6 +2455,38 @@ mod tests {
             strongest_ok, 30,
             "strongest no-peek {strongest_ok}/30 (APPLY_INFO_MASK={APPLY_INFO_MASK})"
         );
+    }
+
+    #[test]
+    fn no_peek_oppm_ignores_hidden_info() {
+        let mut rng_seed = 1u64;
+        let mut cases = Vec::new();
+        while cases.len() < 8 && rng_seed < 200 {
+            if let Some(g) = play_to_midgame(rng_seed, 2, 4) {
+                let mut hidden = g.state.clone();
+                if perturb_hidden_p0(&mut hidden) {
+                    cases.push((g, hidden, rng_seed));
+                }
+            }
+            rng_seed += 1;
+        }
+        assert!(cases.len() >= 4, "could not collect oppm no-peek cases");
+        for oppm in [60u32, 100] {
+            let spec = format!(
+                "matrix@oracle=1,worlds=2,cands=6,anchors=4,mutate=2,oppm={oppm},oppw=1,oppc=4"
+            );
+            for (g, hidden, seed) in &cases {
+                let plan_seed = 20_000 + *seed;
+                let mut g2 = g.clone();
+                g2.state = hidden.clone();
+                let a = g.bot_plan(&spec, 0, plan_seed).unwrap();
+                let sa = last_search_json();
+                let b = g2.bot_plan(&spec, 0, plan_seed).unwrap();
+                let sb = last_search_json();
+                assert_eq!(a, b, "oppm={oppm} seed {seed} plan peeked");
+                assert_eq!(sa, sb, "oppm={oppm} seed {seed} mix peeked");
+            }
+        }
     }
 
     #[test]

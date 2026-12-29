@@ -11,6 +11,7 @@
 //! so execution order cannot change a result. Unique `(world, mine, theirs)`
 //! leaves are resolved once and then searched from both seats.
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::OnceLock;
 
@@ -18,10 +19,23 @@ use crate::bot::eval::EvalWeights;
 use crate::bot::hidden::{DeckInfo, OppPrior};
 use crate::bot::matrix::{bump_resolve, leaf_subsearch_value};
 use crate::bot::net::ValueNet;
-use crate::bot::{leaf_value, score_leaf};
+use crate::bot::{leaf_value, score_leaf, Policy};
 use crate::db::{CardDb, LocId};
 use crate::plan::Plan;
 use crate::state::{Phase, State};
+
+thread_local! {
+    static LAST_PREDICT_MS: Cell<f64> = const { Cell::new(0.0) };
+}
+
+/// Wall milliseconds of the last [`PairScorer::predict_opp`] batch.
+pub fn last_predict_ms() -> f64 {
+    LAST_PREDICT_MS.with(|c| c.get())
+}
+
+pub fn set_last_predict_ms(ms: f64) {
+    LAST_PREDICT_MS.with(|c| c.set(ms));
+}
 
 /// One pair to score: world index plus the two plans.
 pub struct ScoreJob<'a> {
@@ -65,6 +79,35 @@ pub struct LeafSearchCtx<'a> {
     pub sub_cands: usize,
 }
 
+/// One opponent-view nested search: world index plus the nested policy seed.
+#[derive(Clone, Debug)]
+pub struct OppModelJob {
+    pub world: usize,
+    pub seed: u64,
+}
+
+/// Shared context for a batch of [`OppModelJob`]s. Nested policies copy
+/// `deck_info`, `prior`, eval weights, and `net` the way the prototype did.
+pub struct OppModelCtx<'a> {
+    pub worlds: &'a [State],
+    pub db: &'a CardDb,
+    pub opp: usize,
+    pub loc_pool: &'a [LocId],
+    pub weights: &'a EvalWeights,
+    pub net: Option<Arc<ValueNet>>,
+    pub deck_info: DeckInfo,
+    pub prior: Option<&'a OppPrior>,
+    pub oppw: usize,
+    pub oppc: usize,
+}
+
+/// Predicted plans and renormalised mix of one world (plans under 3 % dropped).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OppPrediction {
+    pub plans: Vec<Plan>,
+    pub probs: Vec<f32>,
+}
+
 /// Score independent plan-pairs. Implementations must return `jobs.len()`
 /// floats in job order. They must not draw from the policy RNG.
 pub trait PairScorer: Send + Sync {
@@ -78,6 +121,13 @@ pub trait PairScorer: Send + Sync {
     /// resolved once for both seats. Return `jobs.len()` floats in job order.
     fn score_leaves(&self, ctx: &LeafSearchCtx<'_>, jobs: &[LeafSearchJob<'_>]) -> Vec<f32> {
         score_leaves_inline(ctx, jobs)
+    }
+
+    /// Nested search from the opponent's seat on each sampled world.
+    /// Default: inline, one world at a time. Return `jobs.len()` predictions
+    /// in job order. Must not draw from the parent policy RNG.
+    fn predict_opp(&self, ctx: &OppModelCtx<'_>, jobs: &[OppModelJob]) -> Vec<OppPrediction> {
+        predict_opp_inline(ctx, jobs)
     }
 
     /// Called once per decision after the last batch.
@@ -137,6 +187,18 @@ impl PairScorer for ThreadScorer {
         #[cfg(not(target_arch = "wasm32"))]
         {
             score_leaves_threaded(ctx, jobs, self.threads)
+        }
+    }
+
+    fn predict_opp(&self, ctx: &OppModelCtx<'_>, jobs: &[OppModelJob]) -> Vec<OppPrediction> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = self;
+            return predict_opp_inline(ctx, jobs);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            predict_opp_threaded(ctx, jobs, self.threads)
         }
     }
 }
@@ -383,7 +445,113 @@ impl PairScorer for SwapScorer {
         v
     }
 
+    fn predict_opp(&self, ctx: &OppModelCtx<'_>, jobs: &[OppModelJob]) -> Vec<OppPrediction> {
+        let mut v = self.inner.predict_opp(ctx, jobs);
+        if self.i < v.len() && self.j < v.len() {
+            v.swap(self.i, self.j);
+        }
+        v
+    }
+
     fn end(&self) {
         self.inner.end();
     }
+}
+
+/// Run one nested matrix search from `ctx.opp`'s seat on `job.world`.
+pub fn predict_one(ctx: &OppModelCtx<'_>, job: &OppModelJob) -> OppPrediction {
+    let mut m = crate::bot::matrix::MatrixPolicy::new(job.seed);
+    m.deck_info = ctx.deck_info;
+    if let Some(p) = ctx.prior {
+        m = m.with_prior(p.clone());
+    }
+    m.weights = ctx.weights.clone();
+    m.value = ctx.net.clone();
+    m.worlds = ctx.oppw.max(1);
+    m.cands = ctx.oppc.max(1);
+    let world = &ctx.worlds[job.world];
+    let pl = m.plan(world, ctx.db, ctx.opp, ctx.loc_pool);
+    let (ps, qs) = m.last_mix().unwrap_or((vec![pl], vec![1.0]));
+    filter_opp_mix(ps, qs)
+}
+
+fn filter_opp_mix(ps: Vec<Plan>, qs: Vec<f32>) -> OppPrediction {
+    let mut v: Vec<(Plan, f32)> = ps.into_iter().zip(qs).filter(|x| x.1 >= 0.03).collect();
+    if v.is_empty() {
+        v.push((Vec::new(), 1.0));
+    }
+    let t: f32 = v.iter().map(|x| x.1).sum();
+    OppPrediction {
+        probs: v.iter().map(|x| x.1 / t).collect(),
+        plans: v.into_iter().map(|x| x.0).collect(),
+    }
+}
+
+pub fn predict_opp_inline(ctx: &OppModelCtx<'_>, jobs: &[OppModelJob]) -> Vec<OppPrediction> {
+    let t0 = predict_tick();
+    let out = jobs.iter().map(|j| predict_one(ctx, j)).collect();
+    set_last_predict_ms(predict_elapsed_ms(t0));
+    out
+}
+
+fn predict_tick() -> Option<std::time::Instant> {
+    if cfg!(target_arch = "wasm32") {
+        None
+    } else {
+        Some(std::time::Instant::now())
+    }
+}
+
+fn predict_elapsed_ms(t0: Option<std::time::Instant>) -> f64 {
+    match t0 {
+        Some(t) => t.elapsed().as_secs_f64() * 1000.0,
+        None => 0.0,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn predict_opp_threaded(
+    ctx: &OppModelCtx<'_>,
+    jobs: &[OppModelJob],
+    threads: usize,
+) -> Vec<OppPrediction> {
+    let n = jobs.len();
+    if n == 0 {
+        set_last_predict_ms(0.0);
+        return Vec::new();
+    }
+    let n_threads = threads.max(1).min(n);
+    if n_threads == 1 {
+        return predict_opp_inline(ctx, jobs);
+    }
+    let t0 = predict_tick();
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let mut parts: Vec<Vec<(usize, OppPrediction)>> = (0..n_threads).map(|_| Vec::new()).collect();
+    std::thread::scope(|s| {
+        for part in parts.iter_mut() {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= n {
+                    break;
+                }
+                part.push((i, predict_one(ctx, &jobs[i])));
+            });
+        }
+    });
+    let mut out = Vec::with_capacity(n);
+    out.resize(
+        n,
+        OppPrediction {
+            plans: Vec::new(),
+            probs: Vec::new(),
+        },
+    );
+    for part in parts {
+        for (i, v) in part {
+            out[i] = v;
+        }
+    }
+    set_last_predict_ms(predict_elapsed_ms(t0));
+    out
 }
