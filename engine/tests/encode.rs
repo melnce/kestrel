@@ -268,6 +268,20 @@ fn vocab_is_sorted_and_stable() {
     sorted.sort();
     assert_eq!(rest, sorted.as_slice());
     assert_eq!(v.get("no-such-card-zzzz"), 1);
+    assert_eq!(
+        v.strings.iter().filter(|s| s.starts_with("loc-")).count(),
+        71,
+        "switched-off locations stay in the vocab; they only leave the draw pool"
+    );
+    for id in [
+        "loc-ashen-grove",
+        "loc-bandersnatch-burrow",
+        "loc-the-robbers-den",
+        "loc-training-dojo",
+        "loc-wonderland",
+    ] {
+        assert_ne!(v.get(id), 1, "{id} must not be <unknown>");
+    }
 }
 
 fn bits(o: &Obs, n: usize) -> Vec<u32> {

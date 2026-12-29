@@ -24,7 +24,7 @@ pub fn determinize(
     prior: Option<&OppPrior>,
 ) -> State {
     let hand = sample_hidden_hand(st, db, me, rng, deck_info, prior);
-    resample_chance(&hand, loc_pool, rng)
+    resample_chance(&hand, db, loc_pool, rng)
 }
 
 /// Resample only the opponent's unknown hand and deck. Locations and `st.rng`
@@ -53,8 +53,9 @@ pub fn sample_hidden_hand(
 
 /// Keep the opponent's cards; redraw unrevealed locations from `loc_pool`
 /// minus revealed ids and reseed `st.rng`. Same chance-sampling sequence as
-/// the second half of `determinize`.
-pub fn resample_chance(st: &State, loc_pool: &[LocId], rng: &mut Rng) -> State {
+/// the second half of `determinize`. Location redraws use
+/// [`crate::game::draw_location_from_pool`] (A76).
+pub fn resample_chance(st: &State, db: &CardDb, loc_pool: &[LocId], rng: &mut Rng) -> State {
     let mut out = st.clone();
     let mut loc_pool = loc_pool.to_vec();
     for loc in &out.locations {
@@ -68,11 +69,7 @@ pub fn resample_chance(st: &State, loc_pool: &[LocId], rng: &mut Rng) -> State {
         if loc.revealed {
             continue;
         }
-        loc.id = if loc_pool.is_empty() {
-            0
-        } else {
-            loc_pool.swap_remove(rng.below(loc_pool.len()))
-        };
+        loc.id = crate::game::draw_location_from_pool(db, rng, &mut loc_pool);
     }
 
     out.rng = Rng::new(rng.next_u64());

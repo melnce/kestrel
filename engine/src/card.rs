@@ -21,6 +21,21 @@ pub enum Alignment {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Rarity {
+    #[default]
+    Unknown,
+    Common,
+    Rare,
+    VeryRare,
+    UltraRare,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Traits {
     pub first_strike: bool,
@@ -226,6 +241,10 @@ pub enum Effect {
         until: Option<String>,
         #[serde(default, rename = "randomOf")]
         random_of: Vec<String>,
+        /// Pick only among `randomOf` keys the target does not already have
+        /// (printed, granted, or from a static). Enchanted Forest only.
+        #[serde(default, rename = "amongMissing")]
+        among_missing: bool,
     },
     Summon {
         card: Option<String>,
@@ -618,6 +637,13 @@ pub struct LocationDef {
     /// Printed rules text from the location JSON (`text`). Empty in hand-built test locations.
     #[serde(default)]
     pub text: String,
+    #[serde(default)]
+    pub rarity: Rarity,
+    /// When false, the location is omitted from the default random pool.
+    /// Missing in JSON means in the pool. Switched-off locations still work
+    /// when chosen explicitly.
+    #[serde(default = "default_true")]
+    pub in_ranked_pool: bool,
     pub abilities: Vec<Ability>,
     #[serde(skip)]
     pub unhandled: Option<String>,

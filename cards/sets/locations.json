@@ -3,7 +3,7 @@
     "id": "loc-amplifying-amphitheatre",
     "name": "Amplifying Amphitheatre",
     "text": "ALL damage here is doubled.",
-    "rarity": "unknown",
+    "rarity": "veryRare",
     "abilities": [
       {
         "static": {
@@ -20,7 +20,7 @@
     "id": "loc-broken-gate",
     "name": "Broken Gate",
     "text": "Barriers here regenerate with 10 health instead of 40 health.",
-    "rarity": "unknown",
+    "rarity": "veryRare",
     "abilities": [
       {
         "static": {
@@ -35,7 +35,7 @@
     "id": "loc-mana-battery",
     "name": "Mana Battery",
     "text": "Keep your leftover mana between rounds.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "static": {
@@ -49,7 +49,7 @@
     "id": "loc-conveyor-belt",
     "name": "Conveyor Belt",
     "text": "After combat, move all characters here to the right one space.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "on": {
@@ -75,7 +75,7 @@
     "id": "loc-cloning-lab",
     "name": "Cloning Lab",
     "text": "After you play a character here, fill your spaces here with copies of it.",
-    "rarity": "unknown",
+    "rarity": "veryRare",
     "abilities": [
       {
         "on": {
@@ -107,7 +107,7 @@
     "id": "loc-nostradamus-call",
     "name": "Nostradamus' Call",
     "text": "At the start of round 6, destroy both players' decks.",
-    "rarity": "unknown",
+    "rarity": "ultraRare",
     "abilities": [
       {
         "on": {
@@ -128,7 +128,7 @@
     "id": "loc-wall-of-dumpty",
     "name": "Wall of Dumpty",
     "text": "Destroy the first character you play here.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "on": {
@@ -156,7 +156,7 @@
     "id": "loc-foot-race",
     "name": "Foot Race",
     "text": "Characters here have power equal to their health.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "static": {
@@ -177,7 +177,7 @@
     "id": "loc-human-cannon",
     "name": "\"Human\" Cannon",
     "text": "When you play a character here, destroy it and deal damage equal to its power to the opponent's barrier.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "on": {
@@ -219,7 +219,7 @@
     "id": "loc-anti-magic-vault",
     "name": "Anti-Magic Vault",
     "text": "Characters here lose all abilities.",
-    "rarity": "unknown",
+    "rarity": "veryRare",
     "abilities": [
       {
         "static": {
@@ -234,7 +234,7 @@
     "id": "loc-arcane-leyline",
     "name": "Arcane Leyline",
     "text": "Both players get +2 mana this round.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -257,6 +257,7 @@
     "name": "Ashen Grove",
     "text": "When you play a character here, discard your rightmost card then draw a card.",
     "rarity": "unknown",
+    "inRankedPool": false,
     "abilities": [
       {
         "on": {
@@ -290,7 +291,7 @@
     "id": "loc-ballroom",
     "name": "Ballroom",
     "text": "After combat, return a random character here to it's owner's hand for both players.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "on": {
@@ -325,6 +326,7 @@
     "name": "Bandersnatch Burrow",
     "text": "After you play a character here, there is a 10% chance it will transform into a Bandersnatch this round.",
     "rarity": "unknown",
+    "inRankedPool": false,
     "abilities": [
       {
         "on": {
@@ -358,7 +360,7 @@
     "id": "loc-berserkers-ring",
     "name": "Berserker's Ring",
     "text": "When a character here survives damage, it gets +2 power.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -382,7 +384,7 @@
     "id": "loc-blessed-grounds",
     "name": "Blessed Grounds",
     "text": "When a Good character is played here, it gets Shield.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "on": {
@@ -413,7 +415,7 @@
     "id": "loc-breadcrumb-trail",
     "name": "Breadcrumb Trail",
     "text": "The first character you play here gets Double Attack.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -444,7 +446,7 @@
     "id": "loc-broom-closet",
     "name": "Broom Closet",
     "text": "When you play a spell, allies here get +1/+1.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "on": {
@@ -473,7 +475,7 @@
     "id": "loc-burial-grounds",
     "name": "Burial Grounds",
     "text": "On Death abilities happen twice here.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "static": {
@@ -489,7 +491,7 @@
     "id": "loc-burnturn-arena",
     "name": "Burnturn Arena",
     "text": "After combat, deal 1 damage to ALL characters here.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "on": {
@@ -515,7 +517,7 @@
     "id": "loc-camelot-courtyard",
     "name": "Camelot Courtyard",
     "text": "When a character enters play here, it gets +1/+1.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -545,7 +547,7 @@
     "id": "loc-castle-frankenstein",
     "name": "Castle Frankenstein",
     "text": "Give the first character you play here Rebirth.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -576,7 +578,7 @@
     "id": "loc-castle-in-the-clouds",
     "name": "Castle in the Clouds",
     "text": "Cards that cost 7 or more cost 1 less to play.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "static": {
@@ -594,7 +596,7 @@
     "id": "loc-darkwood-trail",
     "name": "Darkwood Trail",
     "text": "After a character is revealed here, move a random enemy here to another random location.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -625,7 +627,7 @@
     "id": "loc-echo-cavern",
     "name": "Echo Cavern",
     "text": "Summon a copy of the first character you play here to another random location.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "on": {
@@ -658,7 +660,7 @@
     "id": "loc-field-of-mice",
     "name": "Field of Mice",
     "text": "After a character enters play here, stun it.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "on": {
@@ -688,7 +690,7 @@
     "id": "loc-giants-beacon",
     "name": "Giant's Beacon",
     "text": "Draw your highest-cost card. Set its cost to 5.",
-    "rarity": "unknown",
+    "rarity": "veryRare",
     "abilities": [
       {
         "on": {
@@ -712,7 +714,7 @@
     "id": "loc-goblin-market",
     "name": "Goblin Market",
     "text": "On round 4, all cards cost 5 mana to play.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "static": {
@@ -728,7 +730,7 @@
     "id": "loc-godmothers-cottage",
     "name": "Godmother's Cottage",
     "text": "The first character you play here gets +3/+3.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -759,7 +761,7 @@
     "id": "loc-gold-spinning-wheel",
     "name": "Gold Spinning Wheel",
     "text": "Spells cost 1 less to play.",
-    "rarity": "unknown",
+    "rarity": "veryRare",
     "abilities": [
       {
         "static": {
@@ -777,7 +779,7 @@
     "id": "loc-grendels-mere",
     "name": "Grendel's Mere",
     "text": "After combat, draw a card if you have a damaged character here.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -837,7 +839,7 @@
     "id": "loc-hero-emerges",
     "name": "Hero Emerges",
     "text": "Draw your legendary card. If you can't, draw a card instead.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "on": {
@@ -919,7 +921,7 @@
     "id": "loc-hundred-acre-woods",
     "name": "Hundred Acre Woods",
     "text": "Summon Christopher Robin here for both players.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -953,7 +955,7 @@
     "id": "loc-junkyard",
     "name": "Junkyard",
     "text": "Both players discard a random card.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "on": {
@@ -978,7 +980,7 @@
     "id": "loc-knowledge-vault",
     "name": "Knowledge Vault",
     "text": "The first player to fill this location draws a card.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -1001,7 +1003,7 @@
     "id": "loc-lake-sanctuary",
     "name": "Lake Sanctuary",
     "text": "The first character you play here gets Shield.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -1032,7 +1034,7 @@
     "id": "loc-london-bridge",
     "name": "London Bridge",
     "text": "After combat, deal 1 damage to both barriers here.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "on": {
@@ -1058,7 +1060,7 @@
     "id": "loc-mirror-dimension",
     "name": "Mirror Dimension",
     "text": "On Reveal abilities happen twice here.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "static": {
@@ -1074,7 +1076,7 @@
     "id": "loc-musketeer-manor",
     "name": "Musketeer Manor",
     "text": "The first character you play here gets First Strike.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -1105,7 +1107,7 @@
     "id": "loc-open-meadow",
     "name": "Open Meadow",
     "text": "When a character enters play here, it gets Move.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -1135,7 +1137,7 @@
     "id": "loc-overloaded-circuit",
     "name": "Overloaded Circuit",
     "text": "The first player to fill this location deals 5 damage to the opponent's barrier here.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -1164,7 +1166,7 @@
     "id": "loc-poison-apple-orchard",
     "name": "Poison Apple Orchard",
     "text": "The first character you play here gets Deathtouch.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -1195,7 +1197,7 @@
     "id": "loc-poison-grounds",
     "name": "Poison Grounds",
     "text": "Evil characters here have Deathtouch.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "static": {
@@ -1221,7 +1223,7 @@
     "id": "loc-reflecting-pool",
     "name": "Reflecting Pool",
     "text": "After you play a character here, copy it in another location.",
-    "rarity": "unknown",
+    "rarity": "veryRare",
     "abilities": [
       {
         "on": {
@@ -1278,7 +1280,7 @@
     "id": "loc-soul-artillery",
     "name": "Soul Artillery",
     "text": "After a character dies here, deal 1 damage to BOTH barriers.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -1304,7 +1306,7 @@
     "id": "loc-spikestone-ridge",
     "name": "Spikestone Ridge",
     "text": "After a character is played here, deal 1 damage to it.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "on": {
@@ -1332,7 +1334,7 @@
     "id": "loc-stomping-grounds",
     "name": "Stomping Grounds",
     "text": "Characters here have Trample.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "static": {
@@ -1355,7 +1357,7 @@
     "id": "loc-the-colosseum",
     "name": "The Colosseum",
     "text": "Characters here have Double Attack.",
-    "rarity": "unknown",
+    "rarity": "veryRare",
     "abilities": [
       {
         "static": {
@@ -1378,7 +1380,7 @@
     "id": "loc-the-gallows",
     "name": "The Gallows",
     "text": "When an ally enters play here, destroy a random enemy here.",
-    "rarity": "unknown",
+    "rarity": "veryRare",
     "abilities": [
       {
         "on": {
@@ -1408,7 +1410,7 @@
     "id": "loc-the-hill",
     "name": "The Hill",
     "text": "After combat, destroy ALL characters here except for those that share the highest power.",
-    "rarity": "unknown",
+    "rarity": "veryRare",
     "abilities": [
       {
         "on": {
@@ -1434,7 +1436,7 @@
     "id": "loc-the-nursery",
     "name": "The Nursery",
     "text": "Characters here have +1 health.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "static": {
@@ -1455,7 +1457,7 @@
     "id": "loc-the-old-womans-shoe",
     "name": "The Old Woman's Shoe",
     "text": "Characters without abilities here have +3 power.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "static": {
@@ -1480,6 +1482,7 @@
     "name": "The Robbers' Den",
     "text": "Draw 2 cards from your opponent's deck.",
     "rarity": "unknown",
+    "inRankedPool": false,
     "abilities": [
       {
         "on": {
@@ -1501,7 +1504,7 @@
     "id": "loc-the-sultans-court",
     "name": "The Sultan's Court",
     "text": "At the start of each round, draw a card. Discard it before combat.",
-    "rarity": "unknown",
+    "rarity": "veryRare",
     "abilities": [
       {
         "on": {
@@ -1555,7 +1558,7 @@
     "id": "loc-the-well",
     "name": "The Well",
     "text": "When you play a character here, heal 1 damage from your barrier here.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "on": {
@@ -1586,7 +1589,7 @@
     "id": "loc-tinkerers-toolbox",
     "name": "Tinkerer's Toolbox",
     "text": "Both players draw a random 1-cost card from their deck.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "on": {
@@ -1614,6 +1617,7 @@
     "name": "Training Dojo",
     "text": "After combat, ALL characters here get +1 power.",
     "rarity": "unknown",
+    "inRankedPool": false,
     "abilities": [
       {
         "on": {
@@ -1640,7 +1644,7 @@
     "id": "loc-treasure-cave",
     "name": "Treasure Cave",
     "text": "At the start of round 7, whoever is winning here gets +7 mana this round.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -1670,7 +1674,7 @@
     "id": "loc-treasurers-office",
     "name": "Treasurer's Office",
     "text": "Cards cost 1 more to play this round.",
-    "rarity": "unknown",
+    "rarity": "veryRare",
     "abilities": [
       {
         "static": {
@@ -1686,7 +1690,7 @@
     "id": "loc-troll-bridge",
     "name": "Troll Bridge",
     "text": "The first character you play here gets Defender.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -1717,7 +1721,7 @@
     "id": "loc-vacant-armory",
     "name": "Vacant Armory",
     "text": "Characters here have +1 power.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "static": {
@@ -1738,7 +1742,7 @@
     "id": "loc-wild-boar-woods",
     "name": "Wild Boar Woods",
     "text": "The first character you play here gets Trample.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -1769,7 +1773,7 @@
     "id": "loc-windmill-ridge",
     "name": "Windmill Ridge",
     "text": "Characters here have Defender.",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "static": {
@@ -1793,6 +1797,7 @@
     "name": "Wonderland",
     "text": "Characters here have Movable.",
     "rarity": "unknown",
+    "inRankedPool": false,
     "abilities": [
       {
         "static": {
@@ -1815,7 +1820,7 @@
     "id": "loc-yellow-brick-road",
     "name": "Yellow Brick Road",
     "text": "The first character you play here gets Move.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -1846,7 +1851,7 @@
     "id": "loc-royal-rose-garden",
     "name": "Royal Rose Garden",
     "text": "After a character is summoned here, it gets +2⚔️/+2❤️.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -1876,7 +1881,7 @@
     "id": "loc-midnight-belltower",
     "name": "Midnight Belltower",
     "text": "At the start of Round 5, return all characters here to their owners' hands.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -1902,7 +1907,7 @@
     "id": "loc-wolfs-doorstep",
     "name": "Wolf's Doorstep",
     "text": "After combat, deal 1 damage to your barrier here if you didn't play a character here this round.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {
@@ -1956,7 +1961,7 @@
     "id": "loc-enchanted-forest",
     "name": "Enchanted Forest",
     "text": "After a character is played here, it gains a random keyword (Shield, Rebirth, Trample, Deathtouch, Defender, Snipe, First Strike, Double Attack, or Move).",
-    "rarity": "unknown",
+    "rarity": "rare",
     "abilities": [
       {
         "on": {
@@ -1975,6 +1980,7 @@
               "pick": "eventSubject"
             },
             "traits": {},
+            "amongMissing": true,
             "randomOf": [
               "shield",
               "rebirth",
@@ -1995,7 +2001,7 @@
     "id": "loc-nottingham-battlements",
     "name": "Nottingham Battlements",
     "text": "The first character you play here gets Snipe 2.",
-    "rarity": "unknown",
+    "rarity": "common",
     "abilities": [
       {
         "on": {

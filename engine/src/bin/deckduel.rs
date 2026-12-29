@@ -56,7 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let db = Arc::new(CardDb::load_dir(&cards)?);
     let jobs = parse_jobs(&in_path, &db)?;
-    let locs = Arc::new(db.supported_locations());
+    let locs = Arc::new(db.default_location_pool());
     let net = match &spec {
         PolicySpec::MatrixNet(p, _) => Some(Arc::new(ValueNet::load_with_db(p, Some(&db))?)),
         _ => None,

@@ -213,7 +213,7 @@ fn sample_g(
     let seed_g = sample_seed(seed, g);
     let w0 = policy_state(state, p, seed_g, deck_info);
     let mut rng = w0.rng.clone();
-    let w = resample_chance(&w0, loc_pool, &mut rng);
+    let w = resample_chance(&w0, db(), loc_pool, &mut rng);
 
     let opp = 1 - p;
     let opp_seed = mix_seed(seed_g, SALT_OPP);

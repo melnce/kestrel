@@ -740,7 +740,7 @@ test("card tooltips show alignment (Good / Evil)", async ({ page }) => {
   await page.locator("#modeSelect").selectOption("hotseat");
   await page.locator("#deckASelect").selectOption("three-pigs.json");
   await page.locator("#deckBSelect").selectOption("three-pigs.json");
-  await page.locator("#seedInput").fill("7");
+  await page.locator("#seedInput").fill("26");
   await page.locator("#startBtn").click();
   await keepAll(page);
   await keepAll(page);
@@ -832,6 +832,8 @@ test("undo round removes the last round from History", async ({ page }) => {
 test("second copy of a hand card is playable on its own", async ({ page }) => {
   await boot(page);
   await page.locator("#modeSelect").selectOption("hotseat");
+  await page.locator("#deckASelect").selectOption("three-pigs.json");
+  await page.locator("#deckBSelect").selectOption("king-arthur.json");
   await page.locator("#seedInput").fill(DUP_UNIT_SEED);
   await page.locator("#startBtn").click();
   await keepAll(page);

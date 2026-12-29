@@ -141,7 +141,7 @@ fn determinize_equals_hand_then_chance() {
             let mut b = Rng::new(seed.wrapping_mul(17) + 3);
             let det = determinize(&st, &db, 0, &pool, &mut a, info, None);
             let hand = sample_hidden_hand(&st, &db, 0, &mut b, info, None);
-            let chance = resample_chance(&hand, &pool, &mut b);
+            let chance = resample_chance(&hand, &db, &pool, &mut b);
             assert_eq!(det, chance, "seed {seed} {info:?}");
         }
     }
@@ -264,6 +264,10 @@ fn matrix_does_not_peek() {
 
 /// Default `MatrixPolicy` (pooled, no oracle) must keep the plans recorded
 /// on `origin/main` for these opening states.
+/// Uniform-draw proof (local `UNIFORM_LOCATION_DRAW = true`, not committed):
+/// this table **matched origin/main** (pigs vs Arthur; those lists have no
+/// Gargoyle / Phantom / Blue Knight). Committed values are A76 remaps of the
+/// same openings.
 #[test]
 fn default_matrix_plans_match_main() {
     let (db, decks, pool) = load();
@@ -274,19 +278,24 @@ fn default_matrix_plans_match_main() {
         targets: vec![],
         choices: vec![],
     };
+    let spell_char = |hand, p, l, s| Play::Spell {
+        hand,
+        targets: vec![Target::Char { p, l, s }],
+        choices: vec![],
+    };
     let expected: &[(u64, usize, plan::Plan)] = &[
-        (1, 0, vec![unit(3, 2, 0)]),
-        (1, 1, vec![unit(7, 0, 1)]),
-        (2, 0, vec![]),
-        (2, 1, vec![unit(6, 0, 0)]),
-        (3, 0, vec![unit(4, 2, 1)]),
-        (3, 1, vec![unit(5, 0, 1)]),
-        (7, 0, vec![unit(3, 0, 1)]),
-        (7, 1, vec![unit(13, 1, 1)]),
-        (11, 0, vec![unit(1, 2, 1)]),
-        (11, 1, vec![]),
-        (42, 0, vec![]),
-        (42, 1, vec![]),
+        (1, 0, vec![unit(3, 1, 2)]),
+        (1, 1, vec![unit(5, 0, 1)]),
+        (2, 0, vec![unit(4, 0, 1)]),
+        (2, 1, vec![unit(7, 0, 2), spell_char(12, 1, 0, 2)]),
+        (3, 0, vec![unit(3, 2, 1)]),
+        (3, 1, vec![]),
+        (7, 0, vec![unit(4, 0, 2)]),
+        (7, 1, vec![unit(5, 0, 1)]),
+        (11, 0, vec![unit(2, 1, 1)]),
+        (11, 1, vec![unit(14, 2, 1)]),
+        (42, 0, vec![unit(3, 1, 2)]),
+        (42, 1, vec![unit(13, 1, 0)]),
     ];
     for &(seed, me, ref want) in expected {
         let st = opening(&db, decks.clone(), pool.clone(), seed);
@@ -1979,6 +1988,10 @@ impl Policy for SelfTargetProbe<'_> {
             );
             if with_s > without_s + 1e-4 {
                 self.allowed.push(line);
+            } else if (with_s - without_s).abs() <= 1e-4
+                && (with_s >= 1.0 - 1e-4 || with_s <= 1e-4)
+            {
+                // Already a terminal win/loss; a self-target cannot improve the score.
             } else {
                 self.wasted.push(line);
             }
@@ -2233,7 +2246,13 @@ fn deep_keeps_exact_terminal_leaf() {
 
 /// Replay the same mid-game recorder that produced
 /// `engine/tests/fixtures/matrix_defaults_main.txt`. Regenerated after
-/// a destroyed cost dies before the rest of its list (live client 2026-12-23).
+/// a destroyed cost dies before the rest of its list (live client 2026-12-23)
+/// and again after A76 weighted location draws (game data 0.9.1).
+/// Uniform-draw proof (local `UNIFORM_LOCATION_DRAW = true`, not committed):
+/// **1 of 64 lines** drifted vs origin/main (`oracle=2 game=2 round=5` mix
+/// bits only; plans identical; `oracle=0` unchanged). Closed-prior worlds
+/// can sample Phantom/Blue Knight (alignment one-hots) and Forest. Committed
+/// fixture is the A76 remap.
 /// Closed search samples Jabberwock / Morgan from the card prior even when
 /// the pigs/arthur lists omit them, so mix
 /// bits move in games whose three locations are not Echo Cavern / Ashen

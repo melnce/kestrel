@@ -7,7 +7,7 @@
   "cost": 4,
   "power": 1,
   "health": 7,
-  "alignment": "neutral",
+  "alignment": "evil",
   "text": "Deathtouch\nWhen I survive damage, I move one space to the right.",
   "traits": {"deathtouch": true},
   "abilities": [
@@ -42,17 +42,12 @@
   "power": 1,
   "health": 4,
   "alignment": "good",
-  "text": "Move\nWhen another character enters here, deal 1 damage to it.",
+  "text": "Move\nWhen another character enters play here, deal 1 damage to it.",
   "traits": {"movable": true},
   "abilities": [
    {
     "on": {"event": "entersPlay", "side": "any", "scope": "here", "filter": {"other": true}},
-    "printed": "When another character enters here, deal 1 damage to it.",
-    "do": [{"op": "damage", "target": {"pick": "eventSubject"}, "amount": 1}]
-   },
-   {
-    "on": {"event": "moved", "side": "any", "scope": "here", "filter": {"other": true, "changedLocation": true}},
-    "printed": "When another character enters here, deal 1 damage to it.",
+    "printed": "When another character enters play here, deal 1 damage to it.",
     "do": [{"op": "damage", "target": {"pick": "eventSubject"}, "amount": 1}]
    }
   ]
@@ -81,7 +76,7 @@
   "cost": 5,
   "power": 4,
   "health": 4,
-  "alignment": "good",
+  "alignment": "neutral",
   "text": "Before combat, if you are losing here, I get +2⚔️/+2❤️.",
   "abilities": [
    {

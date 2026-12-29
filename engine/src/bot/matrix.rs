@@ -1164,7 +1164,7 @@ impl Policy for MatrixPolicy {
             for _ in 0..hands_n {
                 let hand = sample_hidden_hand(st, db, me, &mut self.rng, self.deck_info, prior);
                 for _ in 0..chance_n {
-                    worlds.push(resample_chance(&hand, loc_pool, &mut self.rng));
+                    worlds.push(resample_chance(&hand, db, loc_pool, &mut self.rng));
                 }
             }
         } else {
