@@ -403,8 +403,8 @@ pub fn shuffle<T>(xs: &mut [T], rng: &mut Rng) {
 /// Redraw unrevealed locations, shuffle both remaining decks, reseed chance.
 /// Shared `rng` start ⇒ siblings share the shuffle / location draws as far as
 /// their remaining pools match.
-pub fn resample_playout(st: &State, loc_pool: &[LocId], rng: &mut Rng) -> State {
-    let mut out = crate::bot::determinize::resample_chance(st, loc_pool, rng);
+pub fn resample_playout(st: &State, db: &CardDb, loc_pool: &[LocId], rng: &mut Rng) -> State {
+    let mut out = crate::bot::determinize::resample_chance(st, db, loc_pool, rng);
     for p in 0..2 {
         shuffle(&mut out.players[p].deck, rng);
     }

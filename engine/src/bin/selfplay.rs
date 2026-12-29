@@ -45,7 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(db.deck(&d)?)
     };
     let (a, b) = (load(&decks[0])?, load(&decks[1])?);
-    let pool = db.supported_locations();
+    let pool = db.default_location_pool();
     let mut out = match &trace {
         Some(p) => Some(std::io::BufWriter::new(std::fs::File::create(p)?)),
         None => None,

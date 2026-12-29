@@ -1582,6 +1582,7 @@ body.kestrel-anim-on .kw-stun {
   flex-direction: column;
   gap: 0.08rem;
   min-width: 0;
+  flex: 1;
 }
 .coach-play-name {
   font-weight: 600;
@@ -1593,6 +1594,18 @@ body.kestrel-anim-on .kw-stun {
 .coach-play-dest {
   font-size: 0.75rem;
   color: var(--muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.coach-play-verb {
+  font-weight: 700;
+}
+.coach-play-verb.played,
+.coach-play-verb.cast {
+  color: var(--ok);
+}
+.coach-play-verb.moved {
+  color: var(--a);
 }
 .coach-finding-actions {
   display: flex;

@@ -64,7 +64,7 @@
 {"id":"freeze","name":"Freeze!","game_id":"C00124_SB","type":"spell","cost":1,"alignment":"neutral","text":"Stun ANY character.","saga":"Other"},
 {"id":"frog-prince","name":"Frog Prince","game_id":"C00264_MB","type":"unit","cost":3,"power":2,"health":2,"alignment":"neutral","text":"Choose One: On Reveal: I get +3⚔️ OR On Reveal: I get +3❤️.","saga":"Fairy tales"},
 {"id":"galahad","name":"Galahad","game_id":"C00019_MB","type":"unit","cost":5,"power":4,"health":3,"alignment":"good","text":"On Reveal: Give other allies +1⚔️/+1❤️.","saga":"Arthurian legend"},
-{"id":"gargoyle","name":"Gargoyle","game_id":"C00207_MB","type":"unit","cost":2,"power":1,"health":4,"alignment":"good","text":"Move\nWhen another character enters here, deal 1 damage to it.","saga":"Classic literature"},
+{"id":"gargoyle","name":"Gargoyle","game_id":"C00207_MB","type":"unit","cost":2,"power":1,"health":4,"alignment":"good","text":"Move\nWhen another character enters play here, deal 1 damage to it.","saga":"Classic literature"},
 {"id":"garlic","name":"Garlic","game_id":"C00080_SB","type":"token","alignment":"neutral","text":"Stun ANY character.","saga":"Gothic horror","token":true},
 {"id":"genie","name":"Genie","game_id":"C00120_MB","type":"unit","cost":5,"power":3,"health":2,"alignment":"neutral","text":"On Reveal: Discard your hand. Add 3 random spells to your hand.","saga":"Arabian Nights"},
 {"id":"glass-slipper","name":"Glass Slipper","game_id":"C00185_SB","type":"spell","cost":1,"alignment":"neutral","text":"Return an ally and the enemy across from it to their owners' hands.","saga":"Fairy tales"},
@@ -182,8 +182,8 @@
 {"id":"wicked-witch-of-the-west","name":"Wicked Witch of the West","game_id":"C00100_MB","type":"unit","cost":3,"power":1,"health":5,"alignment":"evil","text":"When I survive damage, add a Flying Monkey [4⚔️/1❤️] to your hand and I move one space to the left.","saga":"Land of Oz"},
 {"id":"wooden-stake","name":"Wooden Stake","game_id":"C00082_SB","type":"token","alignment":"neutral","text":"Destroy ANY damaged character.","saga":"Gothic horror","token":true},
 {"id":"zombie","name":"Zombie","game_id":"C00041_MB","type":"token","cost":1,"power":2,"health":2,"alignment":"evil","saga":"Gothic horror","token":true},
-{"id":"phantom-of-the-opera","name":"Phantom of the Opera","game_id":"C00326_MC","type":"unit","legendary":true,"cost":4,"power":1,"health":7,"text":"Deathtouch\nWhen I survive damage, I move one space to the right.","legendary_power":"Game Start: Add Phantom's Mask to your hand."},
+{"id":"phantom-of-the-opera","name":"Phantom of the Opera","game_id":"C00326_MC","type":"unit","legendary":true,"cost":4,"power":1,"health":7,"alignment":"evil","text":"Deathtouch\nWhen I survive damage, I move one space to the right.","legendary_power":"Game Start: Add Phantom's Mask to your hand."},
 {"id":"phantoms-mask","name":"Phantom's Mask","type":"spell","cost":1,"text":"Move ANY character to a random space."},
-{"id":"blue-knight","name":"Blue Knight","game_id":"C00347_MB","type":"unit","cost":5,"power":4,"health":4,"text":"Before combat, if you are losing here, I get +2⚔️/+2❤️."},
+{"id":"blue-knight","name":"Blue Knight","game_id":"C00347_MB","type":"unit","cost":5,"power":4,"health":4,"alignment":"neutral","text":"Before combat, if you are losing here, I get +2⚔️/+2❤️."},
 {"id":"billy-goat-gruff","name":"Billy Goat Gruff","type":"unit","power":6,"health":2,"alignment":"neutral","saga":"Fairy tales","token":true}
 ]

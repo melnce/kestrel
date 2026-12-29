@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use serde::Serialize;
 
-use crate::card::{Ability, Amount, Condition, Effect, Filter, HealAmount, Kind, Modifier, Of, Pick, Scope, Selector, Side, Traits, Trigger, Where, Zone};
+use crate::card::{Ability, Amount, Condition, Effect, Filter, HealAmount, Kind, Modifier, Of, Pick, Rarity, Scope, Selector, Side, Traits, Trigger, Where, Zone};
 use crate::db::{CardDb, CardId, LocId};
 use crate::plan::{Plan, Play, Target};
 use crate::rng::Rng;
@@ -132,9 +132,76 @@ impl Ctx {
 /// A player's setup for one game.
 pub struct Setup {
     pub decks: [Vec<CardId>; 2],
-    /// Pool to draw the three locations from (uniform until weights are known).
+    /// Pool to draw the three locations from. Weighted by rarity (A76) unless
+    /// `UNIFORM_LOCATION_DRAW` is on. Duplicates in the pool are a multiset
+    /// (tests pass `vec![well; 3]`). Unknown rarity counts as common.
     pub location_pool: Vec<LocId>,
     pub seed: u64,
+}
+
+/// When true, location draws stay uniform over the remaining pool (pre-A76).
+/// Used only to prove old goldens locally; keep false in committed code.
+const UNIFORM_LOCATION_DRAW: bool = false;
+
+/// Common, rare, veryRare, ultraRare. Unknown rarity uses the common bucket. [A76]
+const RARITY_WEIGHTS: [u32; 4] = [530, 400, 60, 10];
+
+fn rarity_bucket(r: Rarity) -> usize {
+    match r {
+        Rarity::Unknown | Rarity::Common => 0,
+        Rarity::Rare => 1,
+        Rarity::VeryRare => 2,
+        Rarity::UltraRare => 3,
+    }
+}
+
+/// Draw one location from `pool` (remaining multiset), remove it, return it.
+/// Pick a rarity by weight among rarities that still have a copy, then a
+/// location of that rarity uniformly. Empty pool → 0. Shared by `new_game`
+/// and the determinizer. [A76]
+pub fn draw_location_from_pool(db: &CardDb, rng: &mut Rng, pool: &mut Vec<LocId>) -> LocId {
+    if pool.is_empty() {
+        return 0;
+    }
+    if UNIFORM_LOCATION_DRAW {
+        return pool.swap_remove(rng.below(pool.len()));
+    }
+    let mut counts = [0u32; 4];
+    for &id in pool.iter() {
+        counts[rarity_bucket(db.location(id).rarity)] += 1;
+    }
+    let mut total_w = 0u32;
+    for (i, &c) in counts.iter().enumerate() {
+        if c > 0 {
+            total_w += RARITY_WEIGHTS[i];
+        }
+    }
+    let mut roll = rng.below(total_w as usize) as u32;
+    let mut bucket = 0usize;
+    for i in 0..4 {
+        if counts[i] == 0 {
+            continue;
+        }
+        if roll < RARITY_WEIGHTS[i] {
+            bucket = i;
+            break;
+        }
+        roll -= RARITY_WEIGHTS[i];
+    }
+    let n = counts[bucket] as usize;
+    let mut pick = rng.below(n);
+    let mut idx = 0usize;
+    for (i, &id) in pool.iter().enumerate() {
+        if rarity_bucket(db.location(id).rarity) != bucket {
+            continue;
+        }
+        if pick == 0 {
+            idx = i;
+            break;
+        }
+        pick -= 1;
+    }
+    pool.swap_remove(idx)
 }
 
 pub fn card_cost(state: &State, db: &CardDb, p: usize, h: &HandCard) -> i32 {
@@ -331,7 +398,7 @@ pub fn new_game(db: &CardDb, setup: &Setup) -> State {
     let mut pool = setup.location_pool.clone();
     let mut locs = Vec::new();
     for _ in 0..LOCATIONS {
-        let id = if pool.is_empty() { 0 } else { pool.swap_remove(rng.below(pool.len())) };
+        let id = draw_location_from_pool(db, &mut rng, &mut pool);
         locs.push(Location { id, revealed: false, ruined: false });
     }
     let mk = |deck: &Vec<CardId>| Player {
@@ -390,7 +457,6 @@ pub fn new_game(db: &CardDb, setup: &Setup) -> State {
         let leg = st.players[p].legendary;
         st.players[p].deck.push(leg);
     }
-    let _ = db;
     for p in 0..2 {
         for _ in 0..4 {
             let card = draw_card_id(&mut st, p).expect("deck has 25 cards");
@@ -4210,16 +4276,26 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 }
             }
         }
-        Effect::Grant { target, traits, until, random_of } => {
+        Effect::Grant { target, traits, until, random_of, among_missing } => {
             let eor = until.as_deref() == Some("endOfRound");
-            let mut grant = traits.clone();
-            if !random_of.is_empty() {
+            let shared = if !random_of.is_empty() && !*among_missing {
                 let i = st.rng.below(random_of.len());
-                grant.merge(&trait_from_key(&random_of[i]));
-            }
-            for r in select(db, st, target, ctx) {
+                Some(trait_from_key(&random_of[i]))
+            } else {
+                None
+            };
+            let refs = select(db, st, target, ctx);
+            for r in refs {
                 match r {
                     Ref::Unit(q, l, s) => {
+                        let mut grant = *traits;
+                        if let Some(t) = &shared {
+                            grant.merge(t);
+                        } else if *among_missing && !random_of.is_empty() {
+                            if let Some(k) = pick_missing_trait_key(db, st, q, l, s, random_of) {
+                                grant.merge(&trait_from_key(k));
+                            }
+                        }
                         if let Some(u) = st.board[q][l][s].as_mut() {
                             if eor {
                                 grant_until_eor(u, &grant);
@@ -4229,6 +4305,10 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         }
                     }
                     Ref::Barrier(q, l) => {
+                        let mut grant = *traits;
+                        if let Some(t) = &shared {
+                            grant.merge(t);
+                        }
                         if grant.shield {
                             st.players[q].barriers[l].shield = true;
                         }
@@ -5009,6 +5089,55 @@ fn trait_from_key(k: &str) -> Traits {
         _ => {}
     }
     t
+}
+
+fn trait_key_present(t: &Traits, k: &str) -> bool {
+    match k {
+        "firstStrike" => t.first_strike,
+        "doubleAttack" => t.double_attack,
+        "trample" => t.trample,
+        "deathtouch" => t.deathtouch,
+        "defender" => t.defender,
+        "shield" => t.shield,
+        "rebirth" => t.rebirth,
+        "movable" => t.movable,
+        "stun" => t.stun,
+        "snipe" => t.snipe.is_some(),
+        "temporary" => t.temporary,
+        _ => false,
+    }
+}
+
+/// Uniform among `keys` the unit does not already have (printed, granted, or
+/// static). None if it has all of them — no RNG consumed. Move is `movable`.
+fn pick_missing_trait_key<'a>(
+    db: &CardDb,
+    st: &mut State,
+    p: usize,
+    l: usize,
+    s: usize,
+    keys: &'a [String],
+) -> Option<&'a str> {
+    let have = unit_traits(db, st, p, l, s);
+    let mut n = 0usize;
+    for k in keys {
+        if !trait_key_present(&have, k) {
+            n += 1;
+        }
+    }
+    if n == 0 {
+        return None;
+    }
+    let mut i = st.rng.below(n);
+    for k in keys {
+        if !trait_key_present(&have, k) {
+            if i == 0 {
+                return Some(k.as_str());
+            }
+            i -= 1;
+        }
+    }
+    None
 }
 
 // ---------------------------------------------------------------- damage
