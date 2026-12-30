@@ -241,6 +241,11 @@ pub struct MatrixOptions {
     pub oppw: usize,
     /// Candidates per seat in each opponent-view prediction. Default 8.
     pub oppc: usize,
+    /// Use the predicted opponent mix for own-candidate search, top2 refine
+    /// order, and the final prune. Default off; only has an effect with
+    /// `oppm>0`. `omown=1` is the measured `omfix=7` prototype: 2,580–2,417
+    /// over 5,000 quick games, +11 Elo [+3, +19], ~3% more time per move.
+    pub omown: bool,
     /// After the oracle rounds, search the neighbourhood of the solved mix
     /// and add up to this many improving rows (and columns). `0` is off.
     /// Only `solve=pooled`.
@@ -300,6 +305,7 @@ impl Default for MatrixOptions {
             oppm: 0,
             oppw: 2,
             oppc: 8,
+            omown: false,
             mutate: 0,
             mutate_support: 4,
             mutate_cap: 128,
@@ -379,6 +385,7 @@ impl MatrixOptions {
                 }
                 "oppw" => opts.oppw = parse_usize(k, v)?,
                 "oppc" => opts.oppc = parse_usize(k, v)?,
+                "omown" => opts.omown = parse_bool(k, v)?,
                 "mutate" => opts.mutate = parse_usize(k, v)?,
                 "mutate_support" => opts.mutate_support = parse_usize(k, v)?.max(1),
                 "mutate_cap" => opts.mutate_cap = parse_usize(k, v)?,
@@ -500,6 +507,9 @@ impl fmt::Display for MatrixOptions {
         }
         if self.oppc != 8 {
             parts.push(format!("oppc={}", self.oppc));
+        }
+        if self.omown {
+            parts.push("omown=1".into());
         }
         if self.mutate != 0 {
             parts.push(format!("mutate={}", self.mutate));
@@ -727,6 +737,8 @@ pub struct MatrixPolicy {
     pub oppm: u32,
     pub oppw: usize,
     pub oppc: usize,
+    /// Own-side search / refine / prune vs the predicted opponent mix.
+    pub omown: bool,
     /// Location pool captured on the first `plan` when `top2>0` or `oppm>0`.
     t2_pool: Vec<LocId>,
     /// Last opponent-view prediction (plans, mix, payoffs) for tests / top2.
@@ -813,6 +825,7 @@ impl MatrixPolicy {
             oppm: 0,
             oppw: 2,
             oppc: 8,
+            omown: false,
             t2_pool: Vec::new(),
             om: None,
             last_om_ms: 0.0,
@@ -923,6 +936,7 @@ impl MatrixPolicy {
         self.oppm = opts.oppm;
         self.oppw = opts.oppw;
         self.oppc = opts.oppc;
+        self.omown = opts.omown;
         self.mutate = opts.mutate;
         self.mutate_support = opts.mutate_support.max(1);
         self.mutate_cap = opts.mutate_cap;
@@ -1728,7 +1742,18 @@ impl MatrixPolicy {
             self.last_mutate_mix = mutate_mix_mass(&sources, &solved.p);
         }
         if self.oppm > 0 {
-            self.opp_model_resolve(db, me, worlds, &mine, &payoffs, &mut solved, scorer, ctx);
+            self.opp_model_resolve(
+                db,
+                me,
+                worlds,
+                &mut mine,
+                &theirs,
+                &mut payoffs,
+                &mut sources,
+                &mut solved,
+                scorer,
+                ctx,
+            );
         }
         if self.top2 > 0 {
             self.top2_resolve(
@@ -1763,7 +1788,11 @@ impl MatrixPolicy {
                 )
             }),
             Solve::Pooled => {
-                if self.pruneq {
+                if let (true, Some(om)) = (self.omown, self.om.as_ref()) {
+                    prune_plan(st, db, me, chosen, self.order, |pl| {
+                        expected_vs_q_per_world(scorer, ctx, pl, &om.plans, &om.probs)
+                    })
+                } else if self.pruneq {
                     let q_al = pooled_q_aligned(&q[0], &theirs);
                     prune_plan(st, db, me, chosen, self.order, |pl| {
                         expected_vs_q_per_world(scorer, ctx, pl, &theirs, &q_al)
@@ -1797,8 +1826,10 @@ impl MatrixPolicy {
         db: &CardDb,
         me: usize,
         worlds: &[State],
-        mine: &[Plan],
-        payoffs: &[Vec<Vec<f32>>],
+        mine: &mut Vec<Plan>,
+        theirs: &[Vec<Plan>],
+        payoffs: &mut Vec<Vec<Vec<f32>>>,
+        sources: &mut Vec<CandSource>,
         solved: &mut Solved,
         scorer: &dyn PairScorer,
         ctx: &ScoreCtx<'_>,
@@ -1831,7 +1862,13 @@ impl MatrixPolicy {
             plans.push(p.plans);
             probs.push(p.probs);
         }
-        let pp = fill_payoffs(scorer, ctx, mine, &plans);
+        let mut pp = fill_payoffs(scorer, ctx, mine, &plans);
+        if self.omown {
+            self.omown_own_rows(
+                db, me, worlds, mine, theirs, payoffs, sources, &plans, &probs, &mut pp, scorer,
+                ctx,
+            );
+        }
         let lam = self.oppm as f32 / 100.0;
         let mut a = pool_payoffs(payoffs);
         for (i, row) in a.iter_mut().enumerate() {
@@ -1857,6 +1894,83 @@ impl MatrixPolicy {
         });
     }
 
+    /// After the opponent-view prediction: up to two rounds of own candidates
+    /// scored against those predicted plays. Neighbour sample then (round 0)
+    /// one greedy climb — that rng order matches the `omfix=7` prototype.
+    fn omown_own_rows(
+        &mut self,
+        db: &CardDb,
+        me: usize,
+        worlds: &[State],
+        mine: &mut Vec<Plan>,
+        theirs: &[Vec<Plan>],
+        payoffs: &mut [Vec<Vec<f32>>],
+        sources: &mut Vec<CandSource>,
+        plans: &[Vec<Plan>],
+        probs: &[Vec<f32>],
+        pp: &mut Vec<Vec<Vec<f32>>>,
+        scorer: &dyn PairScorer,
+        ctx: &ScoreCtx<'_>,
+    ) {
+        if worlds.is_empty() {
+            return;
+        }
+        let mixw: Vec<Vec<(usize, f32)>> = probs
+            .iter()
+            .map(|p| p.iter().copied().enumerate().collect())
+            .collect();
+        let ids: Vec<usize> = (0..self.oracle_worlds.min(worlds.len()).max(1)).collect();
+        for round in 0..2 {
+            let ev = om_row_ev(pp, probs, mine.len());
+            let top = top_k_indices(&ev, 4);
+            let bases: Vec<Plan> = top.iter().map(|&i| mine[i].clone()).collect();
+            let mut cand = mutate_neighbour_pool(
+                &worlds[0],
+                db,
+                me,
+                &bases,
+                mine,
+                self.mutate_cap,
+                &mut self.rng,
+            );
+            if round == 0 {
+                let br = climb_scored_batch(&worlds[0], db, me, &mut self.rng, None, |pls| {
+                    score_us_vs_mix_many(scorer, ctx, &ids, pls, plans, &mixw)
+                });
+                if !mine.contains(&br) && !cand.contains(&br) {
+                    cand.push(br);
+                }
+            }
+            let sc = score_us_vs_mix_many(scorer, ctx, &ids, &cand, plans, &mixw);
+            let mut v: Vec<(Plan, f32)> = cand.into_iter().zip(sc).collect();
+            v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+            v.truncate(16);
+            let t: Vec<Plan> = v.into_iter().map(|x| x.0).collect();
+            let full = expected_vs_q_per_world_many(scorer, ctx, &t, plans, probs);
+            let mut v: Vec<(Plan, f32)> = t.into_iter().zip(full).collect();
+            v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+            let k = self.top2.max(1);
+            let ranked = top_k_indices(&ev, k);
+            let bar = ranked.last().map(|&i| ev[i]).unwrap_or(0.0);
+            let mut n = 0;
+            for (pl, x) in v {
+                if n >= 8 || x <= bar + 1e-3 {
+                    break;
+                }
+                add_row(scorer, ctx, mine, theirs, payoffs, pl.clone());
+                let mut tmp = Vec::new();
+                add_row(scorer, ctx, &mut tmp, plans, pp, pl);
+                if !sources.is_empty() {
+                    sources.push(CandSource::Mutate);
+                }
+                n += 1;
+            }
+            if n == 0 {
+                break;
+            }
+        }
+    }
+
     fn top2_resolve(
         &mut self,
         db: &CardDb,
@@ -1879,6 +1993,18 @@ impl MatrixPolicy {
             .iter()
             .map(|r| r.iter().zip(&q).map(|(x, y)| x * y).sum())
             .collect();
+        let row_ev = match self.om.as_ref() {
+            Some(om) if self.omown => {
+                let l = self.oppm as f32 / 100.0;
+                let e = om_row_ev(&om.payoffs, &om.probs, mine.len());
+                row_ev
+                    .iter()
+                    .zip(e)
+                    .map(|(r, e)| (1.0 - l) * r + l * e)
+                    .collect()
+            }
+            _ => row_ev,
+        };
         let col_ev: Vec<f32> = (0..q.len())
             .map(|j| (0..p.len()).map(|i| p[i] * a[i][j]).sum())
             .collect();
@@ -2360,6 +2486,18 @@ impl MatrixPolicy {
         }
         self.last_mutate_cols = added_cols;
     }
+}
+
+fn om_row_ev(pp: &[Vec<Vec<f32>>], probs: &[Vec<f32>], n: usize) -> Vec<f32> {
+    (0..n)
+        .map(|i| {
+            pp.iter()
+                .zip(probs)
+                .map(|(w, q)| w[i].iter().zip(q).map(|(a, b)| a * b).sum::<f32>())
+                .sum::<f32>()
+                / pp.len() as f32
+        })
+        .collect()
 }
 
 fn mutate_mix_mass(sources: &[CandSource], mix: &[f32]) -> f32 {
@@ -3719,6 +3857,9 @@ mod tests {
             "oppm=60",
             "oppm=100,oppw=4",
             "oppm=60,oppw=4,oppc=6",
+            "omown=1",
+            "oppm=100,omown=1",
+            "oracle=1,worlds=4,cands=12,oppm=60,omown=1,mutate=8,anchors=6",
             "oracle=1,worlds=4,cands=12,oppm=60,mutate=8,anchors=6",
             "mutate=8",
             "mutate=8,mutate_support=2,mutate_cap=10",
@@ -3798,6 +3939,16 @@ mod tests {
         assert_eq!(omw.to_string(), "oppm=60,oppw=4,oppc=6");
         let e = MatrixOptions::parse("oppm=101").unwrap_err();
         assert!(e.contains("0..=100"), "{e}");
+        let ow = MatrixOptions::parse("omown=1").unwrap();
+        assert!(ow.omown);
+        assert_eq!(ow.to_string(), "omown=1");
+        let ow0 = MatrixOptions::parse("omown=0").unwrap();
+        assert!(!ow0.omown);
+        assert_eq!(ow0.to_string(), "");
+        let owo = MatrixOptions::parse("oppm=100,omown=1").unwrap();
+        assert_eq!(owo.oppm, 100);
+        assert!(owo.omown);
+        assert_eq!(owo.to_string(), "oppm=100,omown=1");
         let m = MatrixOptions::parse("mutate=8").unwrap();
         assert_eq!(m.mutate, 8);
         assert_eq!(m.mutate_support, 4);

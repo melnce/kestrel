@@ -75,6 +75,7 @@ function parFields(): {
   top2: boolean;
   top2Off: boolean;
   oppm?: number;
+  omown?: number;
   forceOff: boolean;
   blockHelpers: boolean;
   hangWorlds: boolean;
@@ -93,6 +94,7 @@ function parFields(): {
     __kestrelFailOm?: boolean;
     __kestrelTop2?: boolean;
     __kestrelOppm?: number;
+    __kestrelOmown?: number;
     __kestrelHangMs?: number;
   };
   const top2 = flags.top2 || !!w.__kestrelTop2;
@@ -101,12 +103,17 @@ function parFields(): {
     typeof w.__kestrelOppm === "number" && Number.isFinite(w.__kestrelOppm)
       ? w.__kestrelOppm
       : flags.oppm;
+  const omown =
+    typeof w.__kestrelOmown === "number" && Number.isFinite(w.__kestrelOmown)
+      ? w.__kestrelOmown
+      : flags.omown;
   return {
     helpers: w.__kestrelHelpers ?? flags.helpers,
     large: flags.large,
     top2,
     top2Off: flags.top2Off && !top2,
     oppm,
+    omown,
     forceOff: flags.forceOff,
     blockHelpers: flags.blockHelpers || !!w.__kestrelBlockHelpers,
     hangWorlds: !!w.__kestrelHangWorlds,

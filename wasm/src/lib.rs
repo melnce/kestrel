@@ -59,7 +59,8 @@ const PAR_USES_LARGE_OPTS: bool = false;
 /// `?top2=0` turns top2 off; `?top2=1` forces it. Coach and mulligan stay on
 /// [`STRONGEST_OPTS`]. `?oppm=P` (0..=100) replaces `oppm=` in the live
 /// string (or appends if missing). `?oppm=0` drops `oppm=` so the string
-/// plays without opponent-view mix.
+/// plays without opponent-view mix. `?omown=1` / `?omown=0` overlay
+/// `omown=` the same way; live options stay off.
 const PAR_USES_TOP2: bool = true;
 /// Large options need this many live helpers (plus the coordinator) when
 /// [`PAR_USES_LARGE_OPTS`] is on. `?bigsearch=1` bypasses the gate.
@@ -710,20 +711,33 @@ fn strongest_opts() -> String {
         par::helpers(),
         par::skip_top2(),
     );
-    overlay_oppm(base, par::oppm_requested())
+    overlay_omown(
+        &overlay_oppm(base, par::oppm_requested()),
+        par::omown_requested(),
+    )
 }
 
 /// Apply `?oppm=P` to a live options string. Replaces an existing `oppm=`
 /// instead of appending a second one. `P=0` strips `oppm=` so the spec plays
 /// without opponent-view mix (`oppm=0` is bit-identical to omitted).
 fn overlay_oppm(base: &str, requested: Option<u32>) -> String {
+    overlay_csv_key(base, "oppm", requested)
+}
+
+/// Apply `?omown=0|1`. `1` replaces or appends `omown=1`; `0` strips `omown=`.
+fn overlay_omown(base: &str, requested: Option<u32>) -> String {
+    overlay_csv_key(base, "omown", requested)
+}
+
+fn overlay_csv_key(base: &str, key: &str, requested: Option<u32>) -> String {
+    let prefix = format!("{key}=");
     let Some(p) = requested else {
         return base.to_string();
     };
     if p == 0 {
         return base
             .split(',')
-            .filter(|k| !k.is_empty() && !k.starts_with("oppm="))
+            .filter(|k| !k.is_empty() && !k.starts_with(&prefix))
             .collect::<Vec<_>>()
             .join(",");
     }
@@ -733,15 +747,15 @@ fn overlay_oppm(base: &str, requested: Option<u32>) -> String {
         if k.is_empty() {
             continue;
         }
-        if k.starts_with("oppm=") {
-            out.push(format!("oppm={p}"));
+        if k.starts_with(&prefix) {
+            out.push(format!("{key}={p}"));
             replaced = true;
         } else {
             out.push(k.to_string());
         }
     }
     if !replaced {
-        out.push(format!("oppm={p}"));
+        out.push(format!("{key}={p}"));
     }
     out.join(",")
 }
@@ -1918,6 +1932,29 @@ mod tests {
             "clearing the query restores live oppm=100: {}",
             strongest_opts()
         );
+        par::set_search_omown(1);
+        let with_own = strongest_opts();
+        assert!(
+            with_own.contains("omown=1"),
+            "query omown=1 appends: {with_own}"
+        );
+        assert!(
+            with_own.contains("oppm=100"),
+            "omown overlay must keep live oppm: {with_own}"
+        );
+        assert_eq!(with_own.matches("omown=").count(), 1, "{with_own}");
+        par::set_search_omown(0);
+        let own0 = strongest_opts();
+        assert!(
+            !own0.contains("omown="),
+            "?omown=0 plays without omown=: {own0}"
+        );
+        par::set_search_omown(-1);
+        assert!(
+            !strongest_opts().contains("omown="),
+            "clearing omown leaves live opts off: {}",
+            strongest_opts()
+        );
     }
 
     #[test]
@@ -1938,7 +1975,10 @@ mod tests {
             overlay_oppm("oracle=2,mull=256", Some(60)),
             "oracle=2,mull=256,oppm=60"
         );
-        assert_eq!(overlay_oppm("oracle=2,mull=256", Some(0)), "oracle=2,mull=256");
+        assert_eq!(
+            overlay_oppm("oracle=2,mull=256", Some(0)),
+            "oracle=2,mull=256"
+        );
         let stripped = overlay_oppm(STRONGEST_OPTS_TOP2, Some(0));
         assert!(
             !stripped.contains("oppm="),
@@ -1952,6 +1992,36 @@ mod tests {
         assert!(!replaced.contains("oppm=100"));
     }
 
+    #[test]
+    fn overlay_omown_replaces_or_strips() {
+        assert_eq!(
+            overlay_omown("oracle=2,oppm=100,mull=256", None),
+            "oracle=2,oppm=100,mull=256"
+        );
+        assert_eq!(
+            overlay_omown("oracle=2,oppm=100,mull=256", Some(1)),
+            "oracle=2,oppm=100,mull=256,omown=1"
+        );
+        assert_eq!(
+            overlay_omown("oracle=2,oppm=100,omown=1,mull=256", Some(0)),
+            "oracle=2,oppm=100,mull=256"
+        );
+        assert_eq!(
+            overlay_omown("oracle=2,oppm=100,omown=1,mull=256", Some(1)),
+            "oracle=2,oppm=100,omown=1,mull=256"
+        );
+        let live = overlay_omown(STRONGEST_OPTS_TOP2, Some(1));
+        assert!(live.contains("omown=1"), "{live}");
+        assert_eq!(live.matches("omown=").count(), 1);
+        assert!(live.contains("oppm=100"));
+        let spec = PolicySpec::parse(&format!("matrix@{live}")).unwrap();
+        let o = spec.matrix_options().unwrap();
+        assert!(o.omown);
+        assert_eq!(o.oppm, 100);
+        let stripped = overlay_omown(live.as_str(), Some(0));
+        assert!(!stripped.contains("omown="), "{stripped}");
+    }
+
     /// Sandbox ships `wasm/nets/strongest.json` at build time; a parse failure
     /// silently falls back to plain matrix (see `strongest_spec_parses_like_matchup`).
     #[test]
@@ -1963,11 +2033,7 @@ mod tests {
         assert!(!bytes.is_empty(), "bundled net should not be empty");
         let net = strongest_net()
             .expect("bundled strongest net should parse and load, not fall back to matrix");
-        assert_eq!(
-            net.kind,
-            ArchKind::Set,
-            "sandbox net uses set architecture"
-        );
+        assert_eq!(net.kind, ArchKind::Set, "sandbox net uses set architecture");
         assert_eq!(
             net.layout_version, 4,
             "sandbox net uses encoding layout v4 (full view)"
@@ -2566,20 +2632,21 @@ mod tests {
             rng_seed += 1;
         }
         assert!(cases.len() >= 4, "could not collect oppm no-peek cases");
-        for oppm in [60u32, 100] {
-            let spec = format!(
-                "matrix@oracle=1,worlds=2,cands=6,anchors=4,mutate=2,oppm={oppm},oppw=1,oppc=4"
-            );
+        for spec in [
+            "matrix@oracle=1,worlds=2,cands=6,anchors=4,mutate=2,oppm=60,oppw=1,oppc=4",
+            "matrix@oracle=1,worlds=2,cands=6,anchors=4,mutate=2,oppm=100,oppw=1,oppc=4",
+            "matrix@oracle=1,worlds=2,cands=6,anchors=4,mutate=2,oppm=100,omown=1,oppw=1,oppc=4",
+        ] {
             for (g, hidden, seed) in &cases {
                 let plan_seed = 20_000 + *seed;
                 let mut g2 = g.clone();
                 g2.state = hidden.clone();
-                let a = g.bot_plan(&spec, 0, plan_seed).unwrap();
+                let a = g.bot_plan(spec, 0, plan_seed).unwrap();
                 let sa = last_search_json();
-                let b = g2.bot_plan(&spec, 0, plan_seed).unwrap();
+                let b = g2.bot_plan(spec, 0, plan_seed).unwrap();
                 let sb = last_search_json();
-                assert_eq!(a, b, "oppm={oppm} seed {seed} plan peeked");
-                assert_eq!(sa, sb, "oppm={oppm} seed {seed} mix peeked");
+                assert_eq!(a, b, "{spec} seed {seed} plan peeked");
+                assert_eq!(sa, sb, "{spec} seed {seed} mix peeked");
             }
         }
     }
