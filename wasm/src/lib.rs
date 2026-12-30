@@ -28,10 +28,16 @@ const APPLY_INFO_MASK: bool = true;
 const STRONGEST_OPTS: &str = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256";
 /// Larger search (~4× pairs). Off in this PR unless `?bigsearch=1` forces it.
 const STRONGEST_OPTS_PAR: &str = "oracle=2,worlds=16,cands=64,anchors=32,mutate=8,mull=256";
-/// Today's options plus a next-round refine of the top mix cells in all 24
-/// sampled worlds, one sub-world each (`top2sw=1`).
+/// Today's options plus a next-round refine of the top mix cells in all 64
+/// sampled worlds, one sub-world each (`top2sw=1`), with `oppm=100`.
+/// Live-setting match vs previous live (sibD_big_rank + sibD_big_rank50,
+/// `worlds=24,top2w=24`), closed lists, `decks/meta`, first 2,450 of 2,900:
+/// 1,342–1,107 with 1 draw, 1,225 pairs, pair score 0.5480 [0.5312, 0.5647],
+/// +33.4 Elo [+21.7, +45.2], native 0.96× / browser 0.94× at 4 helpers.
+/// Last 450 games cannot change the verdict. Card data before 0.9.1
+/// (commit 4cce92b).
 const STRONGEST_OPTS_TOP2: &str =
-    "oracle=2,worlds=24,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=24,top2sw=1";
+    "oracle=2,worlds=64,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=64,top2sw=1,oppm=100";
 /// Flip to true (one line) after the large setting's strength test finishes.
 const PAR_USES_LARGE_OPTS: bool = false;
 /// On after a paired test of `top2=5,top2w=3` vs today's options (538–461 /
@@ -42,10 +48,18 @@ const PAR_USES_LARGE_OPTS: bool = false;
 /// 0.5379], +15.3 Elo [+4.3, +26.4], about 2.2× native / about 2.3× browser.
 /// Pair alone vs sibD_big at worlds=4,cands=24,anchors=12, open lists, 8,000
 /// games: 4,090–3,905 with 5 draws, +8.0 Elo [+1.7, +14.4].
+/// Live-setting match of [`STRONGEST_OPTS_TOP2`] + sibD_dist vs previous
+/// live (sibD_big_rank + sibD_big_rank50, worlds=24,top2w=24): 1,342–1,107
+/// with 1 draw over first 2,450 of 2,900, 1,225 pairs, pair score 0.5480
+/// [0.5312, 0.5647], +33.4 Elo [+21.7, +45.2], native 0.96× / browser
+/// 0.94× at 4 helpers. Last 450 cannot change the verdict. Card data
+/// before 0.9.1 (commit 4cce92b).
 /// With this flag on, every strongest plan uses [`STRONGEST_OPTS_TOP2`],
 /// including 0 helpers / no SharedArrayBuffer (inline in the bot worker).
 /// `?top2=0` turns top2 off; `?top2=1` forces it. Coach and mulligan stay on
-/// [`STRONGEST_OPTS`].
+/// [`STRONGEST_OPTS`]. `?oppm=P` (0..=100) replaces `oppm=` in the live
+/// string (or appends if missing). `?oppm=0` drops `oppm=` so the string
+/// plays without opponent-view mix.
 const PAR_USES_TOP2: bool = true;
 /// Large options need this many live helpers (plus the coordinator) when
 /// [`PAR_USES_LARGE_OPTS`] is on. `?bigsearch=1` bypasses the gate.
@@ -511,7 +525,24 @@ impl Inner {
                 }
             }
             "strongest" => self.strongest_play_plan(p, seed, strongest_net(), strongest_pnet())?,
-            other => return Err(format!("unknown policy {other}")),
+            other => {
+                let spec =
+                    PolicySpec::parse(other).map_err(|_| format!("unknown policy {other}"))?;
+                let PolicySpec::Matrix(opts) = spec else {
+                    return Err(format!("unknown policy {other}"));
+                };
+                let st = policy_state(&self.state, p, seed, self.deck_info);
+                let mut pol = MatrixPolicy::new(seed);
+                pol.deck_info = self.deck_info;
+                pol.apply_options(&opts);
+                if self.deck_info == DeckInfo::Closed {
+                    pol = pol.with_prior(sandbox_prior().clone());
+                }
+                pol.set_scorer(par::wasm_scorer());
+                let plan = pol.plan(&st, db(), p, &self.loc_pool);
+                remember_search(&pol, &plan);
+                plan
+            }
         };
         serde_json::to_string(&plan).map_err(|e| e.to_string())
     }
@@ -533,7 +564,7 @@ impl Inner {
         net: Option<Arc<ValueNet>>,
         pnet: Option<Arc<PolicyNet>>,
     ) -> Result<Plan, String> {
-        self.strongest_plan_with(p, seed, net, pnet, strongest_opts())
+        self.strongest_plan_with(p, seed, net, pnet, &strongest_opts())
     }
 
     fn strongest_plan_with(
@@ -669,8 +700,8 @@ fn choose_strongest_opts(
     STRONGEST_OPTS
 }
 
-fn strongest_opts() -> &'static str {
-    choose_strongest_opts(
+fn strongest_opts() -> String {
+    let base = choose_strongest_opts(
         PAR_USES_LARGE_OPTS,
         par::large_requested(),
         PAR_USES_TOP2,
@@ -678,7 +709,41 @@ fn strongest_opts() -> &'static str {
         par::par_active(),
         par::helpers(),
         par::skip_top2(),
-    )
+    );
+    overlay_oppm(base, par::oppm_requested())
+}
+
+/// Apply `?oppm=P` to a live options string. Replaces an existing `oppm=`
+/// instead of appending a second one. `P=0` strips `oppm=` so the spec plays
+/// without opponent-view mix (`oppm=0` is bit-identical to omitted).
+fn overlay_oppm(base: &str, requested: Option<u32>) -> String {
+    let Some(p) = requested else {
+        return base.to_string();
+    };
+    if p == 0 {
+        return base
+            .split(',')
+            .filter(|k| !k.is_empty() && !k.starts_with("oppm="))
+            .collect::<Vec<_>>()
+            .join(",");
+    }
+    let mut replaced = false;
+    let mut out: Vec<String> = Vec::new();
+    for k in base.split(',') {
+        if k.is_empty() {
+            continue;
+        }
+        if k.starts_with("oppm=") {
+            out.push(format!("oppm={p}"));
+            replaced = true;
+        } else {
+            out.push(k.to_string());
+        }
+    }
+    if !replaced {
+        out.push(format!("oppm={p}"));
+    }
+    out.join(",")
 }
 
 #[cfg(test)]
@@ -694,7 +759,7 @@ fn strongest_spec_for(has_net: bool) -> String {
 /// Options string the sandbox strongest bot will use (for the worker log line).
 #[wasm_bindgen(js_name = strongestOpts)]
 pub fn strongest_opts_js() -> String {
-    strongest_opts().to_string()
+    strongest_opts()
 }
 
 pub(crate) fn policy_state(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> State {
@@ -1759,7 +1824,15 @@ mod tests {
             "large flag without helpers stays on today's options"
         );
         assert_eq!(
-            choose_strongest_opts(true, false, false, false, true, MIN_HELPERS_LARGE - 1, false),
+            choose_strongest_opts(
+                true,
+                false,
+                false,
+                false,
+                true,
+                MIN_HELPERS_LARGE - 1,
+                false
+            ),
             STRONGEST_OPTS
         );
         assert_eq!(
@@ -1806,10 +1879,77 @@ mod tests {
         );
         let t2 = PolicySpec::parse(&format!("matrix@{STRONGEST_OPTS_TOP2}")).unwrap();
         let t2o = t2.matrix_options().unwrap();
-        assert_eq!(t2o.worlds, Some(24));
+        assert_eq!(t2o.worlds, Some(64));
         assert_eq!(t2o.top2, 5);
-        assert_eq!(t2o.top2w, 24);
+        assert_eq!(t2o.top2w, 64);
         assert_eq!(t2o.top2sw, 1);
+        assert_eq!(t2o.oppm, 100);
+        assert!(
+            STRONGEST_OPTS_TOP2.contains("oppm=100"),
+            "STRONGEST_OPTS_TOP2 ships oppm=100"
+        );
+        assert_eq!(
+            STRONGEST_OPTS_TOP2.matches("oppm=").count(),
+            1,
+            "live string has one oppm="
+        );
+        par::set_search_oppm(60);
+        let with60 = strongest_opts();
+        assert!(
+            with60.contains("oppm=60"),
+            "query oppm replaces live opts: {with60}"
+        );
+        assert!(
+            !with60.contains("oppm=100"),
+            "query must not leave a second oppm=: {with60}"
+        );
+        assert_eq!(with60.matches("oppm=").count(), 1, "{with60}");
+        par::set_search_oppm(0);
+        let with0 = strongest_opts();
+        assert!(
+            !with0.contains("oppm="),
+            "?oppm=0 plays without oppm=: {with0}"
+        );
+        let spec0 = PolicySpec::parse(&format!("matrix@{with0}")).unwrap();
+        assert_eq!(spec0.matrix_options().unwrap().oppm, 0);
+        par::set_search_oppm(-1);
+        assert!(
+            strongest_opts().contains("oppm=100"),
+            "clearing the query restores live oppm=100: {}",
+            strongest_opts()
+        );
+    }
+
+    #[test]
+    fn overlay_oppm_replaces_or_strips() {
+        assert_eq!(
+            overlay_oppm("oracle=2,oppm=100,mull=256", None),
+            "oracle=2,oppm=100,mull=256"
+        );
+        assert_eq!(
+            overlay_oppm("oracle=2,oppm=100,mull=256", Some(60)),
+            "oracle=2,oppm=60,mull=256"
+        );
+        assert_eq!(
+            overlay_oppm("oracle=2,oppm=100,mull=256", Some(0)),
+            "oracle=2,mull=256"
+        );
+        assert_eq!(
+            overlay_oppm("oracle=2,mull=256", Some(60)),
+            "oracle=2,mull=256,oppm=60"
+        );
+        assert_eq!(overlay_oppm("oracle=2,mull=256", Some(0)), "oracle=2,mull=256");
+        let stripped = overlay_oppm(STRONGEST_OPTS_TOP2, Some(0));
+        assert!(
+            !stripped.contains("oppm="),
+            "?oppm=0 must drop oppm= from live: {stripped}"
+        );
+        let spec = PolicySpec::parse(&format!("matrix@{stripped}")).unwrap();
+        assert_eq!(spec.matrix_options().unwrap().oppm, 0);
+        let replaced = overlay_oppm(STRONGEST_OPTS_TOP2, Some(40));
+        assert_eq!(replaced.matches("oppm=").count(), 1);
+        assert!(replaced.contains("oppm=40"));
+        assert!(!replaced.contains("oppm=100"));
     }
 
     /// Sandbox ships `wasm/nets/strongest.json` at build time; a parse failure
@@ -1826,26 +1966,26 @@ mod tests {
         assert_eq!(
             net.kind,
             ArchKind::Set,
-            "sandbox ensemble uses set architecture"
+            "sandbox net uses set architecture"
         );
         assert_eq!(
             net.layout_version, 4,
-            "sandbox ensemble uses encoding layout v4 (full view)"
+            "sandbox net uses encoding layout v4 (full view)"
         );
-        assert_eq!(
-            net.members.len(),
-            2,
-            "bundled net is sibD_big_rank + sibD_big_rank50"
+        assert!(
+            net.members.is_empty() || net.members.len() == 1,
+            "bundled net is the single sibD_dist member, got {}",
+            net.members.len()
         );
         assert_eq!(
             net.residual_base,
             kestrel_engine::bot::eval::EvalVersion::V1,
-            "ensemble residual_base (member 0)"
+            "sibD_dist residual_base"
         );
         assert_eq!(
             net.meta.get("full_view").and_then(|v| v.as_bool()),
             Some(true),
-            "ensemble members were trained --full-view"
+            "sibD_dist was trained --full-view"
         );
         let spec_s = strongest_spec();
         assert!(
@@ -2410,6 +2550,38 @@ mod tests {
             strongest_ok, 30,
             "strongest no-peek {strongest_ok}/30 (APPLY_INFO_MASK={APPLY_INFO_MASK})"
         );
+    }
+
+    #[test]
+    fn no_peek_oppm_ignores_hidden_info() {
+        let mut rng_seed = 1u64;
+        let mut cases = Vec::new();
+        while cases.len() < 8 && rng_seed < 200 {
+            if let Some(g) = play_to_midgame(rng_seed, 2, 4) {
+                let mut hidden = g.state.clone();
+                if perturb_hidden_p0(&mut hidden) {
+                    cases.push((g, hidden, rng_seed));
+                }
+            }
+            rng_seed += 1;
+        }
+        assert!(cases.len() >= 4, "could not collect oppm no-peek cases");
+        for oppm in [60u32, 100] {
+            let spec = format!(
+                "matrix@oracle=1,worlds=2,cands=6,anchors=4,mutate=2,oppm={oppm},oppw=1,oppc=4"
+            );
+            for (g, hidden, seed) in &cases {
+                let plan_seed = 20_000 + *seed;
+                let mut g2 = g.clone();
+                g2.state = hidden.clone();
+                let a = g.bot_plan(&spec, 0, plan_seed).unwrap();
+                let sa = last_search_json();
+                let b = g2.bot_plan(&spec, 0, plan_seed).unwrap();
+                let sb = last_search_json();
+                assert_eq!(a, b, "oppm={oppm} seed {seed} plan peeked");
+                assert_eq!(sa, sb, "oppm={oppm} seed {seed} mix peeked");
+            }
+        }
     }
 
     #[test]

@@ -61,21 +61,24 @@ pub use hidden::{
     LIST_MISMATCH_DECAY, SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS, SLOT_REPLACE_P,
 };
 pub use matrix::{
-    leaf_subsearch_value, regret_matching, Cstats, MatrixOptions, MatrixPolicy, Solve,
+    leaf_subsearch_value, regret_matching, Cstats, MatrixOptions, MatrixPolicy, OppModel, Solve,
 };
 pub use mutate::{mutate_neighbour_pool, mutate_neighbours, NeighbourKind};
 pub use net::{ArchKind, SharedNet, ValueNet};
 pub use par::parallel_map;
 pub use pnet::{encode_policy_play, PolicyNet, POLICY_DENSE_LEN, POLICY_IDS_LEN};
 pub use score::{
-    group_leaf_jobs, inline_scorer, payoff_me, resolve_leaf_state, score_jobs_inline,
-    score_leaves_inline, InlineScorer, LeafSearchCtx, LeafSearchJob, PairScorer, ScoreCtx,
+    group_leaf_jobs, inline_scorer, last_predict_ms, payoff_me, predict_one, predict_opp_inline,
+    resolve_leaf_state, score_jobs_inline, score_leaves_inline, set_last_predict_ms, InlineScorer,
+    LeafSearchCtx, LeafSearchJob, OppModelCtx, OppModelJob, OppPrediction, PairScorer, ScoreCtx,
     ScoreJob, SwapScorer, ThreadScorer,
 };
 pub use siblings::{exact_leaf_value, parse_siblings_spec, SibRootRecord, SibSample};
 pub use wire::{
-    decode_complete, decode_jobs, decode_leaf_jobs, decode_worlds, encode_complete, encode_jobs,
-    encode_leaf_jobs, encode_worlds, is_leaf_jobs, EncodedLeaf, JobsBlob, LeafJobsBlob, WorldsBlob,
+    decode_complete, decode_jobs, decode_leaf_jobs, decode_om_jobs, decode_prediction,
+    decode_worlds, encode_complete, encode_jobs, encode_leaf_jobs, encode_om_jobs,
+    encode_prediction, encode_worlds, encoded_intern_len, is_leaf_jobs, is_om_jobs, EncodedLeaf,
+    JobsBlob, LeafJobsBlob, OppJobsBlob, WorldsBlob,
 };
 
 /// A player: mulligan mask, then a plan each round, from `me`'s information.
@@ -523,6 +526,10 @@ mod policy_spec_tests {
         round_trip("matrix@top2=5,top2w=4");
         round_trip("matrix@top2=5,top2w=4,top2c=6,top2sw=3,top2mix=0.5");
         round_trip("matrix@oracle=2,worlds=8,cands=32,mull=256,top2=5,mutate=8,anchors=16");
+        round_trip("matrix@oppm=60");
+        round_trip("matrix@oppm=100,oppw=4");
+        round_trip("matrix@oppm=60,oppw=4,oppc=6");
+        round_trip("matrix@oracle=1,worlds=4,cands=12,oppm=60,mutate=8,anchors=6");
         round_trip("matrix@mutate=8");
         round_trip("matrix@mutate=8,mutate_support=2,mutate_cap=10");
         round_trip("matrix@mutate=8,mutate_opp=0");
@@ -558,6 +565,9 @@ mod policy_spec_tests {
         assert_eq!(opts.top2c, 8);
         assert_eq!(opts.top2sw, 2);
         assert_eq!(opts.top2mix, 1.0);
+        assert_eq!(opts.oppm, 0);
+        assert_eq!(opts.oppw, 2);
+        assert_eq!(opts.oppc, 8);
         assert_eq!(opts.mutate, 0);
         assert_eq!(opts.mutate_support, 4);
         assert_eq!(opts.mutate_cap, 128);

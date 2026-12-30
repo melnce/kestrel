@@ -262,6 +262,137 @@ fn matrix_does_not_peek() {
     }
 }
 
+/// `oppm` must not peek at the opponent's real hidden cards either.
+#[test]
+fn matrix_oppm_does_not_peek() {
+    let (db, decks, pool) = load();
+    let me = 0;
+    let opp = 1;
+    for oppm in [60u32, 100] {
+        for seed in 1u64..11 {
+            let st = opening(&db, decks.clone(), pool.clone(), seed);
+            let mut hidden = st.clone();
+            scramble_hidden(&mut hidden, opp, &pool, seed.wrapping_mul(17) + 3);
+            let opts = MatrixOptions::parse(&format!("oppm={oppm},oppw=1,oppc=4")).unwrap();
+            let mut a = test_matrix(1000 + seed);
+            a.deck_info = DeckInfo::Closed;
+            a.apply_options(&opts);
+            let mut b = test_matrix(1000 + seed);
+            b.deck_info = DeckInfo::Closed;
+            b.apply_options(&opts);
+            let pa = a.plan(&st, &db, me, &pool);
+            let mix_a = a.last_mix();
+            let pb = b.plan(&hidden, &db, me, &pool);
+            let mix_b = b.last_mix();
+            assert_eq!(pa, pb, "oppm={oppm} seed {seed}: plan peeked?");
+            assert_eq!(mix_a, mix_b, "oppm={oppm} seed {seed}: mix peeked?");
+        }
+    }
+}
+
+/// Permute unknown cards in `p`'s hand only. The seen set, deck, locations, and rng stay put.
+fn scramble_secret_hand(st: &mut State, p: usize, seed: u64) -> bool {
+    let unknown: Vec<usize> = st.players[p]
+        .hand
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| unknown_hand_card(st, p, h))
+        .map(|(i, _)| i)
+        .collect();
+    if unknown.len() < 2 {
+        return false;
+    }
+    let rot = (seed as usize % (unknown.len() - 1)) + 1;
+    let cards: Vec<CardId> = unknown
+        .iter()
+        .map(|&i| st.players[p].hand[i].card)
+        .collect();
+    if cards.iter().all(|&c| c == cards[0]) {
+        return false;
+    }
+    for (k, &idx) in unknown.iter().enumerate() {
+        st.players[p].hand[idx].card = cards[(k + rot) % cards.len()];
+    }
+    true
+}
+
+/// Predicted mixes may use only the sampled world: our real secret cards
+/// (unknown to the opponent) must not change them.
+#[test]
+fn oppm_prediction_ignores_our_secret_hand() {
+    use kestrel_engine::bot::{determinize, predict_one, OppModelCtx, OppModelJob};
+    let (db, decks, pool) = load();
+    let me = 0;
+    let opp = 1;
+    let prior = OppPrior::from_db(&db);
+    let weights = EvalWeights::v2();
+    let mut n = 0u32;
+    for seed in 1u64..21 {
+        let st = opening(&db, decks.clone(), pool.clone(), seed);
+        let mut rng = Rng::new(9_000 + seed);
+        let world = determinize(
+            &st,
+            &db,
+            me,
+            &pool,
+            &mut rng,
+            DeckInfo::Closed,
+            Some(&prior),
+        );
+        let mut secret = world.clone();
+        if !scramble_secret_hand(&mut secret, me, seed.wrapping_mul(31) + 7) {
+            continue;
+        }
+        n += 1;
+        assert_ne!(
+            secret.players[me].hand, world.players[me].hand,
+            "seed {seed}: scramble should change our hidden hand"
+        );
+        assert_eq!(secret.players[opp].hand, world.players[opp].hand);
+        assert_eq!(secret.rng, world.rng);
+        assert_eq!(secret.locations, world.locations);
+        let job = OppModelJob {
+            world: 0,
+            seed: 11_000 + seed,
+        };
+        let worlds_a = [world];
+        let worlds_b = [secret];
+        let ctx_a = OppModelCtx {
+            worlds: &worlds_a,
+            db: &db,
+            opp,
+            loc_pool: &pool,
+            weights: &weights,
+            net: None,
+            deck_info: DeckInfo::Closed,
+            prior: Some(&prior),
+            oppw: 1,
+            oppc: 4,
+        };
+        let ctx_b = OppModelCtx {
+            worlds: &worlds_b,
+            db: &db,
+            opp,
+            loc_pool: &pool,
+            weights: &weights,
+            net: None,
+            deck_info: DeckInfo::Closed,
+            prior: Some(&prior),
+            oppw: 1,
+            oppc: 4,
+        };
+        let a = predict_one(&ctx_a, &job);
+        let b = predict_one(&ctx_b, &job);
+        assert_eq!(a.plans, b.plans, "seed {seed}: predicted plans leaked");
+        assert_eq!(
+            a.probs.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+            b.probs.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+            "seed {seed}: predicted mix leaked"
+        );
+    }
+    assert!(n >= 5, "need several secret-hand scrambles, got {n}");
+}
+
 /// Default `MatrixPolicy` (pooled, no oracle) must keep the plans recorded
 /// on `origin/main` for these opening states.
 /// Uniform-draw proof (local `UNIFORM_LOCATION_DRAW = true`, not committed):

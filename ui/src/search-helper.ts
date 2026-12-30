@@ -1,11 +1,21 @@
 import init, {
   parLoadJobs,
   parLoadLeafJobs,
+  parLoadOppJobs,
   parScoreOneLeaf,
+  parScoreOneOpp,
   parScoreRange,
   parSetWorlds,
 } from "../pkg/kestrel_wasm.js";
-import { HEADER_INTS, OFF, stealLoop, stealLoopLeaves } from "./par.ts";
+import {
+  HEADER_INTS,
+  OFF,
+  OM_SLOT,
+  omPayloadStart,
+  stealLoop,
+  stealLoopLeaves,
+  stealLoopOm,
+} from "./par.ts";
 
 type InitMsg = { type: "init"; module: WebAssembly.Module };
 type WorldsMsg = {
@@ -15,7 +25,13 @@ type WorldsMsg = {
   hang?: boolean;
   fail?: boolean;
 };
-type JobsMsg = { type: "jobs"; sab: SharedArrayBuffer; jobs: ArrayBuffer };
+type JobsMsg = {
+  type: "jobs";
+  sab: SharedArrayBuffer;
+  jobs: ArrayBuffer;
+  hang?: boolean;
+  fail?: boolean;
+};
 type DieMsg = { type: "die" };
 type Msg = InitMsg | WorldsMsg | JobsMsg | DieMsg;
 
@@ -98,11 +114,36 @@ workerScope.onmessage = (ev: MessageEvent<Msg>) => {
           jobU8[1] === 0x4c &&
           jobU8[2] === 0x4a &&
           jobU8[3] === 0x31;
+        const isOm =
+          jobU8.length >= 4 &&
+          jobU8[0] === 0x4b &&
+          jobU8[1] === 0x4f &&
+          jobU8[2] === 0x4d &&
+          jobU8[3] === 0x31;
+        if (isOm && msg.hang) {
+          await new Promise<void>(() => {
+            /* test hook: never finish the opponent-model batch */
+          });
+        }
+        if (isOm && msg.fail) throw new Error("test fail om");
         if (isLeaf) {
           parLoadLeafJobs(jobU8);
           stealLoopLeaves(
             ia,
             (i) => parScoreOneLeaf(i),
+            (idx, v) => {
+              results[idx] = v;
+              filled[idx] = 1;
+            },
+          );
+        } else if (isOm) {
+          parLoadOppJobs(jobU8);
+          const payload = new Uint8Array(msg.sab, omPayloadStart(n), n * OM_SLOT);
+          stealLoopOm(
+            ia,
+            payload,
+            OM_SLOT,
+            (i) => parScoreOneOpp(i),
             (idx, v) => {
               results[idx] = v;
               filled[idx] = 1;

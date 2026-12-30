@@ -2,6 +2,7 @@ import init, {
   Game,
   parTakeBatchStats,
   setParHooks,
+  setSearchOppm,
   setSearchPar,
   setSearchSkipTop2,
   setSearchTop2,
@@ -9,6 +10,7 @@ import init, {
 } from "../pkg/kestrel_wasm.js";
 import SearchHelper from "./search-helper.ts?worker";
 import {
+  allocOmSab,
   allocSab,
   CHUNK,
   HANG_MS,
@@ -16,6 +18,7 @@ import {
   hangTick,
   helperCount,
   OFF,
+  readOmSlot,
   waitDone,
   waitHandshake,
 } from "./par.ts";
@@ -32,10 +35,13 @@ type BotRequest = {
   large?: boolean;
   top2?: boolean;
   top2Off?: boolean;
+  oppm?: number;
   forceOff?: boolean;
   blockHelpers?: boolean;
   hangWorlds?: boolean;
   failWorlds?: boolean;
+  hangOm?: boolean;
+  failOm?: boolean;
   hangMs?: number;
 };
 
@@ -73,6 +79,17 @@ type BotResponse =
       decisions: number;
       leafJobs: number;
       leafMedian: number;
+      omJobs: number;
+      omMs: number;
+      maxJobs: number;
+      maxIntern: number;
+      maxJobsBytes: number;
+      maxWorldsBytes: number;
+      maxLeafJobs: number;
+      maxLeafBytes: number;
+      maxOmJobs: number;
+      maxOmBytes: number;
+      maxOmSlot: number;
     }
   | { id: number; ok: true; kind: "killed" }
   | { id: number; ok: false; error: string };
@@ -86,6 +103,7 @@ let mode: "par" | "inline" = "inline";
 let logged = false;
 let large = false;
 let top2 = false;
+let oppm = -1;
 let hooksOn = false;
 let queue: Promise<void> = Promise.resolve();
 let lastWait: (() => Float32Array | null) | null = null;
@@ -95,10 +113,26 @@ let failCount = 0;
 let inlineLeft = 0;
 let testHangWorlds = false;
 let testFailWorlds = false;
+let testHangOm = false;
+let testFailOm = false;
 let hangMs = HANG_MS;
+let omSlots: (Uint8Array | null)[] = [];
+let omPayload: Uint8Array | null = null;
+let omSlotSize = 0;
 let accBatchCounts: number[] = [];
 let accBatchSizes: number[] = [];
 let accLeafSizes: number[] = [];
+let accOmJobs = 0;
+let accOmMs = 0;
+let accMaxJobs = 0;
+let accMaxIntern = 0;
+let accMaxJobsBytes = 0;
+let accMaxWorldsBytes = 0;
+let accMaxLeafJobs = 0;
+let accMaxLeafBytes = 0;
+let accMaxOmJobs = 0;
+let accMaxOmBytes = 0;
+let accMaxOmSlot = 0;
 let lastRanOpts = "";
 
 const POOL_RETRY_INLINE = 5;
@@ -150,6 +184,7 @@ function terminateHelpers(): void {
   mode = "inline";
   setSearchPar(0, large, false);
   setSearchTop2(top2);
+  setSearchOppm(oppm);
 }
 
 function failPool(reason: string): void {
@@ -176,10 +211,36 @@ function median(xs: number[]): number {
 function recordPlanStats(): void {
   try {
     const raw = parTakeBatchStats();
-    const s = JSON.parse(raw) as { batches?: number; sizes?: number[]; leafSizes?: number[] };
+    const s = JSON.parse(raw) as {
+      batches?: number;
+      sizes?: number[];
+      leafSizes?: number[];
+      omJobs?: number;
+      omMs?: number;
+      maxJobs?: number;
+      maxIntern?: number;
+      maxJobsBytes?: number;
+      maxWorldsBytes?: number;
+      maxLeafJobs?: number;
+      maxLeafBytes?: number;
+      maxOmJobs?: number;
+      maxOmBytes?: number;
+      maxOmSlot?: number;
+    };
     accBatchCounts.push(s.batches ?? 0);
     if (Array.isArray(s.sizes)) accBatchSizes.push(...s.sizes);
     if (Array.isArray(s.leafSizes)) accLeafSizes.push(...s.leafSizes);
+    accOmJobs += s.omJobs ?? 0;
+    accOmMs += s.omMs ?? 0;
+    accMaxJobs = Math.max(accMaxJobs, s.maxJobs ?? 0);
+    accMaxIntern = Math.max(accMaxIntern, s.maxIntern ?? 0);
+    accMaxJobsBytes = Math.max(accMaxJobsBytes, s.maxJobsBytes ?? 0);
+    accMaxWorldsBytes = Math.max(accMaxWorldsBytes, s.maxWorldsBytes ?? 0);
+    accMaxLeafJobs = Math.max(accMaxLeafJobs, s.maxLeafJobs ?? 0);
+    accMaxLeafBytes = Math.max(accMaxLeafBytes, s.maxLeafBytes ?? 0);
+    accMaxOmJobs = Math.max(accMaxOmJobs, s.maxOmJobs ?? 0);
+    accMaxOmBytes = Math.max(accMaxOmBytes, s.maxOmBytes ?? 0);
+    accMaxOmSlot = Math.max(accMaxOmSlot, s.maxOmSlot ?? 0);
   } catch {
     /* stats are best-effort */
   }
@@ -239,6 +300,14 @@ function installHooks(): void {
     () => (stealNext ? stealNext() : -1),
     (i: number, v: number) => {
       if (writeResult) writeResult(Number(i), Number(v));
+    },
+    (i: number, bytes?: Uint8Array) => {
+      const idx = Number(i);
+      if (bytes && bytes.length) {
+        omSlots[idx] = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+        return null;
+      }
+      return omSlots[idx] ?? null;
     },
   );
 }
@@ -306,8 +375,17 @@ function startBatch(jobs: Uint8Array, n: number, specRaw?: string): () => Float3
   const nResults = spec.n ?? n;
   const nSteal = spec.steal ?? nResults;
   const leaf = spec.kind === "leaf";
-  const chunk = spec.chunk ?? (leaf ? 1 : CHUNK);
-  const { sab, ia, results, filled } = allocSab(nResults);
+  const om = spec.kind === "om";
+  const chunk = spec.chunk ?? (leaf || om ? 1 : CHUNK);
+  omSlots = om ? new Array(nResults).fill(null) : [];
+  omPayload = null;
+  omSlotSize = 0;
+  const alloc = om ? allocOmSab(nResults) : { ...allocSab(nResults), payload: null, slot: 0 };
+  const { sab, ia, results, filled } = alloc;
+  if (om) {
+    omPayload = alloc.payload;
+    omSlotSize = alloc.slot;
+  }
   Atomics.store(ia, OFF.next, 0);
   Atomics.store(ia, OFF.jobStart, 0);
   Atomics.store(ia, OFF.jobEnd, nSteal);
@@ -328,10 +406,20 @@ function startBatch(jobs: Uint8Array, n: number, specRaw?: string): () => Float3
     Atomics.add(ia, OFF.completed, 1);
   };
   const jobU8 = jobs instanceof Uint8Array ? jobs : new Uint8Array(jobs);
-  for (const w of live) {
+  for (let hi = 0; hi < live.length; hi++) {
+    const w = live[hi]!;
     try {
       const buf = jobU8.slice().buffer;
-      w.postMessage({ type: "jobs", sab, jobs: buf }, [buf]);
+      w.postMessage(
+        {
+          type: "jobs",
+          sab,
+          jobs: buf,
+          hang: om && testHangOm && hi === 0,
+          fail: om && testFailOm && hi === 0,
+        },
+        [buf],
+      );
     } catch (e) {
       console.info("kestrel search: jobs postMessage failed", String(e));
       failPool("jobs postMessage");
@@ -350,14 +438,23 @@ function startBatch(jobs: Uint8Array, n: number, specRaw?: string): () => Float3
     writeResult = null;
     if (!ok) {
       failPool("batch timeout or error");
+      omPayload = null;
       return null;
     }
     for (let i = 0; i < nResults; i++) {
       if (!filled[i]) {
         failPool("incomplete batch");
+        omPayload = null;
         return null;
       }
     }
+    if (om && omPayload) {
+      for (let i = 0; i < nResults; i++) {
+        const fromSab = readOmSlot(omPayload, omSlotSize, i);
+        if (fromSab && fromSab.length) omSlots[i] = fromSab;
+      }
+    }
+    omPayload = null;
     return results.slice();
   };
 }
@@ -377,16 +474,20 @@ async function ensureHelpers(want: number, block: boolean, consumeInline: boolea
       accBatchCounts = [];
       accBatchSizes = [];
       accLeafSizes = [];
+      accOmJobs = 0;
+      accOmMs = 0;
     }
     terminateHelpers();
     mode = "inline";
     setSearchPar(0, large, false);
     setSearchTop2(top2);
+    setSearchOppm(oppm);
     return 0;
   }
   if (helpers.length === want && helpers.every((h) => !h._dead)) {
     setSearchPar(want, large, true);
     setSearchTop2(top2);
+    setSearchOppm(oppm);
     installHooks();
     mode = "par";
     return want;
@@ -396,6 +497,8 @@ async function ensureHelpers(want: number, block: boolean, consumeInline: boolea
   accBatchCounts = [];
   accBatchSizes = [];
   accLeafSizes = [];
+  accOmJobs = 0;
+  accOmMs = 0;
   const mod = compiled ?? (await compileWasm());
   const pending: Promise<{ w: HelperWorker; ready: { ok: boolean; isolated?: boolean; error?: string } }>[] =
     [];
@@ -434,6 +537,7 @@ async function ensureHelpers(want: number, block: boolean, consumeInline: boolea
   mode = "par";
   setSearchPar(want, large, true);
   setSearchTop2(top2);
+  setSearchOppm(oppm);
   installHooks();
   return want;
 }
@@ -482,15 +586,33 @@ workerScope.onmessage = (ev: MessageEvent<BotRequest>) => {
           decisions: accBatchCounts.length,
           leafJobs: accLeafSizes.reduce((a, b) => a + b, 0),
           leafMedian: median(accLeafSizes),
+          omJobs: accOmJobs,
+          omMs: accOmMs,
+          maxJobs: accMaxJobs,
+          maxIntern: accMaxIntern,
+          maxJobsBytes: accMaxJobsBytes,
+          maxWorldsBytes: accMaxWorldsBytes,
+          maxLeafJobs: accMaxLeafJobs,
+          maxLeafBytes: accMaxLeafBytes,
+          maxOmJobs: accMaxOmJobs,
+          maxOmBytes: accMaxOmBytes,
+          maxOmSlot: accMaxOmSlot,
         });
         return;
       }
       large = !!req.large;
       top2 = !!req.top2;
       const top2Off = !!req.top2Off;
+      oppm =
+        typeof req.oppm === "number" && Number.isFinite(req.oppm) && req.oppm >= 0 && req.oppm <= 100
+          ? Math.floor(req.oppm)
+          : -1;
       setSearchTop2(top2);
+      setSearchOppm(oppm);
       testHangWorlds = !!req.hangWorlds;
       testFailWorlds = !!req.failWorlds;
+      testHangOm = !!req.hangOm;
+      testFailOm = !!req.failOm;
       hangMs =
         typeof req.hangMs === "number" && Number.isFinite(req.hangMs) && req.hangMs > 0
           ? req.hangMs

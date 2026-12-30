@@ -41,6 +41,17 @@ type Kestrel = {
     decisions: number;
     leafJobs: number;
     leafMedian: number;
+    omJobs: number;
+    omMs: number;
+    maxJobs?: number;
+    maxIntern?: number;
+    maxJobsBytes?: number;
+    maxWorldsBytes?: number;
+    maxLeafJobs?: number;
+    maxLeafBytes?: number;
+    maxOmJobs?: number;
+    maxOmBytes?: number;
+    maxOmSlot?: number;
   }>;
 };
 
@@ -111,7 +122,13 @@ test("measure botPlan strongest on 30 greedy-walk snapshots", async ({ page }) =
   }, { want: 30 });
   expect(snaps.length).toBe(30);
 
-  console.log(`bootMs=${tBoot} cores=${cores} snaps=${snaps.length} helpers=${helperSets.join(",")}`);
+  const oppmSets = (process.env.MEASURE_OPPM
+    ? process.env.MEASURE_OPPM.split(",").map(Number)
+    : [undefined]
+  ).map((v) => (v != null && Number.isFinite(v) ? Math.floor(v) : undefined));
+  console.log(
+    `bootMs=${tBoot} cores=${cores} snaps=${snaps.length} helpers=${helperSets.join(",")} oppm=${oppmSets.map((p) => p ?? "off").join(",")}`,
+  );
   const firstPlan = await page.evaluate(
     async ({ snap, seed }) => {
       const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
@@ -137,6 +154,14 @@ test("measure botPlan strongest on 30 greedy-walk snapshots", async ({ page }) =
     note: "30 greedy-walk snapshots (pigs vs Arthur, closed), then workerPlan(strongest) on those exact snaps",
   };
 
+  for (const oppm of oppmSets) {
+  const oppmKey = oppm == null ? "oppm=off" : `oppm=${oppm}`;
+  await page.evaluate((p) => {
+    const w = window as unknown as { __kestrelOppm?: number };
+    if (p == null) delete w.__kestrelOppm;
+    else w.__kestrelOppm = p;
+  }, oppm);
+  const oppmOut: Record<string, unknown> = {};
   for (const h of helperSets) {
     await page.evaluate((helpers) => {
       (window as unknown as { __kestrelHelpers?: number }).__kestrelHelpers = helpers;
@@ -154,7 +179,7 @@ test("measure botPlan strongest on 30 greedy-walk snapshots", async ({ page }) =
       );
       times.push(dt);
       if (times.length === 1 || times.length === snaps.length || times.length % 5 === 0) {
-        console.log(`helpers=${h} ${times.length}/${snaps.length} last=${dt.toFixed(0)}ms`);
+        console.log(`${oppmKey} helpers=${h} ${times.length}/${snaps.length} last=${dt.toFixed(0)}ms`);
       }
     }
     const status = await page.evaluate(async () => {
@@ -185,13 +210,19 @@ test("measure botPlan strongest on 30 greedy-walk snapshots", async ({ page }) =
       });
     }
     const leafJobsPerDecision = status.decisions > 0 ? status.leafJobs / status.decisions : 0;
-    out[`helpers=${h}`] = {
+    const wall = times.reduce((a, b) => a + b, 0);
+    oppmOut[`helpers=${h}`] = {
       ...stats(times),
       status,
       leafJobsPerDecision,
       leafMedian: status.leafMedian,
+      omJobs: status.omJobs,
+      omMs: status.omMs,
+      omShare: wall > 0 ? status.omMs / wall : 0,
       memory,
     };
+  }
+  out[oppmKey] = oppmOut;
   }
 
   const path = `/opt/cursor/artifacts/search-combo-bench-${process.env.MEASURE_LABEL ?? "branch"}.json`;
