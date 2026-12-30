@@ -233,6 +233,9 @@ pub struct MatrixOptions {
     pub top2mix: f32,
     /// Percent weight of the opponent's predicted own mix (0–100). Default 0
     /// (off). The nested search does not see our real hand.
+    /// Inside `top2` at `oracle=1,worlds=8,cands=16,anchors=8,mutate=8,top2=5,top2w=8,top2sw=1`:
+    /// `oppm=100` 811–689 over 1,500 games, +28 Elo [+13, +43], 0.38× time/move;
+    /// `oppm=60` 792–708, +19.5 Elo [+5, +34].
     pub oppm: u32,
     /// Worlds inside each opponent-view prediction. Default 2.
     pub oppw: usize,

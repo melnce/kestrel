@@ -30,6 +30,12 @@ const STRONGEST_OPTS: &str = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mul
 const STRONGEST_OPTS_PAR: &str = "oracle=2,worlds=16,cands=64,anchors=32,mutate=8,mull=256";
 /// Today's options plus a next-round refine of the top mix cells in all 64
 /// sampled worlds, one sub-world each (`top2sw=1`), with `oppm=100`.
+/// Live-setting match vs previous live (sibD_big_rank + sibD_big_rank50,
+/// `worlds=24,top2w=24`), closed lists, `decks/meta`, first 2,450 of 2,900:
+/// 1,342–1,107 with 1 draw, 1,225 pairs, pair score 0.5480 [0.5312, 0.5647],
+/// +33.4 Elo [+21.7, +45.2], native 0.96× / browser 0.94× at 4 helpers.
+/// Last 450 games cannot change the verdict. Card data before 0.9.1
+/// (commit 4cce92b).
 const STRONGEST_OPTS_TOP2: &str =
     "oracle=2,worlds=64,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=64,top2sw=1,oppm=100";
 /// Flip to true (one line) after the large setting's strength test finishes.
@@ -42,6 +48,12 @@ const PAR_USES_LARGE_OPTS: bool = false;
 /// 0.5379], +15.3 Elo [+4.3, +26.4], about 2.2× native / about 2.3× browser.
 /// Pair alone vs sibD_big at worlds=4,cands=24,anchors=12, open lists, 8,000
 /// games: 4,090–3,905 with 5 draws, +8.0 Elo [+1.7, +14.4].
+/// Live-setting match of [`STRONGEST_OPTS_TOP2`] + sibD_dist vs previous
+/// live (sibD_big_rank + sibD_big_rank50, worlds=24,top2w=24): 1,342–1,107
+/// with 1 draw over first 2,450 of 2,900, 1,225 pairs, pair score 0.5480
+/// [0.5312, 0.5647], +33.4 Elo [+21.7, +45.2], native 0.96× / browser
+/// 0.94× at 4 helpers. Last 450 cannot change the verdict. Card data
+/// before 0.9.1 (commit 4cce92b).
 /// With this flag on, every strongest plan uses [`STRONGEST_OPTS_TOP2`],
 /// including 0 helpers / no SharedArrayBuffer (inline in the bot worker).
 /// `?top2=0` turns top2 off; `?top2=1` forces it. Coach and mulligan stay on
