@@ -77,8 +77,8 @@ pub use siblings::{exact_leaf_value, parse_siblings_spec, SibRootRecord, SibSamp
 pub use wire::{
     decode_complete, decode_jobs, decode_leaf_jobs, decode_om_jobs, decode_prediction,
     decode_worlds, encode_complete, encode_jobs, encode_leaf_jobs, encode_om_jobs,
-    encode_prediction, encode_worlds, is_leaf_jobs, is_om_jobs, EncodedLeaf, JobsBlob,
-    LeafJobsBlob, OppJobsBlob, WorldsBlob,
+    encode_prediction, encode_worlds, encoded_intern_len, is_leaf_jobs, is_om_jobs, EncodedLeaf,
+    JobsBlob, LeafJobsBlob, OppJobsBlob, WorldsBlob,
 };
 
 /// A player: mulligan mask, then a plan each round, from `me`'s information.

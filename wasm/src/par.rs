@@ -6,7 +6,8 @@ use std::sync::Arc;
 use js_sys::{Float32Array, Function, Uint8Array};
 use kestrel_engine::bot::{
     decode_jobs, decode_leaf_jobs, decode_om_jobs, decode_prediction, decode_worlds, encode_jobs,
-    encode_leaf_jobs, encode_om_jobs, encode_prediction, encode_worlds, leaf_subsearch_value,
+    encode_leaf_jobs, encode_om_jobs, encode_prediction, encode_worlds, encoded_intern_len,
+    leaf_subsearch_value,
     leaf_value, payoff_me, predict_one, predict_opp_inline, resolve_leaf_state, score_jobs_inline,
     score_leaves_inline, EvalWeights, LeafJobsBlob, LeafSearchCtx, LeafSearchJob, OppJobsBlob,
     OppModelCtx, OppModelJob, OppPrediction, PairScorer, ScoreCtx, ScoreJob, WorldsBlob,
@@ -480,36 +481,6 @@ fn bump_peak(slot: &'static std::thread::LocalKey<Cell<u32>>, v: u32) {
     });
 }
 
-fn unique_plan_ptrs_pairs(jobs: &[ScoreJob<'_>]) -> u32 {
-    let mut v = Vec::new();
-    for j in jobs {
-        let a = j.mine as *const Plan as usize;
-        let b = j.theirs as *const Plan as usize;
-        if !v.contains(&a) {
-            v.push(a);
-        }
-        if !v.contains(&b) {
-            v.push(b);
-        }
-    }
-    v.len() as u32
-}
-
-fn unique_plan_ptrs_leaves(jobs: &[LeafSearchJob<'_>]) -> u32 {
-    let mut v = Vec::new();
-    for j in jobs {
-        let a = j.mine as *const Plan as usize;
-        let b = j.theirs as *const Plan as usize;
-        if !v.contains(&a) {
-            v.push(a);
-        }
-        if !v.contains(&b) {
-            v.push(b);
-        }
-    }
-    v.len() as u32
-}
-
 fn reset_decision() {
     STAT_SIZES.with(|s| s.borrow_mut().clear());
     STAT_LEAF.with(|s| s.borrow_mut().clear());
@@ -619,7 +590,6 @@ impl PairScorer for WasmPairScorer {
     fn score_pairs(&self, ctx: &ScoreCtx<'_>, jobs: &[ScoreJob<'_>]) -> Vec<f32> {
         record_batch(jobs.len());
         bump_peak(&PEAK_JOBS, jobs.len() as u32);
-        bump_peak(&PEAK_INTERN, unique_plan_ptrs_pairs(jobs));
         if !par_active() || jobs.is_empty() || jobs.len() <= SMALL_BATCH {
             return score_jobs_inline(ctx, jobs);
         }
@@ -627,6 +597,7 @@ impl PairScorer for WasmPairScorer {
         let id = DECISION.with(|c| c.get());
         let bytes = encode_jobs(jobs, id);
         bump_peak(&PEAK_JOBS_BYTES, bytes.len() as u32);
+        bump_peak(&PEAK_INTERN, encoded_intern_len(&bytes));
         let started = START.with(|c| {
             let b = c.borrow();
             let Some(f) = b.as_ref() else {
@@ -695,7 +666,6 @@ impl PairScorer for WasmPairScorer {
         record_batch(jobs.len());
         STAT_LEAF.with(|s| s.borrow_mut().push(jobs.len() as u32));
         bump_peak(&PEAK_LEAF_JOBS, jobs.len() as u32);
-        bump_peak(&PEAK_INTERN, unique_plan_ptrs_leaves(jobs));
         if !par_active() || jobs.is_empty() {
             return score_leaves_inline(ctx, jobs);
         }
@@ -705,6 +675,7 @@ impl PairScorer for WasmPairScorer {
         let id = DECISION.with(|c| c.get());
         let bytes = encode_leaf_jobs(jobs, ctx, id);
         bump_peak(&PEAK_LEAF_BYTES, bytes.len() as u32);
+        bump_peak(&PEAK_INTERN, encoded_intern_len(&bytes));
         // Hang limit is owned by `HANG_MS` in `ui/src/par.ts` (awake time, not
         // a per-kind timeout).
         let spec = format!("{{\"kind\":\"leaf\",\"n\":{n},\"steal\":{n_unique},\"chunk\":1}}");

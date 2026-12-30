@@ -4,6 +4,8 @@
 //! `planned_aside`, `face_down_hand`, and `face_down_seq`. Search worlds must
 //! round-trip those fields exactly.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::bot::eval::EvalWeights;
@@ -239,38 +241,71 @@ pub fn decode_worlds(bytes: &[u8]) -> Result<WorldsBlob, String> {
 /// An address identifies a plan only while the batch borrows it. Climb
 /// extensions and mutate neighbours are freed after the batch, so a table
 /// that outlives the batch can map a recycled address to the wrong plan.
-fn intern_plan_ptr(ptrs: &mut Vec<usize>, owned: &mut Vec<Plan>, p: &Plan) -> u16 {
-    let ptr = p as *const Plan as usize;
-    if let Some(i) = ptrs.iter().position(|&q| q == ptr) {
-        i as u16
-    } else {
-        let i = owned.len();
+/// First-seen order of `owned` matches the historical linear scan, so the
+/// encoded bytes stay identical.
+struct InternTable {
+    index: HashMap<usize, u16>,
+    owned: Vec<Plan>,
+}
+
+impl InternTable {
+    fn new() -> Self {
+        Self {
+            index: HashMap::new(),
+            owned: Vec::new(),
+        }
+    }
+
+    fn intern(&mut self, p: &Plan) -> u16 {
+        let ptr = p as *const Plan as usize;
+        if let Some(&i) = self.index.get(&ptr) {
+            return i;
+        }
+        let i = self.owned.len();
         if i > u16::MAX as usize {
             panic!("intern table has {i} plans; wire index is u16");
         }
-        ptrs.push(ptr);
-        owned.push(p.clone());
-        i as u16
+        let idx = i as u16;
+        self.index.insert(ptr, idx);
+        self.owned.push(p.clone());
+        idx
     }
+}
+
+/// Intern table length stored in a pair-jobs or leaf-jobs blob.
+pub fn encoded_intern_len(bytes: &[u8]) -> u32 {
+    if bytes.len() >= 12 && &bytes[0..4] == JOBS_MAGIC {
+        return u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+    }
+    if bytes.len() >= 13 && &bytes[0..4] == LEAF_MAGIC {
+        let mut i = 4 + 4 + 2 + 2 + 1;
+        if get_ids(bytes, &mut i).is_err() {
+            return 0;
+        }
+        if decode_prior(bytes, &mut i).is_err() {
+            return 0;
+        }
+        return get_u32(bytes, &mut i).unwrap_or(0);
+    }
+    0
 }
 
 /// Intern this batch's plans by pointer identity, then emit
 /// `(world, mine_idx, theirs_idx)` jobs. The intern table is thrown away
 /// with the call; the next batch builds a fresh one.
 pub fn encode_jobs(jobs: &[ScoreJob<'_>], decision_id: u32) -> Vec<u8> {
-    let mut ptrs = Vec::new();
-    let mut owned = Vec::new();
+    let mut intern = InternTable::new();
     let mut triples = Vec::with_capacity(jobs.len());
     for j in jobs {
-        let mi = intern_plan_ptr(&mut ptrs, &mut owned, j.mine);
-        let ti = intern_plan_ptr(&mut ptrs, &mut owned, j.theirs);
+        let mi = intern.intern(j.mine);
+        let ti = intern.intern(j.theirs);
         triples.push((j.world as u16, mi, ti));
     }
     let mut buf = Vec::new();
     buf.extend_from_slice(JOBS_MAGIC);
     put_u32(&mut buf, decision_id);
-    put_u32(&mut buf, owned.len() as u32);
-    for p in owned.iter() {
+    put_u32(&mut buf, intern.owned.len() as u32);
+    for p in intern.owned.iter() {
         let json = serde_json::to_vec(p).expect("plan json");
         put_u32(&mut buf, json.len() as u32);
         buf.extend_from_slice(&json);
@@ -434,14 +469,11 @@ pub fn encode_leaf_jobs(
     decision_id: u32,
 ) -> Vec<u8> {
     let groups = group_leaf_jobs(jobs);
-    let mut ptrs = Vec::new();
-    let mut owned = Vec::new();
-    let intern =
-        |p: &Plan, ptrs: &mut Vec<usize>, owned: &mut Vec<Plan>| intern_plan_ptr(ptrs, owned, p);
+    let mut intern = InternTable::new();
     let mut leaves = Vec::with_capacity(groups.len());
     for g in &groups {
-        let mi = intern(g.mine, &mut ptrs, &mut owned);
-        let ti = intern(g.theirs, &mut ptrs, &mut owned);
+        let mi = intern.intern(g.mine);
+        let ti = intern.intern(g.theirs);
         let seats: Vec<EncodedLeafSeat> = g
             .seats
             .iter()
@@ -464,8 +496,8 @@ pub fn encode_leaf_jobs(
     });
     put_ids(&mut buf, ctx.loc_pool);
     encode_prior(&mut buf, ctx.prior);
-    put_u32(&mut buf, owned.len() as u32);
-    for p in &owned {
+    put_u32(&mut buf, intern.owned.len() as u32);
+    for p in &intern.owned {
         let json = serde_json::to_vec(p).expect("plan json");
         put_u32(&mut buf, json.len() as u32);
         buf.extend_from_slice(&json);
@@ -668,4 +700,90 @@ pub fn decode_prediction(bytes: &[u8]) -> Result<OppPrediction, String> {
         probs.push(f32::from_le_bytes(raw.try_into().unwrap()));
     }
     Ok(OppPrediction { plans, probs })
+}
+
+#[cfg(test)]
+mod intern_tests {
+    use super::*;
+    use crate::plan::Play;
+
+    /// Historical linear scan. First-seen order must match [`InternTable`].
+    fn intern_plan_ptr_linear(ptrs: &mut Vec<usize>, owned: &mut Vec<Plan>, p: &Plan) -> u16 {
+        let ptr = p as *const Plan as usize;
+        if let Some(i) = ptrs.iter().position(|&q| q == ptr) {
+            i as u16
+        } else {
+            let i = owned.len();
+            if i > u16::MAX as usize {
+                panic!("intern table has {i} plans; wire index is u16");
+            }
+            ptrs.push(ptr);
+            owned.push(p.clone());
+            i as u16
+        }
+    }
+
+    fn encode_jobs_linear(jobs: &[ScoreJob<'_>], decision_id: u32) -> Vec<u8> {
+        let mut ptrs = Vec::new();
+        let mut owned = Vec::new();
+        let mut triples = Vec::with_capacity(jobs.len());
+        for j in jobs {
+            let mi = intern_plan_ptr_linear(&mut ptrs, &mut owned, j.mine);
+            let ti = intern_plan_ptr_linear(&mut ptrs, &mut owned, j.theirs);
+            triples.push((j.world as u16, mi, ti));
+        }
+        let mut buf = Vec::new();
+        buf.extend_from_slice(JOBS_MAGIC);
+        put_u32(&mut buf, decision_id);
+        put_u32(&mut buf, owned.len() as u32);
+        for p in owned.iter() {
+            let json = serde_json::to_vec(p).expect("plan json");
+            put_u32(&mut buf, json.len() as u32);
+            buf.extend_from_slice(&json);
+        }
+        put_u32(&mut buf, triples.len() as u32);
+        for (w, a, b) in triples {
+            put_u16(&mut buf, w);
+            put_u16(&mut buf, a);
+            put_u16(&mut buf, b);
+        }
+        buf
+    }
+
+    fn move_plan(unit: u32, l: u8, s: u8) -> Plan {
+        vec![Play::Move { unit, l, s }]
+    }
+
+    #[test]
+    fn hash_intern_bytes_match_linear_with_repeated_plans() {
+        let mine: Vec<Plan> = (0u32..32).map(|i| move_plan(i, 0, 0)).collect();
+        let theirs: Vec<Plan> = (0u32..32).map(|i| move_plan(100 + i, 1, 1)).collect();
+        let mut jobs = Vec::with_capacity(8 * 32 * 32);
+        for w in 0..8usize {
+            for i in 0..32 {
+                for j in 0..32 {
+                    jobs.push(ScoreJob {
+                        world: w,
+                        mine: &mine[i],
+                        theirs: &theirs[j],
+                    });
+                }
+            }
+        }
+        let hashed = encode_jobs(&jobs, 7);
+        let linear = encode_jobs_linear(&jobs, 7);
+        assert_eq!(
+            hashed, linear,
+            "hash intern must emit the same bytes as the linear scan"
+        );
+        assert_eq!(encoded_intern_len(&[]), 0);
+        let blob = decode_jobs(&hashed).expect("jobs");
+        assert_eq!(blob.plans.len(), 64, "32 mine + 32 theirs pointers");
+        assert_eq!(encoded_intern_len(&hashed), 64);
+        assert_eq!(blob.jobs.len(), 8 * 32 * 32);
+        // First-seen: mine[0], then theirs[0], theirs[1], …; mine[1] after all theirs.
+        assert_eq!(blob.jobs[0], (0, 0, 1));
+        assert_eq!(blob.jobs[1], (0, 0, 2));
+        assert_eq!(blob.jobs[32], (0, 33, 1));
+    }
 }
