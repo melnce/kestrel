@@ -2542,6 +2542,11 @@ fn pull_face_down_targets(
         let seq = st.face_down_seq[q][l][s];
         st.clear_face_down(q, l, s);
         st.occupy_face_down(q, t.0, t.1, hand, seq);
+        // Not a `moved` trigger (no revealed unit), but Moriarty counts it
+        // as a card that moved this round. [A49] [game data 0.9.1]
+        if !LEGACY_RULES_091A {
+            st.any_moved_this_round = true;
+        }
         check_fills(db, st, ctx.depth);
     }
 }

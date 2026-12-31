@@ -982,3 +982,47 @@ fn nottingham_snipe_on_plain_character_is_2() {
     resolve(&db, &mut st, &[play_unit(mouse, 0, 0)], &[]);
     assert_eq!(traits(&db, &st, 0, 0, 0).snipe, Some(2));
 }
+
+/// Item 18: a face-down Jabberwock pull counts as a card that moved this round.
+#[test]
+fn moriarty_counts_face_down_jabberwock_pull() {
+    let db = load_sets();
+    assert_supported(&db, "moriarty");
+    assert_supported(&db, "jabberwock");
+    let mut st = board(&db);
+    st.priority = 0;
+    put_named(&db, &mut st, 0, 1, 0, "moriarty");
+    st.players[0].mana = 10;
+    st.players[0].max_mana = 10;
+    st.players[1].mana = 10;
+    let jab = into_hand(&mut st, 0, cid(&db, "jabberwock"));
+    let bunyan = into_hand(&mut st, 1, cid(&db, "paul-bunyan"));
+    for s in 0..SPACES {
+        if st.board[1][1][s].is_none() {
+            put_named(&db, &mut st, 1, 1, s, "paul-bunyan");
+        }
+        st.board[1][1][s].as_mut().unwrap().traits.stun = true;
+    }
+    resolve(
+        &db,
+        &mut st,
+        &[play_unit(jab, 0, 0)],
+        &[play_unit(bunyan, 2, 0)],
+    );
+    assert_eq!(
+        st.board[0][0][0].as_ref().map(|u| u.card),
+        Some(cid(&db, "jabberwock")),
+        "Jabberwock entered"
+    );
+    let pulled = (0..SPACES).any(|s| {
+        st.board[1][0][s]
+            .as_ref()
+            .is_some_and(|u| u.card == cid(&db, "paul-bunyan"))
+    });
+    assert!(pulled, "face-down Bunyan was pulled to Jabberwock's location");
+    assert_eq!(
+        power(&db, &st, 0, 1, 0),
+        4,
+        "face-down pull is a card that moved this round (A49)"
+    );
+}
