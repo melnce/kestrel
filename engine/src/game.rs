@@ -348,7 +348,12 @@ fn matches_filter_inner<'a>(
         return false;
     }
     if f.other == Some(true) && self_uid == Some(u.uid) {
-        return false;
+        // Lady of the Lake's played filter is `other: true` (she does not
+        // grant Defender to herself). LEGACY restores the old self-grant so
+        // goldens with this card can be reproduced with the switch on.
+        if !(LEGACY_RULES_091A && db.card(u.card).id == "lady-of-the-lake") {
+            return false;
+        }
     }
     if hp {
         if f.damaged == Some(true) && u.damage == 0 {

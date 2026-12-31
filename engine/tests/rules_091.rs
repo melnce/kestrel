@@ -169,3 +169,33 @@ fn old_snapshot_without_planned_here_loads() {
     let back = snapshot::load(&db, &text).expect("old snapshot without planned_here");
     assert_eq!(back.planned_here, [[false; LOCATIONS]; 2]);
 }
+
+/// Item 2: Lady of the Lake does not grant Defender to herself when she is played.
+#[test]
+fn lady_of_the_lake_does_not_self_grant_defender() {
+    let db = load_sets();
+    assert_supported(&db, "lady-of-the-lake");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let h = into_hand(&mut st, 0, cid(&db, "lady-of-the-lake"));
+    resolve(&db, &mut st, &[play_unit(h, 0, 0)], &[]);
+    assert!(
+        !unit(&st, 0, 0, 0).traits.defender,
+        "Lady of the Lake does not give herself Defender"
+    );
+}
+
+/// Item 2: she still grants Defender to another Good character you play.
+#[test]
+fn lady_of_the_lake_grants_defender_to_other_good() {
+    let db = load_sets();
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "lady-of-the-lake");
+    st.players[0].mana = 10;
+    let h = into_hand(&mut st, 0, cid(&db, "shield-maiden"));
+    resolve(&db, &mut st, &[play_unit(h, 0, 1)], &[]);
+    assert!(
+        unit(&st, 0, 0, 1).traits.defender,
+        "Lady of the Lake grants Defender to another Good character"
+    );
+}

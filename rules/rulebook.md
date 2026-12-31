@@ -145,6 +145,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.43 A card added to hand by a public effect (named `addToHand`, Glass Slipper / Billy Goat Gruff creates, returned cards) is known to the opponent in `State.known_hand`. Pied Piper's pick is public because it enters the board. ASSUMED. [A66]
 10.44 **Phantom of the Opera** alignment Evil. [A67] [game data 0.9.1]
 10.45 **Big Billy Goat Gruff** is a 7-cost 8⚔️/3❤️ Neutral token; not deckable; vanishes when it dies or is discarded (no graveyard card); a return to hand puts it in hand (A71). Same prevent-Defender-damage static as Li'l Billy. On Reveal destroys all enemies with Defender at its location, including Defender granted by a static (Don Quixote). Allies with Defender are not destroyed. [A68]
+10.46 **Lady of the Lake** "When you play a Good character, give it Defender" does not grant Defender to herself when she is played. Other Good characters you play still get it. [A77] [game data 0.9.1]
 
 ## Open questions
 
@@ -228,3 +229,4 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A74 | Destroyed cost dies before the rest of the list | when `destroy` is not last in its effect list and a target is actually destroyed, settle that death (On Death + repeats, location death triggers, Rebirth, graveyard) before the next effect; later effects keep the destroyed card and original location from that moment (not a Rebirth replacement); last-in-list `destroy` and a miss keep today's order; Merlin / prophecy / Mirror repeats each run the same path; combat and damage deaths unchanged [live client 2026-12-23] |
 | A75 | Discarded token's printed cost | an effect that uses a discarded card's cost (Captain Ahab) still uses that printed cost when the card is a token that vanishes and leaves no graveyard card |
 | A76 | Location draw weights | pick rarity by weight among rarities still left in the pool (common 530, rare 400, very rare 60, ultra rare 10), then uniform within that rarity, no repeats; unknown rarity = common; default pool omits `inRankedPool: false` [game data 0.9.1] |
+| A77 | Lady of the Lake | does not grant Defender to herself when she is played; other Good characters you play still get it [game data 0.9.1] |
