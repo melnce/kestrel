@@ -5,6 +5,7 @@ mod common;
 
 use common::*;
 use kestrel_engine::db::CardDb;
+use kestrel_engine::game;
 use kestrel_engine::plan::{Play, Target};
 use kestrel_engine::state::*;
 
@@ -1024,5 +1025,161 @@ fn moriarty_counts_face_down_jabberwock_pull() {
         power(&db, &st, 0, 1, 0),
         4,
         "face-down pull is a card that moved this round (A49)"
+    );
+}
+
+fn stun_at(st: &mut State, p: usize, l: usize, s: usize) {
+    if let Some(u) = st.board[p][l][s].as_mut() {
+        u.traits.stun = true;
+    }
+}
+
+/// Item 19: occupied En Passant dest — ally stays, still deals Power from
+/// where it stands. [A16] [game data 0.9.1; owner 2026-12-31]
+#[test]
+fn en_passant_occupied_dest_still_damages_from_standing() {
+    let db = load_sets();
+    assert_supported(&db, "en-passant");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 1, 0, 1, "three-not-so-little-pigs");
+    put_named(&db, &mut st, 1, 0, 0, "musketeer");
+    put_named(&db, &mut st, 0, 0, 0, "paul-bunyan");
+    put_named(&db, &mut st, 0, 0, 1, "paul-bunyan");
+    stun_at(&mut st, 1, 0, 1);
+    stun_at(&mut st, 1, 0, 0);
+    stun_at(&mut st, 0, 0, 0);
+    stun_at(&mut st, 0, 0, 1);
+    st.players[1].mana = 10;
+    st.priority = 1;
+    let ep = into_hand(&mut st, 1, cid(&db, "en-passant"));
+    let spell = play_spell(
+        ep,
+        vec![
+            Target::Char { p: 1, l: 0, s: 1 },
+            Target::Space { l: 0, s: 0 },
+        ],
+    );
+    let (_, steps) = game::resolve_round_steps(&db, &mut st, [&vec![], &vec![spell]]);
+    let after = &steps
+        .iter()
+        .find(|s| s.label.contains("En Passant"))
+        .expect("En Passant step")
+        .state;
+    assert_eq!(
+        after.board[1][0][1].as_ref().map(|u| u.card),
+        Some(cid(&db, "three-not-so-little-pigs")),
+        "Pigs stayed; dest was occupied"
+    );
+    assert_eq!(
+        after.board[1][0][0].as_ref().map(|u| u.card),
+        Some(cid(&db, "musketeer")),
+        "occupant of dest unharmed"
+    );
+    assert_eq!(
+        after.board[0][0][0].as_ref().map(|u| u.damage),
+        Some(0),
+        "enemy across the dest took no spell damage"
+    );
+    assert_eq!(
+        after.board[0][0][1].as_ref().map(|u| u.damage),
+        Some(3),
+        "enemy across from where Pigs stand took their Power"
+    );
+}
+
+/// Face-down occupant of dest is occupied too: Jabberwock pulls a planned
+/// mouse onto dest before En Passant, still face-down.
+#[test]
+fn en_passant_face_down_dest_still_damages_from_standing() {
+    let db = load_sets();
+    let mut st = board(&db);
+    st.priority = 0;
+    put_named(&db, &mut st, 0, 0, 1, "paul-bunyan");
+    put_named(&db, &mut st, 1, 0, 1, "three-not-so-little-pigs");
+    put_named(&db, &mut st, 1, 0, 2, "paul-bunyan");
+    stun_at(&mut st, 0, 0, 0);
+    stun_at(&mut st, 0, 0, 1);
+    stun_at(&mut st, 1, 0, 1);
+    stun_at(&mut st, 1, 0, 2);
+    st.players[0].mana = 10;
+    st.players[1].mana = 10;
+    let jab = into_hand(&mut st, 0, cid(&db, "jabberwock"));
+    let mouse = into_hand(&mut st, 1, cid(&db, "mouse"));
+    let ep = into_hand(&mut st, 1, cid(&db, "en-passant"));
+    let spell = play_spell(
+        ep,
+        vec![
+            Target::Char { p: 1, l: 0, s: 1 },
+            Target::Space { l: 0, s: 0 },
+        ],
+    );
+    let (_, steps) = game::resolve_round_steps(
+        &db,
+        &mut st,
+        [
+            &vec![play_unit(jab, 0, 0)],
+            &vec![spell, play_unit(mouse, 2, 0)],
+        ],
+    );
+    let after = &steps
+        .iter()
+        .find(|s| s.label.contains("En Passant"))
+        .expect("En Passant step")
+        .state;
+    assert_eq!(
+        after.board[1][0][1].as_ref().map(|u| u.card),
+        Some(cid(&db, "three-not-so-little-pigs")),
+        "Pigs stayed; dest was face-down occupied"
+    );
+    assert!(
+        after.face_down[1][0][0]
+            || after.board[1][0][0]
+                .as_ref()
+                .is_some_and(|u| u.card == cid(&db, "mouse")),
+        "dest held the pulled mouse (face-down or just revealed)"
+    );
+    assert_eq!(
+        after.board[0][0][1].as_ref().map(|u| u.damage),
+        Some(3),
+        "enemy across from standing Pigs took their Power"
+    );
+}
+
+/// Ally already gone: En Passant does nothing.
+#[test]
+fn en_passant_gone_ally_does_nothing() {
+    let db = load_sets();
+    let mut st = board(&db);
+    st.priority = 0;
+    put_named(&db, &mut st, 1, 0, 1, "three-not-so-little-pigs");
+    put_named(&db, &mut st, 0, 0, 1, "paul-bunyan");
+    stun_at(&mut st, 1, 0, 1);
+    stun_at(&mut st, 0, 0, 1);
+    st.players[0].mana = 10;
+    st.players[1].mana = 10;
+    let axe = into_hand(&mut st, 0, cid(&db, "axe-throw"));
+    let ep = into_hand(&mut st, 1, cid(&db, "en-passant"));
+    let kill = play_spell(axe, vec![Target::Char { p: 1, l: 0, s: 1 }]);
+    let spell = play_spell(
+        ep,
+        vec![
+            Target::Char { p: 1, l: 0, s: 1 },
+            Target::Space { l: 0, s: 0 },
+        ],
+    );
+    let (_, steps) = game::resolve_round_steps(&db, &mut st, [&vec![kill], &vec![spell]]);
+    let after = &steps
+        .iter()
+        .find(|s| s.label.contains("En Passant"))
+        .expect("En Passant step")
+        .state;
+    assert!(
+        after.board[1][0][1].is_none(),
+        "Pigs already destroyed"
+    );
+    assert_eq!(
+        after.board[0][0][1].as_ref().map(|u| u.damage),
+        Some(0),
+        "no damage when the ally is gone"
     );
 }

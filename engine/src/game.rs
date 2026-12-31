@@ -4911,8 +4911,16 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     false
                 };
                 // Bind only if the unit actually moved, so later `{"pick":"bound"}`
-                // (En Passant damage from `a`) no-ops when the move failed. [C 2026-12-14]
-                if moved {
+                // no-ops when the move failed. [C 2026-12-14]
+                // En Passant is the exception: occupied dest (unit or face-down)
+                // still binds the standing ally so it deals Power from where it
+                // stands. Other move effects stay bind-on-success. [A16]
+                // [game data 0.9.1; owner 2026-12-31]
+                if moved
+                    || (!LEGACY_RULES_091A
+                        && db.card(ctx.card).id == "en-passant"
+                        && st.find_uid(uid).is_some())
+                {
                     if let Some(b) = bind {
                         ctx.bind(b.clone(), Bound::Unit(uid));
                     }
