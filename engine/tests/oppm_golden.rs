@@ -32,15 +32,18 @@ const FNV_OPPM_100: u64 = 0xc5cb6431f85c7fbc;
 const FNV_TOP2_OPPM_60: u64 = 0x4f8b6b830a753aac;
 const FNV_TOP2_OPPM_100: u64 = 0x9c898c052b41a288;
 /// First 12 decisions (CI). Dump: `--nocapture oppm_golden_short`.
-/// Short hashes regenerated after batches A+B 0.9.1 card rules. Previous
-/// batch-A: `0x1c44d5e79320f01b` / `0xa53575519dff76a4` / `0x4a6552d365d35485` /
-/// `0x19ca10010f8050e3`. LEGACY=true + 0.9.1 JSON: `0xa441831f55620633` /
-/// `0x99ab4ff9ae18200e` / `0x6380ce7a9ac7966e` / `0x28179e3740bb8c31`.
-/// Full 40-game ignored hashes are not updated here.
-const FNV_SHORT_60: u64 = 0x5bb94d0156a6dfcb;
-const FNV_SHORT_100: u64 = 0x06f794d321791d2c;
-const FNV_SHORT_TOP2_60: u64 = 0x813fadc4e5d38dd8;
-const FNV_SHORT_TOP2_100: u64 = 0xf435187bbda1c0e1;
+/// Taken from origin/main (`15c80c9`) at merge; new-rule pins come after proof.
+const FNV_SHORT_60: u64 = 0x7cd4e9f892fef7b7;
+const FNV_SHORT_100: u64 = 0xcf6d4947e7dd6380;
+const FNV_SHORT_TOP2_60: u64 = 0x0b7458b8040e3c96;
+const FNV_SHORT_TOP2_100: u64 = 0x10b80298dc2962e1;
+/// `omown=1` vs prototype `omfix=7` at `80c3b29` / `ca3f307` (same
+/// `wasm/nets/strongest.json`). Shorts matched that build; 40-game pins
+/// filled from `dump_omown_golden`.
+const FNV_TOP2_OPPM_60_OMOWN: u64 = 0x9af7c2ce8718fa54;
+const FNV_TOP2_OPPM_100_OMOWN: u64 = 0x2b2a66e6feef6c92;
+const FNV_SHORT_TOP2_60_OMOWN: u64 = 0x72a67c6364273389;
+const FNV_SHORT_TOP2_100_OMOWN: u64 = 0xef29f9233622c037;
 
 fn load() -> (CardDb, [Vec<CardId>; 2], Vec<LocId>) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
@@ -201,6 +204,24 @@ fn oppm_golden_short() {
     );
 }
 
+#[test]
+fn omown_golden_short() {
+    check(
+        "top2+oppm=60 omown short",
+        &format!("{BASE},top2=5,top2w=4,top2sw=1,oppm=60,omown=1"),
+        GAMES,
+        N,
+        FNV_SHORT_TOP2_60_OMOWN,
+    );
+    check(
+        "top2+oppm=100 omown short",
+        &format!("{BASE},top2=5,top2w=4,top2sw=1,oppm=100,omown=1"),
+        GAMES,
+        N,
+        FNV_SHORT_TOP2_100_OMOWN,
+    );
+}
+
 /// Full 40-game hashes vs prototype `a2ea5d5`. Slow (~28 min); run with
 /// `cargo test --release -p kestrel-engine --test oppm_golden -- --ignored --nocapture`.
 #[test]
@@ -228,4 +249,34 @@ fn dump_oppm_golden() {
         0,
         FNV_TOP2_OPPM_100,
     );
+}
+
+/// Full 40-game `omown=1` hashes vs prototype `omfix=7`. Slow (~14 min);
+/// `cargo test --release -p kestrel-engine --test oppm_golden -- --ignored --nocapture dump_omown_golden`.
+#[test]
+#[ignore]
+fn dump_omown_golden() {
+    let configs = [
+        (
+            "top2+oppm=60 omown",
+            format!("{BASE},top2=5,top2w=4,top2sw=1,oppm=60,omown=1"),
+            FNV_TOP2_OPPM_60_OMOWN,
+        ),
+        (
+            "top2+oppm=100 omown",
+            format!("{BASE},top2=5,top2w=4,top2sw=1,oppm=100,omown=1"),
+            FNV_TOP2_OPPM_100_OMOWN,
+        ),
+    ];
+    let mut failed = false;
+    for (label, opts, want) in configs {
+        let (plans, mixes, v_bits, rngs) = collect(&opts, GAMES, 0);
+        let h = hash_all(&plans, &mixes, &v_bits, &rngs);
+        eprintln!("{label} n={} FNV={h:#018x}", plans.len());
+        if h != want {
+            eprintln!("{label} golden hash mismatch want={want:#018x}");
+            failed = true;
+        }
+    }
+    assert!(!failed, "omown 40-game golden hash");
 }

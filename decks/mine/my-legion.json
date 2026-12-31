@@ -1,0 +1,19 @@
+{
+  "name": "My Legion",
+  "source": "deck code OTCG2GD54SG91H629A85YFH8B143J2FHS0",
+  "legendary": "legion-of-the-dead",
+  "cards": [
+    "count-orlok",
+    "don-quixote",
+    "grendel",
+    "jabberwock",
+    "lil-billy-goat-gruff",
+    "obliterate",
+    "rain-of-arrows",
+    "searing-light",
+    "shahrazad",
+    "sherlock",
+    "three-musketeers",
+    "watson"
+  ]
+}

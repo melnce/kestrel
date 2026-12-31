@@ -37,7 +37,7 @@ const STRONGEST_OPTS_PAR: &str = "oracle=2,worlds=16,cands=64,anchors=32,mutate=
 /// Last 450 games cannot change the verdict. Card data before 0.9.1
 /// (commit 4cce92b).
 const STRONGEST_OPTS_TOP2: &str =
-    "oracle=2,worlds=64,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=64,top2sw=1,oppm=100";
+    "oracle=2,worlds=64,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=64,top2sw=1,oppm=100,omown=1";
 /// Flip to true (one line) after the large setting's strength test finishes.
 const PAR_USES_LARGE_OPTS: bool = false;
 /// On after a paired test of `top2=5,top2w=3` vs today's options (538–461 /
@@ -59,7 +59,8 @@ const PAR_USES_LARGE_OPTS: bool = false;
 /// `?top2=0` turns top2 off; `?top2=1` forces it. Coach and mulligan stay on
 /// [`STRONGEST_OPTS`]. `?oppm=P` (0..=100) replaces `oppm=` in the live
 /// string (or appends if missing). `?oppm=0` drops `oppm=` so the string
-/// plays without opponent-view mix.
+/// plays without opponent-view mix. `?omown=1` / `?omown=0` overlay
+/// `omown=` the same way; live ships `omown=1`.
 const PAR_USES_TOP2: bool = true;
 /// Large options need this many live helpers (plus the coordinator) when
 /// [`PAR_USES_LARGE_OPTS`] is on. `?bigsearch=1` bypasses the gate.
@@ -710,20 +711,33 @@ fn strongest_opts() -> String {
         par::helpers(),
         par::skip_top2(),
     );
-    overlay_oppm(base, par::oppm_requested())
+    overlay_omown(
+        &overlay_oppm(base, par::oppm_requested()),
+        par::omown_requested(),
+    )
 }
 
 /// Apply `?oppm=P` to a live options string. Replaces an existing `oppm=`
 /// instead of appending a second one. `P=0` strips `oppm=` so the spec plays
 /// without opponent-view mix (`oppm=0` is bit-identical to omitted).
 fn overlay_oppm(base: &str, requested: Option<u32>) -> String {
+    overlay_csv_key(base, "oppm", requested)
+}
+
+/// Apply `?omown=0|1`. `1` replaces or appends `omown=1`; `0` strips `omown=`.
+fn overlay_omown(base: &str, requested: Option<u32>) -> String {
+    overlay_csv_key(base, "omown", requested)
+}
+
+fn overlay_csv_key(base: &str, key: &str, requested: Option<u32>) -> String {
+    let prefix = format!("{key}=");
     let Some(p) = requested else {
         return base.to_string();
     };
     if p == 0 {
         return base
             .split(',')
-            .filter(|k| !k.is_empty() && !k.starts_with("oppm="))
+            .filter(|k| !k.is_empty() && !k.starts_with(&prefix))
             .collect::<Vec<_>>()
             .join(",");
     }
@@ -733,15 +747,15 @@ fn overlay_oppm(base: &str, requested: Option<u32>) -> String {
         if k.is_empty() {
             continue;
         }
-        if k.starts_with("oppm=") {
-            out.push(format!("oppm={p}"));
+        if k.starts_with(&prefix) {
+            out.push(format!("{key}={p}"));
             replaced = true;
         } else {
             out.push(k.to_string());
         }
     }
     if !replaced {
-        out.push(format!("oppm={p}"));
+        out.push(format!("{key}={p}"));
     }
     out.join(",")
 }
@@ -778,7 +792,7 @@ pub(crate) fn sandbox_prior() -> &'static OppPrior {
         prior.known_decks = b
             .decks
             .iter()
-            .filter(|d| !d.clash)
+            .filter(|d| !d.clash && !d.mine)
             .filter_map(|d| b.db.deck(&d.deck).ok())
             .collect();
         if USE_WEIGHTED_PRIOR {
@@ -1350,7 +1364,7 @@ mod tests {
     }
 
     #[test]
-    fn clash_decks_in_bundle_and_sandbox_prior_excludes_them() {
+    fn clash_and_own_decks_in_bundle_and_sandbox_prior_excludes_them() {
         let b = bundle();
         let db = &b.db;
         let clash: Vec<_> = b.decks.iter().filter(|d| d.clash).collect();
@@ -1363,17 +1377,27 @@ mod tests {
             );
             assert!(!d.meta, "{} must not be meta", d.path);
         }
-        let neither: Vec<_> = b.decks.iter().filter(|d| !d.clash && !d.meta).collect();
+        let mine: Vec<_> = b.decks.iter().filter(|d| d.mine).collect();
+        assert_eq!(mine.len(), 1, "expected 1 own deck file");
+        for d in &mine {
+            assert!(db.deck(&d.deck).is_ok(), "{}: deck must parse", d.path);
+            assert!(!d.meta && !d.clash, "{} must be in one group", d.path);
+        }
+        let neither: Vec<_> = b
+            .decks
+            .iter()
+            .filter(|d| !d.clash && !d.meta && !d.mine)
+            .collect();
         assert_eq!(neither.len(), 2, "starter decks only");
-        let non_clash = b.decks.iter().filter(|d| !d.clash).count();
+        let known = b.decks.iter().filter(|d| !d.clash && !d.mine).count();
         let prior = sandbox_prior();
         assert_eq!(
             prior.known_decks.len(),
-            non_clash,
-            "known_decks must be every bundled deck except clash"
+            known,
+            "known_decks must be every bundled deck except clash and mine"
         );
-        for d in &clash {
-            let ids = db.deck(&d.deck).expect("clash deck ids");
+        for d in clash.iter().chain(&mine) {
+            let ids = db.deck(&d.deck).expect("deck ids");
             assert!(
                 !prior.known_decks.iter().any(|k| k == &ids),
                 "{} must not appear in sandbox_prior known_decks",
@@ -1426,6 +1450,10 @@ mod tests {
         let files: Vec<&str> = decks.iter().map(|d| d["file"].as_str().unwrap()).collect();
         let king = files.iter().position(|f| *f == "king-arthur.json").unwrap();
         let pigs_idx = files.iter().position(|f| *f == "three-pigs.json").unwrap();
+        let first_mine = decks
+            .iter()
+            .position(|d| d["mine"].as_bool() == Some(true))
+            .expect("own decks in catalog");
         let first_clash = decks
             .iter()
             .position(|d| d["clash"].as_bool() == Some(true))
@@ -1435,8 +1463,8 @@ mod tests {
             .position(|d| d["meta"].as_bool() == Some(true))
             .expect("meta decks in catalog");
         assert!(
-            king < first_clash && pigs_idx < first_clash && first_clash < first_meta,
-            "order starters < clash < meta: king={king} pigs={pigs_idx} first_clash={first_clash} first_meta={first_meta} files={files:?}"
+            king < first_mine && pigs_idx < first_mine && first_mine < first_clash && first_clash < first_meta,
+            "order starters < mine < clash < meta: king={king} pigs={pigs_idx} first_mine={first_mine} first_clash={first_clash} first_meta={first_meta} files={files:?}"
         );
         assert_eq!(king, 0, "{files:?}");
         assert_eq!(pigs_idx, 1, "{files:?}");
@@ -1907,14 +1935,24 @@ mod tests {
         assert_eq!(t2o.top2w, 64);
         assert_eq!(t2o.top2sw, 1);
         assert_eq!(t2o.oppm, 100);
+        assert!(t2o.omown, "STRONGEST_OPTS_TOP2 ships omown=1");
         assert!(
             STRONGEST_OPTS_TOP2.contains("oppm=100"),
             "STRONGEST_OPTS_TOP2 ships oppm=100"
+        );
+        assert!(
+            STRONGEST_OPTS_TOP2.contains("omown=1"),
+            "STRONGEST_OPTS_TOP2 ships omown=1"
         );
         assert_eq!(
             STRONGEST_OPTS_TOP2.matches("oppm=").count(),
             1,
             "live string has one oppm="
+        );
+        assert_eq!(
+            STRONGEST_OPTS_TOP2.matches("omown=").count(),
+            1,
+            "live string has one omown="
         );
         par::set_search_oppm(60);
         let with60 = strongest_opts();
@@ -1941,6 +1979,29 @@ mod tests {
             "clearing the query restores live oppm=100: {}",
             strongest_opts()
         );
+        par::set_search_omown(1);
+        let with_own = strongest_opts();
+        assert!(
+            with_own.contains("omown=1"),
+            "?omown=1 must not duplicate live omown: {with_own}"
+        );
+        assert!(
+            with_own.contains("oppm=100"),
+            "omown overlay must keep live oppm: {with_own}"
+        );
+        assert_eq!(with_own.matches("omown=").count(), 1, "{with_own}");
+        par::set_search_omown(0);
+        let own0 = strongest_opts();
+        assert!(
+            !own0.contains("omown="),
+            "?omown=0 plays without omown=: {own0}"
+        );
+        par::set_search_omown(-1);
+        assert!(
+            strongest_opts().contains("omown=1"),
+            "clearing query restores live omown=1: {}",
+            strongest_opts()
+        );
     }
 
     #[test]
@@ -1961,11 +2022,18 @@ mod tests {
             overlay_oppm("oracle=2,mull=256", Some(60)),
             "oracle=2,mull=256,oppm=60"
         );
-        assert_eq!(overlay_oppm("oracle=2,mull=256", Some(0)), "oracle=2,mull=256");
+        assert_eq!(
+            overlay_oppm("oracle=2,mull=256", Some(0)),
+            "oracle=2,mull=256"
+        );
         let stripped = overlay_oppm(STRONGEST_OPTS_TOP2, Some(0));
         assert!(
             !stripped.contains("oppm="),
             "?oppm=0 must drop oppm= from live: {stripped}"
+        );
+        assert!(
+            stripped.contains("omown=1"),
+            "?oppm=0 keeps live omown=1: {stripped}"
         );
         let spec = PolicySpec::parse(&format!("matrix@{stripped}")).unwrap();
         assert_eq!(spec.matrix_options().unwrap().oppm, 0);
@@ -1973,6 +2041,41 @@ mod tests {
         assert_eq!(replaced.matches("oppm=").count(), 1);
         assert!(replaced.contains("oppm=40"));
         assert!(!replaced.contains("oppm=100"));
+    }
+
+    #[test]
+    fn overlay_omown_replaces_or_strips() {
+        assert_eq!(
+            overlay_omown("oracle=2,oppm=100,mull=256", None),
+            "oracle=2,oppm=100,mull=256"
+        );
+        assert_eq!(
+            overlay_omown("oracle=2,oppm=100,mull=256", Some(1)),
+            "oracle=2,oppm=100,mull=256,omown=1"
+        );
+        assert_eq!(
+            overlay_omown("oracle=2,oppm=100,omown=1,mull=256", Some(0)),
+            "oracle=2,oppm=100,mull=256"
+        );
+        assert_eq!(
+            overlay_omown("oracle=2,oppm=100,omown=1,mull=256", Some(1)),
+            "oracle=2,oppm=100,omown=1,mull=256"
+        );
+        assert_eq!(
+            overlay_omown(STRONGEST_OPTS_TOP2, None),
+            STRONGEST_OPTS_TOP2,
+            "live string already has omown=1"
+        );
+        let live = overlay_omown(STRONGEST_OPTS_TOP2, Some(1));
+        assert!(live.contains("omown=1"), "{live}");
+        assert_eq!(live.matches("omown=").count(), 1);
+        assert!(live.contains("oppm=100"));
+        let spec = PolicySpec::parse(&format!("matrix@{live}")).unwrap();
+        let o = spec.matrix_options().unwrap();
+        assert!(o.omown);
+        assert_eq!(o.oppm, 100);
+        let stripped = overlay_omown(live.as_str(), Some(0));
+        assert!(!stripped.contains("omown="), "{stripped}");
     }
 
     /// Sandbox ships `wasm/nets/strongest.json` at build time; a parse failure
@@ -1986,11 +2089,7 @@ mod tests {
         assert!(!bytes.is_empty(), "bundled net should not be empty");
         let net = strongest_net()
             .expect("bundled strongest net should parse and load, not fall back to matrix");
-        assert_eq!(
-            net.kind,
-            ArchKind::Set,
-            "sandbox net uses set architecture"
-        );
+        assert_eq!(net.kind, ArchKind::Set, "sandbox net uses set architecture");
         assert_eq!(
             net.layout_version, 4,
             "sandbox net uses encoding layout v4 (full view)"
@@ -2669,20 +2768,21 @@ mod tests {
             rng_seed += 1;
         }
         assert!(cases.len() >= 4, "could not collect oppm no-peek cases");
-        for oppm in [60u32, 100] {
-            let spec = format!(
-                "matrix@oracle=1,worlds=2,cands=6,anchors=4,mutate=2,oppm={oppm},oppw=1,oppc=4"
-            );
+        for spec in [
+            "matrix@oracle=1,worlds=2,cands=6,anchors=4,mutate=2,oppm=60,oppw=1,oppc=4",
+            "matrix@oracle=1,worlds=2,cands=6,anchors=4,mutate=2,oppm=100,oppw=1,oppc=4",
+            "matrix@oracle=1,worlds=2,cands=6,anchors=4,mutate=2,oppm=100,omown=1,oppw=1,oppc=4",
+        ] {
             for (g, hidden, seed) in &cases {
                 let plan_seed = 20_000 + *seed;
                 let mut g2 = g.clone();
                 g2.state = hidden.clone();
-                let a = g.bot_plan(&spec, 0, plan_seed).unwrap();
+                let a = g.bot_plan(spec, 0, plan_seed).unwrap();
                 let sa = last_search_json();
-                let b = g2.bot_plan(&spec, 0, plan_seed).unwrap();
+                let b = g2.bot_plan(spec, 0, plan_seed).unwrap();
                 let sb = last_search_json();
-                assert_eq!(a, b, "oppm={oppm} seed {seed} plan peeked");
-                assert_eq!(sa, sb, "oppm={oppm} seed {seed} mix peeked");
+                assert_eq!(a, b, "{spec} seed {seed} plan peeked");
+                assert_eq!(sa, sb, "{spec} seed {seed} mix peeked");
             }
         }
     }

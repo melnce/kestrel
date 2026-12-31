@@ -529,6 +529,9 @@ mod policy_spec_tests {
         round_trip("matrix@oppm=60");
         round_trip("matrix@oppm=100,oppw=4");
         round_trip("matrix@oppm=60,oppw=4,oppc=6");
+        round_trip("matrix@omown=1");
+        round_trip("matrix@oppm=100,omown=1");
+        round_trip("matrix@oracle=1,worlds=4,cands=12,oppm=60,omown=1,mutate=8,anchors=6");
         round_trip("matrix@oracle=1,worlds=4,cands=12,oppm=60,mutate=8,anchors=6");
         round_trip("matrix@mutate=8");
         round_trip("matrix@mutate=8,mutate_support=2,mutate_cap=10");
@@ -568,6 +571,7 @@ mod policy_spec_tests {
         assert_eq!(opts.oppm, 0);
         assert_eq!(opts.oppw, 2);
         assert_eq!(opts.oppc, 8);
+        assert!(!opts.omown);
         assert_eq!(opts.mutate, 0);
         assert_eq!(opts.mutate_support, 4);
         assert_eq!(opts.mutate_cap, 128);

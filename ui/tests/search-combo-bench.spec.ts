@@ -126,8 +126,12 @@ test("measure botPlan strongest on 30 greedy-walk snapshots", async ({ page }) =
     ? process.env.MEASURE_OPPM.split(",").map(Number)
     : [undefined]
   ).map((v) => (v != null && Number.isFinite(v) ? Math.floor(v) : undefined));
+  const omownSets = (process.env.MEASURE_OMOWN
+    ? process.env.MEASURE_OMOWN.split(",").map((s) => (s === "off" ? undefined : Number(s)))
+    : [undefined]
+  ).map((v) => (v != null && Number.isFinite(v) && (v === 0 || v === 1) ? v : undefined));
   console.log(
-    `bootMs=${tBoot} cores=${cores} snaps=${snaps.length} helpers=${helperSets.join(",")} oppm=${oppmSets.map((p) => p ?? "off").join(",")}`,
+    `bootMs=${tBoot} cores=${cores} snaps=${snaps.length} helpers=${helperSets.join(",")} oppm=${oppmSets.map((p) => p ?? "off").join(",")} omown=${omownSets.map((p) => p ?? "off").join(",")}`,
   );
   const firstPlan = await page.evaluate(
     async ({ snap, seed }) => {
@@ -155,12 +159,19 @@ test("measure botPlan strongest on 30 greedy-walk snapshots", async ({ page }) =
   };
 
   for (const oppm of oppmSets) {
-  const oppmKey = oppm == null ? "oppm=off" : `oppm=${oppm}`;
+  for (const omown of omownSets) {
+  const oppmKey =
+    (oppm == null ? "oppm=off" : `oppm=${oppm}`) + (omown == null ? "" : `,omown=${omown}`);
   await page.evaluate((p) => {
     const w = window as unknown as { __kestrelOppm?: number };
     if (p == null) delete w.__kestrelOppm;
     else w.__kestrelOppm = p;
   }, oppm);
+  await page.evaluate((v) => {
+    const w = window as unknown as { __kestrelOmown?: number };
+    if (v == null) delete w.__kestrelOmown;
+    else w.__kestrelOmown = v;
+  }, omown);
   const oppmOut: Record<string, unknown> = {};
   for (const h of helperSets) {
     await page.evaluate((helpers) => {
@@ -223,6 +234,7 @@ test("measure botPlan strongest on 30 greedy-walk snapshots", async ({ page }) =
     };
   }
   out[oppmKey] = oppmOut;
+  }
   }
 
   const path = `/opt/cursor/artifacts/search-combo-bench-${process.env.MEASURE_LABEL ?? "branch"}.json`;

@@ -143,6 +143,8 @@ export type CatalogDeck = {
   meta: boolean;
   /** True for Christmas Clash lists under `decks/clash/` (sandbox picker only). */
   clash: boolean;
+  /** True for the owner's own lists under `decks/mine/`. */
+  mine: boolean;
 };
 
 export type Catalog = {

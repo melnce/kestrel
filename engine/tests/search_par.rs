@@ -394,6 +394,28 @@ fn oppm_zero_bit_identical_to_absent() {
 }
 
 #[test]
+fn omown_zero_bit_identical_to_absent() {
+    let (db, decks, pool) = load();
+    let net = bundled_net(&db);
+    let a = "oracle=1,worlds=2,cands=8,anchors=4,mutate=2,oppm=60,oppw=1,oppc=4";
+    let b = "oracle=1,worlds=2,cands=8,anchors=4,mutate=2,oppm=60,oppw=1,oppc=4,omown=0";
+    let da = collect(&db, decks.clone(), &pool, a, net.clone(), None, 1, 8);
+    let dbits = collect(&db, decks, &pool, b, net, None, 1, 8);
+    assert_same("omown=0 vs omitted", &da, &dbits);
+}
+
+#[test]
+fn omown_without_oppm_bit_identical_to_absent() {
+    let (db, decks, pool) = load();
+    let net = bundled_net(&db);
+    let a = "oracle=1,worlds=2,cands=8,anchors=4,mutate=2";
+    let b = "oracle=1,worlds=2,cands=8,anchors=4,mutate=2,omown=1";
+    let da = collect(&db, decks.clone(), &pool, a, net.clone(), None, 1, 8);
+    let dbits = collect(&db, decks, &pool, b, net, None, 1, 8);
+    assert_same("omown=1 without oppm vs omitted", &da, &dbits);
+}
+
+#[test]
 fn oppm_parallel_search_bit_identical_to_inline() {
     let (db, decks, pool) = load();
     let net = bundled_net(&db);
@@ -428,6 +450,27 @@ fn oppm_parallel_search_bit_identical_to_inline() {
                 &par,
             );
         }
+    }
+}
+
+#[test]
+fn omown_parallel_search_bit_identical_to_inline() {
+    let (db, decks, pool) = load();
+    let net = bundled_net(&db);
+    let opts = "oracle=1,worlds=2,cands=8,anchors=4,mutate=2,oppm=100,omown=1,oppw=1,oppc=4";
+    let inline = collect(&db, decks.clone(), &pool, opts, net.clone(), None, 1, 8);
+    for threads in [1usize, 4] {
+        let par = collect(
+            &db,
+            decks.clone(),
+            &pool,
+            opts,
+            net.clone(),
+            Some(Arc::new(ThreadScorer::new(threads))),
+            threads,
+            8,
+        );
+        assert_same(&format!("{opts} threads={threads}"), &inline, &par);
     }
 }
 
