@@ -378,7 +378,7 @@ test("strongest+omown=1 mix/value is identical with 0 and 4 helpers on a mid-rou
   expect(par.vBits, "vBits").toEqual(inline.vBits);
 });
 
-test("?omown=1 appends omown=1 to live opts", async ({ page }) => {
+test("?omown=1 does not duplicate live omown=1", async ({ page }) => {
   test.setTimeout(90_000);
   await boot(page);
   const snaps = await collectSnaps(page, 1);
@@ -423,7 +423,7 @@ test("?omown=0 plays without omown=", async ({ page }) => {
   expect(st.opts).toContain("oppm=100");
 });
 
-test("?oppm=0 plays without oppm=", async ({ page }) => {
+test("?oppm=0 plays without oppm= but keeps live omown=1", async ({ page }) => {
   test.setTimeout(90_000);
   await boot(page);
   const snaps = await collectSnaps(page, 1);
@@ -442,7 +442,33 @@ test("?oppm=0 plays without oppm=", async ({ page }) => {
     { snap: snaps[0]!.snap, seed: snaps[0]!.seed },
   );
   expect(st.opts).not.toContain("oppm=");
+  expect(st.opts).toContain("omown=1");
   expect(st.opts).toContain("top2=5,top2w=64,top2sw=1");
+});
+
+test("?oppm=0 with live omown=1 plays like ?oppm=0&omown=0", async ({ page }) => {
+  test.setTimeout(420_000);
+  await boot(page);
+  const mid = await collectMidgameSnap(page);
+  const run = async (params: { oppm: string; omown?: string }) =>
+    page.evaluate(
+      async ({ snap, seed, params }) => {
+        const u = new URL(location.href);
+        u.searchParams.set("oppm", params.oppm);
+        if (params.omown != null) u.searchParams.set("omown", params.omown);
+        else u.searchParams.delete("omown");
+        history.replaceState(null, "", u);
+        const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
+        return k.workerPlanDecision(snap, "strongest", 0, seed, "closed");
+      },
+      { snap: mid.snap, seed: mid.seed, params },
+    );
+  const a = await run({ oppm: "0" });
+  const b = await run({ oppm: "0", omown: "0" });
+  expect(b.plan, "plan").toEqual(a.plan);
+  expect(b.mix, "mix").toEqual(a.mix);
+  expect(b.pBits, "pBits").toEqual(a.pBits);
+  expect(b.vBits, "vBits").toEqual(a.vBits);
 });
 
 test("hung helper during opponent prediction still completes inline", async ({ page }) => {

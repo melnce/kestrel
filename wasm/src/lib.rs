@@ -37,7 +37,7 @@ const STRONGEST_OPTS_PAR: &str = "oracle=2,worlds=16,cands=64,anchors=32,mutate=
 /// Last 450 games cannot change the verdict. Card data before 0.9.1
 /// (commit 4cce92b).
 const STRONGEST_OPTS_TOP2: &str =
-    "oracle=2,worlds=64,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=64,top2sw=1,oppm=100";
+    "oracle=2,worlds=64,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=64,top2sw=1,oppm=100,omown=1";
 /// Flip to true (one line) after the large setting's strength test finishes.
 const PAR_USES_LARGE_OPTS: bool = false;
 /// On after a paired test of `top2=5,top2w=3` vs today's options (538–461 /
@@ -60,7 +60,7 @@ const PAR_USES_LARGE_OPTS: bool = false;
 /// [`STRONGEST_OPTS`]. `?oppm=P` (0..=100) replaces `oppm=` in the live
 /// string (or appends if missing). `?oppm=0` drops `oppm=` so the string
 /// plays without opponent-view mix. `?omown=1` / `?omown=0` overlay
-/// `omown=` the same way; live options stay off.
+/// `omown=` the same way; live ships `omown=1`.
 const PAR_USES_TOP2: bool = true;
 /// Large options need this many live helpers (plus the coordinator) when
 /// [`PAR_USES_LARGE_OPTS`] is on. `?bigsearch=1` bypasses the gate.
@@ -1898,14 +1898,24 @@ mod tests {
         assert_eq!(t2o.top2w, 64);
         assert_eq!(t2o.top2sw, 1);
         assert_eq!(t2o.oppm, 100);
+        assert!(t2o.omown, "STRONGEST_OPTS_TOP2 ships omown=1");
         assert!(
             STRONGEST_OPTS_TOP2.contains("oppm=100"),
             "STRONGEST_OPTS_TOP2 ships oppm=100"
+        );
+        assert!(
+            STRONGEST_OPTS_TOP2.contains("omown=1"),
+            "STRONGEST_OPTS_TOP2 ships omown=1"
         );
         assert_eq!(
             STRONGEST_OPTS_TOP2.matches("oppm=").count(),
             1,
             "live string has one oppm="
+        );
+        assert_eq!(
+            STRONGEST_OPTS_TOP2.matches("omown=").count(),
+            1,
+            "live string has one omown="
         );
         par::set_search_oppm(60);
         let with60 = strongest_opts();
@@ -1936,7 +1946,7 @@ mod tests {
         let with_own = strongest_opts();
         assert!(
             with_own.contains("omown=1"),
-            "query omown=1 appends: {with_own}"
+            "?omown=1 must not duplicate live omown: {with_own}"
         );
         assert!(
             with_own.contains("oppm=100"),
@@ -1951,8 +1961,8 @@ mod tests {
         );
         par::set_search_omown(-1);
         assert!(
-            !strongest_opts().contains("omown="),
-            "clearing omown leaves live opts off: {}",
+            strongest_opts().contains("omown=1"),
+            "clearing query restores live omown=1: {}",
             strongest_opts()
         );
     }
@@ -1984,6 +1994,10 @@ mod tests {
             !stripped.contains("oppm="),
             "?oppm=0 must drop oppm= from live: {stripped}"
         );
+        assert!(
+            stripped.contains("omown=1"),
+            "?oppm=0 keeps live omown=1: {stripped}"
+        );
         let spec = PolicySpec::parse(&format!("matrix@{stripped}")).unwrap();
         assert_eq!(spec.matrix_options().unwrap().oppm, 0);
         let replaced = overlay_oppm(STRONGEST_OPTS_TOP2, Some(40));
@@ -2009,6 +2023,11 @@ mod tests {
         assert_eq!(
             overlay_omown("oracle=2,oppm=100,omown=1,mull=256", Some(1)),
             "oracle=2,oppm=100,omown=1,mull=256"
+        );
+        assert_eq!(
+            overlay_omown(STRONGEST_OPTS_TOP2, None),
+            STRONGEST_OPTS_TOP2,
+            "live string already has omown=1"
         );
         let live = overlay_omown(STRONGEST_OPTS_TOP2, Some(1));
         assert!(live.contains("omown=1"), "{live}");

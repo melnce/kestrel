@@ -243,8 +243,9 @@ pub struct MatrixOptions {
     pub oppc: usize,
     /// Use the predicted opponent mix for own-candidate search, top2 refine
     /// order, and the final prune. Default off; only has an effect with
-    /// `oppm>0`. `omown=1` is the measured `omfix=7` prototype: 2,580–2,417
-    /// over 5,000 quick games, +11 Elo [+3, +19], ~3% more time per move.
+    /// `oppm>0`. `omown=1` at the live setting: 3,105–2,892 with 3 draws over
+    /// 6,000 quick games, pair score 0.5178 [0.5072, 0.5283], +12 Elo [+5, +20],
+    /// ~3% more time per move. Live-setting match: pending.
     pub omown: bool,
     /// After the oracle rounds, search the neighbourhood of the solved mix
     /// and add up to this many improving rows (and columns). `0` is off.
