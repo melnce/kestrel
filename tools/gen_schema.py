@@ -66,7 +66,7 @@ SELECTOR = obj({
         "bound",           # a value bound earlier with `as`
         "eventSubject",    # the card/barrier the trigger's event is about
         "rightmost", "leftmost",  # hand order
-        "top",             # deck "top" (random, rulebook A1)
+        "top",             # deck "top" (unordered; rulebook A1)
         "allExceptHighest",  # The Hill
     ]},
     "side": SIDE,

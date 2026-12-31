@@ -17,7 +17,7 @@ Adjudication order: owner ruling > Koin (Steam, Discord) > printed text > fan si
 1.1 Each player has a deck of 25 cards: 1 Legendary and 12 different non-Legendary cards, two copies each. [W][M]
 1.2 Card types: **unit** (character with ⚔️ Power and ❤️ Health), **spell**, and **tokens** (units or spells created by effects, never in a decklist). [T]
 1.3 Alignment: Good, Evil or Neutral. Cards refer to "Good characters" and "Evil characters". [T]
-1.4 The deck is an unordered multiset unless a card refers to its top (Davy Crockett: "the top character of your deck"). ASSUMED: "top character" = a uniformly random character in the deck, because the deck is shuffled and hidden (switch `deck_top = random`). [A1]
+1.4 The deck is an unordered multiset. Game data 0.9.1: Davy Crockett's "top character of your deck" is the first character from the top in real deck order (the next character that player would draw). The engine does not model deck order (draws pick a random index), so it still uses a uniformly random character in the deck. [A1]
 
 ## 2. Board
 
@@ -158,7 +158,7 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 
 | id | question | engine default |
 |---|---|---|
-| A1 | What is "the top character of your deck"? | random character in deck |
+| A1 | What is "the top character of your deck"? | STOP: the engine deck is an unordered multiset (`rng.below(n)` / `swap_remove`); draws are a random index, not a real top. Modelling Davy Crockett as the next character that would be drawn needs an ordered deck (shuffle at start, draw from one end, determinizer shuffles unknown order but pins the buffed card as first character). That is not cheap (all RNG/goldens). Kept: random character in deck. [game data 0.9.1] |
 | A2 | Which space faces which? | space i faces space i |
 | A3 | Simultaneous second barrier loss? | draw |
 | A4 | Barrier heal cap | current max (20/40/10) |
