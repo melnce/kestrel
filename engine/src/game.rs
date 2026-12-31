@@ -6044,6 +6044,10 @@ fn settle(db: &CardDb, st: &mut State) {
                 r.traits.rebirth = false;
                 r.muted = u.muted;
                 stamp_muted_if_stripped(db, st, p, l, s);
+                // Rebirth is entering play (not a play from hand). [game data 0.9.1]
+                if !LEGACY_RULES_091A {
+                    fire_enters_play(db, st, uid, 0);
+                }
                 fire_own(db, st, uid, |t| matches!(t, Trigger::EnterFromGraveyard), 0);
                 fire_location_event(db, st, l, |t| matches!(t, Trigger::EnterFromGraveyard), Some(uid), None, p, 0);
                 fire_summoned(db, st, uid, 0, false);

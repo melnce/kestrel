@@ -900,3 +900,54 @@ fn mirror_dimension_no_repeat_if_left_during_reveal() {
     );
     assert!(st.board[0][0][0].is_none());
 }
+
+/// Item 16: Rebirth counts as entering play for entersPlay listeners.
+#[test]
+fn rebirth_counts_as_entering_play_courtyard() {
+    let db = load_sets();
+    assert!(db.loc_id("loc-camelot-courtyard").is_ok());
+    assert_supported(&db, "dr-frank");
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-camelot-courtyard");
+    put_named(&db, &mut st, 0, 0, 0, "dr-frank");
+    put_named(&db, &mut st, 1, 0, 0, "roo");
+    fight(&db, &mut st);
+    assert!(st.board[0][0][0].is_some(), "Frank reborn");
+    assert_eq!(
+        unit(&st, 0, 0, 0).power,
+        3,
+        "Courtyard +1 on the Rebirth enter (put_named skipped the first)"
+    );
+    assert!(!unit(&st, 0, 0, 0).traits.rebirth, "Rebirth is spent");
+}
+
+#[test]
+fn rebirth_counts_as_entering_play_gargoyle() {
+    let db = load_sets();
+    assert_supported(&db, "gargoyle");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "gargoyle");
+    put_named(&db, &mut st, 0, 0, 1, "dr-frank");
+    put_named(&db, &mut st, 1, 0, 1, "paul-bunyan");
+    fight(&db, &mut st);
+    assert!(
+        st.board[0][0][1].is_none(),
+        "Gargoyle's 1 on the Rebirth enter kills the 1-health body"
+    );
+}
+
+#[test]
+fn rebirth_gallows_gargoyle_does_not_loop() {
+    let db = load_sets();
+    assert!(db.loc_id("loc-the-gallows").is_ok());
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-the-gallows");
+    put_named(&db, &mut st, 0, 0, 0, "gargoyle");
+    put_named(&db, &mut st, 0, 0, 1, "dr-frank");
+    put_named(&db, &mut st, 1, 0, 1, "paul-bunyan");
+    fight(&db, &mut st);
+    assert!(
+        st.triggers.remaining > 0,
+        "Rebirth is spent; no endless Gargoyle/Gallows loop"
+    );
+}

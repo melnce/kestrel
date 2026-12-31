@@ -157,6 +157,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.55 **Royal Rose Garden**: a summoned character here gets +2⚔️/+2❤️, except copies made by Reflecting Pool or Cloning Lab. Every other summon (tokens, graveyard, deck, It's Alive, …) still gets the bonus. [A96] [game data 0.9.1]
 10.56 **"Human" Cannon**: the character is destroyed first (On Death included), then damage equal to the Power it had is dealt to the opponent's barrier here. [A97] [game data 0.9.1]
 10.57 **Mirror Dimension**: no second On Reveal if the character left play during its own On Reveal. [A98] [game data 0.9.1]
+10.58 **Rebirth** counts as entering play (`entersPlay`) for Gargoyle, Lancelot, Camelot Courtyard, Field of Mice, Open Meadow and The Gallows. It is not a play from hand. Rebirth is spent, so Gargoyle / Gallows / Rebirth cannot loop. [A99] [game data 0.9.1]
 
 ## Open questions
 
@@ -262,3 +263,4 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A96 | Royal Rose Garden | summoned here +2/+2 except Reflecting Pool / Cloning Lab copies [game data 0.9.1] |
 | A97 | "Human" Cannon | destroy first (On Death included), then damage equal to the Power it had [game data 0.9.1] |
 | A98 | Mirror Dimension | no repeat On Reveal if the character left play during its own On Reveal [game data 0.9.1] |
+| A99 | Rebirth entersPlay | Rebirth is entering play (not a play from hand) for Gargoyle, Lancelot, Courtyard, Field of Mice, Open Meadow, Gallows; spent so no loop [game data 0.9.1] |
