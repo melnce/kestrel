@@ -1821,3 +1821,76 @@ fn davy_first_two_draws_match_shuffled_deck() {
         );
     }
 }
+
+/// Item 23: the bot sees that some character is on top and buffed, not which.
+/// Resampling with the same seed from two different marked indices lands on
+/// the same public view.
+#[test]
+fn davy_resample_hides_which_character() {
+    let db = load_sets();
+    let mouse = cid(&db, "mouse");
+    let musk = cid(&db, "musketeer");
+    let spell = cid(&db, "axe-throw");
+    let deck = vec![mouse, musk, spell];
+    let make = |mark: usize| {
+        let mut st = board(&db);
+        st.players[0].deck = deck.clone();
+        st.deck_delta[0] = vec![(0, 0), (0, 0), (0, 0)];
+        st.deck_muted[0] = vec![false; 3];
+        st.known_first_char[0] = Some(mark as u16);
+        st.deck_delta[0][mark] = (2, 2);
+        st
+    };
+    let a = make(0);
+    let b = make(1);
+    assert_ne!(a.known_first_char[0], b.known_first_char[0]);
+    for seed in 1u64..=40 {
+        let mut ra = kestrel_engine::rng::Rng::new(seed);
+        let mut rb = kestrel_engine::rng::Rng::new(seed);
+        let mut sa = a.clone();
+        let mut sb = b.clone();
+        game::resample_own_known_first(&mut sa, &db, 0, &mut ra);
+        game::resample_own_known_first(&mut sb, &db, 0, &mut rb);
+        assert_eq!(
+            sa.known_first_char[0], sb.known_first_char[0],
+            "seed {seed}: mark index"
+        );
+        assert_eq!(sa.deck_delta[0], sb.deck_delta[0], "seed {seed}: buff slot");
+        assert_eq!(sa.players[0].deck, sb.players[0].deck, "seed {seed}: order");
+        let m = sa.known_first_char[0].unwrap() as usize;
+        assert_eq!(sa.deck_delta[0][m], (2, 2), "seed {seed}: buff on mark");
+    }
+}
+
+/// Closed determinize of a Davy mark uses one extra rng.below only when the
+/// mark exists, and does not leak which character was originally marked.
+#[test]
+fn davy_determinize_closed_hides_which_character() {
+    use kestrel_engine::bot::{sample_hidden_hand, DeckInfo};
+    let db = load_sets();
+    let mouse = cid(&db, "mouse");
+    let musk = cid(&db, "musketeer");
+    let spell = cid(&db, "axe-throw");
+    let make = |mark: usize| {
+        let mut st = board(&db);
+        st.players[0].deck = vec![mouse, musk, spell];
+        st.deck_delta[0] = vec![(0, 0), (0, 0), (0, 0)];
+        st.deck_muted[0] = vec![false; 3];
+        st.known_first_char[0] = Some(mark as u16);
+        st.deck_delta[0][mark] = (2, 2);
+        st
+    };
+    let a = make(0);
+    let b = make(1);
+    for seed in 1u64..=20 {
+        let mut ra = kestrel_engine::rng::Rng::new(seed);
+        let mut rb = kestrel_engine::rng::Rng::new(seed);
+        let sa = sample_hidden_hand(&a, &db, 0, &mut ra, DeckInfo::Closed, None);
+        let sb = sample_hidden_hand(&b, &db, 0, &mut rb, DeckInfo::Closed, None);
+        assert_eq!(
+            sa.known_first_char[0], sb.known_first_char[0],
+            "seed {seed}: own mark"
+        );
+        assert_eq!(sa.deck_delta[0], sb.deck_delta[0], "seed {seed}: own buff");
+    }
+}

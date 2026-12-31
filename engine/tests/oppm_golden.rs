@@ -32,13 +32,15 @@ const FNV_OPPM_100: u64 = 0xc5cb6431f85c7fbc;
 const FNV_TOP2_OPPM_60: u64 = 0x4f8b6b830a753aac;
 const FNV_TOP2_OPPM_100: u64 = 0x9c898c052b41a288;
 /// First 12 decisions (CI). Dump: `--nocapture oppm_golden_short`.
-/// Short hashes regenerated after batch-A 0.9.1 card rules. Previous:
-/// `0x7cd4e9f892fef7b7` / `0xcf6d4947e7dd6380` / `0x0b7458b8040e3c96` / `0x10b80298dc2962e1`.
+/// Short hashes regenerated after batches A+B 0.9.1 card rules. Previous
+/// batch-A: `0x1c44d5e79320f01b` / `0xa53575519dff76a4` / `0x4a6552d365d35485` /
+/// `0x19ca10010f8050e3`. LEGACY=true + 0.9.1 JSON: `0xa441831f55620633` /
+/// `0x99ab4ff9ae18200e` / `0x6380ce7a9ac7966e` / `0x28179e3740bb8c31`.
 /// Full 40-game ignored hashes are not updated here.
-const FNV_SHORT_60: u64 = 0x1c44d5e79320f01b;
-const FNV_SHORT_100: u64 = 0xa53575519dff76a4;
-const FNV_SHORT_TOP2_60: u64 = 0x4a6552d365d35485;
-const FNV_SHORT_TOP2_100: u64 = 0x19ca10010f8050e3;
+const FNV_SHORT_60: u64 = 0x5bb94d0156a6dfcb;
+const FNV_SHORT_100: u64 = 0x06f794d321791d2c;
+const FNV_SHORT_TOP2_60: u64 = 0x813fadc4e5d38dd8;
+const FNV_SHORT_TOP2_100: u64 = 0xf435187bbda1c0e1;
 
 fn load() -> (CardDb, [Vec<CardId>; 2], Vec<LocId>) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");

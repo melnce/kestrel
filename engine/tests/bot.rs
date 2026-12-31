@@ -12,7 +12,7 @@ use kestrel_engine::bot::{
     MatrixOptions, MatrixPolicy, OppPrior, Policy, RandomPolicy, Solve, ValueNet,
     SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
 };
-use kestrel_engine::card::{Effect, Of, Pick, Side};
+use kestrel_engine::card::{Effect, Kind, Of, Pick, Side};
 use kestrel_engine::db::{CardDb, CardId, LocId};
 use kestrel_engine::game::{self, Setup};
 use kestrel_engine::plan::{self, Play, Target};
@@ -288,6 +288,57 @@ fn matrix_oppm_does_not_peek() {
             assert_eq!(mix_a, mix_b, "oppm={oppm} seed {seed}: mix peeked?");
         }
     }
+}
+
+/// Live strongest options (`docs/bot.md` STRONGEST_OPTS_TOP2) must not peek
+/// on a board that includes Little John / Sherlock / Watson (batch A item 1)
+/// and a Davy Crockett known-first-character mark (A12 / batch B item 23).
+#[test]
+fn live_opts_no_peek_little_john_sherlock_watson_davy() {
+    let (db, decks, pool) = load();
+    let me = 0;
+    let opp = 1;
+    let mut st = opening(&db, decks, pool.clone(), 11);
+    put_named(&db, &mut st, me, 0, 0, "little-john");
+    put_named(&db, &mut st, me, 1, 0, "sherlock");
+    put_named(&db, &mut st, me, 2, 0, "watson");
+    put_named(&db, &mut st, me, 0, 1, "davy-crockett");
+    let chars: Vec<usize> = st.players[me]
+        .deck
+        .iter()
+        .enumerate()
+        .filter(|(_, &c)| db.card(c).kind == Kind::Unit)
+        .map(|(i, _)| i)
+        .collect();
+    assert!(!chars.is_empty(), "need a character in the deck to mark");
+    let mark = chars[0];
+    st.known_first_char[me] = Some(mark as u16);
+    if mark >= st.deck_delta[me].len() {
+        st.deck_delta[me].resize(st.players[me].deck.len(), (0, 0));
+    }
+    st.deck_delta[me][mark] = (2, 2);
+    let mut hidden = st.clone();
+    scramble_hidden(&mut hidden, opp, &pool, 11 * 17 + 3);
+    let live = "oracle=2,worlds=64,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=64,top2sw=1,oppm=100";
+    let opts = MatrixOptions::parse(live).unwrap();
+    let mut a = MatrixPolicy::new(42_001);
+    a.deterministic = true;
+    a.deck_info = DeckInfo::Closed;
+    a.apply_options(&opts);
+    let mut b = MatrixPolicy::new(42_001);
+    b.deterministic = true;
+    b.deck_info = DeckInfo::Closed;
+    b.apply_options(&opts);
+    let t0 = std::time::Instant::now();
+    let pa = a.plan(&st, &db, me, &pool);
+    let native_ms = t0.elapsed().as_millis();
+    eprintln!("live strongest native ms/move (A1/A12 board)={native_ms}");
+    let pb = b.plan(&hidden, &db, me, &pool);
+    assert_eq!(pa, pb, "live opts peeked? {pa:?} vs {pb:?}");
+    assert_eq!(a.last_mix(), b.last_mix(), "live opts mix peeked");
+    let va = a.last_value().expect("value");
+    let vb = b.last_value().expect("value");
+    assert_eq!(va.to_bits(), vb.to_bits(), "live opts value peeked {va} vs {vb}");
 }
 
 /// Permute unknown cards in `p`'s hand only. The seen set, deck, locations, and rng stay put.
