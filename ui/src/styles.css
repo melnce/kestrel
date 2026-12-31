@@ -178,8 +178,84 @@ body[data-ingame] .header-version { display: none; }
 }
 .deck-side { display: flex; flex-direction: column; gap: 0.4rem; min-width: 0; --side: var(--a); }
 .deck-side.owner-b { --side: var(--b); }
-.deck-side > label { font-weight: 600; color: var(--side); }
-.deck-side select { width: 100%; min-width: 0; font-weight: 600; }
+.deck-side { position: relative; }
+.deck-label { font-weight: 600; color: var(--side); }
+.deck-open {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  padding: 0.5rem 0.9rem;
+  text-align: left;
+}
+.deck-open > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck-open-hint { flex: none; color: var(--muted); font-size: 0.88rem; }
+
+/* ---------- deck picker ---------- */
+#deckPicker {
+  --side: var(--a);
+  width: min(70rem, 100vw - 2rem);
+  height: min(62rem, 100dvh - 2rem);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  background: var(--panel);
+  color: var(--ink);
+  border: 2px solid var(--side);
+  border-radius: 12px;
+}
+#deckPicker[data-side="B"] { --side: var(--b); }
+#deckPicker::backdrop { background: rgba(6, 3, 14, 0.75); }
+.deck-picker-body { height: 100%; display: flex; flex-direction: column; }
+.deck-picker-body > header { display: flex; align-items: center; gap: 0.6rem 1rem; padding: 0.8rem 1rem 0.6rem; }
+.deck-picker-body h2 { margin: 0; }
+#deckSearch { flex: 1 1 10rem; min-width: 0; }
+#deckFilters { display: flex; flex-wrap: wrap; gap: 0.35rem; padding: 0 1rem 0.8rem; border-bottom: 1px solid var(--line); }
+.deck-chip { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.2rem; padding: 0.15rem 0.7rem; font-size: 0.88rem; white-space: nowrap; }
+.deck-chip:has(.deck-chip-art) { padding-left: 0.2rem; }
+.deck-chip b { font-weight: 500; color: var(--muted); }
+.deck-chip[aria-pressed="true"] { background: var(--raised-hi); border-color: var(--ink); }
+.deck-chip-art { position: relative; width: 1.8rem; height: 1.8rem; overflow: hidden; border-radius: 4px; background: var(--raised-hi); }
+#deckList { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 1rem 1rem; }
+#deckList h3 { position: sticky; top: 0; z-index: 1; margin: 0; padding: 0.8rem 0 0.4rem; background: var(--panel); font: 700 1.15rem/1.1 var(--display); }
+#deckList ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem; }
+.deck-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 4.2rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.25rem 0.6rem 0.25rem 0.25rem;
+  text-align: left;
+  border-color: var(--line);
+  scroll-margin-top: 3rem;
+}
+.deck-row[aria-current="true"] { border-color: var(--side); box-shadow: inset 0 0 0 1px var(--side); }
+.deck-row-art { position: relative; height: 2.8rem; overflow: hidden; border-radius: 4px; background: var(--raised-hi); }
+.deck-row-art .card-art { object-position: 50% 28%; }
+.deck-row-text { min-width: 0; display: grid; line-height: 1.25; }
+.deck-row-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck-row-text > span { color: var(--muted); font-size: 0.85rem; font-weight: 500; }
+.deck-row-cards { display: flex; gap: 2px; }
+.deck-row-cards i { position: relative; width: 2.2rem; height: 2.4rem; overflow: hidden; border-radius: 3px; background: var(--raised-hi); }
+.deck-row-cards .card-art { object-position: 50% 22%; }
+.deck-none { padding: 2rem 0; text-align: center; color: var(--muted); }
+@media (max-width: 900px) {
+  .deck-row { grid-template-columns: 6.4rem minmax(0, 1fr); gap: 0.3rem 0.8rem; }
+  .deck-row-art { grid-row: 1 / 3; height: 100%; }
+  .deck-row-cards { grid-column: 2; }
+}
+@media (max-width: 760px) {
+  .deck-row { grid-template-columns: 4.2rem minmax(0, 1fr); }
+  .deck-row-art { grid-row: auto; height: 2.8rem; }
+  .deck-row-cards { display: none; }
+  .deck-picker-body > header { flex-wrap: wrap; }
+  #deckSearch { order: 3; flex-basis: 100%; }
+  .deck-picker-body h2 { flex: 1 1 0; }
+  #deckFilters { flex-wrap: nowrap; overflow-x: auto; flex: none; }
+}
 .deck-preview { border-radius: 12px; overflow: hidden; background: var(--panel); border: 2px solid var(--side); }
 .deck-hero {
   position: relative;
@@ -1764,7 +1840,7 @@ body.dragging #bottomHand .card.highlight { opacity: 0.35; }
   #sandboxBar button { min-height: 2.6rem; padding-inline: 0.8rem; }
   #revealAuto, #revealSkip, #historyBackBtn { height: 2.6rem; }
   .plan-item > button, .step-list button, #swapDecksBtn, .start-actions button, a.deck-viewer-link { min-height: 2.6rem; }
-  .setting :is(select, input), .deck-side select, .mode-tabs button { min-height: 2.75rem; }
+  .setting :is(select, input), .deck-open, .deck-chip, #deckSearch, #deckPickerClose, .mode-tabs button { min-height: 2.75rem; }
   .start-toggles label, #sandboxBar label { min-height: 2.6rem; }
   input[type="checkbox"] { width: 1.25rem; height: 1.25rem; }
 }
