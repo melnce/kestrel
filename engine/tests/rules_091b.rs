@@ -1144,6 +1144,58 @@ fn nottingham_snipe_on_plain_character_is_2() {
     assert_eq!(traits(&db, &st, 0, 0, 0).snipe, Some(2));
 }
 
+/// Permanent `grant` with snipe adds for every such grant, not only Battlements.
+/// Catalog users: loc-nottingham-battlements (`traits.snipe: 2`); loc-enchanted-forest
+/// (`randomOf` includes `"snipe"` with `amongMissing`, so it never stacks).
+#[test]
+fn permanent_snipe_grant_adds_outside_nottingham() {
+    let mut db = load_sets();
+    db.add_json(
+        r#"{"id":"grant-snipe-1","name":"Grant Snipe","kind":"spell","cost":0,"alignment":"neutral","text":"x",
+         "spell":{"printed":"x","do":[{"op":"grant","target":{"pick":"chosen","side":"any","of":"character","scope":"everywhere"},"traits":{"snipe":1}}]}}"#,
+    )
+    .unwrap();
+    db.finish();
+    assert_supported(&db, "guy-of-gisborne");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "guy-of-gisborne"); // printed Snipe 1
+    let g = into_hand(&mut st, 0, cid(&db, "grant-snipe-1"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(g, vec![Target::Char { p: 0, l: 0, s: 0 }])],
+        &[],
+    );
+    assert_eq!(
+        traits(&db, &st, 0, 0, 0).snipe,
+        Some(2),
+        "any permanent grant with snipe adds: 1+1=2, not max(1,1)=1"
+    );
+}
+
+/// Enchanted Forest only grants a missing keyword, so Snipe 1 stays 1.
+#[test]
+fn enchanted_forest_does_not_add_snipe_when_already_present() {
+    let db = load_sets();
+    assert_supported(&db, "guy-of-gisborne");
+    for seed in 1u64..41 {
+        let mut st = board(&db);
+        loc(&db, &mut st, 0, "loc-enchanted-forest");
+        st.rng = kestrel_engine::rng::Rng::new(seed);
+        st.players[0].mana = 10;
+        let guy = into_hand(&mut st, 0, cid(&db, "guy-of-gisborne"));
+        stun_blockers(&db, &mut st);
+        resolve(&db, &mut st, &[play_unit(guy, 0, 0)], &[]);
+        assert_eq!(
+            traits(&db, &st, 0, 0, 0).snipe,
+            Some(1),
+            "seed {seed}: Forest amongMissing must not stack Snipe"
+        );
+    }
+}
+
 /// Item 18: a face-down Jabberwock pull counts as a card that moved this round.
 #[test]
 fn moriarty_counts_face_down_jabberwock_pull() {

@@ -4932,7 +4932,8 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                             if eor {
                                 grant_until_eor(u, &grant);
                             } else if let Some(add) = grant.snipe {
-                                // Nottingham: Snipe adds (Snipe 1 → 3). [game data 0.9.1]
+                                // Any permanent grant.snipe adds (Snipe 1 → 3), not
+                                // max. Enchanted Forest uses amongMissing. [game data 0.9.1]
                                 let cur = u.traits.snipe.unwrap_or(0);
                                 let mut g = grant;
                                 g.snipe = None;
