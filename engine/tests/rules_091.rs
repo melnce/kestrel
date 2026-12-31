@@ -711,6 +711,74 @@ fn dragons_breath_surviving_ally_hits_with_current_power() {
     );
 }
 
+/// Item 24: Shield absorbs the 1; the ally lives, so the across hit still happens.
+#[test]
+fn dragons_breath_shield_absorbs_still_second_hit() {
+    let db = load_sets();
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "mouse");
+    put_named(&db, &mut st, 1, 0, 0, "paul-bunyan");
+    st.board[0][0][0].as_mut().unwrap().traits.shield = true;
+    st.board[0][0][0].as_mut().unwrap().traits.stun = true;
+    st.board[1][0][0].as_mut().unwrap().traits.stun = true;
+    let h = into_hand(&mut st, 0, cid(&db, "dragons-breath"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(h, vec![char_at(0, 0, 0)])],
+        &[],
+    );
+    assert!(st.board[0][0][0].is_some(), "Shield ate the 1; mouse lives");
+    assert_eq!(unit(&st, 0, 0, 0).damage, 0, "Shield absorbed the whole event");
+    assert!(
+        !unit(&st, 0, 0, 0).traits.shield,
+        "Shield is spent"
+    );
+    assert_eq!(
+        unit(&st, 1, 0, 0).damage,
+        1,
+        "mouse still hits across for printed Power"
+    );
+}
+
+/// Item 24: a 1-health Li'l Billy would die to the spell's 1 (that 1 has no
+/// unit source, so preventDamage does not apply). Shield absorbs it instead:
+/// he lives, so the across hit still happens. `damage_unit` returns
+/// `survived` for both Shield and preventDamage; Dragon's Breath's 1 can
+/// only take the Shield path.
+#[test]
+fn dragons_breath_prevented_damage_still_second_hit() {
+    let db = load_sets();
+    assert_supported(&db, "lil-billy-goat-gruff");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "lil-billy-goat-gruff");
+    put_named(&db, &mut st, 1, 0, 0, "paul-bunyan");
+    st.board[0][0][0].as_mut().unwrap().health = 1;
+    st.board[0][0][0].as_mut().unwrap().traits.shield = true;
+    st.board[0][0][0].as_mut().unwrap().traits.stun = true;
+    st.board[1][0][0].as_mut().unwrap().traits.stun = true;
+    let h = into_hand(&mut st, 0, cid(&db, "dragons-breath"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(h, vec![char_at(0, 0, 0)])],
+        &[],
+    );
+    assert!(
+        st.board[0][0][0].is_some(),
+        "1-health Billy lives (Shield absorbed the spell 1)"
+    );
+    assert_eq!(
+        unit(&st, 1, 0, 0).damage,
+        4,
+        "Billy still hits across for 4"
+    );
+}
+
 /// Item 10: Boogeyman — equal lowest Power, lowest Health dies; then random.
 #[test]
 fn boogeyman_equal_power_lowest_health_dies() {
