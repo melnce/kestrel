@@ -6087,12 +6087,14 @@ fn prevent_damage(db: &CardDb, st: &State, q: usize, l: usize, s: usize, src: Da
     }
     let src_traits = unit_traits(db, st, sp, sl, ss);
     for ab in &db.card(u.card).abilities {
-        let Ability::Static { modifier: Modifier::PreventDamage { from: _, filter }, .. } = ab else {
+        let Ability::Static { modifier: Modifier::PreventDamage { from, filter }, .. } = ab else {
             continue;
         };
-        // Billy Goats (the only preventDamage cards): ignore Defender
-        // damage from any source, including an ally. The printed `from`
-        // side is not applied. [game data 0.9.1]
+        match from {
+            Some(Side::Enemy) if sp == q => continue,
+            Some(Side::Ally) if sp != q => continue,
+            _ => {}
+        }
         if let Some(f) = filter {
             if f.has_trait.as_deref() == Some("defender") && !src_traits.defender {
                 continue;

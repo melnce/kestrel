@@ -257,7 +257,7 @@
   "text": "I can't be damaged by enemies with Defender.\nOn Reveal: Add Billy Goat Gruff [6⚔️/2❤️] to your hand.",
   "abilities": [
    {
-    "static": {"mod": "preventDamage", "from": "enemy", "filter": {"hasTrait": "defender"}},
+    "static": {"mod": "preventDamage", "from": "any", "filter": {"hasTrait": "defender"}},
     "printed": "I can't be damaged by enemies with Defender."
    },
    {
@@ -279,7 +279,7 @@
   "text": "I can't be damaged by enemies with Defender.\nOn Reveal: Add Big Billy Goat Gruff [8⚔️/3❤️] to your hand.",
   "abilities": [
    {
-    "static": {"mod": "preventDamage", "from": "enemy", "filter": {"hasTrait": "defender"}},
+    "static": {"mod": "preventDamage", "from": "any", "filter": {"hasTrait": "defender"}},
     "printed": "I can't be damaged by enemies with Defender."
    },
    {
@@ -301,7 +301,7 @@
   "text": "I can't be damaged by enemies with Defender.\nOn Reveal: Destroy all enemies with Defender here.",
   "abilities": [
    {
-    "static": {"mod": "preventDamage", "from": "enemy", "filter": {"hasTrait": "defender"}},
+    "static": {"mod": "preventDamage", "from": "any", "filter": {"hasTrait": "defender"}},
     "printed": "I can't be damaged by enemies with Defender."
    },
    {

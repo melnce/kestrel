@@ -651,6 +651,76 @@ fn big_billy_ignores_ally_defender_damage() {
     ally_defender_gargoyle_hits_goat(&load_sets(), "big-billy-goat-gruff");
 }
 
+/// Generic `from: enemy` must not prevent ally Defender damage. Billy Goats
+/// set `from: any` in JSON so they still ignore an allied Defender.
+#[test]
+fn billy_goat_prevent_damage_features_ignore_from_side() {
+    let db = load_sets();
+    let layout = FeatureLayout::from_db(&db);
+    let feat = kestrel_engine::bot::features::card_features(&db, cid(&db, "lil-billy-goat-gruff"));
+    let nz = nonzero_features(&layout.card_names, &feat);
+    // Pinned before `from: enemy` → `from: any`. PreventDamage is `mod_unknown`.
+    let want: &[(&str, f32)] = &[
+        ("kind_unit", 1.0),
+        ("cost", 0.3),
+        ("power", 0.4),
+        ("health", 0.1),
+        ("align_neutral", 1.0),
+        ("trig_reveal", 1.0),
+        ("op_add_to_hand", 1.0),
+        ("mod_unknown", 1.0),
+        ("text_2", 1.0),
+        ("text_6", 1.0),
+        ("text_add", 1.0),
+        ("text_be", 1.0),
+        ("text_billy", 1.0),
+        ("text_by", 1.0),
+        ("text_can", 1.0),
+        ("text_damaged", 1.0),
+        ("text_defender", 1.0),
+        ("text_enemies", 1.0),
+        ("text_goat", 1.0),
+        ("text_gruff", 1.0),
+        ("text_hand", 1.0),
+        ("text_i", 1.0),
+        ("text_on", 1.0),
+        ("text_reveal", 1.0),
+        ("text_t", 1.0),
+        ("text_to", 1.0),
+        ("text_with", 1.0),
+        ("text_your", 1.0),
+    ];
+    assert_eq!(
+        nz,
+        want.iter()
+            .map(|(n, v)| ((*n).to_string(), *v))
+            .collect::<Vec<_>>(),
+        "from:enemy → any must not change net features"
+    );
+}
+
+#[test]
+fn prevent_damage_from_enemy_does_not_block_ally_defender() {
+    let mut db = load_sets();
+    db.add_json(
+        r#"{"id":"from-enemy-goat","name":"From Enemy Goat","kind":"unit","cost":1,"power":1,"health":1,"alignment":"neutral","text":"x",
+         "abilities":[{"static":{"mod":"preventDamage","from":"enemy","filter":{"hasTrait":"defender"}},"printed":"x"}]}"#,
+    )
+    .unwrap();
+    db.finish();
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "gargoyle");
+    st.board[0][0][0].as_mut().unwrap().traits.defender = true;
+    let h = into_hand(&mut st, 0, cid(&db, "from-enemy-goat"));
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_unit(h, 0, 1)], &[]);
+    assert!(
+        st.board[0][0][1].is_none(),
+        "from:enemy must not ignore 1 from an allied Defender"
+    );
+}
+
 /// Item 11: abilities removed → "without abilities" (+3); granted keyword on a
 /// printed-blank character is still an ability (no +3).
 #[test]
