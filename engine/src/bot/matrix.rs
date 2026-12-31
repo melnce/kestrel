@@ -243,9 +243,14 @@ pub struct MatrixOptions {
     pub oppc: usize,
     /// Use the predicted opponent mix for own-candidate search, top2 refine
     /// order, and the final prune. Default off; only has an effect with
-    /// `oppm>0`. `omown=1` at the live setting: 3,105–2,892 with 3 draws over
-    /// 6,000 quick games, pair score 0.5178 [0.5072, 0.5283], +12 Elo [+5, +20],
-    /// ~3% more time per move. Live-setting match: pending.
+    /// `oppm>0`. Quick games vs off at
+    /// `oracle=1,worlds=8,cands=16,anchors=8,mutate=8,top2=5,top2w=8,top2sw=1,oppm=100`:
+    /// 3,105–2,892 with 3 draws over 6,000 games, pair score 0.5178
+    /// [0.5072, 0.5283], +12 Elo [+5, +20], ~3% more time per move.
+    /// Live-setting match (`omown=1` vs off, sibD_dist both sides, closed lists,
+    /// `decks/meta`, first 4,700 of 5,500): 2,460–2,239 with 1 draw, 2,350 pairs,
+    /// pair score 0.5235 [0.5117, 0.5353], +16.3 Elo [+8.1, +24.6], ~2.6% native /
+    /// 3–9% browser median time; last 800 cannot change verdict (705f396, card 0.9.1).
     pub omown: bool,
     /// After the oracle rounds, search the neighbourhood of the solved mix
     /// and add up to this many improving rows (and columns). `0` is off.
