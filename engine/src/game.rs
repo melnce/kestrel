@@ -4927,7 +4927,33 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
         Some(Side::Enemy) => 1 - ctx.player,
         _ => ctx.player,
     };
-    let locs: Vec<usize> = if w.space == "previous" {
+    // `space: random` + `location: random` / `anotherRandom`: one uniform draw
+    // over empty (location, space) pairs, not location-then-space. Several
+    // summons redraw each time. [game data 0.9.1]
+    let uniform_slot: Option<(usize, usize)> = if !LEGACY_RULES_091A && w.space == "random" {
+        match w.location.as_deref() {
+            Some("random") => {
+                let opts: Vec<(usize, usize)> = (0..LOCATIONS)
+                    .flat_map(|l| st.empty_spaces(p, l).into_iter().map(move |s| (l, s)))
+                    .collect();
+                st.rng.pick(&opts)
+            }
+            Some("anotherRandom") | Some("other") => {
+                let here = ctx.loc;
+                let opts: Vec<(usize, usize)> = (0..LOCATIONS)
+                    .filter(|&l| Some(l) != here)
+                    .flat_map(|l| st.empty_spaces(p, l).into_iter().map(move |s| (l, s)))
+                    .collect();
+                st.rng.pick(&opts)
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let locs: Vec<usize> = if let Some((l, _)) = uniform_slot {
+        vec![l]
+    } else if w.space == "previous" {
         ctx.prev_loc.into_iter().collect()
     } else if w.space == "chosen" {
         (0..LOCATIONS).collect()
@@ -4978,7 +5004,17 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
                 }
                 _ => Vec::new(),
             },
-            "random" => st.rng.pick(&st.empty_spaces(p, l)).into_iter().collect(),
+            "random" => {
+                if let Some((_, s)) = uniform_slot {
+                    if st.space_free(p, l, s) {
+                        vec![s]
+                    } else {
+                        Vec::new()
+                    }
+                } else {
+                    st.rng.pick(&st.empty_spaces(p, l)).into_iter().collect()
+                }
+            }
             "each" | "fill" => st.empty_spaces(p, l),
             _ => Vec::new(),
         };

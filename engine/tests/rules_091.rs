@@ -458,3 +458,78 @@ fn merlin_spell_repeat_already_keeps_target() {
         "Merlin already clones spell targets for the repeat"
     );
 }
+
+/// Occupied so loc 0 has 3 empty spaces, loc 1 has 1, loc 2 has 0 (4 total).
+fn occupy_for_uniform_draw(db: &CardDb, st: &mut State) {
+    put_named(db, st, 0, 1, 0, "paul-bunyan");
+    put_named(db, st, 0, 1, 1, "paul-bunyan");
+    put_named(db, st, 0, 2, 0, "paul-bunyan");
+    put_named(db, st, 0, 2, 1, "paul-bunyan");
+    put_named(db, st, 0, 2, 2, "paul-bunyan");
+}
+
+/// Item 5: random empty space is one uniform draw over all empty spaces.
+/// 3 free in loc 0 and 1 in loc 1 → ~75/25, not loc-then-space 50/50.
+#[test]
+fn random_empty_space_is_uniform_over_all_empty() {
+    let db = load_sets();
+    assert_supported(&db, "its-alive");
+    let n = 400;
+    let mut at0 = 0;
+    let mut at1 = 0;
+    for seed in 0..n {
+        let mut st = board(&db);
+        st.rng = kestrel_engine::rng::Rng::new(seed as u64);
+        occupy_for_uniform_draw(&db, &mut st);
+        st.players[0].graveyard.push(cid(&db, "musketeer"));
+        st.players[0].mana = 10;
+        stun_blockers(&db, &mut st);
+        let h = into_hand(&mut st, 0, cid(&db, "its-alive"));
+        resolve(&db, &mut st, &[play_spell(h, vec![])], &[]);
+        let musk = cid(&db, "musketeer");
+        if (0..SPACES).any(|s| st.board[0][0][s].as_ref().is_some_and(|u| u.card == musk)) {
+            at0 += 1;
+        } else if (0..SPACES).any(|s| st.board[0][1][s].as_ref().is_some_and(|u| u.card == musk)) {
+            at1 += 1;
+        }
+    }
+    let total = at0 + at1;
+    assert_eq!(total, n, "every trial summons a musketeer at loc 0 or 1");
+    // 75% of 400 = 300; loc-then-space would be ~200. 260 sits between.
+    assert!(
+        at0 > 260,
+        "uniform over 4 spaces: loc0 should be ~75% (got {at0}/{n}, loc1={at1})"
+    );
+}
+
+/// Item 5: anotherRandom is uniform over empty spaces of the other locations.
+#[test]
+fn another_random_empty_space_is_uniform() {
+    let db = load_sets();
+    assert_supported(&db, "mowgli");
+    let n = 400;
+    let mut at1 = 0;
+    let mut at2 = 0;
+    for seed in 0..n {
+        let mut st = board(&db);
+        st.rng = kestrel_engine::rng::Rng::new(seed as u64);
+        put_named(&db, &mut st, 0, 2, 0, "paul-bunyan");
+        put_named(&db, &mut st, 0, 2, 1, "paul-bunyan");
+        st.players[0].mana = 10;
+        stun_blockers(&db, &mut st);
+        let h = into_hand(&mut st, 0, cid(&db, "mowgli"));
+        resolve(&db, &mut st, &[play_unit(h, 0, 0)], &[]);
+        let baloo = cid(&db, "baloo");
+        if (0..SPACES).any(|s| st.board[0][1][s].as_ref().is_some_and(|u| u.card == baloo)) {
+            at1 += 1;
+        } else if (0..SPACES).any(|s| st.board[0][2][s].as_ref().is_some_and(|u| u.card == baloo)) {
+            at2 += 1;
+        }
+    }
+    let total = at1 + at2;
+    assert_eq!(total, n, "Baloo always lands at loc 1 or 2");
+    assert!(
+        at1 > 260,
+        "3 empty at loc1 vs 1 at loc2: loc1 ~75% (got {at1}/{n}, loc2={at2})"
+    );
+}
