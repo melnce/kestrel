@@ -49,7 +49,9 @@ enum Bound {
     /// processed; they must not follow a Rebirth replacement.
     Dead { card: CardId, loc: u8, space: u8 },
     Hand(usize, Uid),
-    Card(CardId),
+    /// Snapshot of a discarded card and the current cost it had at that moment
+    /// (A75 / game data 0.9.1). Tokens that vanish still deal this cost.
+    Card(CardId, i32),
 }
 
 /// Who is acting and where, for one resolution.
@@ -257,10 +259,16 @@ fn kind_ok(db: &CardDb, card: CardId, kind: Option<&str>) -> bool {
 }
 
 fn card_filter(db: &CardDb, card: CardId, f: &Filter) -> bool {
-    card_filter_opts(db, card, f, true)
+    card_filter_opts(db, card, f, true, None)
 }
 
-fn card_filter_opts(db: &CardDb, card: CardId, f: &Filter, check_printed_trait: bool) -> bool {
+fn card_filter_opts(
+    db: &CardDb,
+    card: CardId,
+    f: &Filter,
+    check_printed_trait: bool,
+    live_cost: Option<i32>,
+) -> bool {
     let c = db.card(card);
     if let Some(a) = f.alignment {
         if c.alignment != a {
@@ -270,18 +278,23 @@ fn card_filter_opts(db: &CardDb, card: CardId, f: &Filter, check_printed_trait: 
     if !kind_ok(db, card, f.kind.as_deref()) {
         return false;
     }
+    let cost = if LEGACY_RULES_091A {
+        c.cost
+    } else {
+        live_cost.unwrap_or(c.cost)
+    };
     if let Some(min) = f.cost_min {
-        if c.cost < min as i32 {
+        if cost < min as i32 {
             return false;
         }
     }
     if let Some(max) = f.cost_max {
-        if c.cost > max as i32 {
+        if cost > max as i32 {
             return false;
         }
     }
     if let Some(p) = f.cost_parity.as_deref() {
-        let even = c.cost % 2 == 0;
+        let even = cost % 2 == 0;
         if (p == "even" && !even) || (p == "odd" && even) {
             return false;
         }
@@ -344,7 +357,7 @@ fn matches_filter_inner<'a>(
     // Board `hasTrait` uses effective traits (Don Quixote's "Enemies here have
     // Defender", grants). Overlay targeting keeps printed/stored traits so
     // static evaluation cannot recurse through `unit_traits`.
-    if !card_filter_opts(db, u.card, f, effective.is_none()) {
+    if !card_filter_opts(db, u.card, f, effective.is_none(), None) {
         return false;
     }
     if f.other == Some(true) && self_uid == Some(u.uid) {
@@ -3566,7 +3579,7 @@ fn bound_loc(st: &State, ctx: &Ctx, name: &str) -> Option<(usize, usize)> {
     match ctx.bound(name)? {
         Bound::Unit(uid) => st.find_uid(uid).map(|(_, l, s)| (l, s)),
         Bound::Dead { loc, space, .. } => Some((loc as usize, space as usize)),
-        Bound::Hand(..) | Bound::Card(_) => None,
+        Bound::Hand(..) | Bound::Card(..) => None,
     }
 }
 
@@ -3575,7 +3588,7 @@ fn bound_card(st: &State, db: &CardDb, b: Bound) -> Option<CardId> {
         Bound::Unit(uid) => st.find_uid(uid).and_then(|(p, l, s)| st.board[p][l][s].as_ref().map(|u| u.card)),
         Bound::Dead { card, .. } => Some(card),
         Bound::Hand(q, uid) => st.players[q].hand.iter().find(|h| h.uid == uid).map(|h| h.card),
-        Bound::Card(c) => {
+        Bound::Card(c, _) => {
             let _ = db;
             Some(c)
         }
@@ -3704,7 +3717,7 @@ fn select(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) -> Vec<Ref
                     Vec::new()
                 }
             }
-            Some(Bound::Card(c)) => {
+            Some(Bound::Card(c, _)) => {
                 if let Some((q, uid)) = players_for(p, sel.side).into_iter().find_map(|q| {
                     st.players[q].hand.iter().find(|h| h.card == c).map(|h| (q, h.uid))
                 }) {
@@ -3848,7 +3861,14 @@ fn select_zone(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, zone:
         match zone {
             Zone::Hand => {
                 for h in &st.players[q].hand {
-                    if sel.filter.as_ref().map_or(true, |f| card_filter(db, h.card, f)) {
+                    if sel.filter.as_ref().map_or(true, |f| {
+                        let live = if LEGACY_RULES_091A {
+                            None
+                        } else {
+                            Some(card_cost(st, db, q, h))
+                        };
+                        card_filter_opts(db, h.card, f, true, live)
+                    }) {
                         v.push(Ref::Hand(q, h.uid));
                     }
                 }
@@ -3955,18 +3975,43 @@ fn select_zone(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, zone:
 }
 
 fn zone_sort_key(db: &CardDb, st: &State, r: &Ref, by: Option<&str>) -> i32 {
-    let card = match r {
-        Ref::Hand(q, uid) => st.players[*q].hand.iter().find(|h| h.uid == *uid).map(|h| h.card),
-        Ref::Deck(q, i) => st.players[*q].deck.get(*i).copied(),
-        Ref::Graveyard(q, i) => st.players[*q].graveyard.get(*i).copied(),
-        Ref::Unit(q, l, s) => st.board[*q][*l][*s].as_ref().map(|u| u.card),
-        _ => None,
-    };
-    let Some(card) = card else { return 0 };
-    match by {
-        Some("power") => db.card(card).power,
-        Some("health") => db.card(card).health,
-        _ => db.card(card).cost,
+    match r {
+        Ref::Hand(q, uid) => {
+            let Some(h) = st.players[*q].hand.iter().find(|h| h.uid == *uid) else {
+                return 0;
+            };
+            match by {
+                Some("power") => db.card(h.card).power,
+                Some("health") => db.card(h.card).health,
+                _ if LEGACY_RULES_091A => db.card(h.card).cost,
+                _ => card_cost(st, db, *q, h),
+            }
+        }
+        Ref::Deck(q, i) => {
+            let Some(&card) = st.players[*q].deck.get(*i) else { return 0 };
+            match by {
+                Some("power") => db.card(card).power,
+                Some("health") => db.card(card).health,
+                _ => db.card(card).cost,
+            }
+        }
+        Ref::Graveyard(q, i) => {
+            let Some(&card) = st.players[*q].graveyard.get(*i) else { return 0 };
+            match by {
+                Some("power") => db.card(card).power,
+                Some("health") => db.card(card).health,
+                _ => db.card(card).cost,
+            }
+        }
+        Ref::Unit(q, l, s) => {
+            let Some(u) = st.board[*q][*l][*s].as_ref() else { return 0 };
+            match by {
+                Some("power") => db.card(u.card).power,
+                Some("health") => db.card(u.card).health,
+                _ => db.card(u.card).cost,
+            }
+        }
+        _ => 0,
     }
 }
 
@@ -4046,16 +4091,20 @@ fn eval(db: &CardDb, st: &mut State, a: &Amount, ctx: &mut Ctx) -> i32 {
     match a {
         Amount::Fixed(n) => *n,
         Amount::Stat { stat, of } => {
-            // Printed cost of a bound card is read from the binding itself so a
-            // discarded token (not in hand or GY) still deals its cost. Power,
-            // health, and damage keep looking the card up where it is now.
+            // Cost of a bound discarded card is the current cost snapshotted at
+            // discard (tokens that vanish still deal it). LEGACY uses printed.
+            // Power, health, and damage keep looking the card up where it is now.
             if stat.as_str() == "cost" && matches!(of.pick, Pick::Bound) {
                 return of
                     .reference
                     .as_ref()
                     .and_then(|r| ctx.bound(r))
-                    .and_then(|b| bound_card(st, db, b))
-                    .map(|c| db.card(c).cost)
+                    .map(|b| match b {
+                        Bound::Card(_, cost) if !LEGACY_RULES_091A => cost,
+                        other => bound_card(st, db, other)
+                            .map(|c| db.card(c).cost)
+                            .unwrap_or(0),
+                    })
                     .unwrap_or(0);
             }
             let refs = select(db, st, of, ctx);
@@ -4069,7 +4118,13 @@ fn eval(db: &CardDb, st: &mut State, a: &Amount, ctx: &mut Ctx) -> i32 {
                         _ => db.card(u.card).cost,
                     }
                 }
-                Some(Ref::Hand(q, uid)) => st.players[*q].hand.iter().find(|h| h.uid == *uid).map_or(0, |h| db.card(h.card).cost),
+                Some(Ref::Hand(q, uid)) => st.players[*q].hand.iter().find(|h| h.uid == *uid).map_or(0, |h| {
+                    if LEGACY_RULES_091A {
+                        db.card(h.card).cost
+                    } else {
+                        card_cost(st, db, *q, h)
+                    }
+                }),
                 Some(Ref::Deck(q, i)) => st.players[*q].deck.get(*i).map_or(0, |&c| db.card(c).cost),
                 Some(Ref::Graveyard(q, i)) => st.players[*q].graveyard.get(*i).map_or(0, |&c| db.card(c).cost),
                 _ => 0,
@@ -4543,9 +4598,10 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         if let Some(i) = st.players[q].hand.iter().position(|h| h.uid == uid) {
                             let h = st.players[q].hand.remove(i);
                             let cid = h.card;
+                            let live = card_cost(st, db, q, &h);
                             discard_card(db, st, q, h, true, ctx.depth);
                             if let Some(b) = bind {
-                                ctx.bind(b.clone(), Bound::Card(cid));
+                                ctx.bind(b.clone(), Bound::Card(cid, live));
                             }
                         }
                     }
