@@ -155,6 +155,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.53 **The Old Woman's Shoe**: "without abilities" is the live state. A character whose abilities were removed (Holy Water, Prince Charming) counts as without abilities and gets +3. A character with no printed abilities that was granted a keyword does not. Stun is a status, not an ability. [A94] [game data 0.9.1]
 10.54 **Nostradamus' Call** (`destroyDeck`): both decks go to their owners' graveyards as destroyed cards, not discarded (on-discard triggers such as Aladdin do not fire). The cards are then legal GY summons. Tokens in a deck still vanish. [A95] [game data 0.9.1]
 10.55 **Royal Rose Garden**: a summoned character here gets +2⚔️/+2❤️, except copies made by Reflecting Pool or Cloning Lab. Every other summon (tokens, graveyard, deck, It's Alive, …) still gets the bonus. [A96] [game data 0.9.1]
+10.56 **"Human" Cannon**: the character is destroyed first (On Death included), then damage equal to the Power it had is dealt to the opponent's barrier here. [A97] [game data 0.9.1]
 
 ## Open questions
 
@@ -258,3 +259,4 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A94 | The Old Woman's Shoe | abilities removed → without abilities (+3); printed-blank + granted keyword does not [game data 0.9.1] |
 | A95 | Nostradamus' Call | both decks to owners' GYs as destroyed cards, not discarded; GY summons can use them [game data 0.9.1] |
 | A96 | Royal Rose Garden | summoned here +2/+2 except Reflecting Pool / Cloning Lab copies [game data 0.9.1] |
+| A97 | "Human" Cannon | destroy first (On Death included), then damage equal to the Power it had [game data 0.9.1] |

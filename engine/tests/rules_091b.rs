@@ -832,3 +832,36 @@ fn rose_garden_buffs_other_summons() {
     });
     assert_eq!(found, Some((4, 3)), "It's Alive summon still gets +2/+2");
 }
+
+/// Item 14: Human Cannon destroys first (On Death included), then deals the
+/// Power the character had.
+#[test]
+fn human_cannon_snapshot_power_after_destroy() {
+    let db = load_sets();
+    assert!(db.loc_id("loc-human-cannon").is_ok());
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-human-cannon");
+    st.players[0].mana = 10;
+    let roo = into_hand(&mut st, 0, cid(&db, "roo"));
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_unit(roo, 0, 0)], &[]);
+    assert!(st.board[0][0][0].is_none());
+    assert_eq!(hp(&st, 1, 0), 18, "Roo's 2 Power still hits after it is gone");
+}
+
+#[test]
+fn human_cannon_on_death_runs_before_damage() {
+    let db = load_sets();
+    assert_supported(&db, "baby-bear");
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-human-cannon");
+    st.players[0].mana = 10;
+    let baby = into_hand(&mut st, 0, cid(&db, "baby-bear"));
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_unit(baby, 0, 0)], &[]);
+    assert!(
+        st.players[0].hand.iter().any(|h| h.card == cid(&db, "papa-bear")),
+        "On Death adds Papa Bear"
+    );
+    assert_eq!(hp(&st, 1, 0), 19, "then 1 damage from the Power Baby Bear had");
+}

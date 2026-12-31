@@ -84,6 +84,9 @@ struct Ctx {
     /// planning view (own Moves applied, opponent's not); own units that
     /// enter from this plan are inserted at their planned space (A39).
     chosen_chars: ChosenChars,
+    /// Power of an eventSubject snapshotted just before it was destroyed.
+    /// Human Cannon deals this after On Death. [game data 0.9.1]
+    event_power: Option<i32>,
 }
 
 /// 18 board slots: `p * 9 + l * 3 + s`.
@@ -116,6 +119,7 @@ impl Ctx {
             prev_space: None,
             spell_to_hand: false,
             chosen_chars: [None; 18],
+            event_power: None,
         }
     }
 
@@ -4280,7 +4284,22 @@ fn eval(db: &CardDb, st: &mut State, a: &Amount, ctx: &mut Ctx) -> i32 {
                     }
                 }),
                 Some(Ref::Deck(q, i)) => st.players[*q].deck.get(*i).map_or(0, |&c| db.card(c).cost),
-                Some(Ref::Graveyard(q, i)) => st.players[*q].graveyard.get(*i).map_or(0, |&c| db.card(c).cost),
+                Some(Ref::Graveyard(q, i)) => {
+                    if !LEGACY_RULES_091A
+                        && stat.as_str() == "power"
+                        && matches!(of.pick, Pick::EventSubject)
+                    {
+                        ctx.event_power.unwrap_or(0)
+                    } else {
+                        st.players[*q].graveyard.get(*i).map_or(0, |&c| db.card(c).cost)
+                    }
+                }
+                _ if !LEGACY_RULES_091A
+                    && stat.as_str() == "power"
+                    && matches!(of.pick, Pick::EventSubject) =>
+                {
+                    ctx.event_power.unwrap_or(0)
+                }
                 _ => 0,
             }
         }
@@ -4385,6 +4404,24 @@ fn any_doomed(st: &State) -> bool {
 /// and `damage_unit` are unchanged; a last-in-list `destroy` still settles
 /// after the play.
 fn run(db: &CardDb, st: &mut State, effects: &[Effect], ctx: &mut Ctx) {
+    let cannon = !LEGACY_RULES_091A
+        && ctx.loc.is_some_and(|l| db.location(st.locations[l].id).id == "loc-human-cannon");
+    let reordered: Vec<Effect> = if cannon {
+        let mut dest = Vec::new();
+        let mut rest = Vec::new();
+        for e in effects {
+            if matches!(e, Effect::Destroy { .. }) {
+                dest.push(e.clone());
+            } else {
+                rest.push(e.clone());
+            }
+        }
+        dest.extend(rest);
+        dest
+    } else {
+        Vec::new()
+    };
+    let effects = if cannon { reordered.as_slice() } else { effects };
     let n = effects.len();
     for (i, e) in effects.iter().enumerate() {
         if st.is_over() {
@@ -4451,6 +4488,12 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
             let mut hit = false;
             for r in select(db, st, target, ctx) {
                 if let Ref::Unit(q, l, s) = r {
+                    if st.board[q][l][s].is_some()
+                        && !LEGACY_RULES_091A
+                        && ctx.event_power.is_none()
+                    {
+                        ctx.event_power = Some(unit_power(db, st, q, l, s));
+                    }
                     if let Some(u) = st.board[q][l][s].as_mut() {
                         u.doomed = true;
                         hit = true;
