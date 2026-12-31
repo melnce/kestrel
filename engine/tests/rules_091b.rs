@@ -579,3 +579,37 @@ fn pegasus_does_not_double_temporary_power() {
         "doubled the permanent 2, not the +2 that expired; old path left 6"
     );
 }
+
+/// Item 9: Pumpkin damages the player who draws it, not who shuffled it in.
+#[test]
+fn pumpkin_damages_the_drawer_not_the_shuffler() {
+    let db = load_sets();
+    assert_supported(&db, "pumpkin");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "old-macdonald");
+    st.players[0].mana = 10;
+    let asa = into_hand(&mut st, 0, cid(&db, "asanbosam"));
+    let _ = into_hand(&mut st, 0, cid(&db, "musketeer"));
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_unit(asa, 1, 0)], &[]);
+    let pumpkin = cid(&db, "pumpkin");
+    st.players[1].deck.clear();
+    st.players[1].deck.push(pumpkin);
+    st.players[1].hand.clear();
+    stun_blockers(&db, &mut st);
+    fight(&db, &mut st);
+    let p0 = [hp(&st, 0, 0), hp(&st, 0, 1), hp(&st, 0, 2)];
+    let p1 = [hp(&st, 1, 0), hp(&st, 1, 1), hp(&st, 1, 2)];
+    assert!(
+        p0.iter().all(|&h| h == 20),
+        "shuffler's barriers untouched: {p0:?}"
+    );
+    assert!(
+        p1.iter().filter(|&&h| h == 14).count() == 1,
+        "drawer takes 5+fatigue on one barrier: {p1:?}"
+    );
+    assert!(
+        p1.iter().filter(|&&h| h == 19).count() == 2,
+        "drawer fatigue-only on the others: {p1:?}"
+    );
+}

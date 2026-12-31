@@ -151,6 +151,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.49 **Dragon's Breath**: if the 1 damage kills the ally, there is no second hit. If it survives, it hits with its current Power (a "when damaged" buff counts). [A83] [game data 0.9.1]
 10.50 **Boogeyman**: on equal lowest Power the one with the lowest Health dies; only if that is equal too, random. Other `lowest`/`highest` users (Quasimodo lowest cost, Captain Ahab highest cost, The Hill `allExceptHighest`) are unchanged. [A84] [game data 0.9.1]
 10.51 **Esmeralda**: the random ally is chosen only among allies that do not already have Shield (printed or granted, and not used up); if all have it, nothing. [A85] [game data 0.9.1]
+10.52 **Pumpkin** (`wouldBeDrawn`): damages the player who draws it (one of that player's barriers, then they draw 1), whoever shuffled it into that deck. [A93] [game data 0.9.1]
 
 ## Open questions
 
@@ -250,3 +251,4 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A90 | Eeyore +3 | only if he survives the damage; lethal leaves no +3 in the graveyard [game data 0.9.1] |
 | A91 | Humpty / Spellbook random add | never add a copy of themselves [game data 0.9.1] |
 | A92 | Pegasus / Frank's Monster double | only permanent Power; temporary (end-of-round) and static aura/location bonuses are not doubled [game data 0.9.1] |
+| A93 | Pumpkin drawer | damages the player who draws it, whoever put it in that deck [game data 0.9.1] |
