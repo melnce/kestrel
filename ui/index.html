@@ -60,8 +60,11 @@
         <div class="matchup">
           <div class="deck-side owner-a">
             <div id="deckAPreview" class="deck-preview"></div>
-            <label for="deckASelect">Deck A</label>
-            <select id="deckASelect"></select>
+            <span class="deck-label" id="deckALabel">Deck A</span>
+            <button type="button" class="deck-open" id="deckAOpen" aria-haspopup="dialog" aria-labelledby="deckALabel deckAName">
+              <span id="deckAName"></span><span class="deck-open-hint" aria-hidden="true">Change</span>
+            </button>
+            <select id="deckASelect" class="tab-select" tabindex="-1" aria-hidden="true"></select>
           </div>
           <div class="matchup-mid">
             <span class="versus" aria-hidden="true">vs</span>
@@ -69,8 +72,11 @@
           </div>
           <div class="deck-side owner-b">
             <div id="deckBPreview" class="deck-preview"></div>
-            <label for="deckBSelect">Deck B</label>
-            <select id="deckBSelect"></select>
+            <span class="deck-label" id="deckBLabel">Deck B</span>
+            <button type="button" class="deck-open" id="deckBOpen" aria-haspopup="dialog" aria-labelledby="deckBLabel deckBName">
+              <span id="deckBName"></span><span class="deck-open-hint" aria-hidden="true">Change</span>
+            </button>
+            <select id="deckBSelect" class="tab-select" tabindex="-1" aria-hidden="true"></select>
           </div>
         </div>
         <div class="start-settings">
@@ -148,6 +154,17 @@
           <h2>Recent games</h2>
           <ul id="recentList" class="recent-list"></ul>
         </div>
+        <dialog id="deckPicker" aria-labelledby="deckPickerTitle">
+          <div class="deck-picker-body">
+            <header>
+              <h2 id="deckPickerTitle">Choose a deck</h2>
+              <input id="deckSearch" type="text" placeholder="Search deck or card" aria-label="Search deck or card" autocomplete="off" spellcheck="false" />
+              <button type="button" id="deckPickerClose">Close</button>
+            </header>
+            <div id="deckFilters" role="group" aria-label="Legendary"></div>
+            <div id="deckList"></div>
+          </div>
+        </dialog>
       </section>
 
       <section id="replayScreen" hidden>

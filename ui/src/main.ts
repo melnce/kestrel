@@ -71,6 +71,7 @@ import {
   soundEnabled,
   soundVolume,
 } from "./sound.ts";
+import { initDeckPicker, paintDeckButtons } from "./deckPicker.ts";
 import { recentGameHtml, renderDeckPreview, renderOutcomeHero, seatRoles } from "./screens.ts";
 import { answerPuzzle, endPuzzle, initPuzzles, puzzleActive, showPuzzleVerdict } from "./puzzles.ts";
 import { downloadJson, loadRecent, saveRecent } from "./storage.ts";
@@ -436,6 +437,7 @@ function fillDecks(): void {
 
 function paintDeckPreviews(): void {
   if ($("startScreen").hidden) return;
+  paintDeckButtons(cat);
   const m = ($("modeSelect") as HTMLSelectElement).value as Mode;
   const roles = seatRoles(m, ($("humanSideSelect") as HTMLSelectElement).value);
   for (const [i, side] of (["A", "B"] as const).entries()) {
@@ -2587,6 +2589,7 @@ async function main(): Promise<void> {
   initAlignments(cat.cards);
   version = versionFn();
   fillDecks();
+  initDeckPicker(cat);
   fillPolicies();
   fillRecent();
   bind();
