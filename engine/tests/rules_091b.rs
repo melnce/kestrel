@@ -6,7 +6,7 @@ mod common;
 use common::*;
 use kestrel_engine::db::CardDb;
 use kestrel_engine::game;
-use kestrel_engine::plan::{Play, Target};
+use kestrel_engine::plan::{self, PlanState, Play, Target};
 use kestrel_engine::state::*;
 
 fn assert_supported(db: &CardDb, id: &str) {
@@ -1181,5 +1181,197 @@ fn en_passant_gone_ally_does_nothing() {
         after.board[0][0][1].as_ref().map(|u| u.damage),
         Some(0),
         "no damage when the ally is gone"
+    );
+}
+
+/// Item 20: Twister Toss may swap with a face-down planned ally. The partner
+/// stays face-down, slides, and reveals there. [A38]
+/// [game data 0.9.1; owner 2026-12-31]
+#[test]
+fn twister_toss_swaps_with_face_down_planned_ally() {
+    let db = load_sets();
+    assert_supported(&db, "twister-toss");
+    let mut st = board(&db);
+    st.priority = 1;
+    put_named(&db, &mut st, 1, 0, 0, "musketeer");
+    stun_at(&mut st, 1, 0, 0);
+    st.players[1].mana = 10;
+    let toss = into_hand(&mut st, 1, cid(&db, "twister-toss"));
+    let mouse = into_hand(&mut st, 1, cid(&db, "mouse"));
+    let spell = play_spell(
+        toss,
+        vec![
+            Target::Char { p: 1, l: 0, s: 0 },
+            Target::Space { l: 2, s: 0 },
+        ],
+    );
+    let (_, steps) = game::resolve_round_steps(
+        &db,
+        &mut st,
+        [&vec![], &vec![spell, play_unit(mouse, 2, 0)]],
+    );
+    let after_toss = &steps
+        .iter()
+        .find(|s| s.label.contains("Twister Toss"))
+        .expect("Twister Toss step")
+        .state;
+    assert_eq!(
+        after_toss.board[1][2][0].as_ref().map(|u| u.card),
+        Some(cid(&db, "musketeer")),
+        "musketeer swapped onto the planned dest"
+    );
+    assert!(
+        after_toss.face_down[1][0][0],
+        "mouse stayed face-down and slid to the musketeer's old space"
+    );
+    assert!(!after_toss.face_down[1][2][0], "dest face-down mark lifted");
+    let after = steps.last().map(|s| &s.state).unwrap_or(&st);
+    assert_eq!(
+        after.board[1][0][0].as_ref().map(|u| u.card),
+        Some(cid(&db, "mouse")),
+        "mouse revealed at the space it was swapped to"
+    );
+}
+
+/// "Played here" (batch A item 1) still uses the planned location, not the
+/// reveal-after-swap location.
+#[test]
+fn twister_toss_face_down_played_here_is_planned_location() {
+    let db = load_sets();
+    assert_supported(&db, "watson");
+    let mut st = board(&db);
+    st.priority = 1;
+    put_named(&db, &mut st, 0, 2, 0, "watson");
+    put_named(&db, &mut st, 0, 0, 0, "watson");
+    put_named(&db, &mut st, 1, 0, 1, "musketeer");
+    stun_at(&mut st, 0, 2, 0);
+    stun_at(&mut st, 0, 0, 0);
+    stun_at(&mut st, 1, 0, 1);
+    st.players[1].mana = 10;
+    let toss = into_hand(&mut st, 1, cid(&db, "twister-toss"));
+    let mouse = into_hand(&mut st, 1, cid(&db, "mouse"));
+    let hand0 = st.players[0].hand.len();
+    resolve(
+        &db,
+        &mut st,
+        &[],
+        &[
+            play_spell(
+                toss,
+                vec![
+                    Target::Char { p: 1, l: 0, s: 1 },
+                    Target::Space { l: 2, s: 0 },
+                ],
+            ),
+            play_unit(mouse, 2, 0),
+        ],
+    );
+    assert_eq!(
+        st.board[1][0][1].as_ref().map(|u| u.card),
+        Some(cid(&db, "mouse")),
+        "mouse revealed where the musketeer was, not where it was planned"
+    );
+    // Round-2 draw always +1. Watson at loc 2 must NOT draw (enemy planned
+    // there). Watson at loc 0 MUST draw (enemy was not planned there).
+    assert_eq!(
+        st.players[0].hand.len(),
+        hand0 + 1 + 1,
+        "Watson loc 0 draws; Watson loc 2 does not (planned-here snapshot)"
+    );
+}
+
+/// Bot/UI dest lists are legal_plays: own spaces, including a dest this plan
+/// later occupies. No opponent information.
+#[test]
+fn twister_toss_legal_dests_are_own_cards_only() {
+    let db = load_sets();
+    let mut st = board(&db);
+    put_named(&db, &mut st, 1, 0, 0, "musketeer");
+    st.players[1].mana = 10;
+    let toss = into_hand(&mut st, 1, cid(&db, "twister-toss"));
+    let mouse = into_hand(&mut st, 1, cid(&db, "mouse"));
+    let spell = play_spell(
+        toss,
+        vec![
+            Target::Char { p: 1, l: 0, s: 0 },
+            Target::Space { l: 2, s: 0 },
+        ],
+    );
+    let mut ps = PlanState::new(&st, 1);
+    assert!(
+        plan::legal_plays(&st, &db, 1, &ps)
+            .iter()
+            .any(|p| p == &spell),
+        "Twister Toss dest loc 2 is offered from own board"
+    );
+    ps.apply(&st, &db, 1, &spell);
+    let legal = plan::legal_plays(&st, &db, 1, &ps);
+    assert!(
+        legal
+            .iter()
+            .any(|p| matches!(p, Play::Unit { hand, l: 2, s: 0, .. } if *hand == mouse)),
+        "later own unit on that dest is legal (known own face-down partner)"
+    );
+}
+
+/// Other effects still cannot land on or target a face-down card.
+#[test]
+fn flying_monkey_does_not_move_onto_face_down() {
+    let db = load_sets();
+    assert_supported(&db, "flying-monkey");
+    let mut st = board(&db);
+    st.priority = 0;
+    put_named(&db, &mut st, 1, 1, 0, "musketeer");
+    put_named(&db, &mut st, 1, 0, 1, "paul-bunyan");
+    put_named(&db, &mut st, 1, 0, 2, "paul-bunyan");
+    stun_at(&mut st, 1, 1, 0);
+    stun_at(&mut st, 1, 0, 1);
+    stun_at(&mut st, 1, 0, 2);
+    st.players[0].mana = 10;
+    st.players[1].mana = 10;
+    let monkey = into_hand(&mut st, 0, cid(&db, "flying-monkey"));
+    let mouse = into_hand(&mut st, 1, cid(&db, "mouse"));
+    resolve(
+        &db,
+        &mut st,
+        &[play_unit_t(
+            monkey,
+            0,
+            0,
+            vec![Target::Char { p: 1, l: 1, s: 0 }],
+        )],
+        &[play_unit(mouse, 0, 0)],
+    );
+    assert_eq!(
+        st.board[1][1][0].as_ref().map(|u| u.card),
+        Some(cid(&db, "musketeer")),
+        "Flying Monkey does not move onto the face-down dest"
+    );
+}
+
+/// Axe Throw targeting a space that is only face-down finds no character.
+#[test]
+fn axe_throw_does_not_target_face_down() {
+    let db = load_sets();
+    let mut st = board(&db);
+    st.priority = 0;
+    st.players[0].mana = 10;
+    st.players[1].mana = 10;
+    let axe = into_hand(&mut st, 0, cid(&db, "axe-throw"));
+    let mouse = into_hand(&mut st, 1, cid(&db, "mouse"));
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(axe, vec![Target::Char { p: 1, l: 2, s: 0 }])],
+        &[play_unit(mouse, 2, 0)],
+    );
+    assert_eq!(
+        st.board[1][2][0].as_ref().map(|u| u.card),
+        Some(cid(&db, "mouse")),
+        "face-down mouse was not a legal Axe Throw target"
+    );
+    assert_eq!(
+        st.board[1][2][0].as_ref().map(|u| u.damage),
+        Some(0)
     );
 }

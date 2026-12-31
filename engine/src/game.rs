@@ -155,7 +155,7 @@ const UNIFORM_LOCATION_DRAW: bool = false;
 
 /// When true, batch-A 0.9.1 card-rule fixes are off (pre-batch-A goldens).
 /// Used only to prove old goldens locally; keep false in committed code.
-const LEGACY_RULES_091A: bool = false;
+pub(crate) const LEGACY_RULES_091A: bool = false;
 
 /// Common, rare, veryRare, ultraRare. Unknown rarity uses the common bucket. [A76]
 const RARITY_WEIGHTS: [u32; 4] = [530, 400, 60, 10];
@@ -2568,12 +2568,23 @@ fn move_unit(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (u
     true
 }
 
-fn swap_units(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (usize, usize), depth: u32) -> bool {
+fn swap_units(
+    db: &CardDb,
+    st: &mut State,
+    p: usize,
+    from: (usize, usize),
+    to: (usize, usize),
+    depth: u32,
+    allow_face_down: bool,
+) -> bool {
     if from == to {
         return false;
     }
-    // A face-down card occupies its space and is not a character you can swap with. [A38]
-    if st.board[p][to.0][to.1].is_none() && st.face_down[p][to.0][to.1] {
+    // Twister Toss may swap with a face-down planned ally; other moves cannot.
+    // [A38] [game data 0.9.1; owner 2026-12-31]
+    let dest_face_down =
+        st.board[p][to.0][to.1].is_none() && st.face_down[p][to.0][to.1];
+    if dest_face_down && !allow_face_down {
         return false;
     }
     stamp_muted_if_stripped(db, st, p, from.0, from.1);
@@ -2598,6 +2609,12 @@ fn swap_units(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (
     } else {
         st.board[p][to.0][to.1] = Some(ua);
         stamp_muted_if_stripped(db, st, p, to.0, to.1);
+        if dest_face_down {
+            let hand = st.face_down_hand[p][to.0][to.1];
+            let seq = st.face_down_seq[p][to.0][to.1];
+            st.clear_face_down(p, to.0, to.1);
+            st.occupy_face_down(p, from.0, from.1, hand, seq);
+        }
         st.moves_this_game[p] += 1;
         st.any_moved_this_round = true;
         fire_moved(db, st, uid_a, from, depth);
@@ -4903,7 +4920,15 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 let to_pos = move_dest(st, to, dest, ctx, q, l, s);
                 let moved = if let Some(t) = to_pos {
                     if to == "anySpaceSwap" {
-                        swap_units(db, st, q, (l, s), t, ctx.depth)
+                        swap_units(
+                            db,
+                            st,
+                            q,
+                            (l, s),
+                            t,
+                            ctx.depth,
+                            !LEGACY_RULES_091A,
+                        )
                     } else {
                         move_unit(db, st, q, (l, s), t, ctx.depth)
                     }

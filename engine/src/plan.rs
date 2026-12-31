@@ -99,7 +99,23 @@ impl PlanState {
             Play::Spell { hand, targets, .. } => {
                 self.mana_left -= hand_cost(state, db, p, *hand);
                 self.used_hand.push(*hand);
-                reserve_chosen_spaces(self, targets);
+                // Twister Toss dest can be a later own planned unit (face-down
+                // swap partner). Other chosen spaces still reserve. Dest lists
+                // come from this player's legal_plays only (own cards). [A38]
+                // [game data 0.9.1; owner 2026-12-31]
+                let skip_reserve = !crate::game::LEGACY_RULES_091A
+                    && state.players[p]
+                        .hand
+                        .iter()
+                        .find(|h| h.uid == *hand)
+                        .is_some_and(|h| {
+                            play_slots(db, h.card)
+                                .iter()
+                                .any(|s| matches!(s, Slot::SwapSpace))
+                        });
+                if !skip_reserve {
+                    reserve_chosen_spaces(self, targets);
+                }
             }
             Play::Move { unit, l, s } => {
                 self.moved.push(*unit);
@@ -212,7 +228,8 @@ enum Slot<'a> {
     /// allowed; the move fizzles at resolution if dest is still taken.
     /// Owner 2026-12-17.
     MoveSpace,
-    /// Own spaces, occupied allowed (Twister Toss).
+    /// Own spaces, occupied allowed (Twister Toss), including a space this
+    /// plan later occupies with a face-down ally. Only this player's cards.
     SwapSpace,
     Choice(usize),
     ChoiceBranches(Vec<Vec<Slot<'a>>>),
