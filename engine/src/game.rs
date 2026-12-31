@@ -5003,10 +5003,24 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 _ => vec![p],
             };
             for w in who {
-                st.players[w].deck.clear();
-                st.deck_delta[w].clear();
-                st.deck_muted[w].clear();
+                pad_deck(st, w);
+                let cards: Vec<CardId> = st.players[w].deck.drain(..).collect();
+                let deltas = std::mem::take(&mut st.deck_delta[w]);
+                let muteds = std::mem::take(&mut st.deck_muted[w]);
                 st.known_deck[w].clear();
+                if LEGACY_RULES_091A {
+                    continue;
+                }
+                // Destroyed, not discarded: owners' graveyards, no on-discard.
+                // [game data 0.9.1]
+                for (i, card) in cards.into_iter().enumerate() {
+                    if db.card(card).token {
+                        continue;
+                    }
+                    let (pd, hd) = deltas.get(i).copied().unwrap_or((0, 0));
+                    let muted = muteds.get(i).copied().unwrap_or(false);
+                    push_gy(st, w, card, pd, hd, muted);
+                }
             }
         }
         Effect::RuinLocation { target } => {

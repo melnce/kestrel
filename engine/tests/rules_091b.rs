@@ -691,3 +691,96 @@ fn old_womans_shoe_granted_keyword_is_an_ability() {
         "granted Defender is an ability: no +3"
     );
 }
+
+/// Item 12: Nostradamus' Call moves both decks to their owners' graveyards as
+/// destroyed cards (not discarded).
+#[test]
+fn nostradamus_call_decks_go_to_owners_graveyards() {
+    let db = load_sets();
+    assert!(db.loc_id("loc-nostradamus-call").is_ok());
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-nostradamus-call");
+    st.round = 5;
+    for l in 0..LOCATIONS {
+        st.locations[l].revealed = true;
+    }
+    let n0 = st.players[0].deck.len();
+    let n1 = st.players[1].deck.len();
+    assert!(n0 > 0 && n1 > 0);
+    let deck0 = st.players[0].deck.clone();
+    let deck1 = st.players[1].deck.clone();
+    stun_blockers(&db, &mut st);
+    let gy0 = st.players[0].graveyard.len();
+    let gy1 = st.players[1].graveyard.len();
+    fight(&db, &mut st);
+    assert_eq!(st.round, 6);
+    assert!(st.players[0].deck.is_empty());
+    assert!(st.players[1].deck.is_empty());
+    assert_eq!(
+        st.players[0].graveyard.len(),
+        gy0 + n0,
+        "P0 deck cards are in P0 GY"
+    );
+    assert_eq!(
+        st.players[1].graveyard.len(),
+        gy1 + n1,
+        "P1 deck cards are in P1 GY"
+    );
+    for c in deck0 {
+        assert!(st.players[0].graveyard.contains(&c));
+    }
+    for c in deck1 {
+        assert!(st.players[1].graveyard.contains(&c));
+    }
+}
+
+#[test]
+fn nostradamus_call_does_not_fire_on_discard() {
+    let db = load_sets();
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-nostradamus-call");
+    st.round = 5;
+    for l in 0..LOCATIONS {
+        st.locations[l].revealed = true;
+    }
+    let aladdin = cid(&db, "aladdin");
+    st.players[0].deck.clear();
+    st.players[0].deck.push(aladdin);
+    st.players[1].deck.clear();
+    stun_blockers(&db, &mut st);
+    fight(&db, &mut st);
+    assert_eq!(count_named(&db, &st, 0, "aladdin"), 0, "discarded-summon did not fire");
+    assert!(
+        st.players[0].graveyard.contains(&aladdin),
+        "Aladdin still sits in GY as destroyed"
+    );
+}
+
+#[test]
+fn nostradamus_call_gy_is_summonable() {
+    let db = load_sets();
+    assert_supported(&db, "dr-frank");
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-nostradamus-call");
+    st.round = 5;
+    for l in 0..LOCATIONS {
+        st.locations[l].revealed = true;
+    }
+    put_named(&db, &mut st, 0, 0, 0, "dr-frank");
+    let musk = cid(&db, "musketeer");
+    st.players[0].deck.clear();
+    st.players[0].deck.push(musk);
+    st.players[1].deck.clear();
+    stun_blockers(&db, &mut st);
+    fight(&db, &mut st);
+    assert!(
+        st.players[0].graveyard.contains(&musk),
+        "destroyed deck card is in GY before the next combat"
+    );
+    fight(&db, &mut st);
+    assert_eq!(
+        count_named(&db, &st, 0, "musketeer"),
+        1,
+        "Dr. Frank summons the destroyed-deck Musketeer from GY"
+    );
+}
