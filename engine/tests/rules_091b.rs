@@ -386,3 +386,66 @@ fn boitata_redirects_trample_overflow() {
     assert_eq!(hp(&st, 1, 0), 20, "Trample overflow does not hit Boitata's barrier");
     assert_eq!(hp(&st, 0, 0), 17, "overflow 3 is redirected to the attacker's barrier");
 }
+
+/// Item 5: a Broomstick the spell itself summoned does not react to that spell.
+#[test]
+fn animate_object_broomstick_does_not_buff_from_that_spell() {
+    let db = load_sets();
+    assert_supported(&db, "animate-object");
+    assert_supported(&db, "broomstick");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let anim = into_hand(&mut st, 0, cid(&db, "animate-object"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(anim, vec![Target::Space { l: 0, s: 0 }])],
+        &[],
+    );
+    let b = unit(&st, 0, 0, 0);
+    assert_eq!(b.card, cid(&db, "broomstick"));
+    assert_eq!(b.power, 1, "summoned Broomstick does not get +1 from Animate Object");
+    assert_eq!(b.health, 1);
+}
+
+/// Item 5: Apprentice's Broomstick summoned on spellPlayed also skips that spell.
+#[test]
+fn apprentice_broomstick_does_not_buff_from_the_spell_that_summoned_it() {
+    let db = load_sets();
+    assert_supported(&db, "sorcerers-apprentice");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "sorcerers-apprentice");
+    st.players[0].mana = 10;
+    let spell = into_hand(&mut st, 0, cid(&db, "mind-palace"));
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_spell(spell, vec![])], &[]);
+    let broom = cid(&db, "broomstick");
+    let mut found = false;
+    for l in 0..LOCATIONS {
+        for s in 0..SPACES {
+            if let Some(u) = st.board[0][l][s].as_ref() {
+                if u.card == broom {
+                    found = true;
+                    assert_eq!(u.power, 1, "Apprentice's Broomstick does not react to that spell");
+                    assert_eq!(u.health, 1);
+                }
+            }
+        }
+    }
+    assert!(found, "Apprentice summoned a Broomstick");
+}
+
+/// Item 5: a Broomstick that was already in play still buffs.
+#[test]
+fn existing_broomstick_still_buffs_on_spell() {
+    let db = load_sets();
+    assert_supported(&db, "broomstick");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "broomstick");
+    st.players[0].mana = 10;
+    let spell = into_hand(&mut st, 0, cid(&db, "mind-palace"));
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_spell(spell, vec![])], &[]);
+    assert_eq!(unit(&st, 0, 0, 0).power, 2, "in-play Broomstick still gets +1");
+}

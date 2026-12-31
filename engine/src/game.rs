@@ -2279,6 +2279,13 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
         Play::Spell { hand, targets, choices } => {
             let Some(h) = take_planned(st, p, *hand) else { return };
             st.forget_known_hand(p, h.uid);
+            // Characters the spell itself puts into play do not react to this
+            // spellPlayed (Broomstick, Glinda, …). [game data 0.9.1]
+            let witnesses = if LEGACY_RULES_091A {
+                None
+            } else {
+                Some(board_unit_uids(st))
+            };
             let mut ctx = Ctx::new(p, h.card);
             ctx.targets = targets.clone();
             ctx.choices = choices.clone();
@@ -2320,7 +2327,7 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
             if !db.card(h.card).token && !ctx.spell_to_hand {
                 push_gy(st, p, h.card, 0, 0, h.muted);
             }
-            fire_spell_played(db, st, p, h.card);
+            fire_spell_played(db, st, p, h.card, witnesses.as_deref());
         }
         Play::Move { unit, l, s } => {
             let Some((q, l0, s0)) = st.find_uid(*unit) else { return };
@@ -2386,6 +2393,7 @@ fn fire_moved(db: &CardDb, st: &mut State, uid: Uid, from: (usize, usize), depth
         depth,
         true,
         Some(from),
+        None,
     );
 }
 
@@ -2718,7 +2726,7 @@ fn add_to_hand(
     }
     let uid = st.alloc_uid();
     st.players[p].hand.push(HandCard { uid, card, cost_delta, temporary, discard_before_combat: None, muted, paid_cost: 0 });
-    fire_field_listeners(db, st, |t| matches!(t, Trigger::EntersHand { .. }), p, None, None, None, depth, false, None);
+    fire_field_listeners(db, st, |t| matches!(t, Trigger::EntersHand { .. }), p, None, None, None, depth, false, None, None);
     Some(uid)
 }
 
@@ -3144,6 +3152,7 @@ fn fire_field_listeners(
     depth: u32,
     skip_subject: bool,
     event_from: Option<(usize, usize)>,
+    only_uids: Option<&[Uid]>,
 ) {
     if depth > MAX_DEPTH {
         return;
@@ -3167,6 +3176,9 @@ fn fire_field_listeners(
                 let Some(u) = st.board[p][l][s].as_ref() else { continue };
                 let uid = u.uid;
                 if Some(uid) == subject_uid {
+                    continue;
+                }
+                if only_uids.is_some_and(|a| !a.contains(&uid)) {
                     continue;
                 }
                 if !db.card(u.card).has_triggered {
@@ -3313,24 +3325,38 @@ fn fire_location_event(
 
 fn fire_enters_play(db: &CardDb, st: &mut State, entered: Uid, depth: u32) {
     let Some((ep, el, _)) = st.find_uid(entered) else { return };
-    fire_field_listeners(db, st, |t| matches!(t, Trigger::EntersPlay { .. }), ep, Some(el), Some(entered), None, depth, false, None);
+    fire_field_listeners(db, st, |t| matches!(t, Trigger::EntersPlay { .. }), ep, Some(el), Some(entered), None, depth, false, None, None);
     fire_location_event(db, st, el, |t| matches!(t, Trigger::EntersPlay { .. }), Some(entered), None, ep, depth);
+}
+
+fn board_unit_uids(st: &State) -> Vec<Uid> {
+    let mut v = Vec::new();
+    for p in 0..2 {
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                if let Some(u) = &st.board[p][l][s] {
+                    v.push(u.uid);
+                }
+            }
+        }
+    }
+    v
 }
 
 fn fire_summoned(db: &CardDb, st: &mut State, entered: Uid, depth: u32) {
     let Some((ep, el, _)) = st.find_uid(entered) else { return };
-    fire_field_listeners(db, st, |t| matches!(t, Trigger::Summoned { .. }), ep, Some(el), Some(entered), None, depth, false, None);
+    fire_field_listeners(db, st, |t| matches!(t, Trigger::Summoned { .. }), ep, Some(el), Some(entered), None, depth, false, None, None);
     fire_location_event(db, st, el, |t| matches!(t, Trigger::Summoned { .. }), Some(entered), None, ep, depth);
 }
 
 fn fire_played(db: &CardDb, st: &mut State, uid: Uid, p: usize, l: usize) {
     let card = st.find_uid(uid).and_then(|(a, b, c)| st.board[a][b][c].as_ref().map(|u| u.card));
-    fire_field_listeners(db, st, |t| matches!(t, Trigger::Played { .. }), p, Some(l), Some(uid), None, 0, false, None);
+    fire_field_listeners(db, st, |t| matches!(t, Trigger::Played { .. }), p, Some(l), Some(uid), None, 0, false, None, None);
     fire_location_event(db, st, l, |t| matches!(t, Trigger::Played { .. }), Some(uid), card, p, 0);
 }
 
-fn fire_spell_played(db: &CardDb, st: &mut State, p: usize, card: CardId) {
-    fire_field_listeners(db, st, |t| matches!(t, Trigger::SpellPlayed { .. }), p, None, None, Some(card), 0, false, None);
+fn fire_spell_played(db: &CardDb, st: &mut State, p: usize, card: CardId, witnesses: Option<&[Uid]>) {
+    fire_field_listeners(db, st, |t| matches!(t, Trigger::SpellPlayed { .. }), p, None, None, Some(card), 0, false, None, witnesses);
     for l in 0..LOCATIONS {
         fire_location_event(db, st, l, |t| matches!(t, Trigger::SpellPlayed { .. }), None, Some(card), p, 0);
     }
@@ -3403,7 +3429,7 @@ fn fire_before_combat(db: &CardDb, st: &mut State) {
 }
 
 fn fire_healed(db: &CardDb, st: &mut State, owner: usize, loc: usize, subject: Option<Uid>, depth: u32) {
-    fire_field_listeners(db, st, |t| matches!(t, Trigger::Healed { .. }), owner, Some(loc), subject, None, depth, false, None);
+    fire_field_listeners(db, st, |t| matches!(t, Trigger::Healed { .. }), owner, Some(loc), subject, None, depth, false, None, None);
     fire_location_event(db, st, loc, |t| matches!(t, Trigger::Healed { .. }), subject, None, owner, depth);
 }
 
@@ -3437,15 +3463,15 @@ fn fire_discard_triggers(db: &CardDb, st: &mut State, p: usize, card: CardId, de
     let first = st.discarded_this_round == 0;
     st.discarded_this_round |= 1 << p;
     st.times_discarded_this_game[p] += 1;
-    fire_field_listeners(db, st, |t| matches!(t, Trigger::Discard { .. }), p, None, None, Some(card), depth, false, None);
+    fire_field_listeners(db, st, |t| matches!(t, Trigger::Discard { .. }), p, None, None, Some(card), depth, false, None, None);
     fire_zone_listeners(db, st, Zone::Graveyard, |t| matches!(t, Trigger::Discard { .. }), p, None, Some(card), depth);
     fire_this_gy_card(db, st, p, card, |t| matches!(t, Trigger::Discarded | Trigger::DeathOrDiscarded), None, depth);
     if LEGACY_RULES_091A {
         if first {
-            fire_field_listeners(db, st, |t| matches!(t, Trigger::FirstDiscardEachRound { .. }), p, None, None, Some(card), depth, false, None);
+            fire_field_listeners(db, st, |t| matches!(t, Trigger::FirstDiscardEachRound { .. }), p, None, None, Some(card), depth, false, None, None);
         }
     } else {
-        fire_field_listeners(db, st, |t| matches!(t, Trigger::FirstDiscardEachRound { .. }), p, None, None, Some(card), depth, false, None);
+        fire_field_listeners(db, st, |t| matches!(t, Trigger::FirstDiscardEachRound { .. }), p, None, None, Some(card), depth, false, None, None);
     }
 }
 
@@ -4796,6 +4822,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                             ctx.depth,
                             true,
                             Some((l, s)),
+                            None,
                         );
                         // Tokens go to hand like any other character (A71). Dying or
                         // discarded tokens still skip the graveyard.
@@ -5602,6 +5629,7 @@ fn damage_unit(db: &CardDb, st: &mut State, q: usize, l: usize, s: usize, amount
             depth,
             true,
             None,
+            None,
         );
     } else if let Some(killer) = src.uid {
         if src.player.is_some_and(|sp| sp != q) {
@@ -5740,7 +5768,7 @@ fn damage_barrier_ex(
                     fire_location_event(db, st, kl, |t| matches!(t, Trigger::DamagesBarrier), Some(uid), None, kp, depth);
                 }
             }
-            fire_field_listeners(db, st, |t| matches!(t, Trigger::BarrierDamaged { .. }), q, Some(l), src.uid, None, depth, false, None);
+            fire_field_listeners(db, st, |t| matches!(t, Trigger::BarrierDamaged { .. }), q, Some(l), src.uid, None, depth, false, None, None);
             fire_location_event(db, st, l, |t| matches!(t, Trigger::BarrierDamaged { .. }), src.uid, None, q, depth);
         }
     }

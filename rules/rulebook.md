@@ -109,7 +109,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.6 `beforeCombat` fires after both players' reveals, before combat, in priority order (same order as A7). ASSUMED. [A23]
 10.7 Discarding from a full-hand overdraw is not a discard: the card evaporates and on-discard triggers do not fire. [C] Recorded here as [A24].
 10.8 `winningHere` ranks an intact original barrier (`respawned == false`) above a respawned one, whatever the HP numbers say (40/40 respawned vs 3/20 original: the original is winning). Only when both sides are in the same state (both original or both respawned) does strictly higher current HP win. Same state and equal HP: nobody is winning. Owner ruling 2026-12-16. [A25] [C]
-10.9 `cast` resolves a spell without paying mana and without it being "played" (no `spellPlayed` triggers) unless the schema says otherwise. ASSUMED. [A29]
+10.9 `cast` resolves a spell without paying mana and without it being "played" (no `spellPlayed` triggers) unless the schema says otherwise. ASSUMED. [A29] A character that the spell itself put into play (Animate Object's Broomstick, Sorcerer's Apprentice's Broomstick, …) does not react to that same `spellPlayed`. Characters already in play still do. [A89] [game data 0.9.1]
 10.10 **Ruin a location**: the location loses all its abilities for the rest of the game. ASSUMED. [A30]
 10.11 `delayed.at: beforeCombat` discards (or otherwise runs) in the same round, after both reveals and before combat. `beforeCombatNextRound` is the following round. ASSUMED. [A31]
 10.12 `thisRound` on a location cost modifier applies only during the round that location is revealed (L0 round 1, L1 round 2, L2 round 3). ASSUMED. [A34]
@@ -246,3 +246,4 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A86 | "First … each round" | since this character has been in play this round, not globally. Merlin that enters after the first spell still repeats the next; Old MacDonald that enters after the first discard still fires on the next [game data 0.9.1] |
 | A87 | Necromancer | empty hand → nothing (no Zombies). Evil discard → each Zombie to a random empty space; no space → hand, vanish if full [game data 0.9.1] |
 | A88 | Boitata redirect | spell/ability barrier damage, and also Snipe hits and Trample overflow; unblocked combat Power still hits the original barrier [game data 0.9.1] |
+| A89 | spellPlayed summoned this spell | a character the spell put into play does not react to that same spell; in-play listeners still do [game data 0.9.1] |
