@@ -3393,9 +3393,14 @@ fn board_unit_uids(st: &State) -> Vec<Uid> {
     v
 }
 
-fn fire_summoned(db: &CardDb, st: &mut State, entered: Uid, depth: u32) {
+fn fire_summoned(db: &CardDb, st: &mut State, entered: Uid, depth: u32, skip_garden: bool) {
     let Some((ep, el, _)) = st.find_uid(entered) else { return };
     fire_field_listeners(db, st, |t| matches!(t, Trigger::Summoned { .. }), ep, Some(el), Some(entered), None, depth, false, None, None);
+    // Reflecting Pool / Cloning Lab copies get no Royal Rose Garden bonus.
+    // [game data 0.9.1]
+    if skip_garden && db.location(st.locations[el].id).id == "loc-royal-rose-garden" {
+        return;
+    }
     fire_location_event(db, st, el, |t| matches!(t, Trigger::Summoned { .. }), Some(entered), None, ep, depth);
 }
 
@@ -4665,7 +4670,24 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 let overflow_card = spec.card;
                 let overflow_muted = spec.muted;
                 let overflow_temp = spec.traits.temporary;
-                let placed = summon_spec(db, st, ctx, spec, place, from_graveyard.is_some(), *reveal);
+                let skip_garden = !LEGACY_RULES_091A
+                    && copy_of.is_some()
+                    && ctx.loc.is_some_and(|l| {
+                        matches!(
+                            db.location(st.locations[l].id).id.as_str(),
+                            "loc-reflecting-pool" | "loc-cloning-lab"
+                        )
+                    });
+                let placed = summon_spec(
+                    db,
+                    st,
+                    ctx,
+                    spec,
+                    place,
+                    from_graveyard.is_some(),
+                    *reveal,
+                    skip_garden,
+                );
                 // Necromancer: a Zombie that finds no empty space goes to hand
                 // (and vanishes if the hand is full). [game data 0.9.1]
                 if !placed
@@ -5238,7 +5260,16 @@ fn gy_summon_spec(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) ->
     }
 }
 
-fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: &Where, from_gy: bool, reveal: bool) -> bool {
+fn summon_spec(
+    db: &CardDb,
+    st: &mut State,
+    ctx: &mut Ctx,
+    spec: SummonSpec,
+    w: &Where,
+    from_gy: bool,
+    reveal: bool,
+    skip_garden: bool,
+) -> bool {
     let p = match w.side {
         Some(Side::Enemy) => 1 - ctx.player,
         _ => ctx.player,
@@ -5313,7 +5344,7 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
                         if reveal {
                             placed.push((uid, p, l2));
                         } else {
-                            after_summon(db, st, uid, p, l2, from_gy, ctx.depth);
+                            after_summon(db, st, uid, p, l2, from_gy, ctx.depth, skip_garden);
                         }
                         Vec::new()
                     } else {
@@ -5342,7 +5373,7 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
             if reveal {
                 placed.push((uid, p, l));
             } else {
-                after_summon(db, st, uid, p, l, from_gy, ctx.depth);
+                after_summon(db, st, uid, p, l, from_gy, ctx.depth, skip_garden);
             }
         }
     }
@@ -5351,7 +5382,7 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
             reveal_summoned(db, st, uid, ctx.depth);
         }
         for &(uid, p, l) in &placed {
-            after_summon(db, st, uid, p, l, from_gy, ctx.depth);
+            after_summon(db, st, uid, p, l, from_gy, ctx.depth, skip_garden);
         }
     }
     any
@@ -5380,9 +5411,18 @@ fn place_copied(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, spec:
     uid
 }
 
-fn after_summon(db: &CardDb, st: &mut State, uid: Uid, p: usize, l: usize, from_gy: bool, depth: u32) {
+fn after_summon(
+    db: &CardDb,
+    st: &mut State,
+    uid: Uid,
+    p: usize,
+    l: usize,
+    from_gy: bool,
+    depth: u32,
+    skip_garden: bool,
+) {
     fire_enters_play(db, st, uid, depth);
-    fire_summoned(db, st, uid, depth);
+    fire_summoned(db, st, uid, depth, skip_garden);
     if from_gy {
         fire_own(db, st, uid, |t| matches!(t, Trigger::EnterFromGraveyard), depth);
         fire_location_event(db, st, l, |t| matches!(t, Trigger::EnterFromGraveyard), Some(uid), None, p, depth);
@@ -5963,7 +6003,7 @@ fn settle(db: &CardDb, st: &mut State) {
                 stamp_muted_if_stripped(db, st, p, l, s);
                 fire_own(db, st, uid, |t| matches!(t, Trigger::EnterFromGraveyard), 0);
                 fire_location_event(db, st, l, |t| matches!(t, Trigger::EnterFromGraveyard), Some(uid), None, p, 0);
-                fire_summoned(db, st, uid, 0);
+                fire_summoned(db, st, uid, 0, false);
                 fire_filled(db, st, p, l, 0);
             }
         }

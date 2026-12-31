@@ -784,3 +784,51 @@ fn nostradamus_call_gy_is_summonable() {
         "Dr. Frank summons the destroyed-deck Musketeer from GY"
     );
 }
+
+/// Item 13: Reflecting Pool / Cloning Lab copies get no Royal Rose Garden bonus.
+#[test]
+fn rose_garden_does_not_buff_reflecting_pool_copy() {
+    let db = load_sets();
+    assert!(db.loc_id("loc-reflecting-pool").is_ok());
+    assert!(db.loc_id("loc-royal-rose-garden").is_ok());
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-reflecting-pool");
+    loc(&db, &mut st, 1, "loc-royal-rose-garden");
+    loc(&db, &mut st, 2, "loc-the-well");
+    for p in 0..2 {
+        for s in 0..SPACES {
+            put_named(&db, &mut st, p, 2, s, "paul-bunyan");
+        }
+    }
+    st.players[0].mana = 10;
+    let mouse = into_hand(&mut st, 0, cid(&db, "mouse"));
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_unit(mouse, 0, 0)], &[]);
+    let copy = (0..SPACES).find_map(|s| st.board[0][1][s].as_ref());
+    let copy = copy.expect("Pool copy lands at Rose Garden (loc 2 is full)");
+    assert_eq!(copy.card, cid(&db, "mouse"));
+    assert_eq!(copy.power, 1, "Pool copy gets no Garden +2");
+    assert_eq!(copy.health, 1);
+}
+
+#[test]
+fn rose_garden_buffs_other_summons() {
+    let db = load_sets();
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-royal-rose-garden");
+    st.players[0].mana = 10;
+    st.players[0].graveyard.push(cid(&db, "musketeer"));
+    st.gy_delta[0].push((0, 0));
+    st.gy_muted[0].push(false);
+    let alive = into_hand(&mut st, 0, cid(&db, "its-alive"));
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_spell(alive, vec![])], &[]);
+    let musk = cid(&db, "musketeer");
+    let found = (0..SPACES).find_map(|s| {
+        st.board[0][0][s]
+            .as_ref()
+            .filter(|u| u.card == musk)
+            .map(|u| (u.power, u.health))
+    });
+    assert_eq!(found, Some((4, 3)), "It's Alive summon still gets +2/+2");
+}
