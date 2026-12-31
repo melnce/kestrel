@@ -376,6 +376,50 @@ fn strip_stored_keywords(db: &CardDb, u: &mut Unit) {
     };
 }
 
+/// Drop only the card's printed keywords, leaving later grants. Used when an
+/// already-muted card enters the board. [A33]
+fn strip_printed_keywords(db: &CardDb, u: &mut Unit) {
+    let printed = db.card(u.card).traits;
+    if printed.first_strike {
+        u.traits.first_strike = false;
+    }
+    if printed.double_attack {
+        u.traits.double_attack = false;
+    }
+    if printed.trample {
+        u.traits.trample = false;
+    }
+    if printed.deathtouch {
+        u.traits.deathtouch = false;
+    }
+    if printed.defender {
+        u.traits.defender = false;
+    }
+    if printed.shield {
+        u.traits.shield = false;
+    }
+    if printed.rebirth {
+        u.traits.rebirth = false;
+    }
+    if printed.movable {
+        u.traits.movable = false;
+    }
+    if printed.snipe.is_some() {
+        u.traits.snipe = None;
+    }
+    if printed.temporary {
+        u.traits.temporary = false;
+    }
+}
+
+fn strip_printed_if_muted(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize) {
+    let Some(u) = st.board[p][l][s].as_mut() else { return };
+    if !u.muted {
+        return;
+    }
+    strip_printed_keywords(db, u);
+}
+
 /// True when the unit currently has no abilities: stripped/muted, or printed
 /// blank with no granted keywords. [A94]
 fn without_abilities(db: &CardDb, u: &Unit, abilities_removed: bool) -> bool {
@@ -2316,6 +2360,7 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
                 u.muted = h.muted;
             }
             stamp_muted_if_stripped(db, st, p, l, s);
+            strip_printed_if_muted(db, st, p, l, s);
             // A39: later Chosen targets on this own planned space bind to this uid.
             // Keep an existing snapshot entry (a character already stood there).
             // Use the originally planned space, not a face-down-pulled destination.
@@ -3811,9 +3856,13 @@ fn draw_filter_is_search(filter: Option<&Filter>, pick: Option<&str>) -> bool {
 /// its own abilities is permanently muted (those stay gone after leaving).
 /// A character without printed abilities gets no mute mark, so it can
 /// receive keywords after leaving; grants received while here are wiped.
+/// `muted` alone does not strip later grants (Move / swap / settle).
 /// [A33] [game data 0.9.1; owner 2026-12-31]
 fn stamp_muted_if_stripped(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize) {
-    if !unit_silenced(db, st, p, l, s) {
+    if !silence_live(db, st) {
+        return;
+    }
+    if !with_view(db, st, |v| v.sil.unit[p][l][s]) {
         return;
     }
     let Some(u) = st.board[p][l][s].as_mut() else { return };
@@ -5681,6 +5730,7 @@ fn place_copied(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, spec:
         u.muted = spec.muted;
     }
     stamp_muted_if_stripped(db, st, p, l, s);
+    strip_printed_if_muted(db, st, p, l, s);
     uid
 }
 
@@ -6251,6 +6301,7 @@ fn settle(db: &CardDb, st: &mut State) {
                 r.traits.rebirth = false;
                 r.muted = u.muted;
                 stamp_muted_if_stripped(db, st, p, l, s);
+                strip_printed_if_muted(db, st, p, l, s);
                 // Rebirth is entering play (not a play from hand). [game data 0.9.1]
                 fire_enters_play(db, st, uid, 0);
                 fire_own(db, st, uid, |t| matches!(t, Trigger::EnterFromGraveyard), 0);

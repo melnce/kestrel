@@ -1583,6 +1583,170 @@ fn holy_water_and_prince_charming_later_grants_work() {
     );
 }
 
+fn db_with_later_grants() -> CardDb {
+    let mut db = load_sets();
+    db.add_json(
+        r#"[
+          {"id":"grant-move","name":"Grant Move","kind":"spell","cost":0,"alignment":"neutral","text":"x",
+           "spell":{"printed":"x","do":[{"op":"grant","target":{"pick":"chosen","side":"any","of":"character","scope":"everywhere"},"traits":{"movable":true}}]}},
+          {"id":"grant-rebirth","name":"Grant Rebirth","kind":"spell","cost":0,"alignment":"neutral","text":"x",
+           "spell":{"printed":"x","do":[{"op":"grant","target":{"pick":"chosen","side":"any","of":"character","scope":"everywhere"},"traits":{"rebirth":true}}]}}
+        ]"#,
+    )
+    .unwrap();
+    db.finish();
+    db
+}
+
+fn holy_water_then_shield(db: &CardDb, st: &mut State, l: usize, s: usize) {
+    st.players[0].mana = 10;
+    put_named(db, st, 0, l, s, "musketeer");
+    let hw = into_hand(st, 0, cid(db, "holy-water"));
+    let dm = into_hand(st, 0, cid(db, "defense-matrix"));
+    stun_blockers(db, st);
+    resolve(
+        db,
+        st,
+        &[
+            play_spell(hw, vec![Target::Char { p: 0, l: l as u8, s: s as u8 }]),
+            play_spell(dm, vec![Target::Char { p: 0, l: l as u8, s: s as u8 }]),
+        ],
+        &[],
+    );
+    assert!(unit(st, 0, l, s).muted);
+    assert!(traits(db, st, 0, l, s).shield, "Shield granted after Holy Water");
+    assert!(!traits(db, st, 0, l, s).first_strike);
+}
+
+/// A muted character keeps keywords granted after Holy Water when it Moves.
+#[test]
+fn muted_keeps_later_keywords_on_planned_move() {
+    let db = db_with_later_grants();
+    let mut st = board(&db);
+    set_loc(&db, &mut st, 1, "loc-the-well");
+    holy_water_then_shield(&db, &mut st, 0, 0);
+    let uid = unit(&st, 0, 0, 0).uid;
+    st.players[0].mana = 10;
+    let mv = into_hand(&mut st, 0, cid(&db, "grant-move"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(mv, vec![Target::Char { p: 0, l: 0, s: 0 }])],
+        &[],
+    );
+    assert!(traits(&db, &st, 0, 0, 0).movable);
+    st.players[0].mana = 10;
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[Play::Move { unit: uid, l: 1, s: 0 }], &[]);
+    assert_eq!(unit(&st, 0, 1, 0).uid, uid);
+    assert!(unit(&st, 0, 1, 0).muted);
+    assert!(
+        traits(&db, &st, 0, 1, 0).shield,
+        "Shield granted after mute must survive a planned Move"
+    );
+    assert!(!traits(&db, &st, 0, 1, 0).first_strike);
+}
+
+/// Twister Toss swap must not strip keywords granted after mute.
+#[test]
+fn muted_keeps_later_keywords_on_twister_toss() {
+    let db = load_sets();
+    let mut st = board(&db);
+    set_loc(&db, &mut st, 1, "loc-the-well");
+    holy_water_then_shield(&db, &mut st, 0, 0);
+    put_named(&db, &mut st, 0, 1, 0, "mouse");
+    st.players[0].mana = 10;
+    let toss = into_hand(&mut st, 0, cid(&db, "twister-toss"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(
+            toss,
+            vec![Target::Char { p: 0, l: 0, s: 0 }, Target::Space { l: 1, s: 0 }],
+        )],
+        &[],
+    );
+    assert_eq!(unit(&st, 0, 1, 0).card, cid(&db, "musketeer"));
+    assert!(unit(&st, 0, 1, 0).muted);
+    assert!(
+        traits(&db, &st, 0, 1, 0).shield,
+        "Shield granted after mute must survive Twister Toss"
+    );
+}
+
+/// Rebirth granted after mute stays until it is actually used.
+#[test]
+fn muted_keeps_rebirth_granted_later() {
+    let db = db_with_later_grants();
+    let mut st = board(&db);
+    set_loc(&db, &mut st, 1, "loc-the-well");
+    holy_water_then_shield(&db, &mut st, 0, 0);
+    let uid = unit(&st, 0, 0, 0).uid;
+    st.players[0].mana = 10;
+    let rb = into_hand(&mut st, 0, cid(&db, "grant-rebirth"));
+    let mv = into_hand(&mut st, 0, cid(&db, "grant-move"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[
+            play_spell(rb, vec![Target::Char { p: 0, l: 0, s: 0 }]),
+            play_spell(mv, vec![Target::Char { p: 0, l: 0, s: 0 }]),
+        ],
+        &[],
+    );
+    assert!(traits(&db, &st, 0, 0, 0).rebirth);
+    st.players[0].mana = 10;
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[Play::Move { unit: uid, l: 1, s: 0 }], &[]);
+    assert!(
+        traits(&db, &st, 0, 1, 0).rebirth,
+        "Rebirth granted after mute survives Move"
+    );
+    assert!(traits(&db, &st, 0, 1, 0).shield);
+}
+
+/// A muted card replayed from hand still has no printed keywords.
+#[test]
+fn muted_replay_from_hand_has_no_printed_keywords() {
+    let db = load_sets();
+    assert_supported(&db, "stroke-of-midnight");
+    let mut st = board(&db);
+    holy_water_then_shield(&db, &mut st, 0, 0);
+    st.players[0].mana = 10;
+    let bounce = into_hand(&mut st, 0, cid(&db, "stroke-of-midnight"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(bounce, vec![Target::Char { p: 0, l: 0, s: 0 }])],
+        &[],
+    );
+    let musk = cid(&db, "musketeer");
+    let bounced = st
+        .players[0]
+        .hand
+        .iter()
+        .find(|h| h.card == musk && h.muted)
+        .expect("muted musketeer bounced");
+    assert!(bounced.muted);
+    let hand_uid = bounced.uid;
+    st.players[0].mana = 10;
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_unit(hand_uid, 0, 0)], &[]);
+    assert!(unit(&st, 0, 0, 0).muted);
+    assert!(
+        !traits(&db, &st, 0, 0, 0).first_strike,
+        "printed First Strike stays gone on replay"
+    );
+    assert!(
+        !traits(&db, &st, 0, 0, 0).shield,
+        "bounces do not keep a granted Shield"
+    );
+}
+
 /// Anti-Magic Vault while there: no printed, granted, or ongoing keywords.
 #[test]
 fn anti_magic_vault_strips_everything_while_there() {
