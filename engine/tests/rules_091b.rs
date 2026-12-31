@@ -648,3 +648,46 @@ fn billy_ignores_ally_defender_damage() {
 fn big_billy_ignores_ally_defender_damage() {
     ally_defender_gargoyle_hits_goat(&load_sets(), "big-billy-goat-gruff");
 }
+
+/// Item 11: abilities removed → "without abilities" (+3); granted keyword on a
+/// printed-blank character is still an ability (no +3).
+#[test]
+fn old_womans_shoe_stripped_character_gets_plus_3() {
+    let db = load_sets();
+    assert!(db.loc_id("loc-the-old-womans-shoe").is_ok());
+    assert_supported(&db, "holy-water");
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-the-old-womans-shoe");
+    put_named(&db, &mut st, 0, 0, 0, "musketeer");
+    assert_eq!(power(&db, &st, 0, 0, 0), 2, "First Strike is an ability");
+    st.players[0].mana = 10;
+    let hw = into_hand(&mut st, 0, cid(&db, "holy-water"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(hw, vec![Target::Char { p: 0, l: 0, s: 0 }])],
+        &[],
+    );
+    assert!(unit(&st, 0, 0, 0).muted, "Holy Water removes abilities");
+    assert_eq!(
+        power(&db, &st, 0, 0, 0),
+        5,
+        "stripped Musketeer counts as without abilities: 2+3"
+    );
+}
+
+#[test]
+fn old_womans_shoe_granted_keyword_is_an_ability() {
+    let db = load_sets();
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-the-old-womans-shoe");
+    put_named(&db, &mut st, 0, 0, 0, "huck-finn");
+    assert_eq!(power(&db, &st, 0, 0, 0), 6, "no printed abilities: +3");
+    st.board[0][0][0].as_mut().unwrap().traits.defender = true;
+    assert_eq!(
+        power(&db, &st, 0, 0, 0),
+        3,
+        "granted Defender is an ability: no +3"
+    );
+}

@@ -263,7 +263,7 @@ fn kind_ok(db: &CardDb, card: CardId, kind: Option<&str>) -> bool {
 }
 
 fn card_filter(db: &CardDb, card: CardId, f: &Filter) -> bool {
-    card_filter_opts(db, card, f, true, None)
+    card_filter_opts(db, card, f, true, None, false)
 }
 
 fn card_filter_opts(
@@ -272,6 +272,7 @@ fn card_filter_opts(
     f: &Filter,
     check_printed_trait: bool,
     live_cost: Option<i32>,
+    skip_no_abilities: bool,
 ) -> bool {
     let c = db.card(card);
     if let Some(a) = f.alignment {
@@ -309,7 +310,10 @@ fn card_filter_opts(
     if f.legendary == Some(false) && c.legendary {
         return false;
     }
-    if f.no_abilities == Some(true) && (!c.abilities.is_empty() || !c.traits.is_empty()) {
+    if f.no_abilities == Some(true)
+        && !skip_no_abilities
+        && (!c.abilities.is_empty() || !c.traits.is_empty())
+    {
         return false;
     }
     if let Some(n) = &f.name {
@@ -344,9 +348,39 @@ fn trait_named(t: &Traits, name: &str) -> bool {
     }
 }
 
+/// Keywords that count as abilities for The Old Woman's Shoe (`noAbilities`).
+/// Stun is a status; Temporary is a lifetime marker. [game data 0.9.1]
+fn has_keyword_ability(t: &Traits) -> bool {
+    t.first_strike
+        || t.double_attack
+        || t.trample
+        || t.deathtouch
+        || t.defender
+        || t.shield
+        || t.rebirth
+        || t.movable
+        || t.snipe.is_some()
+}
+
+/// True when the unit currently has no abilities: stripped/muted, or printed
+/// blank with no granted keywords. [A94]
+fn without_abilities(db: &CardDb, u: &Unit, abilities_removed: bool) -> bool {
+    if abilities_removed {
+        return true;
+    }
+    let c = db.card(u.card);
+    if !c.abilities.is_empty() || has_keyword_ability(&c.traits) {
+        return false;
+    }
+    !has_keyword_ability(&u.traits)
+}
+
 pub fn matches_filter(db: &CardDb, st: &State, u: &Unit, f: Option<&Filter>, self_uid: Option<Uid>) -> bool {
     let pos = st.find_uid(u.uid);
-    matches_filter_inner(db, u, f, self_uid, true, pos.map(|(p, l, s)| (st, p, l, s)))
+    let stripped = pos
+        .map(|(p, l, s)| u.muted || unit_silenced(db, st, p, l, s))
+        .unwrap_or(u.muted);
+    matches_filter_inner(db, u, f, self_uid, true, pos.map(|(p, l, s)| (st, p, l, s)), stripped)
 }
 
 fn matches_filter_inner<'a>(
@@ -356,12 +390,16 @@ fn matches_filter_inner<'a>(
     self_uid: Option<Uid>,
     hp: bool,
     effective: Option<(&'a State, usize, usize, usize)>,
+    abilities_removed: bool,
 ) -> bool {
     let Some(f) = f else { return true };
     // Board `hasTrait` uses effective traits (Don Quixote's "Enemies here have
     // Defender", grants). Overlay targeting keeps printed/stored traits so
     // static evaluation cannot recurse through `unit_traits`.
-    if !card_filter_opts(db, u.card, f, effective.is_none(), None) {
+    if !card_filter_opts(db, u.card, f, effective.is_none(), None, !LEGACY_RULES_091A) {
+        return false;
+    }
+    if f.no_abilities == Some(true) && !LEGACY_RULES_091A && !without_abilities(db, u, abilities_removed) {
         return false;
     }
     if f.other == Some(true) && self_uid == Some(u.uid) {
@@ -423,7 +461,10 @@ fn matches_filter_inner<'a>(
 /// health) and remaining HP are applied in `unit_power` / `unit_health` /
 /// `unit_remaining`.
 fn overlay_filter(db: &CardDb, u: &Unit, f: Option<&Filter>, self_uid: Option<Uid>) -> bool {
-    matches_filter_inner(db, u, f, self_uid, false, None)
+    // Overlay must not call `unit_silenced` (that rebuilds the view). Holy Water
+    // / Prince Charming stamp `muted`; Anti-Magic Vault is a different location
+    // so it cannot share a space with The Old Woman's Shoe.
+    matches_filter_inner(db, u, f, self_uid, false, None, u.muted)
 }
 
 // ---------------------------------------------------------------- setup
@@ -3975,7 +4016,7 @@ fn select_zone(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, zone:
                         } else {
                             Some(card_cost(st, db, q, h))
                         };
-                        card_filter_opts(db, h.card, f, true, live)
+                        card_filter_opts(db, h.card, f, true, live, false)
                     }) {
                         v.push(Ref::Hand(q, h.uid));
                     }
