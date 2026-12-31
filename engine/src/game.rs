@@ -4656,14 +4656,24 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     let cid = match (card, random) {
                         (Some(n), _) => db.id(n).ok(),
                         (None, Some(f)) => {
+                            let exclude_self = !LEGACY_RULES_091A
+                                && matches!(db.card(ctx.card).id.as_str(), "humpty" | "spellbook");
                             let pool: Vec<CardId> = db
                                 .cards
                                 .iter()
                                 .enumerate()
-                                .filter(|(i, c)| !c.token && !c.legendary && !c.uncastable && card_filter(db, *i as CardId, f))
+                                .filter(|(i, c)| {
+                                    if exclude_self && *i as CardId == ctx.card {
+                                        return false;
+                                    }
+                                    !c.token && !c.legendary && !c.uncastable && card_filter(db, *i as CardId, f)
+                                })
                                 .map(|(i, _)| i as CardId)
                                 .collect();
-                            let pool = if pool.is_empty() { db.random_spells.clone() } else { pool };
+                            let mut pool = if pool.is_empty() { db.random_spells.clone() } else { pool };
+                            if exclude_self {
+                                pool.retain(|&c| c != ctx.card);
+                            }
                             st.rng.pick(&pool)
                         }
                         _ => None,

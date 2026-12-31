@@ -488,3 +488,45 @@ fn eeyore_surviving_damage_still_buffs() {
     fight(&db, &mut st);
     assert_eq!(unit(&st, 0, 0, 0).power, 6, "surviving damage still +3");
 }
+
+/// Item 7: Humpty's random add never copies Humpty.
+#[test]
+fn humpty_random_add_never_self() {
+    let db = load_sets();
+    assert_supported(&db, "humpty");
+    let humpty = cid(&db, "humpty");
+    for seed in 0..400u64 {
+        let mut st = board(&db);
+        st.rng = kestrel_engine::rng::Rng::new(seed);
+        put_named(&db, &mut st, 0, 0, 0, "humpty");
+        put_named(&db, &mut st, 1, 0, 0, "musketeer");
+        fight(&db, &mut st);
+        assert!(
+            !st.players[0].hand.iter().any(|h| h.card == humpty),
+            "Humpty death must not add another Humpty (seed {seed})"
+        );
+    }
+}
+
+/// Item 7: Spellbook's random spell is never Spellbook.
+#[test]
+fn spellbook_random_add_never_self() {
+    let db = load_sets();
+    assert_supported(&db, "spellbook");
+    let book = cid(&db, "spellbook");
+    for seed in 0..400u64 {
+        let mut st = board(&db);
+        st.rng = kestrel_engine::rng::Rng::new(seed);
+        st.players[0].mana = 10;
+        let h = into_hand(&mut st, 0, book);
+        stun_blockers(&db, &mut st);
+        resolve(&db, &mut st, &[play_spell(h, vec![])], &[]);
+        assert!(
+            !st.players[0]
+                .hand
+                .iter()
+                .any(|c| c.card == book && c.temporary),
+            "Spellbook round-start must not add another Spellbook (seed {seed})"
+        );
+    }
+}
