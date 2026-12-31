@@ -40,7 +40,8 @@ const FNV_TOP2_OPPM_100: u64 = 0x9c898c052b41a288;
 /// pre-merge 0.9.1 pins (`omown=0` is bit-identical).
 const FNV_SHORT_60: u64 = 0x5bb94d0156a6dfcb;
 const FNV_SHORT_100: u64 = 0x06f794d321791d2c;
-const FNV_SHORT_TOP2_60: u64 = 0x813fadc4e5d38dd8;
+/// Item 2 (muted later keywords survive Move): `top2+oppm=60` short only.
+const FNV_SHORT_TOP2_60: u64 = 0xf5971f0abe50bc9d;
 const FNV_SHORT_TOP2_100: u64 = 0xf435187bbda1c0e1;
 /// `omown=1` vs prototype `omfix=7` at `80c3b29` / `ca3f307` (same
 /// `wasm/nets/strongest.json`). Shorts regenerated after 0.9.1 rules;
