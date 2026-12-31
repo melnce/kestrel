@@ -951,3 +951,34 @@ fn rebirth_gallows_gargoyle_does_not_loop() {
         "Rebirth is spent; no endless Gargoyle/Gallows loop"
     );
 }
+
+/// Item 17: Nottingham Battlements Snipe adds (Snipe 1 becomes 3).
+#[test]
+fn nottingham_snipe_adds() {
+    let db = load_sets();
+    assert!(db.loc_id("loc-nottingham-battlements").is_ok());
+    assert_supported(&db, "guy-of-gisborne");
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-nottingham-battlements");
+    st.players[0].mana = 10;
+    let guy = into_hand(&mut st, 0, cid(&db, "guy-of-gisborne"));
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_unit(guy, 0, 0)], &[]);
+    assert_eq!(
+        traits(&db, &st, 0, 0, 0).snipe,
+        Some(3),
+        "printed Snipe 1 + Battlements 2 = 3, not max(1,2)=2"
+    );
+}
+
+#[test]
+fn nottingham_snipe_on_plain_character_is_2() {
+    let db = load_sets();
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-nottingham-battlements");
+    st.players[0].mana = 10;
+    let mouse = into_hand(&mut st, 0, cid(&db, "mouse"));
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_unit(mouse, 0, 0)], &[]);
+    assert_eq!(traits(&db, &st, 0, 0, 0).snipe, Some(2));
+}

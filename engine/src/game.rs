@@ -4659,6 +4659,17 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         if let Some(u) = st.board[q][l][s].as_mut() {
                             if eor {
                                 grant_until_eor(u, &grant);
+                            } else if !LEGACY_RULES_091A {
+                                // Nottingham: Snipe adds (Snipe 1 → 3). [game data 0.9.1]
+                                if let Some(add) = grant.snipe {
+                                    let cur = u.traits.snipe.unwrap_or(0);
+                                    let mut g = grant;
+                                    g.snipe = None;
+                                    u.traits.merge(&g);
+                                    u.traits.snipe = Some(cur + add);
+                                } else {
+                                    u.traits.merge(&grant);
+                                }
                             } else {
                                 u.traits.merge(&grant);
                             }

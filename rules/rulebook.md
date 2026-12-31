@@ -105,7 +105,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.5 `played` fires when a card is played from hand, not when it is summoned. `entersPlay` includes summons. `summoned` fires when an effect puts a character into play (tokens, Dr. Frank, Necromancer, Aladdin, Rebirth, …), not when it is played from hand. ASSUMED. [A22]
 10.17 While a Sandman is in play on your side, any of your spells whose printed cost is 1 or more cannot cost less than 1 after all reductions (Sandman's own, other units, hand cost deltas, Legendary discounts). A spell whose printed cost is 0 stays 0. The opponent's spells are not affected. ASSUMED. [A41]
 10.18 Enchanted Forest: "a random keyword" is uniform among those of the nine listed that the character does not already have (printed, granted, or from a static effect); Snipe means Snipe 1; Move is the `movable` keyword. If the character already has all nine, nothing happens. ASSUMED. [A42] [game data 0.9.1]
-10.19 Nottingham Battlements: the first character each player plays from hand here (after the location is revealed) gets Snipe 2; if it already has Snipe N it ends with Snipe max(N, 2). ASSUMED. [A43]
+10.19 Nottingham Battlements: the first character each player plays from hand here (after the location is revealed) gets Snipe 2; if it already has Snipe N it ends with Snipe N+2 (Snipe 1 becomes 3). [A43] [game data 0.9.1]
 10.6 `beforeCombat` fires after both players' reveals, before combat, in priority order (same order as A7). ASSUMED. [A23]
 10.7 Discarding from a full-hand overdraw is not a discard: the card evaporates and on-discard triggers do not fire. [C] Recorded here as [A24].
 10.8 `winningHere` ranks an intact original barrier (`respawned == false`) above a respawned one, whatever the HP numbers say (40/40 respawned vs 3/20 original: the original is winning). Only when both sides are in the same state (both original or both respawned) does strictly higher current HP win. Same state and equal HP: nobody is winning. Owner ruling 2026-12-16. [A25] [C]
@@ -207,7 +207,7 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A40 | Temporary cards not played | discarded before combat with "discard before combat" cards; on-discard triggers fire (in-game tooltip; owner 2026-12-16) |
 | A41 | Sandman spell cost floor | own spells with printed cost ≥ 1 cannot go below 1 while an unsilenced own Sandman is in play; printed 0 stays 0; opponent unaffected |
 | A42 | Enchanted Forest random keyword | uniform among those of the 9 the character does not already have (printed, granted, or static); Snipe = Snipe 1; Move = `movable`; nothing if it has all 9 [game data 0.9.1] |
-| A43 | Nottingham Battlements Snipe 2 | first play from hand per player; existing Snipe N becomes max(N, 2) |
+| A43 | Nottingham Battlements Snipe 2 | first play from hand per player; existing Snipe N becomes N+2 (Snipe 1 → 3) [game data 0.9.1] |
 | A44 | Phantom of the Opera survive-damage move | Wicked Witch move to the right, including 8.x edge-crossing |
 | A45 | Phantom's Mask destination | uniform random free space on its own side, any location except current space (including other free spaces at the same location); no free space = nothing; counts as a move [live client 2026-12-23] |
 | A46 | Gargoyle "enters play here" | played, summoned, or put from another zone, either side, not self; moving in from another location does not count; 1 damage from Gargoyle [game data 0.9.1] |
