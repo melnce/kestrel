@@ -366,6 +366,24 @@ fn has_keyword_ability(t: &Traits) -> bool {
         || t.snipe.is_some()
 }
 
+fn has_own_printed_abilities(db: &CardDb, card: CardId) -> bool {
+    let c = db.card(card);
+    !c.abilities.is_empty() || has_keyword_ability(&c.traits)
+}
+
+/// Drop stored keywords (printed or granted so far). Stun stays; a granted
+/// Temporary stays; a printed Temporary is stripped. [A33]
+fn strip_stored_keywords(db: &CardDb, u: &mut Unit) {
+    let printed = db.card(u.card).traits;
+    let stun = u.traits.stun;
+    let temporary = u.traits.temporary && !printed.temporary;
+    u.traits = Traits {
+        stun,
+        temporary,
+        ..Traits::default()
+    };
+}
+
 /// True when the unit currently has no abilities: stripped/muted, or printed
 /// blank with no granted keywords. [A94]
 fn without_abilities(db: &CardDb, u: &Unit, abilities_removed: bool) -> bool {
@@ -1047,8 +1065,12 @@ fn silence(db: &CardDb, st: &State) -> Silence {
     for p in 0..2 {
         for l in 0..LOCATIONS {
             for s in 0..SPACES {
-                if let Some(u) = st.board[p][l][s].as_ref() {
-                    loc_or_mute[p][l][s] = u.muted || loc_strip[l];
+                if st.board[p][l][s].is_some() {
+                    // Mute is Holy Water / Charming (own abilities). Do not
+                    // treat it as Vault `strip_printed`: ongoing auras and
+                    // later grants must still apply. [A33]
+                    // [game data 0.9.1; owner 2026-12-31]
+                    loc_or_mute[p][l][s] = loc_strip[l];
                 }
             }
         }
@@ -1489,17 +1511,24 @@ fn traits_from(v: &BoardView, db: &CardDb, st: &State, p: usize, l: usize, s: us
     let printed = db.card(u.card).traits;
     let o = &v.ov[p][l][s];
     let mut t = u.traits;
-    let strip_printed = o.strip_printed || u.muted;
-    if strip_printed {
-        // A33 (owner ruling 2026-12-20): losing all abilities removes every
-        // keyword, printed or granted (Blessed Grounds, Defense Matrix, auras).
-        // Stat buffs stay; Stun is a status, not an ability. Temporary is a
-        // lifetime marker: only a printed one is stripped (as before).
+    let vault = o.strip_printed;
+    let full_strip = vault || (LEGACY_RULES_091A && u.muted);
+    if full_strip {
+        // Anti-Magic Vault (and legacy Holy Water): no keywords at all,
+        // including ongoing auras/locations, while this applies. [A33]
         return Traits {
             stun: t.stun || o.extra.stun,
             temporary: (t.temporary && !printed.temporary) || o.extra.temporary,
             ..Traits::default()
         };
+    }
+    if u.muted {
+        // Holy Water / Prince Charming: own printed and granted-so-far
+        // keywords were stripped at mute; later grants live in `u.traits`;
+        // ongoing extra (aura, location) still apply. [A33]
+        // [game data 0.9.1; owner 2026-12-31]
+        t.merge(&o.extra);
+        return t;
     }
     if o.suppress_rebirth && printed.rebirth {
         t.rebirth = false;
@@ -3580,12 +3609,23 @@ fn pad_deck(st: &mut State, p: usize) {
     st.deck_muted[p].truncate(n);
 }
 
-/// Steam v0.9.1: standing at a revealed Anti-Magic Vault stamps permanent mute.
+/// Steam v0.9.1: standing at a revealed Anti-Magic Vault. A character with
+/// its own abilities is permanently muted (those stay gone after leaving).
+/// A character without printed abilities gets no mute mark, so it can
+/// receive keywords after leaving; grants received while here are wiped.
+/// [A33] [game data 0.9.1; owner 2026-12-31]
 fn stamp_muted_if_stripped(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize) {
-    if unit_silenced(db, st, p, l, s) {
-        if let Some(u) = st.board[p][l][s].as_mut() {
-            u.muted = true;
-        }
+    if !unit_silenced(db, st, p, l, s) {
+        return;
+    }
+    let Some(u) = st.board[p][l][s].as_mut() else { return };
+    if LEGACY_RULES_091A {
+        u.muted = true;
+        return;
+    }
+    strip_stored_keywords(db, u);
+    if has_own_printed_abilities(db, u.card) {
+        u.muted = true;
     }
 }
 
@@ -5154,6 +5194,9 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
             for r in select(db, st, target, ctx) {
                 if let Ref::Unit(q, l, s) = r {
                     if let Some(u) = st.board[q][l][s].as_mut() {
+                        if !LEGACY_RULES_091A {
+                            strip_stored_keywords(db, u);
+                        }
                         u.muted = true;
                     }
                 }

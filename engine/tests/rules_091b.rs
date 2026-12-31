@@ -1034,6 +1034,12 @@ fn stun_at(st: &mut State, p: usize, l: usize, s: usize) {
     }
 }
 
+fn set_loc(db: &CardDb, st: &mut State, l: usize, name: &str) {
+    st.locations[l].id = db.loc_id(name).expect(name);
+    st.locations[l].revealed = true;
+    st.locations[l].ruined = false;
+}
+
 /// Item 19: occupied En Passant dest — ally stays, still deals Power from
 /// where it stands. [A16] [game data 0.9.1; owner 2026-12-31]
 #[test]
@@ -1373,5 +1379,191 @@ fn axe_throw_does_not_target_face_down() {
     assert_eq!(
         st.board[1][2][0].as_ref().map(|u| u.damage),
         Some(0)
+    );
+}
+
+/// Item 21: Holy Water strips own abilities and keywords granted so far.
+/// [A33] [game data 0.9.1; owner 2026-12-31]
+#[test]
+fn holy_water_strips_own_and_granted_so_far() {
+    let db = load_sets();
+    assert_supported(&db, "holy-water");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "musketeer");
+    if let Some(u) = st.board[0][0][0].as_mut() {
+        u.traits.defender = true;
+    }
+    let hw = into_hand(&mut st, 0, cid(&db, "holy-water"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(hw, vec![Target::Char { p: 0, l: 0, s: 0 }])],
+        &[],
+    );
+    assert!(unit(&st, 0, 0, 0).muted);
+    assert!(!traits(&db, &st, 0, 0, 0).first_strike, "printed First Strike gone");
+    assert!(!traits(&db, &st, 0, 0, 0).defender, "granted-so-far Defender gone");
+}
+
+/// Ongoing location keywords still apply after Holy Water.
+#[test]
+fn holy_water_keeps_ongoing_location_keywords() {
+    let db = load_sets();
+    let mut st = board(&db);
+    set_loc(&db, &mut st, 0, "loc-stomping-grounds");
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "musketeer");
+    let hw = into_hand(&mut st, 0, cid(&db, "holy-water"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(hw, vec![Target::Char { p: 0, l: 0, s: 0 }])],
+        &[],
+    );
+    assert!(unit(&st, 0, 0, 0).muted);
+    assert!(!traits(&db, &st, 0, 0, 0).first_strike);
+    assert!(
+        traits(&db, &st, 0, 0, 0).trample,
+        "Stomping Grounds Trample is an ongoing location effect"
+    );
+}
+
+/// Keywords granted after Holy Water / Prince Charming work.
+#[test]
+fn holy_water_and_prince_charming_later_grants_work() {
+    let db = load_sets();
+    assert_supported(&db, "defense-matrix");
+    assert_supported(&db, "prince-charming");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "musketeer");
+    let hw = into_hand(&mut st, 0, cid(&db, "holy-water"));
+    let dm = into_hand(&mut st, 0, cid(&db, "defense-matrix"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[
+            play_spell(hw, vec![Target::Char { p: 0, l: 0, s: 0 }]),
+            play_spell(dm, vec![Target::Char { p: 0, l: 0, s: 0 }]),
+        ],
+        &[],
+    );
+    assert!(unit(&st, 0, 0, 0).muted);
+    assert!(
+        traits(&db, &st, 0, 0, 0).shield,
+        "Shield granted after Holy Water applies"
+    );
+
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 1, 0, "musketeer");
+    stun_at(&mut st, 0, 1, 0);
+    let prince = into_hand(&mut st, 0, cid(&db, "prince-charming"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_unit_t(
+            prince,
+            0,
+            0,
+            vec![Target::Char { p: 0, l: 1, s: 0 }],
+        )],
+        &[],
+    );
+    assert!(unit(&st, 0, 1, 0).muted);
+    st.players[0].mana = 10;
+    for s in 0..SPACES {
+        stun_at(&mut st, 1, 1, s);
+    }
+    let dm2 = into_hand(&mut st, 0, cid(&db, "defense-matrix"));
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(dm2, vec![Target::Char { p: 0, l: 1, s: 0 }])],
+        &[],
+    );
+    assert!(
+        traits(&db, &st, 0, 1, 0).shield,
+        "Shield granted after Prince Charming applies"
+    );
+}
+
+/// Anti-Magic Vault while there: no printed, granted, or ongoing keywords.
+#[test]
+fn anti_magic_vault_strips_everything_while_there() {
+    let db = load_sets();
+    let mut st = board(&db);
+    set_loc(&db, &mut st, 0, "loc-anti-magic-vault");
+    put_named(&db, &mut st, 0, 0, 0, "musketeer");
+    if let Some(u) = st.board[0][0][0].as_mut() {
+        u.traits.defender = true;
+    }
+    assert!(!traits(&db, &st, 0, 0, 0).first_strike);
+    assert!(!traits(&db, &st, 0, 0, 0).defender, "granted Defender hidden at Vault");
+}
+
+/// Leaving the Vault does not restore lost abilities (Roo's Move).
+#[test]
+fn anti_magic_vault_leave_does_not_restore() {
+    let db = load_sets();
+    let mut st = board(&db);
+    set_loc(&db, &mut st, 0, "loc-anti-magic-vault");
+    set_loc(&db, &mut st, 1, "loc-the-well");
+    put_named(&db, &mut st, 0, 0, 0, "roo");
+    st.players[0].mana = 10;
+    let toss = into_hand(&mut st, 0, cid(&db, "twister-toss"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(
+            toss,
+            vec![Target::Char { p: 0, l: 0, s: 0 }, Target::Space { l: 1, s: 0 }],
+        )],
+        &[],
+    );
+    assert_eq!(unit(&st, 0, 1, 0).card, cid(&db, "roo"));
+    assert!(unit(&st, 0, 1, 0).muted, "own abilities: permanent mark");
+    assert!(!traits(&db, &st, 0, 1, 0).movable, "Move stays gone");
+}
+
+/// A character without own abilities is not marked; it can receive keywords
+/// after leaving the Vault.
+#[test]
+fn anti_magic_vault_blank_character_can_gain_keywords_after_leaving() {
+    let db = load_sets();
+    let mut st = board(&db);
+    set_loc(&db, &mut st, 0, "loc-anti-magic-vault");
+    set_loc(&db, &mut st, 1, "loc-the-well");
+    put_named(&db, &mut st, 0, 0, 0, "mouse");
+    st.players[0].mana = 10;
+    let toss = into_hand(&mut st, 0, cid(&db, "twister-toss"));
+    let dm = into_hand(&mut st, 0, cid(&db, "defense-matrix"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[
+            play_spell(
+                toss,
+                vec![Target::Char { p: 0, l: 0, s: 0 }, Target::Space { l: 1, s: 0 }],
+            ),
+            play_spell(dm, vec![Target::Char { p: 0, l: 0, s: 0 }]),
+        ],
+        &[],
+    );
+    assert_eq!(unit(&st, 0, 1, 0).card, cid(&db, "mouse"));
+    assert!(
+        !unit(&st, 0, 1, 0).muted,
+        "no own abilities: no permanent Vault mark"
+    );
+    assert!(
+        traits(&db, &st, 0, 1, 0).shield,
+        "Defense Matrix after leaving applies"
     );
 }

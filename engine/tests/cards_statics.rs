@@ -341,7 +341,7 @@ fn loc_anti_magic_vault_strips_printed_and_grants() {
     if let Some(u) = st.board[0][0][0].as_mut() {
         u.traits.defender = true; // grant
     }
-    // Owner ruling 2026-12-20 (A33): granted keywords are removed too.
+    // Vault while there still hides granted keywords (owner 2026-12-31 / 0.9.1).
     assert!(!traits(&db, &st, 0, 0, 0).defender, "granted defender stripped");
 
     st.players[0].mana = 10;
