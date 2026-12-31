@@ -5682,6 +5682,13 @@ fn prevent_damage(db: &CardDb, st: &State, q: usize, l: usize, s: usize, src: Da
         };
         if let Some(from) = from {
             let ally = sp == q;
+            // Billy Goats (the only preventDamage cards): ignore Defender
+            // damage from any source, including an ally. [game data 0.9.1]
+            let from = if LEGACY_RULES_091A {
+                *from
+            } else {
+                Side::Any
+            };
             let ok = match from {
                 Side::Any => true,
                 Side::Ally => ally,

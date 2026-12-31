@@ -613,3 +613,38 @@ fn pumpkin_damages_the_drawer_not_the_shuffler() {
         "drawer fatigue-only on the others: {p1:?}"
     );
 }
+
+/// Item 10: Billy Goats ignore damage from any Defender source, including an ally.
+fn ally_defender_gargoyle_hits_goat(db: &CardDb, goat: &str) {
+    assert_supported(db, goat);
+    let mut st = board(db);
+    st.players[0].mana = 10;
+    put_named(db, &mut st, 0, 0, 0, "gargoyle");
+    st.board[0][0][0].as_mut().unwrap().traits.defender = true;
+    let h = into_hand(&mut st, 0, cid(db, goat));
+    stun_blockers(db, &mut st);
+    resolve(db, &mut st, &[play_unit(h, 0, 1)], &[]);
+    assert!(
+        st.board[0][0][1].is_some(),
+        "{goat} must survive 1 from an allied Defender Gargoyle"
+    );
+    assert_eq!(
+        unit(&st, 0, 0, 1).damage, 0,
+        "{goat} ignores ally Defender damage"
+    );
+}
+
+#[test]
+fn lil_billy_ignores_ally_defender_damage() {
+    ally_defender_gargoyle_hits_goat(&load_sets(), "lil-billy-goat-gruff");
+}
+
+#[test]
+fn billy_ignores_ally_defender_damage() {
+    ally_defender_gargoyle_hits_goat(&load_sets(), "billy-goat-gruff");
+}
+
+#[test]
+fn big_billy_ignores_ally_defender_damage() {
+    ally_defender_gargoyle_hits_goat(&load_sets(), "big-billy-goat-gruff");
+}
