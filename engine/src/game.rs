@@ -21,6 +21,10 @@ pub enum DamageKind {
     Combat,
     SpellOrAbility,
     Fatigue,
+    /// Combat Snipe hit on a barrier. Redirected by Boitata. [game data 0.9.1]
+    Snipe,
+    /// Combat Trample overflow onto a barrier. Redirected by Boitata. [game data 0.9.1]
+    TrampleOverflow,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -5686,7 +5690,12 @@ fn damage_barrier_ex(
     if amount <= 0 {
         return;
     }
-    if src.kind == DamageKind::SpellOrAbility && redirects(db, st, q) && !redirects(db, st, 1 - q) {
+    let redirectable = match src.kind {
+        DamageKind::SpellOrAbility => true,
+        DamageKind::Snipe | DamageKind::TrampleOverflow if !LEGACY_RULES_091A => true,
+        _ => false,
+    };
+    if redirectable && redirects(db, st, q) && !redirects(db, st, 1 - q) {
         q = 1 - q; // Boitata
     }
     let b = &mut st.players[q].barriers[l];
@@ -5913,7 +5922,8 @@ fn strike_with(
     let src = DamageSrc { player: Some(p), uid: Some(snap.uid), kind: DamageKind::Combat, deathtouch: snap.deathtouch };
     if attack {
         if let Some(n) = snap.snipe {
-            damage_barrier(db, st, 1 - p, l, n as i32, src, 0);
+            let snipe_src = DamageSrc { kind: DamageKind::Snipe, ..src };
+            damage_barrier(db, st, 1 - p, l, n as i32, snipe_src, 0);
         }
     }
     match target {
@@ -5924,7 +5934,8 @@ fn strike_with(
                 // again (5 into 2 HP at Amplifying = 10 dealt, 8 to the barrier).
                 // [game data 0.9.1]
                 let apply_mult = LEGACY_RULES_091A;
-                damage_barrier_ex(db, st, 1 - p, l, excess, src, 0, apply_mult);
+                let tramp_src = DamageSrc { kind: DamageKind::TrampleOverflow, ..src };
+                damage_barrier_ex(db, st, 1 - p, l, excess, tramp_src, 0, apply_mult);
             }
         }
         _ if attack => damage_barrier(db, st, 1 - p, l, snap.power, src, 0),

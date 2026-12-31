@@ -80,7 +80,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 7.3 A blocked attack deals its full Power to the blocker; nothing reaches the barrier. [C]
 7.4 An attack with no character across hits that lane's barrier for its Power. [W][C]
 7.5 **Trample**: damage beyond the blocker's remaining Health hits the barrier. [C][M] Where a location or card doubles damage (Amplifying Amphitheatre, Bell Witch), the overflow is not doubled a second time: 5 Power into a 2 Health blocker = 10 dealt, 8 to the barrier. A normal (unblocked) hit on a barrier is still doubled once. [A81] [game data 0.9.1]
-7.6 **Snipe N**: deals N to the barrier even when blocked; when unblocked it deals N plus its Power, as two hits. [C]
+7.6 **Snipe N**: deals N to the barrier even when blocked; when unblocked it deals N plus its Power, as two hits. [C] **Boitata** redirects Snipe hits and Trample overflow onto the opponent's barrier there, as well as spell/ability damage; an unblocked combat Power hit is not redirected. [A88] [game data 0.9.1]
 7.7 **Double Attack**: attacks twice. ASSUMED: the second attack follows immediately after the first. [A13] Each attack, including the second, fires that character's attack triggers and location attack triggers immediately before it. If those triggers kill or doom the attacker, the remaining attack does not happen. [S: live client, Christmas Clash grand final game 2, 2026-12-20]
 7.8 **Defender**: takes attacks that would otherwise hit the barrier at its location (nothing across); the leftmost non-stunned Defender first. An attack with a character across hits that character. A Defender that tanks an attack deals damage back to the attacker like a normal blocker. [C] [A14]
 7.9 Location modifiers apply to combat at their location only (Amplifying Amphitheatre, Bell Witch "here", The Colosseum). [T]
@@ -245,3 +245,4 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A85 | Esmeralda Shield | random among allies that lack Shield (effective, not used up); all have it → nothing [game data 0.9.1] |
 | A86 | "First … each round" | since this character has been in play this round, not globally. Merlin that enters after the first spell still repeats the next; Old MacDonald that enters after the first discard still fires on the next [game data 0.9.1] |
 | A87 | Necromancer | empty hand → nothing (no Zombies). Evil discard → each Zombie to a random empty space; no space → hand, vanish if full [game data 0.9.1] |
+| A88 | Boitata redirect | spell/ability barrier damage, and also Snipe hits and Trample overflow; unblocked combat Power still hits the original barrier [game data 0.9.1] |

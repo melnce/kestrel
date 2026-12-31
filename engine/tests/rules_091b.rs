@@ -358,3 +358,31 @@ fn necromancer_overflow_vanishes_if_hand_full() {
         "first overflow Zombie fills the hand; the second vanishes"
     );
 }
+
+/// Item 4: Boitata redirects Snipe, not only spell/ability barrier hits.
+#[test]
+fn boitata_redirects_snipe() {
+    let db = load_sets();
+    assert_supported(&db, "boitata");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "buffalo-bill"); // Snipe 1, 4/5
+    put_named(&db, &mut st, 1, 0, 0, "musketeer"); // blocks the Power hit
+    put_named(&db, &mut st, 1, 1, 0, "boitata");
+    fight(&db, &mut st);
+    assert_eq!(hp(&st, 1, 0), 20, "Snipe does not hit Boitata's barrier");
+    assert_eq!(hp(&st, 0, 0), 19, "Snipe is redirected to the attacker's barrier");
+}
+
+/// Item 4: Boitata redirects Trample overflow.
+#[test]
+fn boitata_redirects_trample_overflow() {
+    let db = load_sets();
+    assert_supported(&db, "boitata");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "red-knight"); // 4/1 Trample
+    put_named(&db, &mut st, 1, 0, 0, "mouse"); // 1/1
+    put_named(&db, &mut st, 1, 1, 0, "boitata");
+    fight(&db, &mut st);
+    assert_eq!(hp(&st, 1, 0), 20, "Trample overflow does not hit Boitata's barrier");
+    assert_eq!(hp(&st, 0, 0), 17, "overflow 3 is redirected to the attacker's barrier");
+}
