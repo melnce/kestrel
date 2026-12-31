@@ -865,3 +865,38 @@ fn human_cannon_on_death_runs_before_damage() {
     );
     assert_eq!(hp(&st, 1, 0), 19, "then 1 damage from the Power Baby Bear had");
 }
+
+/// Item 15: Mirror Dimension does not repeat On Reveal if the character left
+/// play during that On Reveal. Already gated by find_uid on the extras loop.
+#[test]
+fn mirror_dimension_no_repeat_if_left_during_reveal() {
+    let db = load_sets();
+    assert!(db.loc_id("loc-mirror-dimension").is_ok());
+    assert_supported(&db, "white-queen");
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-mirror-dimension");
+    st.players[0].mana = 10;
+    let q = into_hand(&mut st, 0, cid(&db, "white-queen"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_unit_t(
+            q,
+            0,
+            0,
+            vec![Target::Char { p: 0, l: 0, s: 0 }],
+        )],
+        &[],
+    );
+    assert_eq!(
+        st.players[0]
+            .hand
+            .iter()
+            .filter(|h| h.card == cid(&db, "white-queen"))
+            .count(),
+        1,
+        "self-return once; a second On Reveal would still find no body"
+    );
+    assert!(st.board[0][0][0].is_none());
+}
