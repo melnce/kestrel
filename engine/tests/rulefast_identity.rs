@@ -288,6 +288,10 @@ fn hash_state(h: &mut u64, st: &State) {
         for &m in &st.deck_muted[p] {
             fnv_u8(h, m as u8);
         }
+        fnv_u8(h, st.known_first_char[p].is_some() as u8);
+        if let Some(i) = st.known_first_char[p] {
+            fnv_u16(h, i);
+        }
         fnv_u8(h, st.repeat_next_spell[p]);
         fnv_u8(h, st.spells_this_round[p]);
         fnv_usize_as_u64(h, st.known_hand[p].len());

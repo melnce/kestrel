@@ -233,6 +233,13 @@ pub struct State {
     /// Parallel to each player's deck: permanent mute (v0.9.1).
     #[serde(default)]
     pub deck_muted: [Vec<bool>; 2],
+    /// Deck index of the known first character (Davy Crockett). `None` until
+    /// a trigger picks one. Ends when that card leaves the deck or cards are
+    /// shuffled into it. The index is engine bookkeeping: views hide deck
+    /// order, and determinize re-samples which remaining character it is.
+    /// [A1] [game data 0.9.1]
+    #[serde(default)]
+    pub known_first_char: [Option<u16>; 2],
     /// Merlin's Prophecy: extra resolutions remaining for the next spell this round.
     #[serde(default)]
     pub repeat_next_spell: [u8; 2],
@@ -451,6 +458,7 @@ impl State {
             gy_muted,
             deck_delta,
             deck_muted,
+            known_first_char,
             repeat_next_spell,
             spells_this_round,
             repeat_first_spell_used,
@@ -496,6 +504,7 @@ impl State {
         self.deck_delta[1].clone_from(&deck_delta[1]);
         self.deck_muted[0].clone_from(&deck_muted[0]);
         self.deck_muted[1].clone_from(&deck_muted[1]);
+        self.known_first_char = *known_first_char;
         self.repeat_next_spell = *repeat_next_spell;
         self.spells_this_round = *spells_this_round;
         self.repeat_first_spell_used

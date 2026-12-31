@@ -543,6 +543,7 @@ pub fn new_game(db: &CardDb, setup: &Setup) -> State {
         gy_muted: [Vec::new(), Vec::new()],
         deck_delta: [Vec::new(), Vec::new()],
         deck_muted: [Vec::new(), Vec::new()],
+        known_first_char: [None, None],
         repeat_next_spell: [0; 2],
         spells_this_round: [0; 2],
         repeat_first_spell_used: Vec::new(),
@@ -605,6 +606,7 @@ pub fn mulligan(db: &CardDb, st: &mut State, p: usize, mask: u8) {
         st.players[p].hand.push(HandCard { uid, card, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false, paid_cost: 0 });
     }
     // Draws pick a uniformly random deck index, so appending is a shuffle-in.
+    st.known_first_char[p] = None;
     for h in back {
         pad_deck(st, p);
         st.players[p].deck.push(h.card);
@@ -2764,21 +2766,18 @@ fn draw_from(
         let best = idxs.iter().map(|&i| db.card(st.players[deck_player].deck[i]).cost).max().unwrap();
         let ties: Vec<usize> = idxs.into_iter().filter(|&i| db.card(st.players[deck_player].deck[i]).cost == best).collect();
         ties[st.rng.below(ties.len())]
+    } else if !LEGACY_RULES_091A && filter.is_none() {
+        top_draw_index(db, st, deck_player)
+    } else if !LEGACY_RULES_091A
+        && !draw_filter_is_search(filter, pick)
+        && known_first_char_index(db, st, deck_player).is_some_and(|m| idxs.contains(&m))
+    {
+        // "Draw a character" from the top: the marked card is first.
+        known_first_char_index(db, st, deck_player).unwrap()
     } else {
         idxs[st.rng.below(idxs.len())]
     };
-    let card = st.players[deck_player].deck.swap_remove(i);
-    st.forget_known_deck_card(deck_player, card);
-    let (pd, hd) = if i < st.deck_delta[deck_player].len() {
-        st.deck_delta[deck_player].swap_remove(i)
-    } else {
-        (0, 0)
-    };
-    let muted = if i < st.deck_muted[deck_player].len() {
-        st.deck_muted[deck_player].swap_remove(i)
-    } else {
-        false
-    };
+    let (card, (pd, hd), muted) = take_deck_swap(st, deck_player, i);
     // wouldBeDrawn (Pumpkin): burn instead of drawing, then run the ability.
     let burn = db.card(card).abilities.iter().any(|a| {
         matches!(a, Ability::Triggered { on: Trigger::WouldBeDrawn, zone: Some(Zone::Deck), .. })
@@ -3626,6 +3625,230 @@ fn pad_deck(st: &mut State, p: usize) {
     st.deck_muted[p].truncate(n);
 }
 
+fn is_deck_character(db: &CardDb, card: CardId) -> bool {
+    db.card(card).kind == Kind::Unit
+}
+
+fn known_first_char_index(db: &CardDb, st: &State, p: usize) -> Option<usize> {
+    if LEGACY_RULES_091A {
+        return None;
+    }
+    let i = st.known_first_char[p]? as usize;
+    if i < st.players[p].deck.len() && is_deck_character(db, st.players[p].deck[i]) {
+        Some(i)
+    } else {
+        None
+    }
+}
+
+fn note_deck_swap_remove(st: &mut State, p: usize, i: usize, old_len: usize) {
+    let Some(m) = st.known_first_char[p] else { return };
+    let m = m as usize;
+    if m == i {
+        st.known_first_char[p] = None;
+    } else if old_len > 0 && m == old_len - 1 {
+        st.known_first_char[p] = Some(i as u16);
+    }
+}
+
+fn note_deck_vec_remove(st: &mut State, p: usize, i: usize) {
+    let Some(m) = st.known_first_char[p] else { return };
+    let m = m as usize;
+    if m == i {
+        st.known_first_char[p] = None;
+    } else if m > i {
+        st.known_first_char[p] = Some((m - 1) as u16);
+    }
+}
+
+fn take_deck_swap(st: &mut State, p: usize, i: usize) -> (CardId, (i32, i32), bool) {
+    pad_deck(st, p);
+    let old_len = st.players[p].deck.len();
+    let card = st.players[p].deck.swap_remove(i);
+    let delta = if i < st.deck_delta[p].len() {
+        st.deck_delta[p].swap_remove(i)
+    } else {
+        (0, 0)
+    };
+    let muted = if i < st.deck_muted[p].len() {
+        st.deck_muted[p].swap_remove(i)
+    } else {
+        false
+    };
+    st.forget_known_deck_card(p, card);
+    note_deck_swap_remove(st, p, i, old_len);
+    (card, delta, muted)
+}
+
+fn take_deck_remove(st: &mut State, p: usize, i: usize) -> (CardId, (i32, i32), bool) {
+    pad_deck(st, p);
+    let card = st.players[p].deck.remove(i);
+    let delta = if i < st.deck_delta[p].len() {
+        st.deck_delta[p].remove(i)
+    } else {
+        (0, 0)
+    };
+    let muted = if i < st.deck_muted[p].len() {
+        st.deck_muted[p].remove(i)
+    } else {
+        false
+    };
+    st.forget_known_deck_card(p, card);
+    note_deck_vec_remove(st, p, i);
+    (card, delta, muted)
+}
+
+/// Draw index for an unfiltered top-of-deck draw. With a mark: probability
+/// `c/n` the marked character, otherwise a uniform non-character. Without a
+/// mark: `rng.below(n)` exactly as today. [A1] [game data 0.9.1]
+fn top_draw_index(db: &CardDb, st: &mut State, p: usize) -> usize {
+    let n = st.players[p].deck.len();
+    let Some(m) = known_first_char_index(db, st, p) else {
+        return st.rng.below(n);
+    };
+    let c = st.players[p]
+        .deck
+        .iter()
+        .filter(|&&id| is_deck_character(db, id))
+        .count();
+    let r = st.rng.below(n);
+    if r < c {
+        return m;
+    }
+    let mut k = r - c;
+    for (i, &id) in st.players[p].deck.iter().enumerate() {
+        if !is_deck_character(db, id) {
+            if k == 0 {
+                return i;
+            }
+            k -= 1;
+        }
+    }
+    m
+}
+
+fn deck_char_indices(db: &CardDb, st: &State, p: usize) -> Vec<usize> {
+    st.players[p]
+        .deck
+        .iter()
+        .enumerate()
+        .filter(|(_, &c)| is_deck_character(db, c))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Put `buff` on a uniformly random character in `p`'s deck and mark it.
+/// No RNG if the deck has no character. [A1] [game data 0.9.1]
+pub fn place_known_first_char(
+    st: &mut State,
+    db: &CardDb,
+    p: usize,
+    rng: &mut Rng,
+    buff: (i32, i32),
+) {
+    pad_deck(st, p);
+    let chars = deck_char_indices(db, st, p);
+    if chars.is_empty() {
+        st.known_first_char[p] = None;
+        return;
+    }
+    let i = chars[rng.below(chars.len())];
+    st.known_first_char[p] = Some(i as u16);
+    if i < st.deck_delta[p].len() {
+        st.deck_delta[p][i] = buff;
+    }
+}
+
+/// Re-sample which of `p`'s remaining characters is the known first, moving
+/// that slot's delta. One `rng.below` only when a mark exists, so unmarked
+/// RNG is unchanged. The bot sees some character on top and buffed, not which
+/// one. [A1] [game data 0.9.1]
+pub fn resample_own_known_first(
+    st: &mut State,
+    db: &CardDb,
+    p: usize,
+    rng: &mut Rng,
+) {
+    if LEGACY_RULES_091A {
+        return;
+    }
+    let Some(i) = st.known_first_char[p] else {
+        return;
+    };
+    let i = i as usize;
+    pad_deck(st, p);
+    let chars = deck_char_indices(db, st, p);
+    if chars.is_empty() {
+        st.known_first_char[p] = None;
+        return;
+    }
+    let j = chars[rng.below(chars.len())];
+    if i != j && i < st.players[p].deck.len() {
+        let b = st.deck_delta[p].get(i).copied().unwrap_or((0, 0));
+        if i < st.deck_delta[p].len() {
+            st.deck_delta[p][i] = (0, 0);
+        }
+        if j < st.deck_delta[p].len() {
+            st.deck_delta[p][j].0 += b.0;
+            st.deck_delta[p][j].1 += b.1;
+        }
+    }
+    st.known_first_char[p] = Some(j as u16);
+}
+
+/// Fisher–Yates the deck together with deltas, mutes, and the known-first
+/// index. Same `rng.below` sequence as shuffling the card vec alone.
+pub fn shuffle_deck_keeping_mark(st: &mut State, p: usize, rng: &mut Rng) {
+    pad_deck(st, p);
+    let n = st.players[p].deck.len();
+    if n < 2 {
+        return;
+    }
+    for i in 0..n - 1 {
+        let j = i + rng.below(n - i);
+        st.players[p].deck.swap(i, j);
+        st.deck_delta[p].swap(i, j);
+        st.deck_muted[p].swap(i, j);
+        if let Some(m) = st.known_first_char[p] {
+            let m = m as usize;
+            if m == i {
+                st.known_first_char[p] = Some(j as u16);
+            } else if m == j {
+                st.known_first_char[p] = Some(i as u16);
+            }
+        }
+    }
+}
+
+/// Draw one card from `p`'s deck into `p`'s hand. Same path as the `draw` effect.
+pub fn draw_one(db: &CardDb, st: &mut State, p: usize) -> Option<Uid> {
+    draw_from(db, st, p, p, None, None, None, 0)
+}
+
+/// Search-style deck draws: keep their own uniform / highest-cost rule.
+/// They do not mean "from the top", so another matching character may be
+/// drawn even when a known first character exists. [A1] [game data 0.9.1]
+fn draw_filter_is_search(filter: Option<&Filter>, pick: Option<&str>) -> bool {
+    if pick == Some("highestCost") {
+        return true;
+    }
+    let Some(f) = filter else {
+        return false;
+    };
+    if matches!(f.kind.as_deref(), Some("character" | "unit"))
+        && f.alignment.is_none()
+        && f.cost_min.is_none()
+        && f.cost_max.is_none()
+        && f.cost_parity.is_none()
+        && f.legendary.is_none()
+        && f.name.is_none()
+        && f.has_trait.is_none()
+    {
+        return false;
+    }
+    filter.is_some()
+}
+
 /// Steam v0.9.1: standing at a revealed Anti-Magic Vault. A character with
 /// its own abilities is permanently muted (those stay gone after leaving).
 /// A character without printed abilities gets no mute mark, so it can
@@ -4183,6 +4406,24 @@ fn select_zone(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, zone:
         Pick::Top => {
             if v.is_empty() {
                 Vec::new()
+            } else if !LEGACY_RULES_091A {
+                let marked = v.iter().copied().find(|r| {
+                    if let Ref::Deck(q, i) = *r {
+                        st.known_first_char[q] == Some(i as u16)
+                    } else {
+                        false
+                    }
+                });
+                if let Some(r) = marked {
+                    vec![r]
+                } else {
+                    let i = st.rng.below(v.len());
+                    let r = v[i];
+                    if let Ref::Deck(q, idx) = r {
+                        st.known_first_char[q] = Some(idx as u16);
+                    }
+                    vec![r]
+                }
             } else {
                 let i = st.rng.below(v.len());
                 vec![v[i]]
@@ -5178,6 +5419,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 let cards: Vec<CardId> = st.players[w].deck.drain(..).collect();
                 let deltas = std::mem::take(&mut st.deck_delta[w]);
                 let muteds = std::mem::take(&mut st.deck_muted[w]);
+                st.known_first_char[w] = None;
                 st.known_deck[w].clear();
                 if LEGACY_RULES_091A {
                     continue;
@@ -5232,6 +5474,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 _ => vec![p],
             };
             for w in who {
+                st.known_first_char[w] = None;
                 for _ in 0..*count {
                     pad_deck(st, w);
                     st.players[w].deck.push(cid);
@@ -5361,19 +5604,7 @@ fn deck_summon_spec(
             if i >= st.players[q].deck.len() {
                 return None;
             }
-            pad_deck(st, q);
-            let card = st.players[q].deck.remove(i);
-            let (pd, hd) = if i < st.deck_delta[q].len() {
-                st.deck_delta[q].remove(i)
-            } else {
-                (0, 0)
-            };
-            let muted = if i < st.deck_muted[q].len() {
-                st.deck_muted[q].remove(i)
-            } else {
-                false
-            };
-            st.forget_known_deck_card(q, card);
+            let (card, (pd, hd), muted) = take_deck_remove(st, q, i);
             let c = db.card(card);
             Some(SummonSpec {
                 card,

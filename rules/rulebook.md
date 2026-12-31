@@ -17,7 +17,7 @@ Adjudication order: owner ruling > Koin (Steam, Discord) > printed text > fan si
 1.1 Each player has a deck of 25 cards: 1 Legendary and 12 different non-Legendary cards, two copies each. [W][M]
 1.2 Card types: **unit** (character with ⚔️ Power and ❤️ Health), **spell**, and **tokens** (units or spells created by effects, never in a decklist). [T]
 1.3 Alignment: Good, Evil or Neutral. Cards refer to "Good characters" and "Evil characters". [T]
-1.4 The deck is an unordered multiset. Game data 0.9.1: Davy Crockett's "top character of your deck" is the first character from the top in real deck order (the next character that player would draw). The engine does not model deck order (draws pick a random index), so it still uses a uniformly random character in the deck. [A1]
+1.4 The deck is an unordered multiset. Davy Crockett's "top character" is tracked as a per-player **known first character** mark, not a fully ordered deck: the first trigger picks a character uniformly from that player's deck, buffs it, and marks it; a later trigger buffs that same card if it is still in the deck. While the mark exists, a top-of-deck draw of `n` cards with `c` characters draws the marked card with probability `c/n`, otherwise a uniformly random non-character (the law of a shuffled deck given its first character). The mark ends when that card leaves the deck or when something shuffles cards into that deck. Without a mark, draws are `rng.below(n)` as before. Search draws (Giant's Beacon highest-cost, Hero Emerges legendary, Tinkerer's Toolbox random 1-cost) keep their own rule and do not treat another character as earlier than the marked one when they mean "from the top". [A1] [game data 0.9.1]
 
 ## 2. Board
 
@@ -165,7 +165,7 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 
 | id | question | engine default |
 |---|---|---|
-| A1 | What is "the top character of your deck"? | STOP: the engine deck is an unordered multiset (`rng.below(n)` / `swap_remove`); draws are a random index, not a real top. Modelling Davy Crockett as the next character that would be drawn needs an ordered deck (shuffle at start, draw from one end, determinizer shuffles unknown order but pins the buffed card as first character). That is not cheap (all RNG/goldens). Kept: random character in deck. [game data 0.9.1] |
+| A1 | What is "the top character of your deck"? | Unordered deck plus a per-player known-first-character mark (uniform pick on the first Davy trigger, same card on later triggers, `c/n` vs non-character top draws, clears on leave-deck or shuffle-into-deck). Search draws stay Giant's Beacon `highestCost`, Hero Emerges `legendary`, Tinkerer's Toolbox cost 1; a "draw a character" from the top would take the marked card. Determinize re-samples which remaining character is marked so the bot knows only that some character is on top and buffed. [game data 0.9.1] |
 | A2 | Which space faces which? | space i faces space i |
 | A3 | Simultaneous second barrier loss? | draw |
 | A4 | Barrier heal cap | current max (20/40/10) |

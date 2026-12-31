@@ -805,8 +805,10 @@ fn mask_hidden(st: &State, p: usize, seed: u64) -> State {
 
 fn mask_hidden_with(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> State {
     let mut rng = Rng::new(seed);
+    let mut st = st.clone();
+    kestrel_engine::game::resample_own_known_first(&mut st, db(), p, &mut rng);
     let mut out = match deck_info {
-        DeckInfo::Closed => sample_opponent_cards(st, db(), p, sandbox_prior(), &mut rng),
+        DeckInfo::Closed => sample_opponent_cards(&st, db(), p, sandbox_prior(), &mut rng),
         DeckInfo::Open => {
             let mut out = st.clone();
             let opp = 1 - p;
@@ -864,25 +866,46 @@ fn mask_hidden_with(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> Sta
                     .collect();
                 out.hand_deltas.retain(|(u, _, _)| !resampled.contains(u));
             }
+            let had_mark = st.known_first_char[opp].is_some();
+            let mark_buff = st.known_first_char[opp]
+                .and_then(|i| st.deck_delta[opp].get(i as usize).copied())
+                .unwrap_or((2, 2));
+            out.known_first_char[opp] = None;
+            if had_mark {
+                kestrel_engine::game::place_known_first_char(
+                    &mut out,
+                    db(),
+                    opp,
+                    &mut rng,
+                    mark_buff,
+                );
+            }
             out
         }
     };
 
     let n_me = out.players[p].deck.len();
-    let mut mine: Vec<(CardId, (i32, i32))> = (0..n_me)
+    let mark = out.known_first_char[p];
+    let mut mine: Vec<(CardId, (i32, i32), usize)> = (0..n_me)
         .map(|i| {
             (
                 out.players[p].deck[i],
                 out.deck_delta[p].get(i).copied().unwrap_or((0, 0)),
+                i,
             )
         })
         .collect();
-    mine.sort_unstable();
-    out.players[p].deck = mine.iter().map(|(c, _)| *c).collect();
-    if out.deck_delta[p].is_empty() && mine.iter().all(|(_, d)| *d == (0, 0)) {
+    mine.sort_unstable_by_key(|&(c, d, _)| (c, d));
+    out.players[p].deck = mine.iter().map(|(c, _, _)| *c).collect();
+    if out.deck_delta[p].is_empty() && mine.iter().all(|(_, d, _)| *d == (0, 0)) {
         // keep empty
     } else {
-        out.deck_delta[p] = mine.iter().map(|(_, d)| *d).collect();
+        out.deck_delta[p] = mine.iter().map(|(_, d, _)| *d).collect();
+    }
+    if let Some(m) = mark {
+        if let Some(new_i) = mine.iter().position(|(_, _, old)| *old == m as usize) {
+            out.known_first_char[p] = Some(new_i as u16);
+        }
     }
 
     for loc in &mut out.locations {

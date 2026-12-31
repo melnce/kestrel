@@ -3009,6 +3009,14 @@ fn shuffle_deck(st: &mut State, p: usize, rng: &mut Rng) {
         if i < st.deck_muted[p].len() && j < st.deck_muted[p].len() {
             st.deck_muted[p].swap(i, j);
         }
+        if let Some(m) = st.known_first_char[p] {
+            let m = m as usize;
+            if m == i {
+                st.known_first_char[p] = Some(j as u16);
+            } else if m == j {
+                st.known_first_char[p] = Some(i as u16);
+            }
+        }
     }
 }
 

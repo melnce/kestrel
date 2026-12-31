@@ -1620,3 +1620,204 @@ fn discard_before_combat_still_before_before_combat() {
         "discard_before_combat hits GY before Dr. Frank summons"
     );
 }
+
+fn zone_buff(st: &State, p: usize, card: kestrel_engine::db::CardId) -> (i32, i32) {
+    let mut pd = 0;
+    let mut hd = 0;
+    for (i, &c) in st.players[p].deck.iter().enumerate() {
+        if c == card {
+            let d = st.deck_delta[p].get(i).copied().unwrap_or((0, 0));
+            pd += d.0;
+            hd += d.1;
+        }
+    }
+    for h in &st.players[p].hand {
+        if h.card == card {
+            if let Some((_, a, b)) = st.hand_deltas.iter().find(|(u, _, _)| *u == h.uid) {
+                pd += *a;
+                hd += *b;
+            }
+        }
+    }
+    (pd, hd)
+}
+
+/// Item 23: a second Davy trigger buffs the same marked character.
+#[test]
+fn davy_second_trigger_buffs_the_same_card() {
+    let db = load_sets();
+    assert_supported(&db, "davy-crockett");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "davy-crockett");
+    put_named(&db, &mut st, 0, 0, 1, "davy-crockett");
+    let mouse = cid(&db, "mouse");
+    let musk = cid(&db, "musketeer");
+    st.players[0].deck = vec![mouse, musk, cid(&db, "axe-throw"), cid(&db, "mind-palace")];
+    st.deck_delta[0] = vec![(0, 0); 4];
+    st.deck_muted[0] = vec![false; 4];
+    st.known_first_char[0] = None;
+    let a1 = into_hand(&mut st, 0, cid(&db, "axe-throw"));
+    let a2 = into_hand(&mut st, 0, cid(&db, "axe-throw"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[
+            play_spell(a1, vec![Target::Char { p: 0, l: 0, s: 0 }]),
+            play_spell(a2, vec![Target::Char { p: 0, l: 0, s: 1 }]),
+        ],
+        &[],
+    );
+    let m = zone_buff(&st, 0, mouse);
+    let k = zone_buff(&st, 0, musk);
+    let fours = [m, k].iter().filter(|d| **d == (4, 4)).count();
+    let zeros = [m, k].iter().filter(|d| **d == (0, 0)).count();
+    assert_eq!(fours, 1, "exactly one character has two Davy buffs: mouse={m:?} musk={k:?}");
+    assert_eq!(zeros, 1, "the other character is unbuffed: mouse={m:?} musk={k:?}");
+}
+
+/// Item 23: shuffling cards into the deck clears the mark.
+#[test]
+fn davy_shuffle_into_deck_clears_the_mark() {
+    let db = load_sets();
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "davy-crockett");
+    st.players[0].deck = vec![
+        cid(&db, "mouse"),
+        cid(&db, "musketeer"),
+        cid(&db, "axe-throw"),
+        cid(&db, "mind-palace"),
+    ];
+    st.deck_delta[0] = vec![(0, 0); 4];
+    st.deck_muted[0] = vec![false; 4];
+    let axe = into_hand(&mut st, 0, cid(&db, "axe-throw"));
+    let asa = into_hand(&mut st, 0, cid(&db, "asanbosam"));
+    let _even = into_hand(&mut st, 0, cid(&db, "musketeer"));
+    stun_blockers(&db, &mut st);
+    put_named(&db, &mut st, 1, 1, 0, "old-macdonald");
+    resolve(
+        &db,
+        &mut st,
+        &[
+            play_spell(axe, vec![Target::Char { p: 0, l: 0, s: 0 }]),
+            play_unit(asa, 2, 0),
+        ],
+        &[],
+    );
+    assert!(
+        st.known_first_char[0].is_none(),
+        "shuffleIntoDeck of Pumpkins clears P0's known first character"
+    );
+}
+
+/// Item 23: without a mark, a top draw is `rng.below(n)` as today.
+#[test]
+fn draw_without_mark_rng_matches_today() {
+    let db = load_sets();
+    let mut st = board(&db);
+    st.players[0].deck = vec![
+        cid(&db, "mouse"),
+        cid(&db, "musketeer"),
+        cid(&db, "axe-throw"),
+        cid(&db, "mind-palace"),
+    ];
+    st.deck_delta[0] = vec![(0, 0); 4];
+    st.deck_muted[0] = vec![false; 4];
+    st.known_first_char[0] = None;
+    st.players[0].hand.clear();
+    let n = st.players[0].deck.len();
+    let mut expect_rng = st.rng.clone();
+    let i = expect_rng.below(n);
+    let expect = st.players[0].deck[i];
+    let uid = game::draw_one(&db, &mut st, 0).expect("drew");
+    assert_eq!(st.players[0].hand.iter().find(|h| h.uid == uid).unwrap().card, expect);
+    assert_eq!(st.rng, expect_rng);
+}
+
+fn card_perms(cards: &[kestrel_engine::db::CardId]) -> Vec<Vec<kestrel_engine::db::CardId>> {
+    if cards.len() <= 1 {
+        return vec![cards.to_vec()];
+    }
+    let mut out = Vec::new();
+    for i in 0..cards.len() {
+        let mut rest = cards.to_vec();
+        let v = rest.remove(i);
+        for mut p in card_perms(&rest) {
+            p.insert(0, v);
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Item 23: first two top-draws match a brute-force shuffled deck given
+/// a uniformly chosen first character.
+#[test]
+fn davy_first_two_draws_match_shuffled_deck() {
+    let db = load_sets();
+    let a = cid(&db, "mouse");
+    let b = cid(&db, "piglet");
+    let s = cid(&db, "axe-throw");
+    let t = cid(&db, "mind-palace");
+    let cards = [a, b, s, t];
+    let is_char = |c: kestrel_engine::db::CardId| c == a || c == b;
+    let mut expected: std::collections::HashMap<(u16, bool, u16, bool), u64> =
+        std::collections::HashMap::new();
+    for perm in card_perms(&cards) {
+        let first = *perm.iter().find(|&&c| is_char(c)).unwrap();
+        let d0 = perm[0];
+        let d1 = perm[1];
+        *expected
+            .entry((d0, d0 == first, d1, d1 == first))
+            .or_insert(0) += 1;
+    }
+    let n_perm = 24u64;
+    let trials = 24_000u64;
+    let mut observed: std::collections::HashMap<(u16, bool, u16, bool), u64> =
+        std::collections::HashMap::new();
+    for seed in 1..=trials {
+        let mut st = board(&db);
+        st.rng = kestrel_engine::rng::Rng::new(seed);
+        st.players[0].deck = cards.to_vec();
+        st.deck_delta[0] = vec![(0, 0); 4];
+        st.deck_muted[0] = vec![false; 4];
+        st.known_first_char[0] = None;
+        st.players[0].hand.clear();
+        let chars: Vec<usize> = st.players[0]
+            .deck
+            .iter()
+            .enumerate()
+            .filter(|(_, &c)| is_char(c))
+            .map(|(i, _)| i)
+            .collect();
+        let i = chars[st.rng.below(chars.len())];
+        st.known_first_char[0] = Some(i as u16);
+        st.deck_delta[0][i] = (2, 2);
+        let u0 = game::draw_one(&db, &mut st, 0).expect("d0");
+        let u1 = game::draw_one(&db, &mut st, 0).expect("d1");
+        let h0 = st.players[0].hand.iter().find(|h| h.uid == u0).unwrap();
+        let h1 = st.players[0].hand.iter().find(|h| h.uid == u1).unwrap();
+        let b0 = st
+            .hand_deltas
+            .iter()
+            .any(|(u, p, h)| *u == u0 && *p == 2 && *h == 2);
+        let b1 = st
+            .hand_deltas
+            .iter()
+            .any(|(u, p, h)| *u == u1 && *p == 2 && *h == 2);
+        *observed
+            .entry((h0.card, b0, h1.card, b1))
+            .or_insert(0) += 1;
+    }
+    for (k, &exp_n) in &expected {
+        let exp = trials as f64 * exp_n as f64 / n_perm as f64;
+        let obs = *observed.get(k).unwrap_or(&0) as f64;
+        let se = exp.sqrt();
+        assert!(
+            (obs - exp).abs() < 5.0 * se + 8.0,
+            "outcome {k:?}: obs={obs} exp={exp:.1}"
+        );
+    }
+}
