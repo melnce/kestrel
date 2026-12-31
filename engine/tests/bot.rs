@@ -2377,8 +2377,7 @@ fn deep_keeps_exact_terminal_leaf() {
 
 /// Replay the same mid-game recorder that produced
 /// `engine/tests/fixtures/matrix_defaults_main.txt`. Regenerated after
-/// batch-A 0.9.1 card rules (all 64 lines remapped; origin/main A76 fixture
-/// reproduces with local `LEGACY_RULES_091A = true` and origin/main card JSON).
+/// batches A+B 0.9.1 card rules (all 64 lines remapped).
 /// Closed search samples Jabberwock / Morgan from the card prior even when
 /// the pigs/arthur lists omit them, so mix
 /// bits move in games whose three locations are not Echo Cavern / Ashen

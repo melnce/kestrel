@@ -153,10 +153,6 @@ pub struct Setup {
 /// Used only to prove old goldens locally; keep false in committed code.
 const UNIFORM_LOCATION_DRAW: bool = false;
 
-/// When true, batch-A 0.9.1 card-rule fixes are off (pre-batch-A goldens).
-/// Used only to prove old goldens locally; keep false in committed code.
-pub(crate) const LEGACY_RULES_091A: bool = false;
-
 /// Common, rare, veryRare, ultraRare. Unknown rarity uses the common bucket. [A76]
 const RARITY_WEIGHTS: [u32; 4] = [530, 400, 60, 10];
 
@@ -287,11 +283,7 @@ fn card_filter_opts(
     if !kind_ok(db, card, f.kind.as_deref()) {
         return false;
     }
-    let cost = if LEGACY_RULES_091A {
-        c.cost
-    } else {
-        live_cost.unwrap_or(c.cost)
-    };
+    let cost = live_cost.unwrap_or(c.cost);
     if let Some(min) = f.cost_min {
         if cost < min as i32 {
             return false;
@@ -418,19 +410,16 @@ fn matches_filter_inner<'a>(
     // Board `hasTrait` uses effective traits (Don Quixote's "Enemies here have
     // Defender", grants). Overlay targeting keeps printed/stored traits so
     // static evaluation cannot recurse through `unit_traits`.
-    if !card_filter_opts(db, u.card, f, effective.is_none(), None, !LEGACY_RULES_091A) {
+    if !card_filter_opts(db, u.card, f, effective.is_none(), None, true) {
         return false;
     }
-    if f.no_abilities == Some(true) && !LEGACY_RULES_091A && !without_abilities(db, u, abilities_removed) {
+    if f.no_abilities == Some(true) && !without_abilities(db, u, abilities_removed) {
         return false;
     }
     if f.other == Some(true) && self_uid == Some(u.uid) {
         // Lady of the Lake's played filter is `other: true` (she does not
-        // grant Defender to herself). LEGACY restores the old self-grant so
-        // goldens with this card can be reproduced with the switch on.
-        if !(LEGACY_RULES_091A && db.card(u.card).id == "lady-of-the-lake") {
-            return false;
-        }
+        // grant Defender to herself).
+        return false;
     }
     if hp {
         if f.damaged == Some(true) && u.damage == 0 {
@@ -464,9 +453,6 @@ fn matches_filter_inner<'a>(
         }
     }
     if let Some(t) = f.lacks_trait.as_deref() {
-        if LEGACY_RULES_091A {
-            return true;
-        }
         let has = match effective {
             Some((st, p, l, s)) => trait_named(&unit_traits(db, st, p, l, s), t),
             None => trait_named(&u.traits, t),
@@ -1514,10 +1500,10 @@ fn traits_from(v: &BoardView, db: &CardDb, st: &State, p: usize, l: usize, s: us
     let o = &v.ov[p][l][s];
     let mut t = u.traits;
     let vault = o.strip_printed;
-    let full_strip = vault || (LEGACY_RULES_091A && u.muted);
+    let full_strip = vault;
     if full_strip {
-        // Anti-Magic Vault (and legacy Holy Water): no keywords at all,
-        // including ongoing auras/locations, while this applies. [A33]
+        // Anti-Magic Vault: no keywords at all, including ongoing
+        // auras/locations, while standing here. [A33]
         return Traits {
             stun: t.stun || o.extra.stun,
             temporary: (t.temporary && !printed.temporary) || o.extra.temporary,
@@ -1609,10 +1595,6 @@ fn cost_from(v: &BoardView, st: &State, db: &CardDb, p: usize, card: CardId, cos
         }
     }
     cost.max(0)
-}
-
-fn has_repeat_first_spell(db: &CardDb, st: &State, p: usize) -> bool {
-    with_view(db, st, |v| v.repeat_first_spell[p])
 }
 
 fn unit_has_repeat_first_spell(db: &CardDb, card: CardId) -> bool {
@@ -1733,9 +1715,7 @@ fn begin_round(db: &CardDb, st: &mut State) {
         // Knowledge Vault / Overloaded Circuit: a side already full when the
         // location is revealed fires now (before planning), not at the start
         // of the reveal phase. Both sides full → both get it. [game data 0.9.1]
-        if !LEGACY_RULES_091A {
-            check_fills(db, st, 0);
-        }
+        check_fills(db, st, 0);
     }
     for p in order {
         for l in 0..LOCATIONS {
@@ -2083,13 +2063,10 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
         let round = st.round;
         discard_matching_hand(db, st, &order, |h| {
             h.discard_before_combat == Some(round)
-                || (LEGACY_RULES_091A && h.temporary)
         });
         // A23: after both reveals, before combat, priority order.
         fire_before_combat(db, st);
-        if !LEGACY_RULES_091A {
-            discard_matching_hand(db, st, &order, |h| h.temporary);
-        }
+        discard_matching_hand(db, st, &order, |h| h.temporary);
         push_notes_if_any(&mut steps, st);
         combat(db, st, &mut steps);
         clear_stun(st); // Stun lasts one combat
@@ -2135,9 +2112,6 @@ fn place_face_down_plans(st: &mut State, plans: &[Plan; 2]) {
 /// does not unset it. [game data 0.9.1]
 fn snapshot_planned_here(st: &mut State, plans: &[Plan; 2]) {
     st.planned_here = [[false; LOCATIONS]; 2];
-    if LEGACY_RULES_091A {
-        return;
-    }
     for p in 0..2 {
         for play in &plans[p] {
             if let Play::Unit { l, .. } = play {
@@ -2356,28 +2330,18 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
             st.forget_known_hand(p, h.uid);
             // Characters the spell itself puts into play do not react to this
             // spellPlayed (Broomstick, Glinda, …). [game data 0.9.1]
-            let witnesses = if LEGACY_RULES_091A {
-                None
-            } else {
-                Some(board_unit_uids(st))
-            };
+            let witnesses = Some(board_unit_uids(st));
             let mut ctx = Ctx::new(p, h.card);
             ctx.targets = targets.clone();
             ctx.choices = choices.clone();
             ctx.chosen_chars = chosen_chars.clone();
             if let Some(b) = &db.card(h.card).spell {
                 let pending = st.repeat_next_spell[p];
-                let merlin = if LEGACY_RULES_091A {
-                    st.spells_this_round[p] == 0 && has_repeat_first_spell(db, st, p)
-                } else {
-                    unmarked_repeat_first_spell(db, st, p)
-                };
+                let merlin = unmarked_repeat_first_spell(db, st, p);
                 st.spells_this_round[p] = st.spells_this_round[p].saturating_add(1);
                 run(db, st, &b.effects, &mut ctx);
                 if merlin {
-                    if !LEGACY_RULES_091A {
-                        mark_repeat_first_spell(db, st, p);
-                    }
+                    mark_repeat_first_spell(db, st, p);
                     let mut ctxm = Ctx::new(p, h.card);
                     ctxm.targets = targets.clone();
                     ctxm.choices = choices.clone();
@@ -2574,9 +2538,7 @@ fn pull_face_down_targets(
         st.occupy_face_down(q, t.0, t.1, hand, seq);
         // Not a `moved` trigger (no revealed unit), but Moriarty counts it
         // as a card that moved this round. [A49] [game data 0.9.1]
-        if !LEGACY_RULES_091A {
-            st.any_moved_this_round = true;
-        }
+        st.any_moved_this_round = true;
         check_fills(db, st, ctx.depth);
     }
 }
@@ -2766,10 +2728,9 @@ fn draw_from(
         let best = idxs.iter().map(|&i| db.card(st.players[deck_player].deck[i]).cost).max().unwrap();
         let ties: Vec<usize> = idxs.into_iter().filter(|&i| db.card(st.players[deck_player].deck[i]).cost == best).collect();
         ties[st.rng.below(ties.len())]
-    } else if !LEGACY_RULES_091A && filter.is_none() {
+    } else if filter.is_none() {
         top_draw_index(db, st, deck_player)
-    } else if !LEGACY_RULES_091A
-        && !draw_filter_is_search(filter, pick)
+    } else if !draw_filter_is_search(filter, pick)
         && known_first_char_index(db, st, deck_player).is_some_and(|m| idxs.contains(&m))
     {
         // "Draw a character" from the top: the marked card is first.
@@ -3056,8 +3017,7 @@ fn run_own_trigger_body(
                 }
                 // Eeyore +3 only if he survives. Other `damaged` triggers still
                 // fire on lethal (A21). [game data 0.9.1]
-                if !LEGACY_RULES_091A
-                    && matches!(on, Trigger::Damaged)
+                if matches!(on, Trigger::Damaged)
                     && db.card(card).id == "eeyore"
                     && unit_remaining(db, st, p, l, s) <= 0
                 {
@@ -3079,10 +3039,8 @@ fn run_own_trigger_body(
     }
     if ran_reveal && extras > 0 {
         for _ in 0..extras {
-            if !LEGACY_RULES_091A {
-                ctx.targets = saved_targets.clone();
-                ctx.choices = saved_choices.clone();
-            }
+            ctx.targets = saved_targets.clone();
+            ctx.choices = saved_choices.clone();
             let Some((p, l, s)) = st.find_uid_hint(uid, ctx_pos(ctx, uid)) else { return };
             if unit_silenced(db, st, p, l, s) || trigger_suppressed(db, st, p, l, &Trigger::Reveal) {
                 break;
@@ -3236,8 +3194,7 @@ fn fire_one_unit_at(
                     ctx.prev_space = Some(fs);
                 }
                 let once = *once_per_round
-                    || (!LEGACY_RULES_091A
-                        && matches!(on, Trigger::FirstDiscardEachRound { .. }));
+                    || matches!(on, Trigger::FirstDiscardEachRound { .. });
                 run_triggered(db, st, effects.as_slice(), cond.as_ref(), *first_only, once, false, &mut ctx);
             }
         }
@@ -3586,19 +3543,12 @@ fn fire_this_gy_card(
 }
 
 fn fire_discard_triggers(db: &CardDb, st: &mut State, p: usize, card: CardId, depth: u32) {
-    let first = st.discarded_this_round == 0;
     st.discarded_this_round |= 1 << p;
     st.times_discarded_this_game[p] += 1;
     fire_field_listeners(db, st, |t| matches!(t, Trigger::Discard { .. }), p, None, None, Some(card), depth, false, None, None);
     fire_zone_listeners(db, st, Zone::Graveyard, |t| matches!(t, Trigger::Discard { .. }), p, None, Some(card), depth);
     fire_this_gy_card(db, st, p, card, |t| matches!(t, Trigger::Discarded | Trigger::DeathOrDiscarded), None, depth);
-    if LEGACY_RULES_091A {
-        if first {
-            fire_field_listeners(db, st, |t| matches!(t, Trigger::FirstDiscardEachRound { .. }), p, None, None, Some(card), depth, false, None, None);
-        }
-    } else {
-        fire_field_listeners(db, st, |t| matches!(t, Trigger::FirstDiscardEachRound { .. }), p, None, None, Some(card), depth, false, None, None);
-    }
+    fire_field_listeners(db, st, |t| matches!(t, Trigger::FirstDiscardEachRound { .. }), p, None, None, Some(card), depth, false, None, None);
 }
 
 fn pad_gy(st: &mut State, p: usize) {
@@ -3630,9 +3580,6 @@ fn is_deck_character(db: &CardDb, card: CardId) -> bool {
 }
 
 fn known_first_char_index(db: &CardDb, st: &State, p: usize) -> Option<usize> {
-    if LEGACY_RULES_091A {
-        return None;
-    }
     let i = st.known_first_char[p]? as usize;
     if i < st.players[p].deck.len() && is_deck_character(db, st.players[p].deck[i]) {
         Some(i)
@@ -3769,9 +3716,6 @@ pub fn resample_own_known_first(
     p: usize,
     rng: &mut Rng,
 ) {
-    if LEGACY_RULES_091A {
-        return;
-    }
     let Some(i) = st.known_first_char[p] else {
         return;
     };
@@ -3859,10 +3803,6 @@ fn stamp_muted_if_stripped(db: &CardDb, st: &mut State, p: usize, l: usize, s: u
         return;
     }
     let Some(u) = st.board[p][l][s].as_mut() else { return };
-    if LEGACY_RULES_091A {
-        u.muted = true;
-        return;
-    }
     strip_stored_keywords(db, u);
     if has_own_printed_abilities(db, u.card) {
         u.muted = true;
@@ -4284,8 +4224,7 @@ fn select(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) -> Vec<Ref
                     let mut ties: Vec<Ref> = v.iter().copied().zip(keys.iter()).filter(|(_, k)| **k == best).map(|(r, _)| r).collect();
                     // Boogeyman: equal lowest Power → lowest remaining Health, then random.
                     // Quasimodo (hand lowest cost) and Highest / allExceptHighest unchanged.
-                    if !LEGACY_RULES_091A
-                        && sel.pick == Pick::Lowest
+                    if sel.pick == Pick::Lowest
                         && sel.by.as_deref() != Some("cost")
                         && ties.len() > 1
                     {
@@ -4322,11 +4261,7 @@ fn select_zone(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, zone:
             Zone::Hand => {
                 for h in &st.players[q].hand {
                     if sel.filter.as_ref().map_or(true, |f| {
-                        let live = if LEGACY_RULES_091A {
-                            None
-                        } else {
-                            Some(card_cost(st, db, q, h))
-                        };
+                        let live = Some(card_cost(st, db, q, h));
                         card_filter_opts(db, h.card, f, true, live, false)
                     }) {
                         v.push(Ref::Hand(q, h.uid));
@@ -4406,7 +4341,7 @@ fn select_zone(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, zone:
         Pick::Top => {
             if v.is_empty() {
                 Vec::new()
-            } else if !LEGACY_RULES_091A {
+            } else {
                 let marked = v.iter().copied().find(|r| {
                     if let Ref::Deck(q, i) = *r {
                         st.known_first_char[q] == Some(i as u16)
@@ -4424,9 +4359,6 @@ fn select_zone(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, zone:
                     }
                     vec![r]
                 }
-            } else {
-                let i = st.rng.below(v.len());
-                vec![v[i]]
             }
         }
         Pick::Lowest | Pick::Highest => {
@@ -4461,7 +4393,6 @@ fn zone_sort_key(db: &CardDb, st: &State, r: &Ref, by: Option<&str>) -> i32 {
             match by {
                 Some("power") => db.card(h.card).power,
                 Some("health") => db.card(h.card).health,
-                _ if LEGACY_RULES_091A => db.card(h.card).cost,
                 _ => card_cost(st, db, *q, h),
             }
         }
@@ -4570,7 +4501,7 @@ fn eval(db: &CardDb, st: &mut State, a: &Amount, ctx: &mut Ctx) -> i32 {
         Amount::Fixed(n) => *n,
         Amount::Stat { stat, of } => {
             // Cost of a bound discarded card is the current cost snapshotted at
-            // discard (tokens that vanish still deal it). LEGACY uses printed.
+            // discard (tokens that vanish still deal it).
             // Power, health, and damage keep looking the card up where it is now.
             if stat.as_str() == "cost" && matches!(of.pick, Pick::Bound) {
                 return of
@@ -4578,7 +4509,7 @@ fn eval(db: &CardDb, st: &mut State, a: &Amount, ctx: &mut Ctx) -> i32 {
                     .as_ref()
                     .and_then(|r| ctx.bound(r))
                     .map(|b| match b {
-                        Bound::Card(_, cost) if !LEGACY_RULES_091A => cost,
+                        Bound::Card(_, cost) => cost,
                         other => bound_card(st, db, other)
                             .map(|c| db.card(c).cost)
                             .unwrap_or(0),
@@ -4597,16 +4528,11 @@ fn eval(db: &CardDb, st: &mut State, a: &Amount, ctx: &mut Ctx) -> i32 {
                     }
                 }
                 Some(Ref::Hand(q, uid)) => st.players[*q].hand.iter().find(|h| h.uid == *uid).map_or(0, |h| {
-                    if LEGACY_RULES_091A {
-                        db.card(h.card).cost
-                    } else {
-                        card_cost(st, db, *q, h)
-                    }
+                    card_cost(st, db, *q, h)
                 }),
                 Some(Ref::Deck(q, i)) => st.players[*q].deck.get(*i).map_or(0, |&c| db.card(c).cost),
                 Some(Ref::Graveyard(q, i)) => {
-                    if !LEGACY_RULES_091A
-                        && stat.as_str() == "power"
+                    if stat.as_str() == "power"
                         && matches!(of.pick, Pick::EventSubject)
                     {
                         ctx.event_power.unwrap_or(0)
@@ -4614,8 +4540,7 @@ fn eval(db: &CardDb, st: &mut State, a: &Amount, ctx: &mut Ctx) -> i32 {
                         st.players[*q].graveyard.get(*i).map_or(0, |&c| db.card(c).cost)
                     }
                 }
-                _ if !LEGACY_RULES_091A
-                    && stat.as_str() == "power"
+                _ if stat.as_str() == "power"
                     && matches!(of.pick, Pick::EventSubject) =>
                 {
                     ctx.event_power.unwrap_or(0)
@@ -4662,27 +4587,14 @@ fn cond_ok(db: &CardDb, st: &mut State, cond: &Condition, ctx: &mut Ctx) -> bool
         Condition::AnyMovedThisRound => st.any_moved_this_round,
         Condition::EnemyPlayedHereThisRound => {
             let Some(l) = ctx.loc else { return false };
-            if LEGACY_RULES_091A {
-                st.played_this_round[1 - ctx.player][l]
-            } else {
-                st.planned_here[1 - ctx.player][l]
-            }
+            st.planned_here[1 - ctx.player][l]
         }
         Condition::EnemyPlayedHerePresent => {
             let Some(l) = ctx.loc else { return false };
             let enemy = 1 - ctx.player;
-            if LEGACY_RULES_091A {
-                if st.face_down[enemy][l].iter().any(|&x| x) {
-                    return true;
-                }
-                st.played_chars_this_round.iter().any(|&(uid, owner, loc)| {
-                    owner as usize == enemy && loc as usize == l && st.find_uid(uid).is_some()
-                })
-            } else {
-                // [game data 0.9.1] same snapshot as Little John / Watson: the
-                // enemy need not still be on the board (A50).
-                st.planned_here[enemy][l]
-            }
+            // [game data 0.9.1] same snapshot as Little John / Watson: the
+            // enemy need not still be on the board (A50).
+            st.planned_here[enemy][l]
         }
         Condition::DidNotPlayHereThisRound { player } => {
             let Some(l) = ctx.loc else { return false };
@@ -4724,8 +4636,7 @@ fn any_doomed(st: &State) -> bool {
 /// and `damage_unit` are unchanged; a last-in-list `destroy` still settles
 /// after the play.
 fn run(db: &CardDb, st: &mut State, effects: &[Effect], ctx: &mut Ctx) {
-    let cannon = !LEGACY_RULES_091A
-        && ctx.loc.is_some_and(|l| db.location(st.locations[l].id).id == "loc-human-cannon");
+    let cannon = ctx.loc.is_some_and(|l| db.location(st.locations[l].id).id == "loc-human-cannon");
     let reordered: Vec<Effect> = if cannon {
         let mut dest = Vec::new();
         let mut rest = Vec::new();
@@ -4809,7 +4720,6 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
             for r in select(db, st, target, ctx) {
                 if let Ref::Unit(q, l, s) = r {
                     if st.board[q][l][s].is_some()
-                        && !LEGACY_RULES_091A
                         && ctx.event_power.is_none()
                     {
                         ctx.event_power = Some(unit_power(db, st, q, l, s));
@@ -4830,7 +4740,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 }
             }
             if let Some(then) = then {
-                if hit || LEGACY_RULES_091A {
+                if hit {
                     if hit && any_doomed(st) {
                         settle(db, st);
                     }
@@ -4906,14 +4816,10 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     Ref::Unit(q, l, s) => {
                         if let Some(u) = st.board[q][l][s].as_mut() {
                             if let Some(m) = multiply_power {
-                                if LEGACY_RULES_091A {
-                                    u.power *= m;
-                                } else {
-                                    // Permanent Power only: skip end-of-round and
-                                    // static (aura/location) bonuses. [game data 0.9.1]
-                                    let perm = (u.power - u.eor_power).max(0);
-                                    u.power = perm * m + u.eor_power;
-                                }
+                                // Permanent Power only: skip end-of-round and
+                                // static (aura/location) bonuses. [game data 0.9.1]
+                                let perm = (u.power - u.eor_power).max(0);
+                                u.power = perm * m + u.eor_power;
                             }
                             u.power = (u.power + dp).max(0);
                             u.health += dh;
@@ -4979,17 +4885,13 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         if let Some(u) = st.board[q][l][s].as_mut() {
                             if eor {
                                 grant_until_eor(u, &grant);
-                            } else if !LEGACY_RULES_091A {
+                            } else if let Some(add) = grant.snipe {
                                 // Nottingham: Snipe adds (Snipe 1 → 3). [game data 0.9.1]
-                                if let Some(add) = grant.snipe {
-                                    let cur = u.traits.snipe.unwrap_or(0);
-                                    let mut g = grant;
-                                    g.snipe = None;
-                                    u.traits.merge(&g);
-                                    u.traits.snipe = Some(cur + add);
-                                } else {
-                                    u.traits.merge(&grant);
-                                }
+                                let cur = u.traits.snipe.unwrap_or(0);
+                                let mut g = grant;
+                                g.snipe = None;
+                                u.traits.merge(&g);
+                                u.traits.snipe = Some(cur + add);
                             } else {
                                 u.traits.merge(&grant);
                             }
@@ -5044,8 +4946,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 let overflow_card = spec.card;
                 let overflow_muted = spec.muted;
                 let overflow_temp = spec.traits.temporary;
-                let skip_garden = !LEGACY_RULES_091A
-                    && copy_of.is_some()
+                let skip_garden = copy_of.is_some()
                     && ctx.loc.is_some_and(|l| {
                         matches!(
                             db.location(st.locations[l].id).id.as_str(),
@@ -5065,7 +4966,6 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 // Necromancer: a Zombie that finds no empty space goes to hand
                 // (and vanishes if the hand is full). [game data 0.9.1]
                 if !placed
-                    && !LEGACY_RULES_091A
                     && db.card(ctx.card).id == "necromancer"
                 {
                     if let Some(uid) = add_to_hand(
@@ -5100,8 +5000,8 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     let cid = match (card, random) {
                         (Some(n), _) => db.id(n).ok(),
                         (None, Some(f)) => {
-                            let exclude_self = !LEGACY_RULES_091A
-                                && matches!(db.card(ctx.card).id.as_str(), "humpty" | "spellbook");
+                            let exclude_self =
+                                matches!(db.card(ctx.card).id.as_str(), "humpty" | "spellbook");
                             let pool: Vec<CardId> = db
                                 .cards
                                 .iter()
@@ -5225,7 +5125,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                             (l, s),
                             t,
                             ctx.depth,
-                            !LEGACY_RULES_091A,
+                            true,
                         )
                     } else {
                         move_unit(db, st, q, (l, s), t, ctx.depth)
@@ -5240,8 +5140,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 // stands. Other move effects stay bind-on-success. [A16]
                 // [game data 0.9.1; owner 2026-12-31]
                 if moved
-                    || (!LEGACY_RULES_091A
-                        && db.card(ctx.card).id == "en-passant"
+                    || (db.card(ctx.card).id == "en-passant"
                         && st.find_uid(uid).is_some())
                 {
                     if let Some(b) = bind {
@@ -5359,8 +5258,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
         Effect::If { cond, then, otherwise } => {
             // Missing bind is not "the bound card failed the filter": skip
             // both branches (Necromancer empty hand does nothing). [game data 0.9.1]
-            let skip_unbound = !LEGACY_RULES_091A
-                && matches!(cond, Condition::BoundMatches { reference, .. } if ctx.bound(reference).is_none());
+            let skip_unbound = matches!(cond, Condition::BoundMatches { reference, .. } if ctx.bound(reference).is_none());
             if skip_unbound {
             } else if cond_ok(db, st, cond, ctx) {
                 run(db, st, then, ctx);
@@ -5421,9 +5319,6 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 let muteds = std::mem::take(&mut st.deck_muted[w]);
                 st.known_first_char[w] = None;
                 st.known_deck[w].clear();
-                if LEGACY_RULES_091A {
-                    continue;
-                }
                 // Destroyed, not discarded: owners' graveyards, no on-discard.
                 // [game data 0.9.1]
                 for (i, card) in cards.into_iter().enumerate() {
@@ -5453,9 +5348,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
             for r in select(db, st, target, ctx) {
                 if let Ref::Unit(q, l, s) = r {
                     if let Some(u) = st.board[q][l][s].as_mut() {
-                        if !LEGACY_RULES_091A {
-                            strip_stored_keywords(db, u);
-                        }
+                        strip_stored_keywords(db, u);
                         u.muted = true;
                     }
                 }
@@ -5660,7 +5553,7 @@ fn summon_spec(
     // `space: random` + `location: random` / `anotherRandom`: one uniform draw
     // over empty (location, space) pairs, not location-then-space. Several
     // summons redraw each time. [game data 0.9.1]
-    let uniform_slot: Option<(usize, usize)> = if !LEGACY_RULES_091A && w.space == "random" {
+    let uniform_slot: Option<(usize, usize)> = if w.space == "random" {
         match w.location.as_deref() {
             Some("random") => {
                 let opts: Vec<(usize, usize)> = (0..LOCATIONS)
@@ -6056,10 +5949,6 @@ fn fire_kill_if_alive(db: &CardDb, st: &mut State, killer: Uid, depth: u32) {
 }
 
 fn queue_or_fire_kill(db: &CardDb, st: &mut State, killer: Uid, depth: u32) {
-    if LEGACY_RULES_091A {
-        fire_kill(db, st, killer, depth);
-        return;
-    }
     if st.defer_kills {
         st.pending_kills.push((killer, depth));
         return;
@@ -6075,10 +5964,6 @@ fn flush_kills(db: &CardDb, st: &mut State) {
 }
 
 fn with_deferred_kills(db: &CardDb, st: &mut State, f: impl FnOnce(&mut State)) {
-    if LEGACY_RULES_091A {
-        f(st);
-        return;
-    }
     st.defer_kills = true;
     f(st);
     st.defer_kills = false;
@@ -6155,27 +6040,12 @@ fn prevent_damage(db: &CardDb, st: &State, q: usize, l: usize, s: usize, src: Da
     }
     let src_traits = unit_traits(db, st, sp, sl, ss);
     for ab in &db.card(u.card).abilities {
-        let Ability::Static { modifier: Modifier::PreventDamage { from, filter }, .. } = ab else {
+        let Ability::Static { modifier: Modifier::PreventDamage { from: _, filter }, .. } = ab else {
             continue;
         };
-        if let Some(from) = from {
-            let ally = sp == q;
-            // Billy Goats (the only preventDamage cards): ignore Defender
-            // damage from any source, including an ally. [game data 0.9.1]
-            let from = if LEGACY_RULES_091A {
-                *from
-            } else {
-                Side::Any
-            };
-            let ok = match from {
-                Side::Any => true,
-                Side::Ally => ally,
-                Side::Enemy => !ally,
-            };
-            if !ok {
-                continue;
-            }
-        }
+        // Billy Goats (the only preventDamage cards): ignore Defender
+        // damage from any source, including an ally. The printed `from`
+        // side is not applied. [game data 0.9.1]
         if let Some(f) = filter {
             if f.has_trait.as_deref() == Some("defender") && !src_traits.defender {
                 continue;
@@ -6231,7 +6101,7 @@ fn damage_barrier_ex(
     }
     let redirectable = match src.kind {
         DamageKind::SpellOrAbility => true,
-        DamageKind::Snipe | DamageKind::TrampleOverflow if !LEGACY_RULES_091A => true,
+        DamageKind::Snipe | DamageKind::TrampleOverflow => true,
         _ => false,
     };
     if redirectable && redirects(db, st, q) && !redirects(db, st, 1 - q) {
@@ -6385,9 +6255,7 @@ fn settle(db: &CardDb, st: &mut State) {
                 r.muted = u.muted;
                 stamp_muted_if_stripped(db, st, p, l, s);
                 // Rebirth is entering play (not a play from hand). [game data 0.9.1]
-                if !LEGACY_RULES_091A {
-                    fire_enters_play(db, st, uid, 0);
-                }
+                fire_enters_play(db, st, uid, 0);
                 fire_own(db, st, uid, |t| matches!(t, Trigger::EnterFromGraveyard), 0);
                 fire_location_event(db, st, l, |t| matches!(t, Trigger::EnterFromGraveyard), Some(uid), None, p, 0);
                 fire_summoned(db, st, uid, 0, false);
@@ -6476,9 +6344,8 @@ fn strike_with(
                 // Excess is from already-multiplied damage_unit; do not double it
                 // again (5 into 2 HP at Amplifying = 10 dealt, 8 to the barrier).
                 // [game data 0.9.1]
-                let apply_mult = LEGACY_RULES_091A;
                 let tramp_src = DamageSrc { kind: DamageKind::TrampleOverflow, ..src };
-                damage_barrier_ex(db, st, 1 - p, l, excess, tramp_src, 0, apply_mult);
+                damage_barrier_ex(db, st, 1 - p, l, excess, tramp_src, 0, false);
             }
         }
         _ if attack => damage_barrier(db, st, 1 - p, l, snap.power, src, 0),

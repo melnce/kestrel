@@ -103,16 +103,11 @@ impl PlanState {
                 // swap partner). Other chosen spaces still reserve. Dest lists
                 // come from this player's legal_plays only (own cards). [A38]
                 // [game data 0.9.1; owner 2026-12-31]
-                let skip_reserve = !crate::game::LEGACY_RULES_091A
-                    && state.players[p]
-                        .hand
+                let skip_reserve = state.players[p].hand.iter().find(|h| h.uid == *hand).is_some_and(|h| {
+                    play_slots(db, h.card)
                         .iter()
-                        .find(|h| h.uid == *hand)
-                        .is_some_and(|h| {
-                            play_slots(db, h.card)
-                                .iter()
-                                .any(|s| matches!(s, Slot::SwapSpace))
-                        });
+                        .any(|s| matches!(s, Slot::SwapSpace))
+                });
                 if !skip_reserve {
                     reserve_chosen_spaces(self, targets);
                 }
