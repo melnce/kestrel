@@ -1567,3 +1567,56 @@ fn anti_magic_vault_blank_character_can_gain_keywords_after_leaving() {
         "Defense Matrix after leaving applies"
     );
 }
+
+/// Item 22: Temporary cards discard after beforeCombat, so Dr. Frank does
+/// not see them in the GY yet. [A40] [game data 0.9.1; owner 2026-12-31]
+#[test]
+fn temporary_discarded_after_before_combat() {
+    let db = load_sets();
+    assert_supported(&db, "dr-frank");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "dr-frank");
+    let uid = into_hand(&mut st, 0, cid(&db, "musketeer"));
+    st.players[0]
+        .hand
+        .iter_mut()
+        .find(|h| h.uid == uid)
+        .unwrap()
+        .temporary = true;
+    stun_blockers(&db, &mut st);
+    stun_at(&mut st, 0, 0, 0);
+    resolve(&db, &mut st, &[], &[]);
+    assert_eq!(
+        count_named(&db, &st, 0, "musketeer"),
+        0,
+        "Temporary musketeer was not in GY during Dr. Frank's beforeCombat"
+    );
+    assert!(
+        st.players[0].graveyard.contains(&cid(&db, "musketeer")),
+        "Temporary still discarded before combat (on-discard path)"
+    );
+}
+
+/// Impundulu-style discard_before_combat still runs before beforeCombat.
+#[test]
+fn discard_before_combat_still_before_before_combat() {
+    let db = load_sets();
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "dr-frank");
+    let uid = into_hand(&mut st, 0, cid(&db, "musketeer"));
+    let round = st.round;
+    st.players[0]
+        .hand
+        .iter_mut()
+        .find(|h| h.uid == uid)
+        .unwrap()
+        .discard_before_combat = Some(round);
+    stun_blockers(&db, &mut st);
+    stun_at(&mut st, 0, 0, 0);
+    resolve(&db, &mut st, &[], &[]);
+    assert_eq!(
+        count_named(&db, &st, 0, "musketeer"),
+        1,
+        "discard_before_combat hits GY before Dr. Frank summons"
+    );
+}

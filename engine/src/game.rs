@@ -2075,20 +2075,19 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
     st.face_down_seq = Default::default();
     let fight = !st.is_over();
     if fight {
-        // "Discard it before combat" cards, plus Temporary cards not played. [A40]
-        for p in order {
-            let round = st.round;
-            let (gone, keep): (Vec<HandCard>, Vec<HandCard>) =
-                std::mem::take(&mut st.players[p].hand).into_iter().partition(|h| {
-                    h.discard_before_combat == Some(round) || h.temporary
-                });
-            st.players[p].hand = keep;
-            for h in gone {
-                discard_card(db, st, p, h, true, 0);
-            }
-        }
+        // Impundulu / Sultan's Court / King Shahryar: still after reveals and
+        // before `beforeCombat`. Temporary cards wait until after beforeCombat.
+        // [A40] [game data 0.9.1; owner 2026-12-31]
+        let round = st.round;
+        discard_matching_hand(db, st, &order, |h| {
+            h.discard_before_combat == Some(round)
+                || (LEGACY_RULES_091A && h.temporary)
+        });
         // A23: after both reveals, before combat, priority order.
         fire_before_combat(db, st);
+        if !LEGACY_RULES_091A {
+            discard_matching_hand(db, st, &order, |h| h.temporary);
+        }
         push_notes_if_any(&mut steps, st);
         combat(db, st, &mut steps);
         clear_stun(st); // Stun lasts one combat
@@ -3523,6 +3522,24 @@ fn check_fills(db: &CardDb, st: &mut State, depth: u32) {
 
 fn fire_filled(db: &CardDb, st: &mut State, _p: usize, _l: usize, depth: u32) {
     check_fills(db, st, depth);
+}
+
+fn discard_matching_hand(
+    db: &CardDb,
+    st: &mut State,
+    order: &[usize; 2],
+    pred: impl Fn(&HandCard) -> bool,
+) {
+    for &p in order {
+        let (gone, keep): (Vec<HandCard>, Vec<HandCard>) =
+            std::mem::take(&mut st.players[p].hand)
+                .into_iter()
+                .partition(&pred);
+        st.players[p].hand = keep;
+        for h in gone {
+            discard_card(db, st, p, h, true, 0);
+        }
+    }
 }
 
 fn fire_before_combat(db: &CardDb, st: &mut State) {
