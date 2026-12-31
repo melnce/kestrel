@@ -4650,23 +4650,6 @@ fn any_doomed(st: &State) -> bool {
 /// and `damage_unit` are unchanged; a last-in-list `destroy` still settles
 /// after the play.
 fn run(db: &CardDb, st: &mut State, effects: &[Effect], ctx: &mut Ctx) {
-    let cannon = ctx.loc.is_some_and(|l| db.location(st.locations[l].id).id == "loc-human-cannon");
-    let reordered: Vec<Effect> = if cannon {
-        let mut dest = Vec::new();
-        let mut rest = Vec::new();
-        for e in effects {
-            if matches!(e, Effect::Destroy { .. }) {
-                dest.push(e.clone());
-            } else {
-                rest.push(e.clone());
-            }
-        }
-        dest.extend(rest);
-        dest
-    } else {
-        Vec::new()
-    };
-    let effects = if cannon { reordered.as_slice() } else { effects };
     let n = effects.len();
     for (i, e) in effects.iter().enumerate() {
         if st.is_over() {

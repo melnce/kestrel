@@ -4,6 +4,7 @@
 mod common;
 
 use common::*;
+use kestrel_engine::bot::features::{location_features, nonzero_features, FeatureLayout};
 use kestrel_engine::db::CardDb;
 use kestrel_engine::game;
 use kestrel_engine::plan::{self, PlanState, Play, Target};
@@ -865,6 +866,95 @@ fn human_cannon_on_death_runs_before_damage() {
         "On Death adds Papa Bear"
     );
     assert_eq!(hp(&st, 1, 0), 19, "then 1 damage from the Power Baby Bear had");
+}
+
+/// A character standing at Human Cannon keeps its own printed effect order.
+/// `run()` must not hoist every Destroy just because `ctx.loc` is the Cannon.
+#[test]
+fn human_cannon_does_not_reorder_a_characters_effect_list() {
+    let mut db = load_sets();
+    db.add_json(
+        r#"{"id":"cannon-bystander","name":"Cannon Bystander","kind":"unit","cost":1,"power":1,"health":1,"alignment":"neutral","text":"x",
+         "abilities":[{"on":{"event":"death"},"printed":"Deal damage equal to another character here, then destroy it.",
+           "do":[
+             {"op":"damage","target":{"pick":"all","side":"enemy","of":"barrier","scope":"here"},
+               "amount":{"stat":"power","of":{"pick":"all","side":"ally","of":"character","scope":"here","filter":{"other":true}}}},
+             {"op":"destroy","target":{"pick":"all","side":"ally","of":"character","scope":"here","filter":{"other":true}}}
+           ]}]}"#,
+    )
+    .unwrap();
+    db.finish();
+    let mut st = board(&db);
+    loc(&db, &mut st, 0, "loc-human-cannon");
+    put_named(&db, &mut st, 0, 0, 0, "cannon-bystander");
+    put_named(&db, &mut st, 0, 0, 1, "paul-bunyan"); // 10 Power
+    st.board[0][0][1].as_mut().unwrap().traits.stun = true;
+    st.players[0].mana = 10;
+    let axe = into_hand(&mut st, 0, cid(&db, "axe-throw"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(axe, vec![Target::Char { p: 0, l: 0, s: 0 }])],
+        &[],
+    );
+    assert!(
+        st.board[0][0][1].is_none(),
+        "On Death still destroys the other character here"
+    );
+    assert_eq!(
+        hp(&st, 1, 0),
+        10,
+        "printed order deals the ally's live 10 Power, then destroys; \
+         hoisting Destroy would deal 0"
+    );
+}
+
+/// Net features of Human Cannon are op-flags, independent of do-list order.
+#[test]
+fn human_cannon_location_features_unchanged_by_do_order() {
+    let db = load_sets();
+    let layout = FeatureLayout::from_db(&db);
+    let lid = db.loc_id("loc-human-cannon").unwrap();
+    let feat = location_features(&db, lid);
+    let nz = nonzero_features(&layout.loc_names, &feat);
+    // Pinned before moving Destroy in front of Damage in the JSON `do` list.
+    // Ops are independent flags, so order must not change the net vector.
+    let want: &[(&str, f32)] = &[
+        ("trig_played", 1.0),
+        ("op_damage", 1.0),
+        ("op_destroy", 1.0),
+        ("tgt_enemy", 1.0),
+        ("tgt_here", 1.0),
+        ("tgt_all", 1.0),
+        ("amt_stat", 1.0),
+        ("text_a", 1.0),
+        ("text_and", 1.0),
+        ("text_barrier", 1.0),
+        ("text_character", 1.0),
+        ("text_damage", 1.0),
+        ("text_deal", 1.0),
+        ("text_destroy", 1.0),
+        ("text_equal", 1.0),
+        ("text_here", 1.0),
+        ("text_it", 1.0),
+        ("text_its", 1.0),
+        ("text_opponent", 1.0),
+        ("text_play", 1.0),
+        ("text_power", 1.0),
+        ("text_s", 1.0),
+        ("text_the", 1.0),
+        ("text_to", 1.0),
+        ("text_when", 1.0),
+        ("text_you", 1.0),
+    ];
+    assert_eq!(
+        nz,
+        want.iter()
+            .map(|(n, v)| ((*n).to_string(), *v))
+            .collect::<Vec<_>>(),
+        "Human Cannon net features must not change with do-list order"
+    );
 }
 
 /// Item 15: Mirror Dimension does not repeat On Reveal if the character left
