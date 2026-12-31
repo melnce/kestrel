@@ -239,6 +239,11 @@ pub struct State {
     /// Spells played from hand this round (Merlin's first-spell repeat).
     #[serde(default)]
     pub spells_this_round: [u8; 2],
+    /// Merlin uids that have already repeated a spell this round. A Merlin
+    /// that enters later is unmarked, so it still repeats the next spell.
+    /// [game data 0.9.1]
+    #[serde(default)]
+    pub repeat_first_spell_used: Vec<Uid>,
     /// Face-down planned characters during reveal: [player][location][space].
     /// `true` while that player's planned character waits face-down on the space;
     /// all false outside reveal. Public bools only — card identity is in
@@ -448,6 +453,7 @@ impl State {
             deck_muted,
             repeat_next_spell,
             spells_this_round,
+            repeat_first_spell_used,
             face_down,
             face_down_hand,
             face_down_seq,
@@ -492,6 +498,8 @@ impl State {
         self.deck_muted[1].clone_from(&deck_muted[1]);
         self.repeat_next_spell = *repeat_next_spell;
         self.spells_this_round = *spells_this_round;
+        self.repeat_first_spell_used
+            .clone_from(repeat_first_spell_used);
         self.face_down = *face_down;
         self.face_down_hand = *face_down_hand;
         self.face_down_seq = *face_down_seq;

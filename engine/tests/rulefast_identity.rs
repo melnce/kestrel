@@ -304,6 +304,10 @@ fn hash_state(h: &mut u64, st: &State) {
             hash_hand(h, c);
         }
     }
+    fnv_usize_as_u64(h, st.repeat_first_spell_used.len());
+    for &uid in &st.repeat_first_spell_used {
+        fnv_u32(h, uid);
+    }
     for p in 0..2 {
         for l in 0..3 {
             for s in 0..3 {

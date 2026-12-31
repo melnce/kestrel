@@ -478,6 +478,7 @@ pub fn new_game(db: &CardDb, setup: &Setup) -> State {
         deck_muted: [Vec::new(), Vec::new()],
         repeat_next_spell: [0; 2],
         spells_this_round: [0; 2],
+        repeat_first_spell_used: Vec::new(),
         face_down: Default::default(),
         face_down_hand: Default::default(),
         face_down_seq: Default::default(),
@@ -1534,6 +1535,60 @@ fn has_repeat_first_spell(db: &CardDb, st: &State, p: usize) -> bool {
     with_view(db, st, |v| v.repeat_first_spell[p])
 }
 
+fn unit_has_repeat_first_spell(db: &CardDb, card: CardId) -> bool {
+    db.card(card).abilities.iter().any(|a| {
+        matches!(
+            a,
+            Ability::Static {
+                modifier: Modifier::RepeatFirstSpellEachRound,
+                ..
+            }
+        )
+    })
+}
+
+/// A Merlin (or copy) in play whose first-spell repeat has not fired this round.
+fn unmarked_repeat_first_spell(db: &CardDb, st: &State, p: usize) -> bool {
+    for l in 0..LOCATIONS {
+        for s in 0..SPACES {
+            let Some(u) = st.board[p][l][s].as_ref() else {
+                continue;
+            };
+            if !unit_has_repeat_first_spell(db, u.card) {
+                continue;
+            }
+            if unit_silenced(db, st, p, l, s) {
+                continue;
+            }
+            if !st.repeat_first_spell_used.contains(&u.uid) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn mark_repeat_first_spell(db: &CardDb, st: &mut State, p: usize) {
+    let mut add = Vec::new();
+    for l in 0..LOCATIONS {
+        for s in 0..SPACES {
+            let Some(u) = st.board[p][l][s].as_ref() else {
+                continue;
+            };
+            if !unit_has_repeat_first_spell(db, u.card) {
+                continue;
+            }
+            if unit_silenced(db, st, p, l, s) {
+                continue;
+            }
+            if !st.repeat_first_spell_used.contains(&u.uid) {
+                add.push(u.uid);
+            }
+        }
+    }
+    st.repeat_first_spell_used.extend(add);
+}
+
 fn heal_becomes_damage(db: &CardDb, st: &State, _healer: usize, target_p: usize) -> bool {
     with_view(db, st, |v| {
         for sp in 0..2 {
@@ -1564,6 +1619,7 @@ fn begin_round(db: &CardDb, st: &mut State) {
     st.once_per_round.clear();
     st.repeat_next_spell = [0; 2];
     st.spells_this_round = [0; 2];
+    st.repeat_first_spell_used.clear();
     let keep = (0..LOCATIONS).any(|l| location_has(db, st, l, |m| matches!(m, Modifier::KeepMana)));
     for p in 0..2 {
         let pl = &mut st.players[p];
@@ -2225,11 +2281,17 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
             ctx.chosen_chars = chosen_chars.clone();
             if let Some(b) = &db.card(h.card).spell {
                 let pending = st.repeat_next_spell[p];
-                let first = st.spells_this_round[p] == 0;
-                let merlin = first && has_repeat_first_spell(db, st, p);
+                let merlin = if LEGACY_RULES_091A {
+                    st.spells_this_round[p] == 0 && has_repeat_first_spell(db, st, p)
+                } else {
+                    unmarked_repeat_first_spell(db, st, p)
+                };
                 st.spells_this_round[p] = st.spells_this_round[p].saturating_add(1);
                 run(db, st, &b.effects, &mut ctx);
                 if merlin {
+                    if !LEGACY_RULES_091A {
+                        mark_repeat_first_spell(db, st, p);
+                    }
                     let mut ctxm = Ctx::new(p, h.card);
                     ctxm.targets = targets.clone();
                     ctxm.choices = choices.clone();
@@ -3058,7 +3120,10 @@ fn fire_one_unit_at(
                     ctx.prev_loc = Some(fl);
                     ctx.prev_space = Some(fs);
                 }
-                run_triggered(db, st, effects.as_slice(), cond.as_ref(), *first_only, *once_per_round, false, &mut ctx);
+                let once = *once_per_round
+                    || (!LEGACY_RULES_091A
+                        && matches!(on, Trigger::FirstDiscardEachRound { .. }));
+                run_triggered(db, st, effects.as_slice(), cond.as_ref(), *first_only, once, false, &mut ctx);
             }
         }
     }
@@ -3371,7 +3436,11 @@ fn fire_discard_triggers(db: &CardDb, st: &mut State, p: usize, card: CardId, de
     fire_field_listeners(db, st, |t| matches!(t, Trigger::Discard { .. }), p, None, None, Some(card), depth, false, None);
     fire_zone_listeners(db, st, Zone::Graveyard, |t| matches!(t, Trigger::Discard { .. }), p, None, Some(card), depth);
     fire_this_gy_card(db, st, p, card, |t| matches!(t, Trigger::Discarded | Trigger::DeathOrDiscarded), None, depth);
-    if first {
+    if LEGACY_RULES_091A {
+        if first {
+            fire_field_listeners(db, st, |t| matches!(t, Trigger::FirstDiscardEachRound { .. }), p, None, None, Some(card), depth, false, None);
+        }
+    } else {
         fire_field_listeners(db, st, |t| matches!(t, Trigger::FirstDiscardEachRound { .. }), p, None, None, Some(card), depth, false, None);
     }
 }

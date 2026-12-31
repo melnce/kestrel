@@ -167,3 +167,101 @@ fn asanbosam_even_cost_is_current() {
         "Mouse current 2 is even, so Asanbosam discards him"
     );
 }
+
+fn pumpkin_count(db: &CardDb, st: &State, p: usize) -> usize {
+    let pumpkin = cid(db, "pumpkin");
+    st.players[p]
+        .deck
+        .iter()
+        .chain(st.players[p].hand.iter().map(|h| &h.card))
+        .filter(|&&c| c == pumpkin)
+        .count()
+}
+
+/// Item 2: Merlin that enters after the first spell of the round still
+/// repeats the next spell (first since he has been in play this round).
+#[test]
+fn merlin_enters_after_first_spell_still_repeats_next() {
+    let db = load_sets();
+    assert_supported(&db, "merlin");
+    let mut st = board(&db);
+    st.players[0].mana = 20;
+    let first = into_hand(&mut st, 0, cid(&db, "mind-palace"));
+    let merlin = into_hand(&mut st, 0, cid(&db, "merlin"));
+    let second = into_hand(&mut st, 0, cid(&db, "mind-palace"));
+    let deck0 = st.players[0].deck.len();
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[
+            play_spell(first, vec![]),
+            play_unit(merlin, 0, 0),
+            play_spell(second, vec![]),
+        ],
+        &[],
+    );
+    // palace 1×2 + palace 2×2 (Merlin) + round-2 draw 1 = 7
+    assert_eq!(
+        deck0 - st.players[0].deck.len(),
+        7,
+        "Merlin that entered after the first spell still repeats the next"
+    );
+}
+
+/// Item 2: Old MacDonald that enters after the first discard of the round
+/// still shuffles Pumpkins on the next discard.
+#[test]
+fn old_macdonald_enters_after_first_discard_still_fires() {
+    let db = load_sets();
+    assert_supported(&db, "old-macdonald");
+    let mut st = board(&db);
+    st.players[0].mana = 20;
+    let asa1 = into_hand(&mut st, 0, cid(&db, "asanbosam"));
+    let _musk1 = into_hand(&mut st, 0, cid(&db, "musketeer"));
+    let mac = into_hand(&mut st, 0, cid(&db, "old-macdonald"));
+    let asa2 = into_hand(&mut st, 0, cid(&db, "asanbosam"));
+    let _musk2 = into_hand(&mut st, 0, cid(&db, "musketeer"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[
+            play_unit(asa1, 1, 0),
+            play_unit(mac, 0, 0),
+            play_unit(asa2, 1, 1),
+        ],
+        &[],
+    );
+    assert_eq!(
+        pumpkin_count(&db, &st, 1),
+        3,
+        "Old MacDonald that entered after the first discard still fires on the next"
+    );
+}
+
+/// Item 2: still only the first discard since he has been in play.
+#[test]
+fn old_macdonald_second_discard_since_in_play_does_not_fire() {
+    let db = load_sets();
+    assert_supported(&db, "old-macdonald");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "old-macdonald");
+    st.players[0].mana = 20;
+    let asa1 = into_hand(&mut st, 0, cid(&db, "asanbosam"));
+    let _musk1 = into_hand(&mut st, 0, cid(&db, "musketeer"));
+    let asa2 = into_hand(&mut st, 0, cid(&db, "asanbosam"));
+    let _musk2 = into_hand(&mut st, 0, cid(&db, "musketeer"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_unit(asa1, 1, 0), play_unit(asa2, 1, 1)],
+        &[],
+    );
+    assert_eq!(
+        pumpkin_count(&db, &st, 1),
+        3,
+        "Old MacDonald fires only on the first discard since he has been in play"
+    );
+}
