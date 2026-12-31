@@ -2843,6 +2843,10 @@ fn run_own_trigger_body(
     } else {
         0
     };
+    // Repeats run the whole On Reveal again with the original chosen targets
+    // and spaces. Pick::Chosen / chosenSpace consume `ctx.targets`. [game data 0.9.1]
+    let saved_targets = ctx.targets.clone();
+    let saved_choices = ctx.choices.clone();
     let mut ran_reveal = false;
     for (i, ab) in db.card(card).abilities.iter().enumerate() {
         if let Ability::Triggered { on, effects, cond, zone, first_only, once_per_round, .. } = ab {
@@ -2867,6 +2871,10 @@ fn run_own_trigger_body(
     }
     if ran_reveal && extras > 0 {
         for _ in 0..extras {
+            if !LEGACY_RULES_091A {
+                ctx.targets = saved_targets.clone();
+                ctx.choices = saved_choices.clone();
+            }
             let Some((p, l, s)) = st.find_uid_hint(uid, ctx_pos(ctx, uid)) else { return };
             if unit_silenced(db, st, p, l, s) || trigger_suppressed(db, st, p, l, &Trigger::Reveal) {
                 break;
