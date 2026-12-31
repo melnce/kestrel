@@ -2960,6 +2960,15 @@ fn run_own_trigger_body(
                 if trigger_suppressed(db, st, p, l, on) {
                     continue;
                 }
+                // Eeyore +3 only if he survives. Other `damaged` triggers still
+                // fire on lethal (A21). [game data 0.9.1]
+                if !LEGACY_RULES_091A
+                    && matches!(on, Trigger::Damaged)
+                    && db.card(card).id == "eeyore"
+                    && unit_remaining(db, st, p, l, s) <= 0
+                {
+                    continue;
+                }
                 ctx.player = p;
                 ctx.card = card;
                 ctx.self_uid = Some(uid);

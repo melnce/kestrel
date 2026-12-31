@@ -449,3 +449,42 @@ fn existing_broomstick_still_buffs_on_spell() {
     resolve(&db, &mut st, &[play_spell(spell, vec![])], &[]);
     assert_eq!(unit(&st, 0, 0, 0).power, 2, "in-play Broomstick still gets +1");
 }
+
+/// Item 6: Eeyore +3 only if he survives the damage.
+#[test]
+fn eeyore_lethal_damage_does_not_buff() {
+    let db = load_sets();
+    assert_supported(&db, "eeyore");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "eeyore"); // 3/5
+    put_named(&db, &mut st, 1, 0, 0, "paul-bunyan"); // 10/10
+    fight(&db, &mut st);
+    assert!(st.board[0][0][0].is_none(), "Eeyore dies");
+    let eeyore = cid(&db, "eeyore");
+    assert!(
+        st.players[0].graveyard.iter().any(|&c| c == eeyore),
+        "Eeyore in graveyard"
+    );
+    let idx = st.players[0]
+        .graveyard
+        .iter()
+        .position(|&c| c == eeyore)
+        .unwrap();
+    assert_eq!(
+        st.gy_delta[0].get(idx).copied().unwrap_or((0, 0)).0,
+        0,
+        "lethal damage does not grant +3 that would persist in the GY"
+    );
+}
+
+/// Item 6: surviving damage still grants +3.
+#[test]
+fn eeyore_surviving_damage_still_buffs() {
+    let db = load_sets();
+    assert_supported(&db, "eeyore");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "eeyore");
+    put_named(&db, &mut st, 1, 0, 0, "musketeer"); // 2 power
+    fight(&db, &mut st);
+    assert_eq!(unit(&st, 0, 0, 0).power, 6, "surviving damage still +3");
+}
