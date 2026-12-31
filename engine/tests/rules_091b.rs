@@ -530,3 +530,52 @@ fn spellbook_random_add_never_self() {
         );
     }
 }
+
+fn loc(db: &CardDb, st: &mut State, l: usize, name: &str) {
+    st.locations[l].id = db.loc_id(name).expect(name);
+    st.locations[l].revealed = true;
+    st.locations[l].ruined = false;
+}
+
+/// Item 8: Pegasus doubles stored/permanent Power, not a location aura.
+#[test]
+fn pegasus_does_not_double_location_power() {
+    let db = load_sets();
+    assert_supported(&db, "pegasus");
+    let mut st = board(&db);
+    loc(&db, &mut st, 1, "loc-vacant-armory"); // +1⚔️ here
+    let p = put_named(&db, &mut st, 0, 0, 0, "pegasus"); // 2/4
+    st.board[0][0][0].as_mut().unwrap().traits.movable = true;
+    st.players[0].mana = 10;
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[Play::Move { unit: p, l: 1, s: 0 }], &[]);
+    assert_eq!(
+        power(&db, &st, 0, 1, 0),
+        5,
+        "doubled 2 → 4, plus Armory +1, not (2+1)×2"
+    );
+}
+
+/// Item 8: Pegasus does not double end-of-round Power.
+#[test]
+fn pegasus_does_not_double_temporary_power() {
+    let db = load_sets();
+    assert_supported(&db, "pegasus");
+    let mut st = board(&db);
+    let p = put_named(&db, &mut st, 0, 0, 0, "pegasus");
+    if let Some(u) = st.board[0][0][0].as_mut() {
+        u.power = 4; // 2 printed + 2 end-of-round
+        u.eor_power = 2;
+        u.traits.movable = true;
+    }
+    st.players[0].mana = 10;
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[Play::Move { unit: p, l: 1, s: 0 }], &[]);
+    let pos = st.find_uid(p).unwrap();
+    let u = unit(&st, pos.0, pos.1, pos.2);
+    assert_eq!(u.eor_power, 0, "end-of-round bonus expired");
+    assert_eq!(
+        u.power, 4,
+        "doubled the permanent 2, not the +2 that expired; old path left 6"
+    );
+}

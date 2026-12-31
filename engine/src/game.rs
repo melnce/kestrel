@@ -4497,7 +4497,14 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     Ref::Unit(q, l, s) => {
                         if let Some(u) = st.board[q][l][s].as_mut() {
                             if let Some(m) = multiply_power {
-                                u.power *= m;
+                                if LEGACY_RULES_091A {
+                                    u.power *= m;
+                                } else {
+                                    // Permanent Power only: skip end-of-round and
+                                    // static (aura/location) bonuses. [game data 0.9.1]
+                                    let perm = (u.power - u.eor_power).max(0);
+                                    u.power = perm * m + u.eor_power;
+                                }
                             }
                             u.power = (u.power + dp).max(0);
                             u.health += dh;
