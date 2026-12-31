@@ -730,3 +730,54 @@ fn boogeyman_equal_power_lowest_health_dies() {
     );
     assert_eq!(unit(&st, 0, 0, 2).health, 3, "3-health mouse lives");
 }
+
+/// Item 11: Esmeralda's random ally is among those without Shield.
+#[test]
+fn esmeralda_only_allies_without_shield() {
+    let db = load_sets();
+    assert_supported(&db, "esmeralda");
+    let n = 40;
+    for seed in 0..n {
+        let mut st = board(&db);
+        st.rng = kestrel_engine::rng::Rng::new(seed);
+        st.locations[0].id = db.loc_id("loc-ashen-grove").unwrap();
+        put_named(&db, &mut st, 0, 1, 0, "shield-maiden");
+        put_named(&db, &mut st, 0, 2, 0, "shield-maiden");
+        put_named(&db, &mut st, 0, 1, 1, "beast");
+        st.players[0].mana = 10;
+        // Hand index 0 = oldest = rightmost: Grove discards Esmeralda.
+        into_hand(&mut st, 0, cid(&db, "esmeralda"));
+        let sm = into_hand(&mut st, 0, cid(&db, "shield-maiden"));
+        stun_blockers(&db, &mut st);
+        resolve(&db, &mut st, &[play_unit(sm, 0, 0)], &[]);
+        assert!(
+            unit(&st, 0, 1, 1).traits.shield,
+            "seed {seed}: Beast (no Shield) must be the only legal pick"
+        );
+        assert!(unit(&st, 0, 1, 0).traits.shield);
+        assert!(unit(&st, 0, 2, 0).traits.shield);
+    }
+}
+
+/// Item 11: if every ally already has Shield, Esmeralda does nothing.
+#[test]
+fn esmeralda_all_shielded_does_nothing() {
+    let db = load_sets();
+    let mut st = board(&db);
+    st.locations[0].id = db.loc_id("loc-ashen-grove").unwrap();
+    put_named(&db, &mut st, 0, 1, 0, "shield-maiden");
+    put_named(&db, &mut st, 0, 2, 0, "shield-maiden");
+    put_named(&db, &mut st, 0, 1, 1, "beast");
+    st.board[0][1][1].as_mut().unwrap().traits.shield = true;
+    st.players[0].mana = 10;
+    into_hand(&mut st, 0, cid(&db, "esmeralda"));
+    let sm = into_hand(&mut st, 0, cid(&db, "shield-maiden"));
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_unit(sm, 0, 0)], &[]);
+    assert!(unit(&st, 0, 1, 0).traits.shield);
+    assert!(unit(&st, 0, 2, 0).traits.shield);
+    assert!(
+        unit(&st, 0, 1, 1).traits.shield,
+        "granted Shield still counts; Esmeralda finds nobody new"
+    );
+}

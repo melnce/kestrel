@@ -150,6 +150,8 @@ pub struct Filter {
     pub changed_location: Option<bool>,
     pub legendary: Option<bool>,
     pub has_trait: Option<String>,
+    /// Board: the unit does not currently have this effective trait (Esmeralda).
+    pub lacks_trait: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -386,6 +386,18 @@ fn matches_filter_inner<'a>(
             return false;
         }
     }
+    if let Some(t) = f.lacks_trait.as_deref() {
+        if LEGACY_RULES_091A {
+            return true;
+        }
+        let has = match effective {
+            Some((st, p, l, s)) => trait_named(&unit_traits(db, st, p, l, s), t),
+            None => trait_named(&u.traits, t),
+        };
+        if has {
+            return false;
+        }
+    }
     true
 }
 

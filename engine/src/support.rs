@@ -27,6 +27,7 @@ const TRAIT_KEYS: &[&str] = &[
 const FILTER_KEYS: &[&str] = &[
     "alignment", "kind", "costMin", "costMax", "costParity", "powerMin", "damaged", "undamaged", "noAbilities",
     "other", "name", "movedThisRound", "playedThisRound", "changedLocation", "legendary", "hasTrait",
+    "lacksTrait",
 ];
 const SEL_KEYS: &[&str] = &["pick", "side", "of", "zone", "zones", "scope", "atRef", "filter", "count", "by", "ref", "as"];
 const ABILITY_KEYS: &[&str] = &["on", "do", "if", "zone", "firstOnly", "oncePerRound", "printed", "static"];
@@ -279,6 +280,11 @@ fn walk_filter(v: &Value) -> Option<String> {
     if let Some(t) = obj.get("hasTrait").and_then(|x| x.as_str()) {
         if !TRAIT_KEYS.contains(&t) {
             return Some(format!("filter.hasTrait:{t}"));
+        }
+    }
+    if let Some(t) = obj.get("lacksTrait").and_then(|x| x.as_str()) {
+        if !TRAIT_KEYS.contains(&t) {
+            return Some(format!("filter.lacksTrait:{t}"));
         }
     }
     None

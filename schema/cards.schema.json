@@ -382,6 +382,21 @@
       "snipe",
       "temporary"
      ]
+    },
+    "lacksTrait": {
+     "enum": [
+      "firstStrike",
+      "doubleAttack",
+      "trample",
+      "deathtouch",
+      "defender",
+      "shield",
+      "rebirth",
+      "movable",
+      "stun",
+      "snipe",
+      "temporary"
+     ]
     }
    },
    "additionalProperties": false

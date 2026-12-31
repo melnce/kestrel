@@ -51,6 +51,7 @@ FILTER = obj({
     "movedThisRound": BOOL, "playedThisRound": BOOL, "changedLocation": BOOL,
     "legendary": BOOL,
     "hasTrait": {"enum": list(TRAITS["properties"].keys())},
+    "lacksTrait": {"enum": list(TRAITS["properties"].keys())},
 })
 
 # Who or what an effect acts on.

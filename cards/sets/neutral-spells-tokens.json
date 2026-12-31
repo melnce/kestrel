@@ -497,7 +497,10 @@
        "pick": "random",
        "side": "ally",
        "of": "character",
-       "scope": "everywhere"
+       "scope": "everywhere",
+       "filter": {
+        "lacksTrait": "shield"
+       }
       },
       "traits": {
        "shield": true
