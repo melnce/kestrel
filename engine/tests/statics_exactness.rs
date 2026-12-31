@@ -14,7 +14,8 @@ use kestrel_engine::state::{Phase, State};
 
 /// FNV-1a of `snapshot::save` for each seed `0..300`.
 /// Regenerated after batches A+B 0.9.1 card rules (LEGACY switch removed).
-/// Every seed remaps. Dump: `tests/statics_exactness.expected`.
+/// Seed 188 remapped by review item 2 (muted later keywords survive Move).
+/// Dump: `tests/statics_exactness.expected`.
 const EXPECTED: [u64; 300] = [
     0xa7b9f99c282ad109, 0x08eeb673286be6e4, 0x2c51f5f4cfdb58f5, 0x6c4323a8f2f2fab0,
     0xa37c067bb6e260a9, 0x757ba970b1777c07, 0x6e1d1fd26240381e, 0x66a0b092930c13fd,
@@ -63,7 +64,7 @@ const EXPECTED: [u64; 300] = [
     0x9b70d0f046f62b61, 0x02aed0eccef1ec95, 0x5fd350054440352e, 0xd61177538063d8bf,
     0x7371297b3fef6909, 0x66c9ebe06da66947, 0x0af7cea723d8565b, 0x667397a2bd339a2d,
     0x7f29c6510adc74f3, 0xe75fbed7e15b81e9, 0x33ce89ca82136f78, 0xbf7c988e8b1cd833,
-    0xbf5387d28e3cff80, 0xcdcef778e0753c28, 0xc109bd42c0b82e48, 0x1eb19fcf81284d64,
+    0xdd9cec8e4354c641, 0xcdcef778e0753c28, 0xc109bd42c0b82e48, 0x1eb19fcf81284d64,
     0x7bfb4409dc812e91, 0xfdd3f12887fef0e9, 0x35fc857757fa667f, 0x1eef988030b9e4a2,
     0x2aafcc20a66fb370, 0xd897f1a1516833f6, 0x4c4fa1c32694ceb0, 0x2002b36a259266ab,
     0xb74124fb4acee1d7, 0xa7d46d08f41e45a7, 0x5cca5e006fc8f663, 0xda78f671d3b04b39,
