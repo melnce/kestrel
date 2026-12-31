@@ -575,3 +575,42 @@ fn amplifying_unblocked_hit_still_doubled_once() {
     fight(&db, &mut st);
     assert_eq!(hp(&st, 1, 0), 10, "5 Power unblocked doubled once to 10");
 }
+
+/// Item 7: Knowledge Vault fires at location reveal if that side is already full,
+/// so the extra card is in hand when the bot plans (not at the next reveal).
+#[test]
+fn knowledge_vault_fires_at_location_reveal_if_already_full() {
+    let db = load_sets();
+    let mut st = board(&db);
+    st.locations[1].id = db.loc_id("loc-knowledge-vault").unwrap();
+    st.locations[1].revealed = false;
+    put_named(&db, &mut st, 0, 1, 0, "mouse");
+    put_named(&db, &mut st, 0, 1, 1, "mouse");
+    put_named(&db, &mut st, 0, 1, 2, "mouse");
+    stun_blockers(&db, &mut st);
+    fight(&db, &mut st);
+    assert!(st.locations[1].revealed);
+    assert_eq!(
+        st.players[0].hand.len(),
+        2,
+        "vault draw at location reveal plus the round-2 draw"
+    );
+}
+
+/// Item 7: both sides already full at Overloaded Circuit reveal → both take 5.
+#[test]
+fn overloaded_circuit_both_full_at_reveal() {
+    let db = load_sets();
+    let mut st = board(&db);
+    st.locations[1].id = db.loc_id("loc-overloaded-circuit").unwrap();
+    st.locations[1].revealed = false;
+    for p in 0..2 {
+        for s in 0..SPACES {
+            put_named(&db, &mut st, p, 1, s, "mouse");
+            st.board[p][1][s].as_mut().unwrap().traits.stun = true;
+        }
+    }
+    fight(&db, &mut st);
+    assert_eq!(hp(&st, 0, 1), 15);
+    assert_eq!(hp(&st, 1, 1), 15);
+}

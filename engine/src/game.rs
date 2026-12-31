@@ -1569,6 +1569,12 @@ fn begin_round(db: &CardDb, st: &mut State) {
     if let Some(l) = newly {
         stamp_location_mute(db, st, l);
         fire_location_event(db, st, l, |t| matches!(t, Trigger::Reveal), None, None, order[0], 0);
+        // Knowledge Vault / Overloaded Circuit: a side already full when the
+        // location is revealed fires now (before planning), not at the start
+        // of the reveal phase. Both sides full → both get it. [game data 0.9.1]
+        if !LEGACY_RULES_091A {
+            check_fills(db, st, 0);
+        }
     }
     for p in order {
         for l in 0..LOCATIONS {
