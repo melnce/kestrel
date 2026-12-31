@@ -32,18 +32,23 @@ const FNV_OPPM_100: u64 = 0xc5cb6431f85c7fbc;
 const FNV_TOP2_OPPM_60: u64 = 0x4f8b6b830a753aac;
 const FNV_TOP2_OPPM_100: u64 = 0x9c898c052b41a288;
 /// First 12 decisions (CI). Dump: `--nocapture oppm_golden_short`.
-/// Taken from origin/main (`15c80c9`) at merge; new-rule pins come after proof.
-const FNV_SHORT_60: u64 = 0x7cd4e9f892fef7b7;
-const FNV_SHORT_100: u64 = 0xcf6d4947e7dd6380;
-const FNV_SHORT_TOP2_60: u64 = 0x0b7458b8040e3c96;
-const FNV_SHORT_TOP2_100: u64 = 0x10b80298dc2962e1;
+/// Regenerated after merging `origin/main` (`15c80c9`) onto 0.9.1 rules.
+/// Proof (LEGACY=true + origin/main card JSON, not committed) reproduced
+/// main's shorts `0x7cd4e9f892fef7b7` / `0xcf6d4947e7dd6380` /
+/// `0x0b7458b8040e3c96` / `0x10b80298dc2962e1` and omown shorts
+/// `0x72a67c6364273389` / `0xef29f9233622c037`. Non-omown shorts match the
+/// pre-merge 0.9.1 pins (`omown=0` is bit-identical).
+const FNV_SHORT_60: u64 = 0x5bb94d0156a6dfcb;
+const FNV_SHORT_100: u64 = 0x06f794d321791d2c;
+const FNV_SHORT_TOP2_60: u64 = 0x813fadc4e5d38dd8;
+const FNV_SHORT_TOP2_100: u64 = 0xf435187bbda1c0e1;
 /// `omown=1` vs prototype `omfix=7` at `80c3b29` / `ca3f307` (same
-/// `wasm/nets/strongest.json`). Shorts matched that build; 40-game pins
-/// filled from `dump_omown_golden`.
+/// `wasm/nets/strongest.json`). Shorts regenerated after 0.9.1 rules;
+/// 40-game pins still origin/main until `dump_omown_golden`.
 const FNV_TOP2_OPPM_60_OMOWN: u64 = 0x9af7c2ce8718fa54;
 const FNV_TOP2_OPPM_100_OMOWN: u64 = 0x2b2a66e6feef6c92;
-const FNV_SHORT_TOP2_60_OMOWN: u64 = 0x72a67c6364273389;
-const FNV_SHORT_TOP2_100_OMOWN: u64 = 0xef29f9233622c037;
+const FNV_SHORT_TOP2_60_OMOWN: u64 = 0x7cfc7ab5e868b51c;
+const FNV_SHORT_TOP2_100_OMOWN: u64 = 0x9ace04daab3d95cf;
 
 fn load() -> (CardDb, [Vec<CardId>; 2], Vec<LocId>) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
