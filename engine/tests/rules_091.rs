@@ -199,3 +199,40 @@ fn lady_of_the_lake_grants_defender_to_other_good() {
         "Lady of the Lake grants Defender to another Good character"
     );
 }
+
+/// Item 3: On Kill does not fire if the killer is at 0 Health after the
+/// simultaneous damage exchange (Huntsman 4/4 vs a 4/3: old code buffed
+/// first, so Huntsman lived; both should die).
+#[test]
+fn huntsman_on_kill_does_not_fire_when_both_die() {
+    let db = load_sets();
+    assert_supported(&db, "huntsman");
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "huntsman");
+    put_named(&db, &mut st, 1, 0, 0, "musketeer");
+    {
+        let e = st.board[1][0][0].as_mut().unwrap();
+        e.power = 4;
+        e.health = 3;
+        e.traits.first_strike = false;
+    }
+    fight(&db, &mut st);
+    assert!(
+        st.board[0][0][0].is_none(),
+        "Huntsman dies in the trade; On Kill must not save him"
+    );
+    assert!(st.board[1][0][0].is_none(), "4/3 blocker also dies");
+}
+
+/// Item 3: On Kill still fires when the killer survives the exchange.
+#[test]
+fn huntsman_on_kill_fires_when_killer_lives() {
+    let db = load_sets();
+    let mut st = board(&db);
+    put_named(&db, &mut st, 0, 0, 0, "huntsman");
+    put_named(&db, &mut st, 1, 0, 0, "musketeer"); // 2/1
+    fight(&db, &mut st);
+    let h = unit(&st, 0, 0, 0);
+    assert_eq!(h.power, 5);
+    assert_eq!(h.health, 5);
+}

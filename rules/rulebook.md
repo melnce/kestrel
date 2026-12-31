@@ -76,7 +76,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 ## 7. Combat
 
 7.1 Each location, left to right; within a location, space 0 to 2. At each space pair, each side's character attacks the character across from it. [W][S]
-7.2 ASSUMED: the two characters of a space pair strike simultaneously; **First Strike** strikes first and, if the defender dies, takes no return damage. [A12] Both hits of a simultaneous pair are read before either lands; a trigger from one hit (e.g. Wicked Witch's survive move) does not cancel the other.
+7.2 ASSUMED: the two characters of a space pair strike simultaneously; **First Strike** strikes first and, if the defender dies, takes no return damage. [A12] Both hits of a simultaneous pair are read before either lands; a trigger from one hit (e.g. Wicked Witch's survive move) does not cancel the other. **On Kill** (Huntsman, and any other `kill` trigger on a character) fires only if the killer itself still has more than 0 Health after that damage exchange. In a simultaneous trade where both die, On Kill does not fire. [A78] [game data 0.9.1]
 7.3 A blocked attack deals its full Power to the blocker; nothing reaches the barrier. [C]
 7.4 An attack with no character across hits that lane's barrier for its Power. [W][C]
 7.5 **Trample**: damage beyond the blocker's remaining Health hits the barrier. [C][M]
@@ -146,6 +146,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.44 **Phantom of the Opera** alignment Evil. [A67] [game data 0.9.1]
 10.45 **Big Billy Goat Gruff** is a 7-cost 8⚔️/3❤️ Neutral token; not deckable; vanishes when it dies or is discarded (no graveyard card); a return to hand puts it in hand (A71). Same prevent-Defender-damage static as Li'l Billy. On Reveal destroys all enemies with Defender at its location, including Defender granted by a static (Don Quixote). Allies with Defender are not destroyed. [A68]
 10.46 **Lady of the Lake** "When you play a Good character, give it Defender" does not grant Defender to herself when she is played. Other Good characters you play still get it. [A77] [game data 0.9.1]
+10.47 **On Kill** (`event: kill` on a character, Huntsman) runs only if the killer is still alive (more than 0 Health) when the trigger would run after the damage exchange. Simultaneous both-die: no On Kill. No location uses this event. [A78] [game data 0.9.1]
 
 ## Open questions
 
@@ -230,3 +231,4 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A75 | Discarded token's printed cost | an effect that uses a discarded card's cost (Captain Ahab) still uses that printed cost when the card is a token that vanishes and leaves no graveyard card |
 | A76 | Location draw weights | pick rarity by weight among rarities still left in the pool (common 530, rare 400, very rare 60, ultra rare 10), then uniform within that rarity, no repeats; unknown rarity = common; default pool omits `inRankedPool: false` [game data 0.9.1] |
 | A77 | Lady of the Lake | does not grant Defender to herself when she is played; other Good characters you play still get it [game data 0.9.1] |
+| A78 | On Kill | fires only if the killer has more than 0 Health after the damage exchange; simultaneous both-die = no On Kill. No location uses `event: kill` [game data 0.9.1] |

@@ -277,6 +277,13 @@ pub struct State {
     /// in views or snapshots — omitted from serialization like `known_hand`.
     #[serde(default, skip_serializing)]
     pub planned_aside: [Vec<HandCard>; 2],
+    /// Combat: queue On Kill until both hits of a simultaneous exchange land.
+    /// Empty at rest; omitted from snapshots.
+    #[serde(default, skip_serializing)]
+    pub pending_kills: Vec<(Uid, u32)>,
+    /// When true, `damage_unit` queues Kill instead of firing it.
+    #[serde(default, skip_serializing)]
+    pub defer_kills: bool,
 }
 
 impl State {
@@ -449,6 +456,8 @@ impl State {
             triggers,
             revealing,
             planned_aside,
+            pending_kills,
+            defer_kills,
         } = src;
         self.round = *round;
         self.priority = *priority;
@@ -494,6 +503,8 @@ impl State {
         self.revealing = *revealing;
         self.planned_aside[0].clone_from(&planned_aside[0]);
         self.planned_aside[1].clone_from(&planned_aside[1]);
+        self.pending_kills.clone_from(pending_kills);
+        self.defer_kills = *defer_kills;
     }
 }
 

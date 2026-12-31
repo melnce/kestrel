@@ -461,6 +461,8 @@ pub fn new_game(db: &CardDb, setup: &Setup) -> State {
         triggers: TriggerBook::default(),
         revealing: None,
         planned_aside: [Vec::new(), Vec::new()],
+        pending_kills: Vec::new(),
+        defer_kills: false,
     };
     // The Legendary starts in the deck with the rest (it is a playable card).
     for p in 0..2 {
@@ -5248,6 +5250,54 @@ fn multiplier(db: &CardDb, st: &State, dest_l: usize, src_player: Option<usize>)
     m
 }
 
+/// On Kill (Huntsman): fires only if the killer still has more than 0 Health
+/// after the damage exchange. Simultaneous trades queue until both hits land.
+/// No location currently uses `event: kill`. [game data 0.9.1]
+fn fire_kill(db: &CardDb, st: &mut State, killer: Uid, depth: u32) {
+    fire_own(db, st, killer, |t| matches!(t, Trigger::Kill), depth);
+    if let Some((kp, kl, _)) = st.find_uid(killer) {
+        fire_location_event(db, st, kl, |t| matches!(t, Trigger::Kill), Some(killer), None, kp, depth);
+    }
+}
+
+fn fire_kill_if_alive(db: &CardDb, st: &mut State, killer: Uid, depth: u32) {
+    let Some((kp, kl, ks)) = st.find_uid(killer) else { return };
+    if unit_remaining(db, st, kp, kl, ks) <= 0 {
+        return;
+    }
+    fire_kill(db, st, killer, depth);
+}
+
+fn queue_or_fire_kill(db: &CardDb, st: &mut State, killer: Uid, depth: u32) {
+    if LEGACY_RULES_091A {
+        fire_kill(db, st, killer, depth);
+        return;
+    }
+    if st.defer_kills {
+        st.pending_kills.push((killer, depth));
+        return;
+    }
+    fire_kill_if_alive(db, st, killer, depth);
+}
+
+fn flush_kills(db: &CardDb, st: &mut State) {
+    let pending = std::mem::take(&mut st.pending_kills);
+    for (killer, depth) in pending {
+        fire_kill_if_alive(db, st, killer, depth);
+    }
+}
+
+fn with_deferred_kills(db: &CardDb, st: &mut State, f: impl FnOnce(&mut State)) {
+    if LEGACY_RULES_091A {
+        f(st);
+        return;
+    }
+    st.defer_kills = true;
+    f(st);
+    st.defer_kills = false;
+    flush_kills(db, st);
+}
+
 /// Deal damage to a character. Returns (dealt, excess beyond its remaining health, survived).
 fn damage_unit(db: &CardDb, st: &mut State, q: usize, l: usize, s: usize, amount: i32, src: DamageSrc, depth: u32) -> (i32, i32, bool) {
     let amount = amount * multiplier(db, st, l, src.player);
@@ -5299,10 +5349,7 @@ fn damage_unit(db: &CardDb, st: &mut State, q: usize, l: usize, s: usize, amount
         );
     } else if let Some(killer) = src.uid {
         if src.player.is_some_and(|sp| sp != q) {
-            fire_own(db, st, killer, |t| matches!(t, Trigger::Kill), depth);
-            if let Some((kp, kl, _)) = st.find_uid(killer) {
-                fire_location_event(db, st, kl, |t| matches!(t, Trigger::Kill), Some(killer), None, kp, depth);
-            }
+            queue_or_fire_kill(db, st, killer, depth);
         }
     }
     (amount, excess, survived)
@@ -5666,12 +5713,14 @@ fn defender_exchange(db: &CardDb, st: &mut State, atk_p: usize, l: usize, atk_s:
         }
         return st.is_over();
     }
-    if let Some(snap) = atk_snap {
-        strike_with(db, st, atk_p, l, atk_s, Some((l, def_s)), snap, true);
-    }
-    if let Some(snap) = def_snap {
-        strike_with(db, st, def_p, l, def_s, Some((l, atk_s)), snap, false);
-    }
+    with_deferred_kills(db, st, |st| {
+        if let Some(snap) = atk_snap {
+            strike_with(db, st, atk_p, l, atk_s, Some((l, def_s)), snap, true);
+        }
+        if let Some(snap) = def_snap {
+            strike_with(db, st, def_p, l, def_s, Some((l, atk_s)), snap, false);
+        }
+    });
     settle(db, st);
     st.is_over()
 }
@@ -5870,11 +5919,13 @@ fn combat(db: &CardDb, st: &mut State, steps: &mut Option<&mut Vec<Step>>) {
                 // from the first hit (a survivedDamage move) cannot cancel or
                 // change the other side's simultaneous hit.
                 let snaps: Vec<_> = plan.iter().map(|&(p, t)| (p, t, read_strike_snap(db, st, p, l, s))).collect();
-                for (p, t, snap) in snaps {
-                    if let Some(snap) = snap {
-                        strike_with(db, st, p, l, s, t, snap, true);
+                with_deferred_kills(db, st, |st| {
+                    for (p, t, snap) in snaps {
+                        if let Some(snap) = snap {
+                            strike_with(db, st, p, l, s, t, snap, true);
+                        }
                     }
-                }
+                });
                 settle(db, st);
                 if st.is_over() {
                     push_combat_pair(db, st, steps, l, s, snapshot.as_ref(), false);
