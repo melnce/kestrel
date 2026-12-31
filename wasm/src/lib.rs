@@ -1253,7 +1253,7 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kestrel_engine::state::HandCard;
+    use kestrel_engine::state::{HandCard, Unit};
 
     fn starter_ids() -> &'static [&'static str] {
         &[
@@ -2049,17 +2049,97 @@ mod tests {
 
     /// Obliterate fixture (`engine/tests/saturate.rs`): sandbox `STRONGEST_OPTS`
     /// must still win with the bundled net (closed deck info, 16 policy seeds).
+    /// Record 437027280 now ends on round 9 under 0.9.1; this is the same
+    /// synthetic dead board the engine sat tests use.
     #[test]
     fn g437027280_obliterate_16_of_16_with_strongest_opts() {
         use kestrel_engine::plan::Play;
         use std::path::Path;
-        const FIXTURE_ROUNDS: usize = 9;
         const BOT: usize = 1;
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
         let db = CardDb::load_dir(&dir).unwrap();
-        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/g437027280.json");
-        let rec: Record = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
-        let st = record::replay(&db, &rec, FIXTURE_ROUNDS).unwrap();
+        let well = db.loc_id("loc-the-well").unwrap();
+        let leg = db.id("king-arthur").unwrap();
+        let v = db.id("musketeer").unwrap();
+        let deck: Vec<CardId> = std::iter::once(leg)
+            .chain(std::iter::repeat(v).take(24))
+            .collect();
+        let mut st = game::new_game(
+            &db,
+            &Setup {
+                decks: [deck.clone(), deck],
+                location_pool: vec![well; 3],
+                seed: 7,
+            },
+        );
+        game::mulligan(&db, &mut st, 0, 0);
+        game::mulligan(&db, &mut st, 1, 0);
+        for p in 0..2 {
+            st.players[p].hand.clear();
+            st.players[p].graveyard.clear();
+            st.gy_delta[p].clear();
+            st.players[p].mana = 10;
+            st.players[p].max_mana = 10;
+            for l in 0..LOCATIONS {
+                for s in 0..SPACES {
+                    st.board[p][l][s] = None;
+                }
+            }
+        }
+        st.round = 10;
+        st.phase = Phase::Plan;
+        st.priority = BOT as u8;
+        for loc in st.locations.iter_mut() {
+            loc.id = well;
+            loc.revealed = true;
+        }
+        let opp = 1 - BOT;
+        st.players[opp].destroyed = 1;
+        st.players[opp].barriers[0].hp = 6;
+        st.players[opp].barriers[0].shield = false;
+        let bun = db.id("paul-bunyan").unwrap();
+        let traits = db.card(bun).traits.clone();
+        let bun_hp = db.card(bun).health.max(1);
+        let bun_uid = st.alloc_uid();
+        st.board[BOT][0][0] = Some(Unit {
+            uid: bun_uid,
+            card: bun,
+            owner: BOT as u8,
+            power: 6,
+            health: bun_hp,
+            damage: 0,
+            traits,
+            moved_this_round: false,
+            move_used: false,
+            played_this_round: false,
+            doomed: false,
+            muted: false,
+            eor_power: 0,
+            eor_health: 0,
+            eor_grant: Default::default(),
+        });
+        let obl = db.id("obliterate").unwrap();
+        let obl_uid = st.alloc_uid();
+        st.players[BOT].hand.push(HandCard {
+            uid: obl_uid,
+            card: obl,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+            muted: false,
+            paid_cost: 0,
+        });
+        let pig = db.id("little-pig").unwrap();
+        let pig_uid = st.alloc_uid();
+        st.players[opp].hand.push(HandCard {
+            uid: pig_uid,
+            card: pig,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+            muted: false,
+            paid_cost: 0,
+        });
         let pool = db.supported_locations();
         let net =
             strongest_net().expect("bundled net required for sandbox strongest obliterate gate");
