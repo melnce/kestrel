@@ -17,68 +17,70 @@ use kestrel_engine::state::State;
 const OPTS: &str = "oracle=2,worlds=4,cands=16,anchors=8,mutate=8,top2=5,top2w=3";
 const N: usize = 12;
 /// FNV-1a of plan JSON + mix JSON + p bits + v bits + rng, little-endian.
-/// Frozen after bundling sibD_dist (`2ca5d7b`). Previous A76 pin: `0x74d9e00b58c4680c`.
-const FNV: u64 = 0x165b4293d8d0ffab;
+/// Frozen after batches A+B 0.9.1 card rules. Previous batch-A pin:
+/// `0xdedc97b476c65761`. LEGACY=true + 0.9.1 JSON: `0x0881d574ac2229b4`.
+/// Previous sibD_dist pin: `0x165b4293d8d0ffab`.
+const FNV: u64 = 0x06a48f848e38c90e;
 const DECISIONS: [DecisionBits; N] = [
     DecisionBits {
-        v_bits: 0x3f2502d8,
+        v_bits: 0x3f2542a0,
         rng: 0x60af40ca8f4be997,
         p_len: 13,
     },
     DecisionBits {
-        v_bits: 0x3f553c5f,
+        v_bits: 0x3f555ec8,
         rng: 0xb6787a0400d04fb1,
         p_len: 13,
     },
     DecisionBits {
-        v_bits: 0x3f64f2aa,
+        v_bits: 0x3f62f5c4,
         rng: 0x583e2a61b77af09a,
         p_len: 13,
     },
     DecisionBits {
-        v_bits: 0x3f65a3e7,
-        rng: 0xe7e3b413a5ca0844,
-        p_len: 14,
-    },
-    DecisionBits {
-        v_bits: 0x3f691987,
-        rng: 0x27e0de2adbbf2542,
+        v_bits: 0x3f6fad4e,
+        rng: 0xe36c43f4cc7c1437,
         p_len: 16,
     },
     DecisionBits {
-        v_bits: 0x3f7ae11e,
-        rng: 0xc2cc877086cd358e,
-        p_len: 22,
+        v_bits: 0x3f7d6244,
+        rng: 0x9638d5825a18c51c,
+        p_len: 10,
     },
     DecisionBits {
-        v_bits: 0x3f7ff878,
-        rng: 0x75690cfcc4ee3c69,
-        p_len: 22,
+        v_bits: 0x3f7fa447,
+        rng: 0x8478c6d930b48ff1,
+        p_len: 12,
     },
     DecisionBits {
-        v_bits: 0x3f42e419,
+        v_bits: 0x3f7ffe54,
+        rng: 0x206003c891587e77,
+        p_len: 14,
+    },
+    DecisionBits {
+        v_bits: 0x3f43386f,
         rng: 0x5f183179c317813a,
         p_len: 7,
     },
     DecisionBits {
-        v_bits: 0x3f608783,
-        rng: 0xb6a88605504bf9be,
-        p_len: 13,
+        v_bits: 0x3f57bdfa,
+        rng: 0x6d8c6faf183f4a9c,
+        p_len: 16,
     },
     DecisionBits {
-        v_bits: 0x3f641cd1,
-        rng: 0xc0f311ef57751426,
-        p_len: 15,
+        v_bits: 0x3f78a33b,
+        rng: 0x3314a38f84d60ee6,
+        p_len: 12,
     },
     DecisionBits {
-        v_bits: 0x3f639162,
-        rng: 0x935874b44cff3972,
-        p_len: 18,
+        v_bits: 0x3f7b8ba7,
+        rng: 0xebefb48cb7f51c38,
+        p_len: 16,
     },
     DecisionBits {
-        v_bits: 0x3f79b131,
-        rng: 0x0e0fd11b79814b31,
-        p_len: 15,
+        v_bits: 0x3f7bfc1b,
+        rng: 0xe2d0c84db5dd8a14,
+        p_len: 5,
     },
 ];
 

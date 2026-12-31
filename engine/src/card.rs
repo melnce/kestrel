@@ -150,6 +150,8 @@ pub struct Filter {
     pub changed_location: Option<bool>,
     pub legendary: Option<bool>,
     pub has_trait: Option<String>,
+    /// Board: the unit does not currently have this effective trait (Esmeralda).
+    pub lacks_trait: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -217,6 +219,9 @@ pub enum Effect {
         target: Selector,
         #[serde(rename = "as")]
         bind: Option<String>,
+        /// Run only if a character was actually destroyed (Trash for Treasure).
+        #[serde(default)]
+        then: Option<Vec<Effect>>,
     },
     Heal {
         target: Selector,
@@ -688,6 +693,7 @@ impl Effect {
                     || then.iter().any(Effect::has_unknown)
                     || otherwise.iter().flatten().any(Effect::has_unknown)
             }
+            Effect::Destroy { then, .. } => then.iter().flatten().any(Effect::has_unknown),
             Effect::Delayed { effects, .. } | Effect::Chance { effects, .. } => {
                 effects.iter().any(Effect::has_unknown)
             }

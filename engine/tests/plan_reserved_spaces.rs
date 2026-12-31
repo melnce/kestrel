@@ -99,16 +99,17 @@ fn en_passant_alone_moves_pigs_and_damages_across() {
     );
 }
 
-/// Dest occupied at resolution after a legal En Passant plan: move fails, so
-/// the bound `"a"` is not set and the follow-up damage is a no-op (owner
-/// 2026-12-14). Combat is stunned so it cannot explain Musketeer damage.
+/// Dest occupied at resolution after a legal En Passant plan: move fails, but
+/// the ally is still bound and deals Power from where it stands (owner
+/// 2026-12-31 / game data 0.9.1). Combat is stunned so it cannot explain
+/// Musketeer damage.
 ///
 /// Putting a unit on dest before `resolve_round` makes validate drop the
 /// spell (`Slot::Space` requires empty). Occupy dest after planning by
 /// putting Roo on (0,2) and having priority P0 reveal Flying Monkey, which
 /// moves Roo onto dest before En Passant.
 #[test]
-fn en_passant_failed_move_deals_no_damage() {
+fn en_passant_failed_move_still_damages_from_standing() {
     let db = load_sets();
     let mut st = board(&db);
     put_named(&db, &mut st, 1, 0, 1, "three-not-so-little-pigs");
@@ -170,9 +171,8 @@ fn en_passant_failed_move_deals_no_damage() {
         Some(db.id("three-not-so-little-pigs").unwrap()),
         "Pigs stayed at s1; dest was occupied"
     );
-    assert_eq!(
-        after.board[0][0][1].as_ref().map(|u| u.damage),
-        Some(0),
-        "Musketeer took 0 damage from the spell"
+    assert!(
+        after.board[0][0][1].is_none(),
+        "Musketeer across from standing Pigs died to their Power"
     );
 }

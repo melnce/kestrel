@@ -87,16 +87,16 @@ fn owyh_three_blind_mice_tokens_before_copies() {
     assert!(db.id("three-blind-mice").is_ok());
     // Exact own-side occupancy after `resolve_round`, keyed by the RNG seed
     // set just before it. Fillers are musketeers; tokens are `mouse`.
+    // Seeds 7/17/23/29 remapped after uniform empty-space draws (item 5).
     let expected: &[(u64, &[(usize, usize, &str)])] = &[
         (
             7,
             &[
-                (0, 0, "mouse"),
                 (0, 1, "musketeer"),
                 (0, 2, "musketeer"),
                 (1, 0, "musketeer"),
                 (1, 1, "musketeer"),
-                (1, 2, "three-blind-mice"),
+                (1, 2, "mouse"),
                 (2, 0, "musketeer"),
                 (2, 1, "musketeer"),
                 (2, 2, "mouse"),
@@ -133,6 +133,7 @@ fn owyh_three_blind_mice_tokens_before_copies() {
         (
             17,
             &[
+                (0, 0, "mouse"),
                 (0, 1, "musketeer"),
                 (0, 2, "musketeer"),
                 (1, 0, "musketeer"),
@@ -140,7 +141,7 @@ fn owyh_three_blind_mice_tokens_before_copies() {
                 (1, 2, "mouse"),
                 (2, 0, "musketeer"),
                 (2, 1, "musketeer"),
-                (2, 2, "mouse"),
+                (2, 2, "three-blind-mice"),
             ],
         ),
         (
@@ -159,19 +160,6 @@ fn owyh_three_blind_mice_tokens_before_copies() {
         (
             23,
             &[
-                (0, 1, "musketeer"),
-                (0, 2, "musketeer"),
-                (1, 0, "musketeer"),
-                (1, 1, "musketeer"),
-                (1, 2, "mouse"),
-                (2, 0, "musketeer"),
-                (2, 1, "musketeer"),
-                (2, 2, "mouse"),
-            ],
-        ),
-        (
-            29,
-            &[
                 (0, 0, "mouse"),
                 (0, 1, "musketeer"),
                 (0, 2, "musketeer"),
@@ -181,6 +169,19 @@ fn owyh_three_blind_mice_tokens_before_copies() {
                 (2, 0, "musketeer"),
                 (2, 1, "musketeer"),
                 (2, 2, "three-blind-mice"),
+            ],
+        ),
+        (
+            29,
+            &[
+                (0, 1, "musketeer"),
+                (0, 2, "musketeer"),
+                (1, 0, "musketeer"),
+                (1, 1, "musketeer"),
+                (1, 2, "mouse"),
+                (2, 0, "musketeer"),
+                (2, 1, "musketeer"),
+                (2, 2, "mouse"),
             ],
         ),
         (

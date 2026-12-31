@@ -21,6 +21,10 @@ pub enum DamageKind {
     Combat,
     SpellOrAbility,
     Fatigue,
+    /// Combat Snipe hit on a barrier. Redirected by Boitata. [game data 0.9.1]
+    Snipe,
+    /// Combat Trample overflow onto a barrier. Redirected by Boitata. [game data 0.9.1]
+    TrampleOverflow,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -49,7 +53,9 @@ enum Bound {
     /// processed; they must not follow a Rebirth replacement.
     Dead { card: CardId, loc: u8, space: u8 },
     Hand(usize, Uid),
-    Card(CardId),
+    /// Snapshot of a discarded card and the current cost it had at that moment
+    /// (A75 / game data 0.9.1). Tokens that vanish still deal this cost.
+    Card(CardId, i32),
 }
 
 /// Who is acting and where, for one resolution.
@@ -78,6 +84,9 @@ struct Ctx {
     /// planning view (own Moves applied, opponent's not); own units that
     /// enter from this plan are inserted at their planned space (A39).
     chosen_chars: ChosenChars,
+    /// Power of an eventSubject snapshotted just before it was destroyed.
+    /// Human Cannon deals this after On Death. [game data 0.9.1]
+    event_power: Option<i32>,
 }
 
 /// 18 board slots: `p * 9 + l * 3 + s`.
@@ -110,6 +119,7 @@ impl Ctx {
             prev_space: None,
             spell_to_hand: false,
             chosen_chars: [None; 18],
+            event_power: None,
         }
     }
 
@@ -253,10 +263,17 @@ fn kind_ok(db: &CardDb, card: CardId, kind: Option<&str>) -> bool {
 }
 
 fn card_filter(db: &CardDb, card: CardId, f: &Filter) -> bool {
-    card_filter_opts(db, card, f, true)
+    card_filter_opts(db, card, f, true, None, false)
 }
 
-fn card_filter_opts(db: &CardDb, card: CardId, f: &Filter, check_printed_trait: bool) -> bool {
+fn card_filter_opts(
+    db: &CardDb,
+    card: CardId,
+    f: &Filter,
+    check_printed_trait: bool,
+    live_cost: Option<i32>,
+    skip_no_abilities: bool,
+) -> bool {
     let c = db.card(card);
     if let Some(a) = f.alignment {
         if c.alignment != a {
@@ -266,18 +283,19 @@ fn card_filter_opts(db: &CardDb, card: CardId, f: &Filter, check_printed_trait: 
     if !kind_ok(db, card, f.kind.as_deref()) {
         return false;
     }
+    let cost = live_cost.unwrap_or(c.cost);
     if let Some(min) = f.cost_min {
-        if c.cost < min as i32 {
+        if cost < min as i32 {
             return false;
         }
     }
     if let Some(max) = f.cost_max {
-        if c.cost > max as i32 {
+        if cost > max as i32 {
             return false;
         }
     }
     if let Some(p) = f.cost_parity.as_deref() {
-        let even = c.cost % 2 == 0;
+        let even = cost % 2 == 0;
         if (p == "even" && !even) || (p == "odd" && even) {
             return false;
         }
@@ -288,7 +306,10 @@ fn card_filter_opts(db: &CardDb, card: CardId, f: &Filter, check_printed_trait: 
     if f.legendary == Some(false) && c.legendary {
         return false;
     }
-    if f.no_abilities == Some(true) && (!c.abilities.is_empty() || !c.traits.is_empty()) {
+    if f.no_abilities == Some(true)
+        && !skip_no_abilities
+        && (!c.abilities.is_empty() || !c.traits.is_empty())
+    {
         return false;
     }
     if let Some(n) = &f.name {
@@ -323,9 +344,106 @@ fn trait_named(t: &Traits, name: &str) -> bool {
     }
 }
 
+/// Keywords that count as abilities for The Old Woman's Shoe (`noAbilities`).
+/// Stun is a status; Temporary is a lifetime marker. [game data 0.9.1]
+fn has_keyword_ability(t: &Traits) -> bool {
+    t.first_strike
+        || t.double_attack
+        || t.trample
+        || t.deathtouch
+        || t.defender
+        || t.shield
+        || t.rebirth
+        || t.movable
+        || t.snipe.is_some()
+}
+
+fn has_own_printed_abilities(db: &CardDb, card: CardId) -> bool {
+    let c = db.card(card);
+    !c.abilities.is_empty() || has_keyword_ability(&c.traits)
+}
+
+/// Drop stored keywords (printed or granted so far). Stun stays; a granted
+/// Temporary stays; a printed Temporary is stripped. [A33]
+fn strip_stored_keywords(db: &CardDb, u: &mut Unit) {
+    let printed = db.card(u.card).traits;
+    let stun = u.traits.stun;
+    let temporary = u.traits.temporary && !printed.temporary;
+    u.traits = Traits {
+        stun,
+        temporary,
+        ..Traits::default()
+    };
+}
+
+/// Drop only the card's printed keywords, leaving later grants. Used when an
+/// already-muted card enters the board. [A33]
+fn strip_printed_keywords(db: &CardDb, u: &mut Unit) {
+    let printed = db.card(u.card).traits;
+    if printed.first_strike {
+        u.traits.first_strike = false;
+    }
+    if printed.double_attack {
+        u.traits.double_attack = false;
+    }
+    if printed.trample {
+        u.traits.trample = false;
+    }
+    if printed.deathtouch {
+        u.traits.deathtouch = false;
+    }
+    if printed.defender {
+        u.traits.defender = false;
+    }
+    if printed.shield {
+        u.traits.shield = false;
+    }
+    if printed.rebirth {
+        u.traits.rebirth = false;
+    }
+    if printed.movable {
+        u.traits.movable = false;
+    }
+    if printed.snipe.is_some() {
+        u.traits.snipe = None;
+    }
+    if printed.temporary {
+        u.traits.temporary = false;
+    }
+}
+
+fn strip_printed_if_muted(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize) {
+    let Some(u) = st.board[p][l][s].as_mut() else { return };
+    if !u.muted {
+        return;
+    }
+    strip_printed_keywords(db, u);
+}
+
+/// True when the unit currently has no abilities: stripped/muted, or printed
+/// blank with no granted keywords. [A94]
+fn without_abilities(db: &CardDb, u: &Unit, abilities_removed: bool) -> bool {
+    if abilities_removed {
+        return true;
+    }
+    let c = db.card(u.card);
+    if !c.abilities.is_empty() || has_keyword_ability(&c.traits) {
+        return false;
+    }
+    !has_keyword_ability(&u.traits)
+}
+
 pub fn matches_filter(db: &CardDb, st: &State, u: &Unit, f: Option<&Filter>, self_uid: Option<Uid>) -> bool {
     let pos = st.find_uid(u.uid);
-    matches_filter_inner(db, u, f, self_uid, true, pos.map(|(p, l, s)| (st, p, l, s)))
+    matches_filter_inner(
+        db,
+        u,
+        f,
+        self_uid,
+        true,
+        pos.map(|(p, l, s)| (st, p, l, s)),
+        u.muted,
+    )
 }
 
 fn matches_filter_inner<'a>(
@@ -335,15 +453,30 @@ fn matches_filter_inner<'a>(
     self_uid: Option<Uid>,
     hp: bool,
     effective: Option<(&'a State, usize, usize, usize)>,
+    abilities_removed: bool,
 ) -> bool {
     let Some(f) = f else { return true };
     // Board `hasTrait` uses effective traits (Don Quixote's "Enemies here have
     // Defender", grants). Overlay targeting keeps printed/stored traits so
     // static evaluation cannot recurse through `unit_traits`.
-    if !card_filter_opts(db, u.card, f, effective.is_none()) {
+    if !card_filter_opts(db, u.card, f, effective.is_none(), None, true) {
         return false;
     }
+    if f.no_abilities == Some(true) {
+        // `unit_silenced` walks the static overlay; only Old Woman's Shoe
+        // (and similar `noAbilities` filters) need it. Computing it on every
+        // filter match made live search ~10% slower than main.
+        let stripped = match effective {
+            Some((st, p, l, s)) => u.muted || unit_silenced(db, st, p, l, s),
+            None => abilities_removed,
+        };
+        if !without_abilities(db, u, stripped) {
+            return false;
+        }
+    }
     if f.other == Some(true) && self_uid == Some(u.uid) {
+        // Lady of the Lake's played filter is `other: true` (she does not
+        // grant Defender to herself).
         return false;
     }
     if hp {
@@ -377,6 +510,15 @@ fn matches_filter_inner<'a>(
             return false;
         }
     }
+    if let Some(t) = f.lacks_trait.as_deref() {
+        let has = match effective {
+            Some((st, p, l, s)) => trait_named(&unit_traits(db, st, p, l, s), t),
+            None => trait_named(&u.traits, t),
+        };
+        if has {
+            return false;
+        }
+    }
     true
 }
 
@@ -385,7 +527,10 @@ fn matches_filter_inner<'a>(
 /// health) and remaining HP are applied in `unit_power` / `unit_health` /
 /// `unit_remaining`.
 fn overlay_filter(db: &CardDb, u: &Unit, f: Option<&Filter>, self_uid: Option<Uid>) -> bool {
-    matches_filter_inner(db, u, f, self_uid, false, None)
+    // Overlay must not call `unit_silenced` (that rebuilds the view). Holy Water
+    // / Prince Charming stamp `muted`; Anti-Magic Vault is a different location
+    // so it cannot share a space with The Old Woman's Shoe.
+    matches_filter_inner(db, u, f, self_uid, false, None, u.muted)
 }
 
 // ---------------------------------------------------------------- setup
@@ -429,6 +574,7 @@ pub fn new_game(db: &CardDb, setup: &Setup) -> State {
         moves_this_game: [0; 2],
         played_this_round: [[false; LOCATIONS]; 2],
         played_chars_this_round: Vec::new(),
+        planned_here: [[false; LOCATIONS]; 2],
         any_moved_this_round: false,
         returned_to_hand_this_game: 0,
         discarded_this_round: 0,
@@ -441,8 +587,10 @@ pub fn new_game(db: &CardDb, setup: &Setup) -> State {
         gy_muted: [Vec::new(), Vec::new()],
         deck_delta: [Vec::new(), Vec::new()],
         deck_muted: [Vec::new(), Vec::new()],
+        known_first_char: [None, None],
         repeat_next_spell: [0; 2],
         spells_this_round: [0; 2],
+        repeat_first_spell_used: Vec::new(),
         face_down: Default::default(),
         face_down_hand: Default::default(),
         face_down_seq: Default::default(),
@@ -451,6 +599,8 @@ pub fn new_game(db: &CardDb, setup: &Setup) -> State {
         triggers: TriggerBook::default(),
         revealing: None,
         planned_aside: [Vec::new(), Vec::new()],
+        pending_kills: Vec::new(),
+        defer_kills: false,
     };
     // The Legendary starts in the deck with the rest (it is a playable card).
     for p in 0..2 {
@@ -500,6 +650,7 @@ pub fn mulligan(db: &CardDb, st: &mut State, p: usize, mask: u8) {
         st.players[p].hand.push(HandCard { uid, card, cost_delta: 0, temporary: false, discard_before_combat: None, muted: false, paid_cost: 0 });
     }
     // Draws pick a uniformly random deck index, so appending is a shuffle-in.
+    st.known_first_char[p] = None;
     for h in back {
         pad_deck(st, p);
         st.players[p].deck.push(h.card);
@@ -960,8 +1111,12 @@ fn silence(db: &CardDb, st: &State) -> Silence {
     for p in 0..2 {
         for l in 0..LOCATIONS {
             for s in 0..SPACES {
-                if let Some(u) = st.board[p][l][s].as_ref() {
-                    loc_or_mute[p][l][s] = u.muted || loc_strip[l];
+                if st.board[p][l][s].is_some() {
+                    // Mute is Holy Water / Charming (own abilities). Do not
+                    // treat it as Vault `strip_printed`: ongoing auras and
+                    // later grants must still apply. [A33]
+                    // [game data 0.9.1; owner 2026-12-31]
+                    loc_or_mute[p][l][s] = loc_strip[l];
                 }
             }
         }
@@ -1402,17 +1557,24 @@ fn traits_from(v: &BoardView, db: &CardDb, st: &State, p: usize, l: usize, s: us
     let printed = db.card(u.card).traits;
     let o = &v.ov[p][l][s];
     let mut t = u.traits;
-    let strip_printed = o.strip_printed || u.muted;
-    if strip_printed {
-        // A33 (owner ruling 2026-12-20): losing all abilities removes every
-        // keyword, printed or granted (Blessed Grounds, Defense Matrix, auras).
-        // Stat buffs stay; Stun is a status, not an ability. Temporary is a
-        // lifetime marker: only a printed one is stripped (as before).
+    let vault = o.strip_printed;
+    let full_strip = vault;
+    if full_strip {
+        // Anti-Magic Vault: no keywords at all, including ongoing
+        // auras/locations, while standing here. [A33]
         return Traits {
             stun: t.stun || o.extra.stun,
             temporary: (t.temporary && !printed.temporary) || o.extra.temporary,
             ..Traits::default()
         };
+    }
+    if u.muted {
+        // Holy Water / Prince Charming: own printed and granted-so-far
+        // keywords were stripped at mute; later grants live in `u.traits`;
+        // ongoing extra (aura, location) still apply. [A33]
+        // [game data 0.9.1; owner 2026-12-31]
+        t.merge(&o.extra);
+        return t;
     }
     if o.suppress_rebirth && printed.rebirth {
         t.rebirth = false;
@@ -1493,8 +1655,58 @@ fn cost_from(v: &BoardView, st: &State, db: &CardDb, p: usize, card: CardId, cos
     cost.max(0)
 }
 
-fn has_repeat_first_spell(db: &CardDb, st: &State, p: usize) -> bool {
-    with_view(db, st, |v| v.repeat_first_spell[p])
+fn unit_has_repeat_first_spell(db: &CardDb, card: CardId) -> bool {
+    db.card(card).abilities.iter().any(|a| {
+        matches!(
+            a,
+            Ability::Static {
+                modifier: Modifier::RepeatFirstSpellEachRound,
+                ..
+            }
+        )
+    })
+}
+
+/// A Merlin (or copy) in play whose first-spell repeat has not fired this round.
+fn unmarked_repeat_first_spell(db: &CardDb, st: &State, p: usize) -> bool {
+    for l in 0..LOCATIONS {
+        for s in 0..SPACES {
+            let Some(u) = st.board[p][l][s].as_ref() else {
+                continue;
+            };
+            if !unit_has_repeat_first_spell(db, u.card) {
+                continue;
+            }
+            if unit_silenced(db, st, p, l, s) {
+                continue;
+            }
+            if !st.repeat_first_spell_used.contains(&u.uid) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn mark_repeat_first_spell(db: &CardDb, st: &mut State, p: usize) {
+    let mut add = Vec::new();
+    for l in 0..LOCATIONS {
+        for s in 0..SPACES {
+            let Some(u) = st.board[p][l][s].as_ref() else {
+                continue;
+            };
+            if !unit_has_repeat_first_spell(db, u.card) {
+                continue;
+            }
+            if unit_silenced(db, st, p, l, s) {
+                continue;
+            }
+            if !st.repeat_first_spell_used.contains(&u.uid) {
+                add.push(u.uid);
+            }
+        }
+    }
+    st.repeat_first_spell_used.extend(add);
 }
 
 fn heal_becomes_damage(db: &CardDb, st: &State, _healer: usize, target_p: usize) -> bool {
@@ -1521,11 +1733,13 @@ fn begin_round(db: &CardDb, st: &mut State) {
     st.round += 1;
     st.played_this_round = [[false; LOCATIONS]; 2];
     st.played_chars_this_round.clear();
+    st.planned_here = [[false; LOCATIONS]; 2];
     st.any_moved_this_round = false;
     st.discarded_this_round = 0;
     st.once_per_round.clear();
     st.repeat_next_spell = [0; 2];
     st.spells_this_round = [0; 2];
+    st.repeat_first_spell_used.clear();
     let keep = (0..LOCATIONS).any(|l| location_has(db, st, l, |m| matches!(m, Modifier::KeepMana)));
     for p in 0..2 {
         let pl = &mut st.players[p];
@@ -1556,6 +1770,10 @@ fn begin_round(db: &CardDb, st: &mut State) {
     if let Some(l) = newly {
         stamp_location_mute(db, st, l);
         fire_location_event(db, st, l, |t| matches!(t, Trigger::Reveal), None, None, order[0], 0);
+        // Knowledge Vault / Overloaded Circuit: a side already full when the
+        // location is revealed fires now (before planning), not at the start
+        // of the reveal phase. Both sides full → both get it. [game data 0.9.1]
+        check_fills(db, st, 0);
     }
     for p in order {
         for l in 0..LOCATIONS {
@@ -1851,6 +2069,7 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
     ];
     place_face_down_plans(st, &checked);
     set_aside_planned(db, st, &checked);
+    snapshot_planned_here(st, &checked);
     AFTER_SET_ASIDE.with(|s| {
         if let Some(f) = *s.borrow() {
             f(st);
@@ -1896,20 +2115,16 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
     st.face_down_seq = Default::default();
     let fight = !st.is_over();
     if fight {
-        // "Discard it before combat" cards, plus Temporary cards not played. [A40]
-        for p in order {
-            let round = st.round;
-            let (gone, keep): (Vec<HandCard>, Vec<HandCard>) =
-                std::mem::take(&mut st.players[p].hand).into_iter().partition(|h| {
-                    h.discard_before_combat == Some(round) || h.temporary
-                });
-            st.players[p].hand = keep;
-            for h in gone {
-                discard_card(db, st, p, h, true, 0);
-            }
-        }
+        // Impundulu / Sultan's Court / King Shahryar: still after reveals and
+        // before `beforeCombat`. Temporary cards wait until after beforeCombat.
+        // [A40] [game data 0.9.1; owner 2026-12-31]
+        let round = st.round;
+        discard_matching_hand(db, st, &order, |h| {
+            h.discard_before_combat == Some(round)
+        });
         // A23: after both reveals, before combat, priority order.
         fire_before_combat(db, st);
+        discard_matching_hand(db, st, &order, |h| h.temporary);
         push_notes_if_any(&mut steps, st);
         combat(db, st, &mut steps);
         clear_stun(st); // Stun lasts one combat
@@ -1945,6 +2160,20 @@ fn place_face_down_plans(st: &mut State, plans: &[Plan; 2]) {
             if let Play::Unit { hand, l, s, .. } = play {
                 seq = seq.saturating_add(1);
                 st.occupy_face_down(p, *l as usize, *s as usize, *hand, seq);
+            }
+        }
+    }
+}
+
+/// Per-player, per-location snapshot of accepted planned Unit plays (not Moves).
+/// Little John / Sherlock / Watson read this; a later Jabberwock pull or death
+/// does not unset it. [game data 0.9.1]
+fn snapshot_planned_here(st: &mut State, plans: &[Plan; 2]) {
+    st.planned_here = [[false; LOCATIONS]; 2];
+    for p in 0..2 {
+        for play in &plans[p] {
+            if let Play::Unit { l, .. } = play {
+                st.planned_here[p][*l as usize] = true;
             }
         }
     }
@@ -2131,6 +2360,7 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
                 u.muted = h.muted;
             }
             stamp_muted_if_stripped(db, st, p, l, s);
+            strip_printed_if_muted(db, st, p, l, s);
             // A39: later Chosen targets on this own planned space bind to this uid.
             // Keep an existing snapshot entry (a character already stood there).
             // Use the originally planned space, not a face-down-pulled destination.
@@ -2157,17 +2387,20 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
         Play::Spell { hand, targets, choices } => {
             let Some(h) = take_planned(st, p, *hand) else { return };
             st.forget_known_hand(p, h.uid);
+            // Characters the spell itself puts into play do not react to this
+            // spellPlayed (Broomstick, Glinda, …). [game data 0.9.1]
+            let witnesses = Some(board_unit_uids(st));
             let mut ctx = Ctx::new(p, h.card);
             ctx.targets = targets.clone();
             ctx.choices = choices.clone();
             ctx.chosen_chars = chosen_chars.clone();
             if let Some(b) = &db.card(h.card).spell {
                 let pending = st.repeat_next_spell[p];
-                let first = st.spells_this_round[p] == 0;
-                let merlin = first && has_repeat_first_spell(db, st, p);
+                let merlin = unmarked_repeat_first_spell(db, st, p);
                 st.spells_this_round[p] = st.spells_this_round[p].saturating_add(1);
                 run(db, st, &b.effects, &mut ctx);
                 if merlin {
+                    mark_repeat_first_spell(db, st, p);
                     let mut ctxm = Ctx::new(p, h.card);
                     ctxm.targets = targets.clone();
                     ctxm.choices = choices.clone();
@@ -2192,7 +2425,7 @@ fn resolve_play(db: &CardDb, st: &mut State, p: usize, play: &Play, chosen_chars
             if !db.card(h.card).token && !ctx.spell_to_hand {
                 push_gy(st, p, h.card, 0, 0, h.muted);
             }
-            fire_spell_played(db, st, p, h.card);
+            fire_spell_played(db, st, p, h.card, witnesses.as_deref());
         }
         Play::Move { unit, l, s } => {
             let Some((q, l0, s0)) = st.find_uid(*unit) else { return };
@@ -2258,6 +2491,7 @@ fn fire_moved(db: &CardDb, st: &mut State, uid: Uid, from: (usize, usize), depth
         depth,
         true,
         Some(from),
+        None,
     );
 }
 
@@ -2361,6 +2595,9 @@ fn pull_face_down_targets(
         let seq = st.face_down_seq[q][l][s];
         st.clear_face_down(q, l, s);
         st.occupy_face_down(q, t.0, t.1, hand, seq);
+        // Not a `moved` trigger (no revealed unit), but Moriarty counts it
+        // as a card that moved this round. [A49] [game data 0.9.1]
+        st.any_moved_this_round = true;
         check_fills(db, st, ctx.depth);
     }
 }
@@ -2382,12 +2619,23 @@ fn move_unit(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (u
     true
 }
 
-fn swap_units(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (usize, usize), depth: u32) -> bool {
+fn swap_units(
+    db: &CardDb,
+    st: &mut State,
+    p: usize,
+    from: (usize, usize),
+    to: (usize, usize),
+    depth: u32,
+    allow_face_down: bool,
+) -> bool {
     if from == to {
         return false;
     }
-    // A face-down card occupies its space and is not a character you can swap with. [A38]
-    if st.board[p][to.0][to.1].is_none() && st.face_down[p][to.0][to.1] {
+    // Twister Toss may swap with a face-down planned ally; other moves cannot.
+    // [A38] [game data 0.9.1; owner 2026-12-31]
+    let dest_face_down =
+        st.board[p][to.0][to.1].is_none() && st.face_down[p][to.0][to.1];
+    if dest_face_down && !allow_face_down {
         return false;
     }
     stamp_muted_if_stripped(db, st, p, from.0, from.1);
@@ -2412,6 +2660,12 @@ fn swap_units(db: &CardDb, st: &mut State, p: usize, from: (usize, usize), to: (
     } else {
         st.board[p][to.0][to.1] = Some(ua);
         stamp_muted_if_stripped(db, st, p, to.0, to.1);
+        if dest_face_down {
+            let hand = st.face_down_hand[p][to.0][to.1];
+            let seq = st.face_down_seq[p][to.0][to.1];
+            st.clear_face_down(p, to.0, to.1);
+            st.occupy_face_down(p, from.0, from.1, hand, seq);
+        }
         st.moves_this_game[p] += 1;
         st.any_moved_this_round = true;
         fire_moved(db, st, uid_a, from, depth);
@@ -2533,21 +2787,17 @@ fn draw_from(
         let best = idxs.iter().map(|&i| db.card(st.players[deck_player].deck[i]).cost).max().unwrap();
         let ties: Vec<usize> = idxs.into_iter().filter(|&i| db.card(st.players[deck_player].deck[i]).cost == best).collect();
         ties[st.rng.below(ties.len())]
+    } else if filter.is_none() {
+        top_draw_index(db, st, deck_player)
+    } else if !draw_filter_is_search(filter, pick)
+        && known_first_char_index(db, st, deck_player).is_some_and(|m| idxs.contains(&m))
+    {
+        // "Draw a character" from the top: the marked card is first.
+        known_first_char_index(db, st, deck_player).unwrap()
     } else {
         idxs[st.rng.below(idxs.len())]
     };
-    let card = st.players[deck_player].deck.swap_remove(i);
-    st.forget_known_deck_card(deck_player, card);
-    let (pd, hd) = if i < st.deck_delta[deck_player].len() {
-        st.deck_delta[deck_player].swap_remove(i)
-    } else {
-        (0, 0)
-    };
-    let muted = if i < st.deck_muted[deck_player].len() {
-        st.deck_muted[deck_player].swap_remove(i)
-    } else {
-        false
-    };
+    let (card, (pd, hd), muted) = take_deck_swap(st, deck_player, i);
     // wouldBeDrawn (Pumpkin): burn instead of drawing, then run the ability.
     let burn = db.card(card).abilities.iter().any(|a| {
         matches!(a, Ability::Triggered { on: Trigger::WouldBeDrawn, zone: Some(Zone::Deck), .. })
@@ -2590,7 +2840,7 @@ fn add_to_hand(
     }
     let uid = st.alloc_uid();
     st.players[p].hand.push(HandCard { uid, card, cost_delta, temporary, discard_before_combat: None, muted, paid_cost: 0 });
-    fire_field_listeners(db, st, |t| matches!(t, Trigger::EntersHand { .. }), p, None, None, None, depth, false, None);
+    fire_field_listeners(db, st, |t| matches!(t, Trigger::EntersHand { .. }), p, None, None, None, depth, false, None, None);
     Some(uid)
 }
 
@@ -2812,12 +3062,24 @@ fn run_own_trigger_body(
     } else {
         0
     };
+    // Repeats run the whole On Reveal again with the original chosen targets
+    // and spaces. Pick::Chosen / chosenSpace consume `ctx.targets`. [game data 0.9.1]
+    let saved_targets = ctx.targets.clone();
+    let saved_choices = ctx.choices.clone();
     let mut ran_reveal = false;
     for (i, ab) in db.card(card).abilities.iter().enumerate() {
         if let Ability::Triggered { on, effects, cond, zone, first_only, once_per_round, .. } = ab {
             if matches!(zone, None | Some(Zone::Field)) && want(on) {
                 let Some((p, l, s)) = st.find_uid_hint(uid, ctx_pos(ctx, uid)) else { return };
                 if trigger_suppressed(db, st, p, l, on) {
+                    continue;
+                }
+                // Eeyore +3 only if he survives. Other `damaged` triggers still
+                // fire on lethal (A21). [game data 0.9.1]
+                if matches!(on, Trigger::Damaged)
+                    && db.card(card).id == "eeyore"
+                    && unit_remaining(db, st, p, l, s) <= 0
+                {
                     continue;
                 }
                 ctx.player = p;
@@ -2836,6 +3098,8 @@ fn run_own_trigger_body(
     }
     if ran_reveal && extras > 0 {
         for _ in 0..extras {
+            ctx.targets = saved_targets.clone();
+            ctx.choices = saved_choices.clone();
             let Some((p, l, s)) = st.find_uid_hint(uid, ctx_pos(ctx, uid)) else { return };
             if unit_silenced(db, st, p, l, s) || trigger_suppressed(db, st, p, l, &Trigger::Reveal) {
                 break;
@@ -2988,7 +3252,9 @@ fn fire_one_unit_at(
                     ctx.prev_loc = Some(fl);
                     ctx.prev_space = Some(fs);
                 }
-                run_triggered(db, st, effects.as_slice(), cond.as_ref(), *first_only, *once_per_round, false, &mut ctx);
+                let once = *once_per_round
+                    || matches!(on, Trigger::FirstDiscardEachRound { .. });
+                run_triggered(db, st, effects.as_slice(), cond.as_ref(), *first_only, once, false, &mut ctx);
             }
         }
     }
@@ -3005,6 +3271,7 @@ fn fire_field_listeners(
     depth: u32,
     skip_subject: bool,
     event_from: Option<(usize, usize)>,
+    only_uids: Option<&[Uid]>,
 ) {
     if depth > MAX_DEPTH {
         return;
@@ -3028,6 +3295,9 @@ fn fire_field_listeners(
                 let Some(u) = st.board[p][l][s].as_ref() else { continue };
                 let uid = u.uid;
                 if Some(uid) == subject_uid {
+                    continue;
+                }
+                if only_uids.is_some_and(|a| !a.contains(&uid)) {
                     continue;
                 }
                 if !db.card(u.card).has_triggered {
@@ -3174,24 +3444,43 @@ fn fire_location_event(
 
 fn fire_enters_play(db: &CardDb, st: &mut State, entered: Uid, depth: u32) {
     let Some((ep, el, _)) = st.find_uid(entered) else { return };
-    fire_field_listeners(db, st, |t| matches!(t, Trigger::EntersPlay { .. }), ep, Some(el), Some(entered), None, depth, false, None);
+    fire_field_listeners(db, st, |t| matches!(t, Trigger::EntersPlay { .. }), ep, Some(el), Some(entered), None, depth, false, None, None);
     fire_location_event(db, st, el, |t| matches!(t, Trigger::EntersPlay { .. }), Some(entered), None, ep, depth);
 }
 
-fn fire_summoned(db: &CardDb, st: &mut State, entered: Uid, depth: u32) {
+fn board_unit_uids(st: &State) -> Vec<Uid> {
+    let mut v = Vec::new();
+    for p in 0..2 {
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                if let Some(u) = &st.board[p][l][s] {
+                    v.push(u.uid);
+                }
+            }
+        }
+    }
+    v
+}
+
+fn fire_summoned(db: &CardDb, st: &mut State, entered: Uid, depth: u32, skip_garden: bool) {
     let Some((ep, el, _)) = st.find_uid(entered) else { return };
-    fire_field_listeners(db, st, |t| matches!(t, Trigger::Summoned { .. }), ep, Some(el), Some(entered), None, depth, false, None);
+    fire_field_listeners(db, st, |t| matches!(t, Trigger::Summoned { .. }), ep, Some(el), Some(entered), None, depth, false, None, None);
+    // Reflecting Pool / Cloning Lab copies get no Royal Rose Garden bonus.
+    // [game data 0.9.1]
+    if skip_garden && db.location(st.locations[el].id).id == "loc-royal-rose-garden" {
+        return;
+    }
     fire_location_event(db, st, el, |t| matches!(t, Trigger::Summoned { .. }), Some(entered), None, ep, depth);
 }
 
 fn fire_played(db: &CardDb, st: &mut State, uid: Uid, p: usize, l: usize) {
     let card = st.find_uid(uid).and_then(|(a, b, c)| st.board[a][b][c].as_ref().map(|u| u.card));
-    fire_field_listeners(db, st, |t| matches!(t, Trigger::Played { .. }), p, Some(l), Some(uid), None, 0, false, None);
+    fire_field_listeners(db, st, |t| matches!(t, Trigger::Played { .. }), p, Some(l), Some(uid), None, 0, false, None, None);
     fire_location_event(db, st, l, |t| matches!(t, Trigger::Played { .. }), Some(uid), card, p, 0);
 }
 
-fn fire_spell_played(db: &CardDb, st: &mut State, p: usize, card: CardId) {
-    fire_field_listeners(db, st, |t| matches!(t, Trigger::SpellPlayed { .. }), p, None, None, Some(card), 0, false, None);
+fn fire_spell_played(db: &CardDb, st: &mut State, p: usize, card: CardId, witnesses: Option<&[Uid]>) {
+    fire_field_listeners(db, st, |t| matches!(t, Trigger::SpellPlayed { .. }), p, None, None, Some(card), 0, false, None, witnesses);
     for l in 0..LOCATIONS {
         fire_location_event(db, st, l, |t| matches!(t, Trigger::SpellPlayed { .. }), None, Some(card), p, 0);
     }
@@ -3250,6 +3539,24 @@ fn fire_filled(db: &CardDb, st: &mut State, _p: usize, _l: usize, depth: u32) {
     check_fills(db, st, depth);
 }
 
+fn discard_matching_hand(
+    db: &CardDb,
+    st: &mut State,
+    order: &[usize; 2],
+    pred: impl Fn(&HandCard) -> bool,
+) {
+    for &p in order {
+        let (gone, keep): (Vec<HandCard>, Vec<HandCard>) =
+            std::mem::take(&mut st.players[p].hand)
+                .into_iter()
+                .partition(&pred);
+        st.players[p].hand = keep;
+        for h in gone {
+            discard_card(db, st, p, h, true, 0);
+        }
+    }
+}
+
 fn fire_before_combat(db: &CardDb, st: &mut State) {
     let order = [st.priority as usize, 1 - st.priority as usize];
     for p in order {
@@ -3264,7 +3571,7 @@ fn fire_before_combat(db: &CardDb, st: &mut State) {
 }
 
 fn fire_healed(db: &CardDb, st: &mut State, owner: usize, loc: usize, subject: Option<Uid>, depth: u32) {
-    fire_field_listeners(db, st, |t| matches!(t, Trigger::Healed { .. }), owner, Some(loc), subject, None, depth, false, None);
+    fire_field_listeners(db, st, |t| matches!(t, Trigger::Healed { .. }), owner, Some(loc), subject, None, depth, false, None, None);
     fire_location_event(db, st, loc, |t| matches!(t, Trigger::Healed { .. }), subject, None, owner, depth);
 }
 
@@ -3295,15 +3602,12 @@ fn fire_this_gy_card(
 }
 
 fn fire_discard_triggers(db: &CardDb, st: &mut State, p: usize, card: CardId, depth: u32) {
-    let first = st.discarded_this_round == 0;
     st.discarded_this_round |= 1 << p;
     st.times_discarded_this_game[p] += 1;
-    fire_field_listeners(db, st, |t| matches!(t, Trigger::Discard { .. }), p, None, None, Some(card), depth, false, None);
+    fire_field_listeners(db, st, |t| matches!(t, Trigger::Discard { .. }), p, None, None, Some(card), depth, false, None, None);
     fire_zone_listeners(db, st, Zone::Graveyard, |t| matches!(t, Trigger::Discard { .. }), p, None, Some(card), depth);
     fire_this_gy_card(db, st, p, card, |t| matches!(t, Trigger::Discarded | Trigger::DeathOrDiscarded), None, depth);
-    if first {
-        fire_field_listeners(db, st, |t| matches!(t, Trigger::FirstDiscardEachRound { .. }), p, None, None, Some(card), depth, false, None);
-    }
+    fire_field_listeners(db, st, |t| matches!(t, Trigger::FirstDiscardEachRound { .. }), p, None, None, Some(card), depth, false, None, None);
 }
 
 fn pad_gy(st: &mut State, p: usize) {
@@ -3330,12 +3634,241 @@ fn pad_deck(st: &mut State, p: usize) {
     st.deck_muted[p].truncate(n);
 }
 
-/// Steam v0.9.1: standing at a revealed Anti-Magic Vault stamps permanent mute.
-fn stamp_muted_if_stripped(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize) {
-    if unit_silenced(db, st, p, l, s) {
-        if let Some(u) = st.board[p][l][s].as_mut() {
-            u.muted = true;
+fn is_deck_character(db: &CardDb, card: CardId) -> bool {
+    db.card(card).kind == Kind::Unit
+}
+
+fn known_first_char_index(db: &CardDb, st: &State, p: usize) -> Option<usize> {
+    let i = st.known_first_char[p]? as usize;
+    if i < st.players[p].deck.len() && is_deck_character(db, st.players[p].deck[i]) {
+        Some(i)
+    } else {
+        None
+    }
+}
+
+fn note_deck_swap_remove(st: &mut State, p: usize, i: usize, old_len: usize) {
+    let Some(m) = st.known_first_char[p] else { return };
+    let m = m as usize;
+    if m == i {
+        st.known_first_char[p] = None;
+    } else if old_len > 0 && m == old_len - 1 {
+        st.known_first_char[p] = Some(i as u16);
+    }
+}
+
+fn note_deck_vec_remove(st: &mut State, p: usize, i: usize) {
+    let Some(m) = st.known_first_char[p] else { return };
+    let m = m as usize;
+    if m == i {
+        st.known_first_char[p] = None;
+    } else if m > i {
+        st.known_first_char[p] = Some((m - 1) as u16);
+    }
+}
+
+fn take_deck_swap(st: &mut State, p: usize, i: usize) -> (CardId, (i32, i32), bool) {
+    pad_deck(st, p);
+    let old_len = st.players[p].deck.len();
+    let card = st.players[p].deck.swap_remove(i);
+    let delta = if i < st.deck_delta[p].len() {
+        st.deck_delta[p].swap_remove(i)
+    } else {
+        (0, 0)
+    };
+    let muted = if i < st.deck_muted[p].len() {
+        st.deck_muted[p].swap_remove(i)
+    } else {
+        false
+    };
+    st.forget_known_deck_card(p, card);
+    note_deck_swap_remove(st, p, i, old_len);
+    (card, delta, muted)
+}
+
+fn take_deck_remove(st: &mut State, p: usize, i: usize) -> (CardId, (i32, i32), bool) {
+    pad_deck(st, p);
+    let card = st.players[p].deck.remove(i);
+    let delta = if i < st.deck_delta[p].len() {
+        st.deck_delta[p].remove(i)
+    } else {
+        (0, 0)
+    };
+    let muted = if i < st.deck_muted[p].len() {
+        st.deck_muted[p].remove(i)
+    } else {
+        false
+    };
+    st.forget_known_deck_card(p, card);
+    note_deck_vec_remove(st, p, i);
+    (card, delta, muted)
+}
+
+/// Draw index for an unfiltered top-of-deck draw. With a mark: probability
+/// `c/n` the marked character, otherwise a uniform non-character. Without a
+/// mark: `rng.below(n)` exactly as today. [A1] [game data 0.9.1]
+fn top_draw_index(db: &CardDb, st: &mut State, p: usize) -> usize {
+    let n = st.players[p].deck.len();
+    let Some(m) = known_first_char_index(db, st, p) else {
+        return st.rng.below(n);
+    };
+    let c = st.players[p]
+        .deck
+        .iter()
+        .filter(|&&id| is_deck_character(db, id))
+        .count();
+    let r = st.rng.below(n);
+    if r < c {
+        return m;
+    }
+    let mut k = r - c;
+    for (i, &id) in st.players[p].deck.iter().enumerate() {
+        if !is_deck_character(db, id) {
+            if k == 0 {
+                return i;
+            }
+            k -= 1;
         }
+    }
+    m
+}
+
+fn deck_char_indices(db: &CardDb, st: &State, p: usize) -> Vec<usize> {
+    st.players[p]
+        .deck
+        .iter()
+        .enumerate()
+        .filter(|(_, &c)| is_deck_character(db, c))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Put `buff` on a uniformly random character in `p`'s deck and mark it.
+/// No RNG if the deck has no character. [A1] [game data 0.9.1]
+pub fn place_known_first_char(
+    st: &mut State,
+    db: &CardDb,
+    p: usize,
+    rng: &mut Rng,
+    buff: (i32, i32),
+) {
+    pad_deck(st, p);
+    let chars = deck_char_indices(db, st, p);
+    if chars.is_empty() {
+        st.known_first_char[p] = None;
+        return;
+    }
+    let i = chars[rng.below(chars.len())];
+    st.known_first_char[p] = Some(i as u16);
+    if i < st.deck_delta[p].len() {
+        st.deck_delta[p][i] = buff;
+    }
+}
+
+/// Re-sample which of `p`'s remaining characters is the known first, moving
+/// that slot's delta. One `rng.below` only when a mark exists, so unmarked
+/// RNG is unchanged. The bot sees some character on top and buffed, not which
+/// one. [A1] [game data 0.9.1]
+pub fn resample_own_known_first(
+    st: &mut State,
+    db: &CardDb,
+    p: usize,
+    rng: &mut Rng,
+) {
+    let Some(i) = st.known_first_char[p] else {
+        return;
+    };
+    let i = i as usize;
+    pad_deck(st, p);
+    let chars = deck_char_indices(db, st, p);
+    if chars.is_empty() {
+        st.known_first_char[p] = None;
+        return;
+    }
+    let j = chars[rng.below(chars.len())];
+    if i != j && i < st.players[p].deck.len() {
+        let b = st.deck_delta[p].get(i).copied().unwrap_or((0, 0));
+        if i < st.deck_delta[p].len() {
+            st.deck_delta[p][i] = (0, 0);
+        }
+        if j < st.deck_delta[p].len() {
+            st.deck_delta[p][j].0 += b.0;
+            st.deck_delta[p][j].1 += b.1;
+        }
+    }
+    st.known_first_char[p] = Some(j as u16);
+}
+
+/// Fisher–Yates the deck together with deltas, mutes, and the known-first
+/// index. Same `rng.below` sequence as shuffling the card vec alone.
+pub fn shuffle_deck_keeping_mark(st: &mut State, p: usize, rng: &mut Rng) {
+    pad_deck(st, p);
+    let n = st.players[p].deck.len();
+    if n < 2 {
+        return;
+    }
+    for i in 0..n - 1 {
+        let j = i + rng.below(n - i);
+        st.players[p].deck.swap(i, j);
+        st.deck_delta[p].swap(i, j);
+        st.deck_muted[p].swap(i, j);
+        if let Some(m) = st.known_first_char[p] {
+            let m = m as usize;
+            if m == i {
+                st.known_first_char[p] = Some(j as u16);
+            } else if m == j {
+                st.known_first_char[p] = Some(i as u16);
+            }
+        }
+    }
+}
+
+/// Draw one card from `p`'s deck into `p`'s hand. Same path as the `draw` effect.
+pub fn draw_one(db: &CardDb, st: &mut State, p: usize) -> Option<Uid> {
+    draw_from(db, st, p, p, None, None, None, 0)
+}
+
+/// Search-style deck draws: keep their own uniform / highest-cost rule.
+/// They do not mean "from the top", so another matching character may be
+/// drawn even when a known first character exists. [A1] [game data 0.9.1]
+fn draw_filter_is_search(filter: Option<&Filter>, pick: Option<&str>) -> bool {
+    if pick == Some("highestCost") {
+        return true;
+    }
+    let Some(f) = filter else {
+        return false;
+    };
+    if matches!(f.kind.as_deref(), Some("character" | "unit"))
+        && f.alignment.is_none()
+        && f.cost_min.is_none()
+        && f.cost_max.is_none()
+        && f.cost_parity.is_none()
+        && f.legendary.is_none()
+        && f.name.is_none()
+        && f.has_trait.is_none()
+    {
+        return false;
+    }
+    filter.is_some()
+}
+
+/// Steam v0.9.1: standing at a revealed Anti-Magic Vault. A character with
+/// its own abilities is permanently muted (those stay gone after leaving).
+/// A character without printed abilities gets no mute mark, so it can
+/// receive keywords after leaving; grants received while here are wiped.
+/// `muted` alone does not strip later grants (Move / swap / settle).
+/// [A33] [game data 0.9.1; owner 2026-12-31]
+fn stamp_muted_if_stripped(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize) {
+    if !silence_live(db, st) {
+        return;
+    }
+    if !with_view(db, st, |v| v.sil.unit[p][l][s]) {
+        return;
+    }
+    let Some(u) = st.board[p][l][s].as_mut() else { return };
+    strip_stored_keywords(db, u);
+    if has_own_printed_abilities(db, u.card) {
+        u.muted = true;
     }
 }
 
@@ -3509,7 +4042,7 @@ fn bound_loc(st: &State, ctx: &Ctx, name: &str) -> Option<(usize, usize)> {
     match ctx.bound(name)? {
         Bound::Unit(uid) => st.find_uid(uid).map(|(_, l, s)| (l, s)),
         Bound::Dead { loc, space, .. } => Some((loc as usize, space as usize)),
-        Bound::Hand(..) | Bound::Card(_) => None,
+        Bound::Hand(..) | Bound::Card(..) => None,
     }
 }
 
@@ -3518,7 +4051,7 @@ fn bound_card(st: &State, db: &CardDb, b: Bound) -> Option<CardId> {
         Bound::Unit(uid) => st.find_uid(uid).and_then(|(p, l, s)| st.board[p][l][s].as_ref().map(|u| u.card)),
         Bound::Dead { card, .. } => Some(card),
         Bound::Hand(q, uid) => st.players[q].hand.iter().find(|h| h.uid == uid).map(|h| h.card),
-        Bound::Card(c) => {
+        Bound::Card(c, _) => {
             let _ = db;
             Some(c)
         }
@@ -3647,7 +4180,7 @@ fn select(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) -> Vec<Ref
                     Vec::new()
                 }
             }
-            Some(Bound::Card(c)) => {
+            Some(Bound::Card(c, _)) => {
                 if let Some((q, uid)) = players_for(p, sel.side).into_iter().find_map(|q| {
                     st.players[q].hand.iter().find(|h| h.card == c).map(|h| (q, h.uid))
                 }) {
@@ -3751,7 +4284,30 @@ fn select(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) -> Vec<Ref
                     });
                     let best = if sel.pick == Pick::Lowest { keys.iter().min().copied() } else { keys.iter().max().copied() };
                     let Some(best) = best else { return Vec::new() };
-                    let ties: Vec<Ref> = v.iter().copied().zip(keys.iter()).filter(|(_, k)| **k == best).map(|(r, _)| r).collect();
+                    let mut ties: Vec<Ref> = v.iter().copied().zip(keys.iter()).filter(|(_, k)| **k == best).map(|(r, _)| r).collect();
+                    // Boogeyman: equal lowest Power → lowest remaining Health, then random.
+                    // Quasimodo (hand lowest cost) and Highest / allExceptHighest unchanged.
+                    if sel.pick == Pick::Lowest
+                        && sel.by.as_deref() != Some("cost")
+                        && ties.len() > 1
+                    {
+                        let hp: Vec<i32> = with_view(db, st, |view| {
+                            ties.iter()
+                                .map(|r| match r {
+                                    Ref::Unit(q, l, s) => remaining_from(view, st, *q, *l, *s),
+                                    _ => i32::MAX,
+                                })
+                                .collect()
+                        });
+                        if let Some(&lo) = hp.iter().min() {
+                            ties = ties
+                                .into_iter()
+                                .zip(hp)
+                                .filter(|(_, h)| *h == lo)
+                                .map(|(r, _)| r)
+                                .collect();
+                        }
+                    }
                     let i = st.rng.below(ties.len());
                     vec![ties[i]]
                 }
@@ -3767,7 +4323,10 @@ fn select_zone(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, zone:
         match zone {
             Zone::Hand => {
                 for h in &st.players[q].hand {
-                    if sel.filter.as_ref().map_or(true, |f| card_filter(db, h.card, f)) {
+                    if sel.filter.as_ref().map_or(true, |f| {
+                        let live = Some(card_cost(st, db, q, h));
+                        card_filter_opts(db, h.card, f, true, live, false)
+                    }) {
                         v.push(Ref::Hand(q, h.uid));
                     }
                 }
@@ -3846,8 +4405,23 @@ fn select_zone(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, zone:
             if v.is_empty() {
                 Vec::new()
             } else {
-                let i = st.rng.below(v.len());
-                vec![v[i]]
+                let marked = v.iter().copied().find(|r| {
+                    if let Ref::Deck(q, i) = *r {
+                        st.known_first_char[q] == Some(i as u16)
+                    } else {
+                        false
+                    }
+                });
+                if let Some(r) = marked {
+                    vec![r]
+                } else {
+                    let i = st.rng.below(v.len());
+                    let r = v[i];
+                    if let Ref::Deck(q, idx) = r {
+                        st.known_first_char[q] = Some(idx as u16);
+                    }
+                    vec![r]
+                }
             }
         }
         Pick::Lowest | Pick::Highest => {
@@ -3874,18 +4448,42 @@ fn select_zone(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx, zone:
 }
 
 fn zone_sort_key(db: &CardDb, st: &State, r: &Ref, by: Option<&str>) -> i32 {
-    let card = match r {
-        Ref::Hand(q, uid) => st.players[*q].hand.iter().find(|h| h.uid == *uid).map(|h| h.card),
-        Ref::Deck(q, i) => st.players[*q].deck.get(*i).copied(),
-        Ref::Graveyard(q, i) => st.players[*q].graveyard.get(*i).copied(),
-        Ref::Unit(q, l, s) => st.board[*q][*l][*s].as_ref().map(|u| u.card),
-        _ => None,
-    };
-    let Some(card) = card else { return 0 };
-    match by {
-        Some("power") => db.card(card).power,
-        Some("health") => db.card(card).health,
-        _ => db.card(card).cost,
+    match r {
+        Ref::Hand(q, uid) => {
+            let Some(h) = st.players[*q].hand.iter().find(|h| h.uid == *uid) else {
+                return 0;
+            };
+            match by {
+                Some("power") => db.card(h.card).power,
+                Some("health") => db.card(h.card).health,
+                _ => card_cost(st, db, *q, h),
+            }
+        }
+        Ref::Deck(q, i) => {
+            let Some(&card) = st.players[*q].deck.get(*i) else { return 0 };
+            match by {
+                Some("power") => db.card(card).power,
+                Some("health") => db.card(card).health,
+                _ => db.card(card).cost,
+            }
+        }
+        Ref::Graveyard(q, i) => {
+            let Some(&card) = st.players[*q].graveyard.get(*i) else { return 0 };
+            match by {
+                Some("power") => db.card(card).power,
+                Some("health") => db.card(card).health,
+                _ => db.card(card).cost,
+            }
+        }
+        Ref::Unit(q, l, s) => {
+            let Some(u) = st.board[*q][*l][*s].as_ref() else { return 0 };
+            match by {
+                Some("power") => db.card(u.card).power,
+                Some("health") => db.card(u.card).health,
+                _ => db.card(u.card).cost,
+            }
+        }
+        _ => 0,
     }
 }
 
@@ -3965,16 +4563,20 @@ fn eval(db: &CardDb, st: &mut State, a: &Amount, ctx: &mut Ctx) -> i32 {
     match a {
         Amount::Fixed(n) => *n,
         Amount::Stat { stat, of } => {
-            // Printed cost of a bound card is read from the binding itself so a
-            // discarded token (not in hand or GY) still deals its cost. Power,
-            // health, and damage keep looking the card up where it is now.
+            // Cost of a bound discarded card is the current cost snapshotted at
+            // discard (tokens that vanish still deal it).
+            // Power, health, and damage keep looking the card up where it is now.
             if stat.as_str() == "cost" && matches!(of.pick, Pick::Bound) {
                 return of
                     .reference
                     .as_ref()
                     .and_then(|r| ctx.bound(r))
-                    .and_then(|b| bound_card(st, db, b))
-                    .map(|c| db.card(c).cost)
+                    .map(|b| match b {
+                        Bound::Card(_, cost) => cost,
+                        other => bound_card(st, db, other)
+                            .map(|c| db.card(c).cost)
+                            .unwrap_or(0),
+                    })
                     .unwrap_or(0);
             }
             let refs = select(db, st, of, ctx);
@@ -3988,9 +4590,24 @@ fn eval(db: &CardDb, st: &mut State, a: &Amount, ctx: &mut Ctx) -> i32 {
                         _ => db.card(u.card).cost,
                     }
                 }
-                Some(Ref::Hand(q, uid)) => st.players[*q].hand.iter().find(|h| h.uid == *uid).map_or(0, |h| db.card(h.card).cost),
+                Some(Ref::Hand(q, uid)) => st.players[*q].hand.iter().find(|h| h.uid == *uid).map_or(0, |h| {
+                    card_cost(st, db, *q, h)
+                }),
                 Some(Ref::Deck(q, i)) => st.players[*q].deck.get(*i).map_or(0, |&c| db.card(c).cost),
-                Some(Ref::Graveyard(q, i)) => st.players[*q].graveyard.get(*i).map_or(0, |&c| db.card(c).cost),
+                Some(Ref::Graveyard(q, i)) => {
+                    if stat.as_str() == "power"
+                        && matches!(of.pick, Pick::EventSubject)
+                    {
+                        ctx.event_power.unwrap_or(0)
+                    } else {
+                        st.players[*q].graveyard.get(*i).map_or(0, |&c| db.card(c).cost)
+                    }
+                }
+                _ if stat.as_str() == "power"
+                    && matches!(of.pick, Pick::EventSubject) =>
+                {
+                    ctx.event_power.unwrap_or(0)
+                }
                 _ => 0,
             }
         }
@@ -4033,17 +4650,14 @@ fn cond_ok(db: &CardDb, st: &mut State, cond: &Condition, ctx: &mut Ctx) -> bool
         Condition::AnyMovedThisRound => st.any_moved_this_round,
         Condition::EnemyPlayedHereThisRound => {
             let Some(l) = ctx.loc else { return false };
-            st.played_this_round[1 - ctx.player][l]
+            st.planned_here[1 - ctx.player][l]
         }
         Condition::EnemyPlayedHerePresent => {
             let Some(l) = ctx.loc else { return false };
             let enemy = 1 - ctx.player;
-            if st.face_down[enemy][l].iter().any(|&x| x) {
-                return true;
-            }
-            st.played_chars_this_round.iter().any(|&(uid, owner, loc)| {
-                owner as usize == enemy && loc as usize == l && st.find_uid(uid).is_some()
-            })
+            // [game data 0.9.1] same snapshot as Little John / Watson: the
+            // enemy need not still be on the board (A50).
+            st.planned_here[enemy][l]
         }
         Condition::DidNotPlayHereThisRound { player } => {
             let Some(l) = ctx.loc else { return false };
@@ -4147,11 +4761,18 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
             }
             check_outcome(st);
         }
-        Effect::Destroy { target, bind } => {
+        Effect::Destroy { target, bind, then } => {
+            let mut hit = false;
             for r in select(db, st, target, ctx) {
                 if let Ref::Unit(q, l, s) = r {
+                    if st.board[q][l][s].is_some()
+                        && ctx.event_power.is_none()
+                    {
+                        ctx.event_power = Some(unit_power(db, st, q, l, s));
+                    }
                     if let Some(u) = st.board[q][l][s].as_mut() {
                         u.doomed = true;
+                        hit = true;
                         if let Some(b) = bind {
                             // Snapshot the card and space now: later ops in this
                             // list (A74) must not pick up a Rebirth replacement.
@@ -4162,6 +4783,14 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         ctx.loc = Some(l);
                         ctx.space = Some(s);
                     }
+                }
+            }
+            if let Some(then) = then {
+                if hit {
+                    if hit && any_doomed(st) {
+                        settle(db, st);
+                    }
+                    run(db, st, then.as_slice(), ctx);
                 }
             }
         }
@@ -4233,7 +4862,10 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     Ref::Unit(q, l, s) => {
                         if let Some(u) = st.board[q][l][s].as_mut() {
                             if let Some(m) = multiply_power {
-                                u.power *= m;
+                                // Permanent Power only: skip end-of-round and
+                                // static (aura/location) bonuses. [game data 0.9.1]
+                                let perm = (u.power - u.eor_power).max(0);
+                                u.power = perm * m + u.eor_power;
                             }
                             u.power = (u.power + dp).max(0);
                             u.health += dh;
@@ -4299,6 +4931,14 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         if let Some(u) = st.board[q][l][s].as_mut() {
                             if eor {
                                 grant_until_eor(u, &grant);
+                            } else if let Some(add) = grant.snipe {
+                                // Any permanent grant.snipe adds (Snipe 1 → 3), not
+                                // max. Enchanted Forest uses amongMissing. [game data 0.9.1]
+                                let cur = u.traits.snipe.unwrap_or(0);
+                                let mut g = grant;
+                                g.snipe = None;
+                                u.traits.merge(&g);
+                                u.traits.snipe = Some(cur + add);
                             } else {
                                 u.traits.merge(&grant);
                             }
@@ -4350,7 +4990,44 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 if let Some(hp) = health {
                     spec.health = *hp;
                 }
-                summon_spec(db, st, ctx, spec, place, from_graveyard.is_some(), *reveal); // ctx mut for chosen space
+                let overflow_card = spec.card;
+                let overflow_muted = spec.muted;
+                let overflow_temp = spec.traits.temporary;
+                let skip_garden = copy_of.is_some()
+                    && ctx.loc.is_some_and(|l| {
+                        matches!(
+                            db.location(st.locations[l].id).id.as_str(),
+                            "loc-reflecting-pool" | "loc-cloning-lab"
+                        )
+                    });
+                let placed = summon_spec(
+                    db,
+                    st,
+                    ctx,
+                    spec,
+                    place,
+                    from_graveyard.is_some(),
+                    *reveal,
+                    skip_garden,
+                );
+                // Necromancer: a Zombie that finds no empty space goes to hand
+                // (and vanishes if the hand is full). [game data 0.9.1]
+                if !placed
+                    && db.card(ctx.card).id == "necromancer"
+                {
+                    if let Some(uid) = add_to_hand(
+                        db,
+                        st,
+                        ctx.player,
+                        overflow_card,
+                        0,
+                        overflow_temp,
+                        overflow_muted,
+                        ctx.depth,
+                    ) {
+                        st.note_known_hand(ctx.player, uid, overflow_card);
+                    }
+                }
             }
         }
         Effect::AddToHand { card, random, count, cost_delta, traits, from_graveyard, bind } => {
@@ -4370,14 +5047,24 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     let cid = match (card, random) {
                         (Some(n), _) => db.id(n).ok(),
                         (None, Some(f)) => {
+                            let exclude_self =
+                                matches!(db.card(ctx.card).id.as_str(), "humpty" | "spellbook");
                             let pool: Vec<CardId> = db
                                 .cards
                                 .iter()
                                 .enumerate()
-                                .filter(|(i, c)| !c.token && !c.legendary && !c.uncastable && card_filter(db, *i as CardId, f))
+                                .filter(|(i, c)| {
+                                    if exclude_self && *i as CardId == ctx.card {
+                                        return false;
+                                    }
+                                    !c.token && !c.legendary && !c.uncastable && card_filter(db, *i as CardId, f)
+                                })
                                 .map(|(i, _)| i as CardId)
                                 .collect();
-                            let pool = if pool.is_empty() { db.random_spells.clone() } else { pool };
+                            let mut pool = if pool.is_empty() { db.random_spells.clone() } else { pool };
+                            if exclude_self {
+                                pool.retain(|&c| c != ctx.card);
+                            }
                             st.rng.pick(&pool)
                         }
                         _ => None,
@@ -4442,9 +5129,10 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         if let Some(i) = st.players[q].hand.iter().position(|h| h.uid == uid) {
                             let h = st.players[q].hand.remove(i);
                             let cid = h.card;
+                            let live = card_cost(st, db, q, &h);
                             discard_card(db, st, q, h, true, ctx.depth);
                             if let Some(b) = bind {
-                                ctx.bind(b.clone(), Bound::Card(cid));
+                                ctx.bind(b.clone(), Bound::Card(cid, live));
                             }
                         }
                     }
@@ -4477,7 +5165,15 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 let to_pos = move_dest(st, to, dest, ctx, q, l, s);
                 let moved = if let Some(t) = to_pos {
                     if to == "anySpaceSwap" {
-                        swap_units(db, st, q, (l, s), t, ctx.depth)
+                        swap_units(
+                            db,
+                            st,
+                            q,
+                            (l, s),
+                            t,
+                            ctx.depth,
+                            true,
+                        )
                     } else {
                         move_unit(db, st, q, (l, s), t, ctx.depth)
                     }
@@ -4485,8 +5181,15 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                     false
                 };
                 // Bind only if the unit actually moved, so later `{"pick":"bound"}`
-                // (En Passant damage from `a`) no-ops when the move failed. [C 2026-12-14]
-                if moved {
+                // no-ops when the move failed. [C 2026-12-14]
+                // En Passant is the exception: occupied dest (unit or face-down)
+                // still binds the standing ally so it deals Power from where it
+                // stands. Other move effects stay bind-on-success. [A16]
+                // [game data 0.9.1; owner 2026-12-31]
+                if moved
+                    || (db.card(ctx.card).id == "en-passant"
+                        && st.find_uid(uid).is_some())
+                {
                     if let Some(b) = bind {
                         ctx.bind(b.clone(), Bound::Unit(uid));
                     }
@@ -4544,6 +5247,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                             ctx.depth,
                             true,
                             Some((l, s)),
+                            None,
                         );
                         // Tokens go to hand like any other character (A71). Dying or
                         // discarded tokens still skip the graveyard.
@@ -4599,7 +5303,11 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
             }
         }
         Effect::If { cond, then, otherwise } => {
-            if cond_ok(db, st, cond, ctx) {
+            // Missing bind is not "the bound card failed the filter": skip
+            // both branches (Necromancer empty hand does nothing). [game data 0.9.1]
+            let skip_unbound = matches!(cond, Condition::BoundMatches { reference, .. } if ctx.bound(reference).is_none());
+            if skip_unbound {
+            } else if cond_ok(db, st, cond, ctx) {
                 run(db, st, then, ctx);
             } else if let Some(o) = otherwise {
                 run(db, st, o, ctx);
@@ -4652,10 +5360,22 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 _ => vec![p],
             };
             for w in who {
-                st.players[w].deck.clear();
-                st.deck_delta[w].clear();
-                st.deck_muted[w].clear();
+                pad_deck(st, w);
+                let cards: Vec<CardId> = st.players[w].deck.drain(..).collect();
+                let deltas = std::mem::take(&mut st.deck_delta[w]);
+                let muteds = std::mem::take(&mut st.deck_muted[w]);
+                st.known_first_char[w] = None;
                 st.known_deck[w].clear();
+                // Destroyed, not discarded: owners' graveyards, no on-discard.
+                // [game data 0.9.1]
+                for (i, card) in cards.into_iter().enumerate() {
+                    if db.card(card).token {
+                        continue;
+                    }
+                    let (pd, hd) = deltas.get(i).copied().unwrap_or((0, 0));
+                    let muted = muteds.get(i).copied().unwrap_or(false);
+                    push_gy(st, w, card, pd, hd, muted);
+                }
             }
         }
         Effect::RuinLocation { target } => {
@@ -4675,6 +5395,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
             for r in select(db, st, target, ctx) {
                 if let Ref::Unit(q, l, s) = r {
                     if let Some(u) = st.board[q][l][s].as_mut() {
+                        strip_stored_keywords(db, u);
                         u.muted = true;
                     }
                 }
@@ -4693,6 +5414,7 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 _ => vec![p],
             };
             for w in who {
+                st.known_first_char[w] = None;
                 for _ in 0..*count {
                     pad_deck(st, w);
                     st.players[w].deck.push(cid);
@@ -4822,19 +5544,7 @@ fn deck_summon_spec(
             if i >= st.players[q].deck.len() {
                 return None;
             }
-            pad_deck(st, q);
-            let card = st.players[q].deck.remove(i);
-            let (pd, hd) = if i < st.deck_delta[q].len() {
-                st.deck_delta[q].remove(i)
-            } else {
-                (0, 0)
-            };
-            let muted = if i < st.deck_muted[q].len() {
-                st.deck_muted[q].remove(i)
-            } else {
-                false
-            };
-            st.forget_known_deck_card(q, card);
+            let (card, (pd, hd), muted) = take_deck_remove(st, q, i);
             let c = db.card(card);
             Some(SummonSpec {
                 card,
@@ -4873,12 +5583,47 @@ fn gy_summon_spec(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) ->
     }
 }
 
-fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: &Where, from_gy: bool, reveal: bool) {
+fn summon_spec(
+    db: &CardDb,
+    st: &mut State,
+    ctx: &mut Ctx,
+    spec: SummonSpec,
+    w: &Where,
+    from_gy: bool,
+    reveal: bool,
+    skip_garden: bool,
+) -> bool {
     let p = match w.side {
         Some(Side::Enemy) => 1 - ctx.player,
         _ => ctx.player,
     };
-    let locs: Vec<usize> = if w.space == "previous" {
+    // `space: random` + `location: random` / `anotherRandom`: one uniform draw
+    // over empty (location, space) pairs, not location-then-space. Several
+    // summons redraw each time. [game data 0.9.1]
+    let uniform_slot: Option<(usize, usize)> = if w.space == "random" {
+        match w.location.as_deref() {
+            Some("random") => {
+                let opts: Vec<(usize, usize)> = (0..LOCATIONS)
+                    .flat_map(|l| st.empty_spaces(p, l).into_iter().map(move |s| (l, s)))
+                    .collect();
+                st.rng.pick(&opts)
+            }
+            Some("anotherRandom") | Some("other") => {
+                let here = ctx.loc;
+                let opts: Vec<(usize, usize)> = (0..LOCATIONS)
+                    .filter(|&l| Some(l) != here)
+                    .flat_map(|l| st.empty_spaces(p, l).into_iter().map(move |s| (l, s)))
+                    .collect();
+                st.rng.pick(&opts)
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let locs: Vec<usize> = if let Some((l, _)) = uniform_slot {
+        vec![l]
+    } else if w.space == "previous" {
         ctx.prev_loc.into_iter().collect()
     } else if w.space == "chosen" {
         (0..LOCATIONS).collect()
@@ -4904,6 +5649,7 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
     // `after_summon`. Copies are summoned, not played: no `played` events, no
     // `played_this_round`.
     let mut placed: Vec<(Uid, usize, usize)> = Vec::new();
+    let mut any = false;
     for l in locs {
         let spaces: Vec<usize> = match w.space.as_str() {
             "this" => ctx.space.filter(|&s| st.space_free(p, l, s)).into_iter().collect(),
@@ -4917,10 +5663,11 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
                         vec![s]
                     } else if st.space_free(p, l2, s) {
                         let uid = place_copied(db, st, p, l2, s, &spec);
+                        any = true;
                         if reveal {
                             placed.push((uid, p, l2));
                         } else {
-                            after_summon(db, st, uid, p, l2, from_gy, ctx.depth);
+                            after_summon(db, st, uid, p, l2, from_gy, ctx.depth, skip_garden);
                         }
                         Vec::new()
                     } else {
@@ -4929,16 +5676,27 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
                 }
                 _ => Vec::new(),
             },
-            "random" => st.rng.pick(&st.empty_spaces(p, l)).into_iter().collect(),
+            "random" => {
+                if let Some((_, s)) = uniform_slot {
+                    if st.space_free(p, l, s) {
+                        vec![s]
+                    } else {
+                        Vec::new()
+                    }
+                } else {
+                    st.rng.pick(&st.empty_spaces(p, l)).into_iter().collect()
+                }
+            }
             "each" | "fill" => st.empty_spaces(p, l),
             _ => Vec::new(),
         };
         for s in spaces {
             let uid = place_copied(db, st, p, l, s, &spec);
+            any = true;
             if reveal {
                 placed.push((uid, p, l));
             } else {
-                after_summon(db, st, uid, p, l, from_gy, ctx.depth);
+                after_summon(db, st, uid, p, l, from_gy, ctx.depth, skip_garden);
             }
         }
     }
@@ -4947,9 +5705,10 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
             reveal_summoned(db, st, uid, ctx.depth);
         }
         for &(uid, p, l) in &placed {
-            after_summon(db, st, uid, p, l, from_gy, ctx.depth);
+            after_summon(db, st, uid, p, l, from_gy, ctx.depth, skip_garden);
         }
     }
+    any
 }
 
 /// On Reveal for a `reveal:true` summon. Empty targets/choices: a copy has no
@@ -4972,12 +5731,22 @@ fn place_copied(db: &CardDb, st: &mut State, p: usize, l: usize, s: usize, spec:
         u.muted = spec.muted;
     }
     stamp_muted_if_stripped(db, st, p, l, s);
+    strip_printed_if_muted(db, st, p, l, s);
     uid
 }
 
-fn after_summon(db: &CardDb, st: &mut State, uid: Uid, p: usize, l: usize, from_gy: bool, depth: u32) {
+fn after_summon(
+    db: &CardDb,
+    st: &mut State,
+    uid: Uid,
+    p: usize,
+    l: usize,
+    from_gy: bool,
+    depth: u32,
+    skip_garden: bool,
+) {
     fire_enters_play(db, st, uid, depth);
-    fire_summoned(db, st, uid, depth);
+    fire_summoned(db, st, uid, depth, skip_garden);
     if from_gy {
         fire_own(db, st, uid, |t| matches!(t, Trigger::EnterFromGraveyard), depth);
         fire_location_event(db, st, l, |t| matches!(t, Trigger::EnterFromGraveyard), Some(uid), None, p, depth);
@@ -5209,6 +5978,46 @@ fn multiplier(db: &CardDb, st: &State, dest_l: usize, src_player: Option<usize>)
     m
 }
 
+/// On Kill (Huntsman): fires only if the killer still has more than 0 Health
+/// after the damage exchange. Simultaneous trades queue until both hits land.
+/// No location currently uses `event: kill`. [game data 0.9.1]
+fn fire_kill(db: &CardDb, st: &mut State, killer: Uid, depth: u32) {
+    fire_own(db, st, killer, |t| matches!(t, Trigger::Kill), depth);
+    if let Some((kp, kl, _)) = st.find_uid(killer) {
+        fire_location_event(db, st, kl, |t| matches!(t, Trigger::Kill), Some(killer), None, kp, depth);
+    }
+}
+
+fn fire_kill_if_alive(db: &CardDb, st: &mut State, killer: Uid, depth: u32) {
+    let Some((kp, kl, ks)) = st.find_uid(killer) else { return };
+    if unit_remaining(db, st, kp, kl, ks) <= 0 {
+        return;
+    }
+    fire_kill(db, st, killer, depth);
+}
+
+fn queue_or_fire_kill(db: &CardDb, st: &mut State, killer: Uid, depth: u32) {
+    if st.defer_kills {
+        st.pending_kills.push((killer, depth));
+        return;
+    }
+    fire_kill_if_alive(db, st, killer, depth);
+}
+
+fn flush_kills(db: &CardDb, st: &mut State) {
+    let pending = std::mem::take(&mut st.pending_kills);
+    for (killer, depth) in pending {
+        fire_kill_if_alive(db, st, killer, depth);
+    }
+}
+
+fn with_deferred_kills(db: &CardDb, st: &mut State, f: impl FnOnce(&mut State)) {
+    st.defer_kills = true;
+    f(st);
+    st.defer_kills = false;
+    flush_kills(db, st);
+}
+
 /// Deal damage to a character. Returns (dealt, excess beyond its remaining health, survived).
 fn damage_unit(db: &CardDb, st: &mut State, q: usize, l: usize, s: usize, amount: i32, src: DamageSrc, depth: u32) -> (i32, i32, bool) {
     let amount = amount * multiplier(db, st, l, src.player);
@@ -5257,13 +6066,11 @@ fn damage_unit(db: &CardDb, st: &mut State, q: usize, l: usize, s: usize, amount
             depth,
             true,
             None,
+            None,
         );
     } else if let Some(killer) = src.uid {
         if src.player.is_some_and(|sp| sp != q) {
-            fire_own(db, st, killer, |t| matches!(t, Trigger::Kill), depth);
-            if let Some((kp, kl, _)) = st.find_uid(killer) {
-                fire_location_event(db, st, kl, |t| matches!(t, Trigger::Kill), Some(killer), None, kp, depth);
-            }
+            queue_or_fire_kill(db, st, killer, depth);
         }
     }
     (amount, excess, survived)
@@ -5284,16 +6091,10 @@ fn prevent_damage(db: &CardDb, st: &State, q: usize, l: usize, s: usize, src: Da
         let Ability::Static { modifier: Modifier::PreventDamage { from, filter }, .. } = ab else {
             continue;
         };
-        if let Some(from) = from {
-            let ally = sp == q;
-            let ok = match from {
-                Side::Any => true,
-                Side::Ally => ally,
-                Side::Enemy => !ally,
-            };
-            if !ok {
-                continue;
-            }
+        match from {
+            Some(Side::Enemy) if sp == q => continue,
+            Some(Side::Ally) if sp != q => continue,
+            _ => {}
         }
         if let Some(f) = filter {
             if f.has_trait.as_deref() == Some("defender") && !src_traits.defender {
@@ -5324,12 +6125,36 @@ fn redirects(db: &CardDb, st: &State, p: usize) -> bool {
 }
 
 /// 3.2–3.4: damage a barrier; a destroyed barrier respawns at once and excess is lost.
-fn damage_barrier(db: &CardDb, st: &mut State, mut q: usize, l: usize, amount: i32, src: DamageSrc, depth: u32) {
-    let amount = amount * multiplier(db, st, l, src.player);
+fn damage_barrier(db: &CardDb, st: &mut State, q: usize, l: usize, amount: i32, src: DamageSrc, depth: u32) {
+    damage_barrier_ex(db, st, q, l, amount, src, depth, true);
+}
+
+/// `apply_mult`: location/card damage multipliers (Amplifying Amphitheatre, Bell Witch).
+/// Trample overflow is already scaled with the unit hit; do not multiply again.
+fn damage_barrier_ex(
+    db: &CardDb,
+    st: &mut State,
+    mut q: usize,
+    l: usize,
+    amount: i32,
+    src: DamageSrc,
+    depth: u32,
+    apply_mult: bool,
+) {
+    let amount = if apply_mult {
+        amount * multiplier(db, st, l, src.player)
+    } else {
+        amount
+    };
     if amount <= 0 {
         return;
     }
-    if src.kind == DamageKind::SpellOrAbility && redirects(db, st, q) && !redirects(db, st, 1 - q) {
+    let redirectable = match src.kind {
+        DamageKind::SpellOrAbility => true,
+        DamageKind::Snipe | DamageKind::TrampleOverflow => true,
+        _ => false,
+    };
+    if redirectable && redirects(db, st, q) && !redirects(db, st, 1 - q) {
         q = 1 - q; // Boitata
     }
     let b = &mut st.players[q].barriers[l];
@@ -5374,7 +6199,7 @@ fn damage_barrier(db: &CardDb, st: &mut State, mut q: usize, l: usize, amount: i
                     fire_location_event(db, st, kl, |t| matches!(t, Trigger::DamagesBarrier), Some(uid), None, kp, depth);
                 }
             }
-            fire_field_listeners(db, st, |t| matches!(t, Trigger::BarrierDamaged { .. }), q, Some(l), src.uid, None, depth, false, None);
+            fire_field_listeners(db, st, |t| matches!(t, Trigger::BarrierDamaged { .. }), q, Some(l), src.uid, None, depth, false, None, None);
             fire_location_event(db, st, l, |t| matches!(t, Trigger::BarrierDamaged { .. }), src.uid, None, q, depth);
         }
     }
@@ -5479,9 +6304,12 @@ fn settle(db: &CardDb, st: &mut State) {
                 r.traits.rebirth = false;
                 r.muted = u.muted;
                 stamp_muted_if_stripped(db, st, p, l, s);
+                strip_printed_if_muted(db, st, p, l, s);
+                // Rebirth is entering play (not a play from hand). [game data 0.9.1]
+                fire_enters_play(db, st, uid, 0);
                 fire_own(db, st, uid, |t| matches!(t, Trigger::EnterFromGraveyard), 0);
                 fire_location_event(db, st, l, |t| matches!(t, Trigger::EnterFromGraveyard), Some(uid), None, p, 0);
-                fire_summoned(db, st, uid, 0);
+                fire_summoned(db, st, uid, 0, false);
                 fire_filled(db, st, p, l, 0);
             }
         }
@@ -5556,14 +6384,19 @@ fn strike_with(
     let src = DamageSrc { player: Some(p), uid: Some(snap.uid), kind: DamageKind::Combat, deathtouch: snap.deathtouch };
     if attack {
         if let Some(n) = snap.snipe {
-            damage_barrier(db, st, 1 - p, l, n as i32, src, 0);
+            let snipe_src = DamageSrc { kind: DamageKind::Snipe, ..src };
+            damage_barrier(db, st, 1 - p, l, n as i32, snipe_src, 0);
         }
     }
     match target {
         Some((tl, ts)) if st.board[1 - p][tl][ts].is_some() => {
             let (_, excess, _) = damage_unit(db, st, 1 - p, tl, ts, snap.power, src, 0);
             if attack && snap.trample && excess > 0 {
-                damage_barrier(db, st, 1 - p, l, excess, src, 0);
+                // Excess is from already-multiplied damage_unit; do not double it
+                // again (5 into 2 HP at Amplifying = 10 dealt, 8 to the barrier).
+                // [game data 0.9.1]
+                let tramp_src = DamageSrc { kind: DamageKind::TrampleOverflow, ..src };
+                damage_barrier_ex(db, st, 1 - p, l, excess, tramp_src, 0, false);
             }
         }
         _ if attack => damage_barrier(db, st, 1 - p, l, snap.power, src, 0),
@@ -5627,12 +6460,14 @@ fn defender_exchange(db: &CardDb, st: &mut State, atk_p: usize, l: usize, atk_s:
         }
         return st.is_over();
     }
-    if let Some(snap) = atk_snap {
-        strike_with(db, st, atk_p, l, atk_s, Some((l, def_s)), snap, true);
-    }
-    if let Some(snap) = def_snap {
-        strike_with(db, st, def_p, l, def_s, Some((l, atk_s)), snap, false);
-    }
+    with_deferred_kills(db, st, |st| {
+        if let Some(snap) = atk_snap {
+            strike_with(db, st, atk_p, l, atk_s, Some((l, def_s)), snap, true);
+        }
+        if let Some(snap) = def_snap {
+            strike_with(db, st, def_p, l, def_s, Some((l, atk_s)), snap, false);
+        }
+    });
     settle(db, st);
     st.is_over()
 }
@@ -5831,11 +6666,13 @@ fn combat(db: &CardDb, st: &mut State, steps: &mut Option<&mut Vec<Step>>) {
                 // from the first hit (a survivedDamage move) cannot cancel or
                 // change the other side's simultaneous hit.
                 let snaps: Vec<_> = plan.iter().map(|&(p, t)| (p, t, read_strike_snap(db, st, p, l, s))).collect();
-                for (p, t, snap) in snaps {
-                    if let Some(snap) = snap {
-                        strike_with(db, st, p, l, s, t, snap, true);
+                with_deferred_kills(db, st, |st| {
+                    for (p, t, snap) in snaps {
+                        if let Some(snap) = snap {
+                            strike_with(db, st, p, l, s, t, snap, true);
+                        }
                     }
-                }
+                });
                 settle(db, st);
                 if st.is_over() {
                     push_combat_pair(db, st, steps, l, s, snapshot.as_ref(), false);

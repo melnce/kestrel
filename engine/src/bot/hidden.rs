@@ -556,8 +556,17 @@ fn sample_opponent_cards_inner(
     };
     deck.extend_from_slice(&known_d);
     out.players[opp].deck = deck;
+    let had_mark = st.known_first_char[opp].is_some();
+    let mark_buff = st
+        .known_first_char[opp]
+        .and_then(|i| st.deck_delta[opp].get(i as usize).copied())
+        .unwrap_or((2, 2));
     out.deck_delta[opp].clear();
+    out.known_first_char[opp] = None;
     drop_hand_deltas_for_resampled(&mut out, opp, &unknown_idx);
+    if had_mark {
+        crate::game::place_known_first_char(&mut out, db, opp, rng, mark_buff);
+    }
     out
 }
 
@@ -629,6 +638,7 @@ fn walk_generated_effects(effects: &[Effect], names: &mut std::collections::Hash
                 walk_generated_effects(effects, names);
             }
             Effect::Emblem { ability, .. } => walk_generated_ability(ability, names),
+            Effect::Destroy { then: Some(t), .. } => walk_generated_effects(t, names),
             _ => {}
         }
     }
@@ -672,7 +682,7 @@ fn collect_generated_collectibles(db: &CardDb) -> Vec<CardId> {
 }
 
 /// Open-mode resample: true remaining multiset, sorted, then a new split.
-pub fn resample_open_split(st: &State, me: usize, rng: &mut Rng) -> State {
+pub fn resample_open_split(st: &State, db: &CardDb, me: usize, rng: &mut Rng) -> State {
     let mut out = st.clone();
     let opp = 1 - me;
     let unknown_idx = unknown_hand_indices(&out, opp);
@@ -699,7 +709,16 @@ pub fn resample_open_split(st: &State, me: usize, rng: &mut Rng) -> State {
     };
     deck.extend_from_slice(&known_d);
     out.players[opp].deck = deck;
+    let had_mark = st.known_first_char[opp].is_some();
+    let mark_buff = st
+        .known_first_char[opp]
+        .and_then(|i| st.deck_delta[opp].get(i as usize).copied())
+        .unwrap_or((2, 2));
+    out.known_first_char[opp] = None;
     drop_hand_deltas_for_resampled(&mut out, opp, &unknown_idx);
+    if had_mark {
+        crate::game::place_known_first_char(&mut out, db, opp, rng, mark_buff);
+    }
     out
 }
 

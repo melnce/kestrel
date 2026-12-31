@@ -484,9 +484,11 @@ fn gargoyle_damages_a_summoned_character() {
     let broom = cid(&db, "broomstick");
     let on_board = st.board[0][0][1].as_ref().filter(|u| u.card == broom);
     let in_gy = st.players[0].graveyard.contains(&broom);
+    // Item 5: Broomstick does not buff from the spell that summoned it, so it
+    // stays 1/1. Gargoyle's 1 then kills the token (tokens skip the graveyard).
     assert!(
-        on_board.map(|u| u.damage) == Some(1) || (on_board.is_none() && in_gy),
-        "summoned Broomstick takes Gargoyle's 1 (on board dmg={:?}, gy={in_gy})",
+        on_board.is_none() && !in_gy,
+        "summoned Broomstick dies to Gargoyle's 1 and the token vanishes (on board dmg={:?}, gy={in_gy})",
         on_board.map(|u| u.damage)
     );
 }

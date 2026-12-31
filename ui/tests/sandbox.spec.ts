@@ -358,7 +358,9 @@ test("play vs bot matrix: three unit rounds, thinking, hidden bot hand", async (
 });
 
 test("watch strongest vs matrix (defaults) reaches outcome at max speed", async ({ page }) => {
-  test.setTimeout(300_000);
+  // Live strongest (oppm=100,omown=1) can spend ~15–20 s per round on a 4-core
+  // host; a full game then exceeds the old 5-minute cap.
+  test.setTimeout(600_000);
   const logs: string[] = [];
   page.on("console", (msg) => logs.push(msg.text()));
   await boot(page);
@@ -371,7 +373,7 @@ test("watch strongest vs matrix (defaults) reaches outcome at max speed", async 
   });
   await page.locator("#seedInput").fill("9");
   await page.locator("#startBtn").click();
-  await expect(page.locator("#outcomeScreen")).toBeVisible({ timeout: 300_000 });
+  await expect(page.locator("#outcomeScreen")).toBeVisible({ timeout: 600_000 });
   const search = logs.filter((l) => l.includes("kestrel search:"));
   console.log(search.join("\n") || "(no search log)");
 });

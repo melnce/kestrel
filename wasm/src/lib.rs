@@ -819,8 +819,10 @@ fn mask_hidden(st: &State, p: usize, seed: u64) -> State {
 
 fn mask_hidden_with(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> State {
     let mut rng = Rng::new(seed);
+    let mut st = st.clone();
+    kestrel_engine::game::resample_own_known_first(&mut st, db(), p, &mut rng);
     let mut out = match deck_info {
-        DeckInfo::Closed => sample_opponent_cards(st, db(), p, sandbox_prior(), &mut rng),
+        DeckInfo::Closed => sample_opponent_cards(&st, db(), p, sandbox_prior(), &mut rng),
         DeckInfo::Open => {
             let mut out = st.clone();
             let opp = 1 - p;
@@ -834,9 +836,10 @@ fn mask_hidden_with(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> Sta
             let n_unknown = unknown_idx.len();
             let known_d = known_deck_present(&out, opp);
             let mut skip = known_d.clone();
-            let mut pool: Vec<(CardId, (i32, i32))> = unknown_idx
+            let mark_at = st.known_first_char[opp];
+            let mut pool: Vec<(CardId, (i32, i32), bool)> = unknown_idx
                 .iter()
-                .map(|&i| (out.players[opp].hand[i].card, (0, 0)))
+                .map(|&i| (out.players[opp].hand[i].card, (0, 0), false))
                 .collect();
             pool.extend(
                 out.players[opp]
@@ -849,10 +852,10 @@ fn mask_hidden_with(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> Sta
                             return None;
                         }
                         let d = out.deck_delta[opp].get(i).copied().unwrap_or((0, 0));
-                        Some((c, d))
+                        Some((c, d, mark_at == Some(i as u16)))
                     }),
             );
-            pool.sort_unstable();
+            pool.sort_unstable_by_key(|&(c, d, _)| (c, d));
             if n_unknown > 0 && !pool.is_empty() {
                 for i in 0..n_unknown {
                     let j = i + rng.below(pool.len() - i);
@@ -860,9 +863,10 @@ fn mask_hidden_with(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> Sta
                     out.players[opp].hand[unknown_idx[i]].card = pool[i].0;
                 }
             }
-            let mut deck: Vec<CardId> = pool[n_unknown..].iter().map(|(c, _)| *c).collect();
+            let mut deck: Vec<CardId> = pool[n_unknown..].iter().map(|(c, _, _)| *c).collect();
             let mut rest_delta: Vec<(i32, i32)> =
-                pool[n_unknown..].iter().map(|(_, d)| *d).collect();
+                pool[n_unknown..].iter().map(|(_, d, _)| *d).collect();
+            let marked_in_deck = pool[n_unknown..].iter().position(|(_, _, m)| *m);
             deck.extend_from_slice(&known_d);
             rest_delta.extend(std::iter::repeat((0, 0)).take(known_d.len()));
             out.players[opp].deck = deck;
@@ -878,25 +882,48 @@ fn mask_hidden_with(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> Sta
                     .collect();
                 out.hand_deltas.retain(|(u, _, _)| !resampled.contains(u));
             }
+            let had_mark = mark_at.is_some();
+            let mark_buff = mark_at
+                .and_then(|i| st.deck_delta[opp].get(i as usize).copied())
+                .unwrap_or((2, 2));
+            out.known_first_char[opp] = None;
+            if let Some(i) = marked_in_deck {
+                out.known_first_char[opp] = Some(i as u16);
+            } else if had_mark {
+                kestrel_engine::game::place_known_first_char(
+                    &mut out,
+                    db(),
+                    opp,
+                    &mut rng,
+                    mark_buff,
+                );
+            }
             out
         }
     };
 
     let n_me = out.players[p].deck.len();
-    let mut mine: Vec<(CardId, (i32, i32))> = (0..n_me)
+    let mark = out.known_first_char[p];
+    let mut mine: Vec<(CardId, (i32, i32), usize)> = (0..n_me)
         .map(|i| {
             (
                 out.players[p].deck[i],
                 out.deck_delta[p].get(i).copied().unwrap_or((0, 0)),
+                i,
             )
         })
         .collect();
-    mine.sort_unstable();
-    out.players[p].deck = mine.iter().map(|(c, _)| *c).collect();
-    if out.deck_delta[p].is_empty() && mine.iter().all(|(_, d)| *d == (0, 0)) {
+    mine.sort_unstable_by_key(|&(c, d, _)| (c, d));
+    out.players[p].deck = mine.iter().map(|(c, _, _)| *c).collect();
+    if out.deck_delta[p].is_empty() && mine.iter().all(|(_, d, _)| *d == (0, 0)) {
         // keep empty
     } else {
-        out.deck_delta[p] = mine.iter().map(|(_, d)| *d).collect();
+        out.deck_delta[p] = mine.iter().map(|(_, d, _)| *d).collect();
+    }
+    if let Some(m) = mark {
+        if let Some(new_i) = mine.iter().position(|(_, _, old)| *old == m as usize) {
+            out.known_first_char[p] = Some(new_i as u16);
+        }
     }
 
     for loc in &mut out.locations {
@@ -1267,7 +1294,7 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kestrel_engine::state::HandCard;
+    use kestrel_engine::state::{HandCard, Unit};
 
     fn starter_ids() -> &'static [&'static str] {
         &[
@@ -2148,17 +2175,97 @@ mod tests {
 
     /// Obliterate fixture (`engine/tests/saturate.rs`): sandbox `STRONGEST_OPTS`
     /// must still win with the bundled net (closed deck info, 16 policy seeds).
+    /// Record 437027280 now ends on round 9 under 0.9.1; this is the same
+    /// synthetic dead board the engine sat tests use.
     #[test]
     fn g437027280_obliterate_16_of_16_with_strongest_opts() {
         use kestrel_engine::plan::Play;
         use std::path::Path;
-        const FIXTURE_ROUNDS: usize = 9;
         const BOT: usize = 1;
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
         let db = CardDb::load_dir(&dir).unwrap();
-        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/g437027280.json");
-        let rec: Record = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
-        let st = record::replay(&db, &rec, FIXTURE_ROUNDS).unwrap();
+        let well = db.loc_id("loc-the-well").unwrap();
+        let leg = db.id("king-arthur").unwrap();
+        let v = db.id("musketeer").unwrap();
+        let deck: Vec<CardId> = std::iter::once(leg)
+            .chain(std::iter::repeat(v).take(24))
+            .collect();
+        let mut st = game::new_game(
+            &db,
+            &Setup {
+                decks: [deck.clone(), deck],
+                location_pool: vec![well; 3],
+                seed: 7,
+            },
+        );
+        game::mulligan(&db, &mut st, 0, 0);
+        game::mulligan(&db, &mut st, 1, 0);
+        for p in 0..2 {
+            st.players[p].hand.clear();
+            st.players[p].graveyard.clear();
+            st.gy_delta[p].clear();
+            st.players[p].mana = 10;
+            st.players[p].max_mana = 10;
+            for l in 0..LOCATIONS {
+                for s in 0..SPACES {
+                    st.board[p][l][s] = None;
+                }
+            }
+        }
+        st.round = 10;
+        st.phase = Phase::Plan;
+        st.priority = BOT as u8;
+        for loc in st.locations.iter_mut() {
+            loc.id = well;
+            loc.revealed = true;
+        }
+        let opp = 1 - BOT;
+        st.players[opp].destroyed = 1;
+        st.players[opp].barriers[0].hp = 6;
+        st.players[opp].barriers[0].shield = false;
+        let bun = db.id("paul-bunyan").unwrap();
+        let traits = db.card(bun).traits.clone();
+        let bun_hp = db.card(bun).health.max(1);
+        let bun_uid = st.alloc_uid();
+        st.board[BOT][0][0] = Some(Unit {
+            uid: bun_uid,
+            card: bun,
+            owner: BOT as u8,
+            power: 6,
+            health: bun_hp,
+            damage: 0,
+            traits,
+            moved_this_round: false,
+            move_used: false,
+            played_this_round: false,
+            doomed: false,
+            muted: false,
+            eor_power: 0,
+            eor_health: 0,
+            eor_grant: Default::default(),
+        });
+        let obl = db.id("obliterate").unwrap();
+        let obl_uid = st.alloc_uid();
+        st.players[BOT].hand.push(HandCard {
+            uid: obl_uid,
+            card: obl,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+            muted: false,
+            paid_cost: 0,
+        });
+        let pig = db.id("little-pig").unwrap();
+        let pig_uid = st.alloc_uid();
+        st.players[opp].hand.push(HandCard {
+            uid: pig_uid,
+            card: pig,
+            cost_delta: 0,
+            temporary: false,
+            discard_before_combat: None,
+            muted: false,
+            paid_cost: 0,
+        });
         let pool = db.supported_locations();
         let net =
             strongest_net().expect("bundled net required for sandbox strongest obliterate gate");
@@ -3238,6 +3345,74 @@ mod tests {
                     .unwrap_or(false);
                 assert_eq!(p0, l == 0, "viewer {viewer} P0 L{l}");
                 assert!(!p1, "viewer {viewer} P1 L{l}");
+            }
+        }
+    }
+
+    #[test]
+    fn mask_hidden_open_known_first_follows_buffed_character() {
+        let a = deck_json("three-pigs.json");
+        let b = deck_json("king-arthur.json");
+        let mut g = Inner::new(1, &a, &b).unwrap();
+        g.mulligan(0, 0).unwrap();
+        g.mulligan(1, 0).unwrap();
+        let mouse = db().id("mouse").unwrap();
+        let musk = db().id("musketeer").unwrap();
+        let wolf = db().id("big-bad-wolf").unwrap();
+        g.state.players[1].hand = vec![
+            HandCard {
+                uid: g.state.alloc_uid(),
+                card: wolf,
+                cost_delta: 0,
+                temporary: false,
+                discard_before_combat: None,
+                muted: false,
+                paid_cost: 0,
+            },
+            HandCard {
+                uid: g.state.alloc_uid(),
+                card: wolf,
+                cost_delta: 0,
+                temporary: false,
+                discard_before_combat: None,
+                muted: false,
+                paid_cost: 0,
+            },
+        ];
+        g.state.players[1].deck = vec![mouse, musk, musk];
+        g.state.deck_delta[1] = vec![(2, 2), (0, 0), (0, 0)];
+        g.state.deck_muted[1] = vec![false; 3];
+        g.state.known_first_char[1] = Some(0);
+        for seed in 1u64..=40 {
+            let out = mask_hidden_with(&g.state, 0, seed, DeckInfo::Open);
+            match out.known_first_char[1] {
+                None => {}
+                Some(i) => {
+                    let i = i as usize;
+                    assert!(
+                        i < out.players[1].deck.len(),
+                        "seed {seed}: mark {i} past deck"
+                    );
+                    let card = db().card(out.players[1].deck[i]);
+                    assert_eq!(
+                        card.kind,
+                        kestrel_engine::card::Kind::Unit,
+                        "seed {seed}: mark must be a character"
+                    );
+                    let d = out.deck_delta[1].get(i).copied().unwrap_or((0, 0));
+                    assert_eq!(
+                        d, (2, 2),
+                        "seed {seed}: mark must sit on the buffed card, got {d:?}"
+                    );
+                    let n_buff = out.deck_delta[1]
+                        .iter()
+                        .filter(|&&x| x == (2, 2))
+                        .count();
+                    assert_eq!(
+                        n_buff, 1,
+                        "seed {seed}: place-anew must not leave a second +2/+2"
+                    );
+                }
             }
         }
     }
