@@ -71,6 +71,7 @@ import {
   soundEnabled,
   soundVolume,
 } from "./sound.ts";
+import { initDeckPicker, paintDeckButtons } from "./deckPicker.ts";
 import { recentGameHtml, renderDeckPreview, renderOutcomeHero, seatRoles } from "./screens.ts";
 import { answerPuzzle, endPuzzle, initPuzzles, puzzleActive, showPuzzleVerdict } from "./puzzles.ts";
 import { downloadJson, loadRecent, saveRecent } from "./storage.ts";
@@ -392,14 +393,14 @@ function deckOption(d: CatalogDeck): HTMLOptionElement {
 }
 
 function findStarter(file: string, legendary: string): CatalogDeck | undefined {
-  const isStarter = (d: CatalogDeck) => !d.meta && !d.clash;
+  const isStarter = (d: CatalogDeck) => !d.meta && !d.clash && !d.mine;
   return (
     cat.decks.find((d) => isStarter(d) && d.file === file) ??
     cat.decks.find((d) => isStarter(d) && d.legendary === legendary)
   );
 }
 
-function clashDeckOption(d: CatalogDeck): HTMLOptionElement {
+function nameDeckOption(d: CatalogDeck): HTMLOptionElement {
   const o = document.createElement("option");
   o.value = d.file;
   o.textContent = d.name;
@@ -407,17 +408,24 @@ function clashDeckOption(d: CatalogDeck): HTMLOptionElement {
 }
 
 function fillDecks(): void {
-  const starters = cat.decks.filter((d) => !d.meta && !d.clash);
+  const starters = cat.decks.filter((d) => !d.meta && !d.clash && !d.mine);
+  const mine = cat.decks.filter((d) => d.mine);
   const clashes = cat.decks.filter((d) => d.clash);
   const metas = cat.decks.filter((d) => d.meta);
   for (const id of ["deckASelect", "deckBSelect"] as const) {
     const sel = $(id) as HTMLSelectElement;
     sel.innerHTML = "";
+    if (mine.length) {
+      const group = document.createElement("optgroup");
+      group.label = "My decks";
+      for (const d of mine) group.appendChild(nameDeckOption(d));
+      sel.appendChild(group);
+    }
     for (const d of starters) sel.appendChild(deckOption(d));
     if (clashes.length) {
       const group = document.createElement("optgroup");
       group.label = "Christmas Clash top 8";
-      for (const d of clashes) group.appendChild(clashDeckOption(d));
+      for (const d of clashes) group.appendChild(nameDeckOption(d));
       sel.appendChild(group);
     }
     if (metas.length) {
@@ -436,6 +444,7 @@ function fillDecks(): void {
 
 function paintDeckPreviews(): void {
   if ($("startScreen").hidden) return;
+  paintDeckButtons(cat);
   const m = ($("modeSelect") as HTMLSelectElement).value as Mode;
   const roles = seatRoles(m, ($("humanSideSelect") as HTMLSelectElement).value);
   for (const [i, side] of (["A", "B"] as const).entries()) {
@@ -2587,6 +2596,7 @@ async function main(): Promise<void> {
   initAlignments(cat.cards);
   version = versionFn();
   fillDecks();
+  initDeckPicker(cat);
   fillPolicies();
   fillRecent();
   bind();

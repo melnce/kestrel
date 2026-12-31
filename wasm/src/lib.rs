@@ -792,7 +792,7 @@ pub(crate) fn sandbox_prior() -> &'static OppPrior {
         prior.known_decks = b
             .decks
             .iter()
-            .filter(|d| !d.clash)
+            .filter(|d| !d.clash && !d.mine)
             .filter_map(|d| b.db.deck(&d.deck).ok())
             .collect();
         if USE_WEIGHTED_PRIOR {
@@ -1341,7 +1341,7 @@ mod tests {
     }
 
     #[test]
-    fn clash_decks_in_bundle_and_sandbox_prior_excludes_them() {
+    fn clash_and_own_decks_in_bundle_and_sandbox_prior_excludes_them() {
         let b = bundle();
         let db = &b.db;
         let clash: Vec<_> = b.decks.iter().filter(|d| d.clash).collect();
@@ -1354,17 +1354,27 @@ mod tests {
             );
             assert!(!d.meta, "{} must not be meta", d.path);
         }
-        let neither: Vec<_> = b.decks.iter().filter(|d| !d.clash && !d.meta).collect();
+        let mine: Vec<_> = b.decks.iter().filter(|d| d.mine).collect();
+        assert_eq!(mine.len(), 1, "expected 1 own deck file");
+        for d in &mine {
+            assert!(db.deck(&d.deck).is_ok(), "{}: deck must parse", d.path);
+            assert!(!d.meta && !d.clash, "{} must be in one group", d.path);
+        }
+        let neither: Vec<_> = b
+            .decks
+            .iter()
+            .filter(|d| !d.clash && !d.meta && !d.mine)
+            .collect();
         assert_eq!(neither.len(), 2, "starter decks only");
-        let non_clash = b.decks.iter().filter(|d| !d.clash).count();
+        let known = b.decks.iter().filter(|d| !d.clash && !d.mine).count();
         let prior = sandbox_prior();
         assert_eq!(
             prior.known_decks.len(),
-            non_clash,
-            "known_decks must be every bundled deck except clash"
+            known,
+            "known_decks must be every bundled deck except clash and mine"
         );
-        for d in &clash {
-            let ids = db.deck(&d.deck).expect("clash deck ids");
+        for d in clash.iter().chain(&mine) {
+            let ids = db.deck(&d.deck).expect("deck ids");
             assert!(
                 !prior.known_decks.iter().any(|k| k == &ids),
                 "{} must not appear in sandbox_prior known_decks",
@@ -1417,6 +1427,10 @@ mod tests {
         let files: Vec<&str> = decks.iter().map(|d| d["file"].as_str().unwrap()).collect();
         let king = files.iter().position(|f| *f == "king-arthur.json").unwrap();
         let pigs_idx = files.iter().position(|f| *f == "three-pigs.json").unwrap();
+        let first_mine = decks
+            .iter()
+            .position(|d| d["mine"].as_bool() == Some(true))
+            .expect("own decks in catalog");
         let first_clash = decks
             .iter()
             .position(|d| d["clash"].as_bool() == Some(true))
@@ -1426,8 +1440,8 @@ mod tests {
             .position(|d| d["meta"].as_bool() == Some(true))
             .expect("meta decks in catalog");
         assert!(
-            king < first_clash && pigs_idx < first_clash && first_clash < first_meta,
-            "order starters < clash < meta: king={king} pigs={pigs_idx} first_clash={first_clash} first_meta={first_meta} files={files:?}"
+            king < first_mine && pigs_idx < first_mine && first_mine < first_clash && first_clash < first_meta,
+            "order starters < mine < clash < meta: king={king} pigs={pigs_idx} first_mine={first_mine} first_clash={first_clash} first_meta={first_meta} files={files:?}"
         );
         assert_eq!(king, 0, "{files:?}");
         assert_eq!(pigs_idx, 1, "{files:?}");

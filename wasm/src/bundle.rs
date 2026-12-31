@@ -26,6 +26,8 @@ pub struct DeckFile {
     pub meta: bool,
     /// True for files under `decks/clash/` (sandbox picker only; not bot known decks).
     pub clash: bool,
+    /// True for files under `decks/mine/` (sandbox picker only; not bot known decks).
+    pub mine: bool,
     pub deck: Deck,
     pub raw: Value,
 }
@@ -57,6 +59,7 @@ fn load() -> Bundle {
                 path: path.clone(),
                 meta: is_meta_deck_path(&path),
                 clash: is_clash_deck_path(&path),
+                mine: is_mine_deck_path(&path),
                 deck,
                 raw: value,
             });
@@ -66,7 +69,7 @@ fn load() -> Bundle {
         db.add_json(&text).unwrap_or_else(|e| panic!("{path}: {e}"));
         ingest_raw(&value, &mut cards_raw, &mut locs_raw);
     }
-    // Starters (`decks/*.json`), then `decks/clash/*`, then `decks/meta/*`.
+    // Starters (`decks/*.json`), then `decks/mine/*`, `decks/clash/*`, `decks/meta/*`.
     // Each group stays sorted by path; the bundle map is already path-sorted.
     decks.sort_by(|a, b| {
         deck_sort_tier(a)
@@ -97,10 +100,16 @@ fn is_clash_deck_path(path: &str) -> bool {
     deck_rel(path).starts_with("clash/")
 }
 
+fn is_mine_deck_path(path: &str) -> bool {
+    deck_rel(path).starts_with("mine/")
+}
+
 fn deck_sort_tier(d: &DeckFile) -> u8 {
     if d.meta {
-        2
+        3
     } else if d.clash {
+        2
+    } else if d.mine {
         1
     } else {
         0
@@ -175,6 +184,7 @@ pub fn catalog_json() -> String {
                 "cards": d.deck.cards,
                 "meta": d.meta,
                 "clash": d.clash,
+                "mine": d.mine,
             })
         })
         .collect();
