@@ -265,3 +265,96 @@ fn old_macdonald_second_discard_since_in_play_does_not_fire() {
         "Old MacDonald fires only on the first discard since he has been in play"
     );
 }
+
+fn hand_zombies(db: &CardDb, st: &State, p: usize) -> usize {
+    let z = cid(db, "zombie");
+    st.players[p].hand.iter().filter(|h| h.card == z).count()
+}
+
+/// Item 3: empty hand — discard fails, nothing happens (no Zombies).
+#[test]
+fn necromancer_empty_hand_does_nothing() {
+    let db = load_sets();
+    assert_supported(&db, "necromancer");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    let n = into_hand(&mut st, 0, cid(&db, "necromancer"));
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_unit(n, 0, 0)], &[]);
+    assert_eq!(count_named(&db, &st, 0, "zombie"), 0, "no Zombies summoned");
+    assert_eq!(hand_zombies(&db, &st, 0), 0, "no Zombies added to hand");
+}
+
+/// Item 3: Evil discard, no empty space — both Zombies go to hand.
+#[test]
+fn necromancer_full_board_zombies_to_hand() {
+    let db = load_sets();
+    assert_supported(&db, "necromancer");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    for l in 0..LOCATIONS {
+        for s in 0..SPACES {
+            if (l, s) != (0, 0) {
+                put_named(&db, &mut st, 0, l, s, "musketeer");
+            }
+        }
+    }
+    let n = into_hand(&mut st, 0, cid(&db, "necromancer"));
+    let _ = into_hand(&mut st, 0, cid(&db, "rumple"));
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_unit(n, 0, 0)], &[]);
+    assert_eq!(count_named(&db, &st, 0, "zombie"), 0, "no space to summon");
+    assert_eq!(hand_zombies(&db, &st, 0), 2, "both Zombies go to hand");
+}
+
+/// Item 3: one empty space — one Zombie summoned, one to hand.
+#[test]
+fn necromancer_one_space_overflow_to_hand() {
+    let db = load_sets();
+    assert_supported(&db, "necromancer");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    for l in 0..LOCATIONS {
+        for s in 0..SPACES {
+            if (l, s) != (0, 0) && (l, s) != (2, 2) {
+                put_named(&db, &mut st, 0, l, s, "musketeer");
+            }
+        }
+    }
+    let n = into_hand(&mut st, 0, cid(&db, "necromancer"));
+    let _ = into_hand(&mut st, 0, cid(&db, "rumple"));
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_unit(n, 0, 0)], &[]);
+    assert_eq!(count_named(&db, &st, 0, "zombie"), 1, "one Zombie on the last space");
+    assert_eq!(hand_zombies(&db, &st, 0), 1, "the other Zombie goes to hand");
+}
+
+/// Item 3: overflow Zombie vanishes when the hand is already full.
+#[test]
+fn necromancer_overflow_vanishes_if_hand_full() {
+    let db = load_sets();
+    assert_supported(&db, "necromancer");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    for l in 0..LOCATIONS {
+        for s in 0..SPACES {
+            if (l, s) != (0, 0) {
+                put_named(&db, &mut st, 0, l, s, "musketeer");
+            }
+        }
+    }
+    let n = into_hand(&mut st, 0, cid(&db, "necromancer"));
+    // 10 Evil cards so the random discard is always Evil; after set-aside
+    // and the discard, 9 remain (one short of HAND_LIMIT).
+    for _ in 0..10 {
+        into_hand(&mut st, 0, cid(&db, "rumple"));
+    }
+    stun_blockers(&db, &mut st);
+    resolve(&db, &mut st, &[play_unit(n, 0, 0)], &[]);
+    assert_eq!(count_named(&db, &st, 0, "zombie"), 0);
+    assert_eq!(
+        hand_zombies(&db, &st, 0),
+        1,
+        "first overflow Zombie fills the hand; the second vanishes"
+    );
+}

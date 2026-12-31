@@ -4575,7 +4575,29 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                 if let Some(hp) = health {
                     spec.health = *hp;
                 }
-                summon_spec(db, st, ctx, spec, place, from_graveyard.is_some(), *reveal); // ctx mut for chosen space
+                let overflow_card = spec.card;
+                let overflow_muted = spec.muted;
+                let overflow_temp = spec.traits.temporary;
+                let placed = summon_spec(db, st, ctx, spec, place, from_graveyard.is_some(), *reveal);
+                // Necromancer: a Zombie that finds no empty space goes to hand
+                // (and vanishes if the hand is full). [game data 0.9.1]
+                if !placed
+                    && !LEGACY_RULES_091A
+                    && db.card(ctx.card).id == "necromancer"
+                {
+                    if let Some(uid) = add_to_hand(
+                        db,
+                        st,
+                        ctx.player,
+                        overflow_card,
+                        0,
+                        overflow_temp,
+                        overflow_muted,
+                        ctx.depth,
+                    ) {
+                        st.note_known_hand(ctx.player, uid, overflow_card);
+                    }
+                }
             }
         }
         Effect::AddToHand { card, random, count, cost_delta, traits, from_graveyard, bind } => {
@@ -4825,7 +4847,12 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
             }
         }
         Effect::If { cond, then, otherwise } => {
-            if cond_ok(db, st, cond, ctx) {
+            // Missing bind is not "the bound card failed the filter": skip
+            // both branches (Necromancer empty hand does nothing). [game data 0.9.1]
+            let skip_unbound = !LEGACY_RULES_091A
+                && matches!(cond, Condition::BoundMatches { reference, .. } if ctx.bound(reference).is_none());
+            if skip_unbound {
+            } else if cond_ok(db, st, cond, ctx) {
                 run(db, st, then, ctx);
             } else if let Some(o) = otherwise {
                 run(db, st, o, ctx);
@@ -5099,7 +5126,7 @@ fn gy_summon_spec(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) ->
     }
 }
 
-fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: &Where, from_gy: bool, reveal: bool) {
+fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: &Where, from_gy: bool, reveal: bool) -> bool {
     let p = match w.side {
         Some(Side::Enemy) => 1 - ctx.player,
         _ => ctx.player,
@@ -5156,6 +5183,7 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
     // `after_summon`. Copies are summoned, not played: no `played` events, no
     // `played_this_round`.
     let mut placed: Vec<(Uid, usize, usize)> = Vec::new();
+    let mut any = false;
     for l in locs {
         let spaces: Vec<usize> = match w.space.as_str() {
             "this" => ctx.space.filter(|&s| st.space_free(p, l, s)).into_iter().collect(),
@@ -5169,6 +5197,7 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
                         vec![s]
                     } else if st.space_free(p, l2, s) {
                         let uid = place_copied(db, st, p, l2, s, &spec);
+                        any = true;
                         if reveal {
                             placed.push((uid, p, l2));
                         } else {
@@ -5197,6 +5226,7 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
         };
         for s in spaces {
             let uid = place_copied(db, st, p, l, s, &spec);
+            any = true;
             if reveal {
                 placed.push((uid, p, l));
             } else {
@@ -5212,6 +5242,7 @@ fn summon_spec(db: &CardDb, st: &mut State, ctx: &mut Ctx, spec: SummonSpec, w: 
             after_summon(db, st, uid, p, l, from_gy, ctx.depth);
         }
     }
+    any
 }
 
 /// On Reveal for a `reveal:true` summon. Empty targets/choices: a copy has no
