@@ -2377,13 +2377,8 @@ fn deep_keeps_exact_terminal_leaf() {
 
 /// Replay the same mid-game recorder that produced
 /// `engine/tests/fixtures/matrix_defaults_main.txt`. Regenerated after
-/// a destroyed cost dies before the rest of its list (live client 2026-12-23)
-/// and again after A76 weighted location draws (game data 0.9.1).
-/// Uniform-draw proof (local `UNIFORM_LOCATION_DRAW = true`, not committed):
-/// **1 of 64 lines** drifted vs origin/main (`oracle=2 game=2 round=5` mix
-/// bits only; plans identical; `oracle=0` unchanged). Closed-prior worlds
-/// can sample Phantom/Blue Knight (alignment one-hots) and Forest. Committed
-/// fixture is the A76 remap.
+/// batch-A 0.9.1 card rules (all 64 lines remapped; origin/main A76 fixture
+/// reproduces with local `LEGACY_RULES_091A = true` and origin/main card JSON).
 /// Closed search samples Jabberwock / Morgan from the card prior even when
 /// the pigs/arthur lists omit them, so mix
 /// bits move in games whose three locations are not Echo Cavern / Ashen

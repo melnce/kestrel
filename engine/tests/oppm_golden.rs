@@ -32,10 +32,13 @@ const FNV_OPPM_100: u64 = 0xc5cb6431f85c7fbc;
 const FNV_TOP2_OPPM_60: u64 = 0x4f8b6b830a753aac;
 const FNV_TOP2_OPPM_100: u64 = 0x9c898c052b41a288;
 /// First 12 decisions (CI). Dump: `--nocapture oppm_golden_short`.
-const FNV_SHORT_60: u64 = 0x7cd4e9f892fef7b7;
-const FNV_SHORT_100: u64 = 0xcf6d4947e7dd6380;
-const FNV_SHORT_TOP2_60: u64 = 0x0b7458b8040e3c96;
-const FNV_SHORT_TOP2_100: u64 = 0x10b80298dc2962e1;
+/// Short hashes regenerated after batch-A 0.9.1 card rules. Previous:
+/// `0x7cd4e9f892fef7b7` / `0xcf6d4947e7dd6380` / `0x0b7458b8040e3c96` / `0x10b80298dc2962e1`.
+/// Full 40-game ignored hashes are not updated here.
+const FNV_SHORT_60: u64 = 0x1c44d5e79320f01b;
+const FNV_SHORT_100: u64 = 0xa53575519dff76a4;
+const FNV_SHORT_TOP2_60: u64 = 0x4a6552d365d35485;
+const FNV_SHORT_TOP2_100: u64 = 0x19ca10010f8050e3;
 
 fn load() -> (CardDb, [Vec<CardId>; 2], Vec<LocId>) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");

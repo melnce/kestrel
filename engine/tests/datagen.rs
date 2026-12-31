@@ -598,13 +598,11 @@ fn sha256_file(path: &std::path::Path) -> String {
     s.split_whitespace().next().unwrap_or("").to_string()
 }
 
-/// `--explore 0` npy columns (and report.json). Regenerated after A76 weighted
-/// location draws and 0.9.1 card data. Uniform-draw proof: `loc_features.npy`
-/// hash `d9d3f26aa9e1169388329dc69ea5e3219b3b19eb855e974c81a29c0f589e9876`
-/// is **identical** to origin/main (location encoder vocab/order, including
-/// the five switched-off locations). `card_features.npy` moved because
-/// Phantom/Blue Knight alignment and Gargoyle's trigger/text changed those
-/// two card vectors. shard.json is not compared: it gains `args.explore`.
+/// `--explore 0` npy columns (and report.json). Regenerated after batch-A
+/// 0.9.1 card rules. `loc_features.npy` is **identical** to origin/main
+/// (location encoder vocab/order). `card_features.npy` moved because
+/// Dragon's Breath now emits `cond_target_survived` and Trash/Esmeralda
+/// JSON walks nested `then` / `lacksTrait` (vocab and layout unchanged).
 #[test]
 fn datagen_explore_zero_npy_matches_main_hashes() {
     let tmp = std::env::temp_dir().join(format!("kestrel-datagen-ex0-{}", std::process::id()));
@@ -614,11 +612,11 @@ fn datagen_explore_zero_npy_matches_main_hashes() {
     let expected = [
         (
             "dense.npy",
-            "69a654670d6fb21c8cedfedb9eaa3cfa492e3fd5146c10d2b6a9372ba1e754c8",
+            "461ac2aaf9b2a09a19b797b3eb4df70cc354dc1fcbdffa4a8c9d7d4142f97815",
         ),
         (
             "ids.npy",
-            "bb223c94af772e790553524cf64a020083e47a5d5f6a57bb2cd14dcb7bdc73e6",
+            "792511017a69fe0c5c3acbc11b4f1d9d8a9dda9bd2ca7d86b770e0ebde575017",
         ),
         (
             "game_id.npy",
@@ -638,7 +636,7 @@ fn datagen_explore_zero_npy_matches_main_hashes() {
         ),
         (
             "hand_eval.npy",
-            "2210d9b7934e23267b094c3a690e6adfbbe78c638e0a51da5b615b19e94538e6",
+            "90e7e1cebfc28fdc7033910a051cee2e700a4e27a9a995c8beac3489a65272a6",
         ),
         (
             "search_value.npy",
@@ -662,7 +660,7 @@ fn datagen_explore_zero_npy_matches_main_hashes() {
         ),
         (
             "card_features.npy",
-            "f9c44e24a5a9b6bdb893710160fd82448c6668052861bbc3a2ed5034a1eb322f",
+            "a3c9dc57f80dc6a056281c260b56d568f28488c133f0084953031563dfa56d77",
         ),
         (
             "loc_features.npy",
@@ -675,7 +673,7 @@ fn datagen_explore_zero_npy_matches_main_hashes() {
     }
     assert_eq!(
         sha256_file(&tmp.join("report.json")),
-        "c15be447fa8d7189659c475dbed8957c8ca56e337cb8ec3fb3ffc52c32255e31"
+        "10eb2ff206e7d2835a8def59dc9d1fbd1618e43444a25af19f9eea91626d638c"
     );
     let explored = npy::read_u8_1d(shard.join("explored.npy")).unwrap();
     assert!(!explored.is_empty());

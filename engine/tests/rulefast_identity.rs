@@ -35,14 +35,15 @@ use kestrel_engine::rng::Rng;
 use kestrel_engine::state::{HandCard, Phase, State, Unit};
 
 /// FNV-1a of (a) post-round state + accepted counts + both plans, 2000 games.
-/// Regenerated after A76 weighted location draws (game data 0.9.1).
-/// origin/main `0x9335f92514dd5f7c`; uniform-on in this code `0xbd8043ae237594f9`.
+/// Regenerated after batch-A 0.9.1 card rules. origin/main `0xedfea314141bb5f7`
+/// rounds=17499 `DECISIONS_HASH=0x08f91fb4ebd574d8` reproduces with local
+/// `LEGACY_RULES_091A = true` and origin/main card JSON (not committed).
 /// Method: `cargo test --release -p kestrel-engine --test rulefast_identity`.
-const GAMES_HASH: u64 = 0xedfea314141bb5f7;
+const GAMES_HASH: u64 = 0xa978ffc8598a24c9;
 /// Number of rounds mixed into `GAMES_HASH` (extra check).
-const GAMES_ROUNDS: u64 = 17499;
+const GAMES_ROUNDS: u64 = 17385;
 /// FNV-1a of (b) plan + mix index/weight bits + value bits, 200 decisions.
-const DECISIONS_HASH: u64 = 0x08f91fb4ebd574d8;
+const DECISIONS_HASH: u64 = 0xa4f3328e7f86353e;
 const DECISIONS_N: usize = 200;
 
 const N_GAMES: u64 = 2000;
