@@ -5454,8 +5454,27 @@ fn redirects(db: &CardDb, st: &State, p: usize) -> bool {
 }
 
 /// 3.2–3.4: damage a barrier; a destroyed barrier respawns at once and excess is lost.
-fn damage_barrier(db: &CardDb, st: &mut State, mut q: usize, l: usize, amount: i32, src: DamageSrc, depth: u32) {
-    let amount = amount * multiplier(db, st, l, src.player);
+fn damage_barrier(db: &CardDb, st: &mut State, q: usize, l: usize, amount: i32, src: DamageSrc, depth: u32) {
+    damage_barrier_ex(db, st, q, l, amount, src, depth, true);
+}
+
+/// `apply_mult`: location/card damage multipliers (Amplifying Amphitheatre, Bell Witch).
+/// Trample overflow is already scaled with the unit hit; do not multiply again.
+fn damage_barrier_ex(
+    db: &CardDb,
+    st: &mut State,
+    mut q: usize,
+    l: usize,
+    amount: i32,
+    src: DamageSrc,
+    depth: u32,
+    apply_mult: bool,
+) {
+    let amount = if apply_mult {
+        amount * multiplier(db, st, l, src.player)
+    } else {
+        amount
+    };
     if amount <= 0 {
         return;
     }
@@ -5693,7 +5712,11 @@ fn strike_with(
         Some((tl, ts)) if st.board[1 - p][tl][ts].is_some() => {
             let (_, excess, _) = damage_unit(db, st, 1 - p, tl, ts, snap.power, src, 0);
             if attack && snap.trample && excess > 0 {
-                damage_barrier(db, st, 1 - p, l, excess, src, 0);
+                // Excess is from already-multiplied damage_unit; do not double it
+                // again (5 into 2 HP at Amplifying = 10 dealt, 8 to the barrier).
+                // [game data 0.9.1]
+                let apply_mult = LEGACY_RULES_091A;
+                damage_barrier_ex(db, st, 1 - p, l, excess, src, 0, apply_mult);
             }
         }
         _ if attack => damage_barrier(db, st, 1 - p, l, snap.power, src, 0),

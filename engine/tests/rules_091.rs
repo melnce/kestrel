@@ -533,3 +533,45 @@ fn another_random_empty_space_is_uniform() {
         "3 empty at loc1 vs 1 at loc2: loc1 ~75% (got {at1}/{n}, loc2={at2})"
     );
 }
+
+/// Item 6: Trample overflow is not doubled a second time at Amplifying Amphitheatre.
+/// 5 Power into 2 Health = 10 dealt, 8 to the barrier (not 16).
+#[test]
+fn trample_overflow_not_doubled_twice() {
+    let db = load_sets();
+    let mut st = board(&db);
+    st.locations[0].id = db.loc_id("loc-amplifying-amphitheatre").unwrap();
+    st.locations[0].revealed = true;
+    put_named(&db, &mut st, 0, 0, 0, "not-so-little-pig");
+    {
+        let u = st.board[0][0][0].as_mut().unwrap();
+        u.power = 5;
+        u.health = 10;
+    }
+    put_named(&db, &mut st, 1, 0, 0, "shield-maiden");
+    {
+        let u = st.board[1][0][0].as_mut().unwrap();
+        u.power = 0;
+        u.health = 2;
+        u.traits.shield = false;
+    }
+    fight(&db, &mut st);
+    assert_eq!(
+        hp(&st, 1, 0),
+        12,
+        "10 dealt, 8 overflow to barrier; not doubled again"
+    );
+}
+
+/// Item 6: an unblocked hit on a barrier is still doubled once.
+#[test]
+fn amplifying_unblocked_hit_still_doubled_once() {
+    let db = load_sets();
+    let mut st = board(&db);
+    st.locations[0].id = db.loc_id("loc-amplifying-amphitheatre").unwrap();
+    st.locations[0].revealed = true;
+    put_named(&db, &mut st, 0, 0, 0, "not-so-little-pig");
+    st.board[0][0][0].as_mut().unwrap().power = 5;
+    fight(&db, &mut st);
+    assert_eq!(hp(&st, 1, 0), 10, "5 Power unblocked doubled once to 10");
+}
