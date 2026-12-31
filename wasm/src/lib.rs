@@ -836,9 +836,10 @@ fn mask_hidden_with(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> Sta
             let n_unknown = unknown_idx.len();
             let known_d = known_deck_present(&out, opp);
             let mut skip = known_d.clone();
-            let mut pool: Vec<(CardId, (i32, i32))> = unknown_idx
+            let mark_at = st.known_first_char[opp];
+            let mut pool: Vec<(CardId, (i32, i32), bool)> = unknown_idx
                 .iter()
-                .map(|&i| (out.players[opp].hand[i].card, (0, 0)))
+                .map(|&i| (out.players[opp].hand[i].card, (0, 0), false))
                 .collect();
             pool.extend(
                 out.players[opp]
@@ -851,10 +852,10 @@ fn mask_hidden_with(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> Sta
                             return None;
                         }
                         let d = out.deck_delta[opp].get(i).copied().unwrap_or((0, 0));
-                        Some((c, d))
+                        Some((c, d, mark_at == Some(i as u16)))
                     }),
             );
-            pool.sort_unstable();
+            pool.sort_unstable_by_key(|&(c, d, _)| (c, d));
             if n_unknown > 0 && !pool.is_empty() {
                 for i in 0..n_unknown {
                     let j = i + rng.below(pool.len() - i);
@@ -862,9 +863,10 @@ fn mask_hidden_with(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> Sta
                     out.players[opp].hand[unknown_idx[i]].card = pool[i].0;
                 }
             }
-            let mut deck: Vec<CardId> = pool[n_unknown..].iter().map(|(c, _)| *c).collect();
+            let mut deck: Vec<CardId> = pool[n_unknown..].iter().map(|(c, _, _)| *c).collect();
             let mut rest_delta: Vec<(i32, i32)> =
-                pool[n_unknown..].iter().map(|(_, d)| *d).collect();
+                pool[n_unknown..].iter().map(|(_, d, _)| *d).collect();
+            let marked_in_deck = pool[n_unknown..].iter().position(|(_, _, m)| *m);
             deck.extend_from_slice(&known_d);
             rest_delta.extend(std::iter::repeat((0, 0)).take(known_d.len()));
             out.players[opp].deck = deck;
@@ -880,12 +882,14 @@ fn mask_hidden_with(st: &State, p: usize, seed: u64, deck_info: DeckInfo) -> Sta
                     .collect();
                 out.hand_deltas.retain(|(u, _, _)| !resampled.contains(u));
             }
-            let had_mark = st.known_first_char[opp].is_some();
-            let mark_buff = st.known_first_char[opp]
+            let had_mark = mark_at.is_some();
+            let mark_buff = mark_at
                 .and_then(|i| st.deck_delta[opp].get(i as usize).copied())
                 .unwrap_or((2, 2));
             out.known_first_char[opp] = None;
-            if had_mark {
+            if let Some(i) = marked_in_deck {
+                out.known_first_char[opp] = Some(i as u16);
+            } else if had_mark {
                 kestrel_engine::game::place_known_first_char(
                     &mut out,
                     db(),
@@ -3341,6 +3345,74 @@ mod tests {
                     .unwrap_or(false);
                 assert_eq!(p0, l == 0, "viewer {viewer} P0 L{l}");
                 assert!(!p1, "viewer {viewer} P1 L{l}");
+            }
+        }
+    }
+
+    #[test]
+    fn mask_hidden_open_known_first_follows_buffed_character() {
+        let a = deck_json("three-pigs.json");
+        let b = deck_json("king-arthur.json");
+        let mut g = Inner::new(1, &a, &b).unwrap();
+        g.mulligan(0, 0).unwrap();
+        g.mulligan(1, 0).unwrap();
+        let mouse = db().id("mouse").unwrap();
+        let musk = db().id("musketeer").unwrap();
+        let wolf = db().id("big-bad-wolf").unwrap();
+        g.state.players[1].hand = vec![
+            HandCard {
+                uid: g.state.alloc_uid(),
+                card: wolf,
+                cost_delta: 0,
+                temporary: false,
+                discard_before_combat: None,
+                muted: false,
+                paid_cost: 0,
+            },
+            HandCard {
+                uid: g.state.alloc_uid(),
+                card: wolf,
+                cost_delta: 0,
+                temporary: false,
+                discard_before_combat: None,
+                muted: false,
+                paid_cost: 0,
+            },
+        ];
+        g.state.players[1].deck = vec![mouse, musk, musk];
+        g.state.deck_delta[1] = vec![(2, 2), (0, 0), (0, 0)];
+        g.state.deck_muted[1] = vec![false; 3];
+        g.state.known_first_char[1] = Some(0);
+        for seed in 1u64..=40 {
+            let out = mask_hidden_with(&g.state, 0, seed, DeckInfo::Open);
+            match out.known_first_char[1] {
+                None => {}
+                Some(i) => {
+                    let i = i as usize;
+                    assert!(
+                        i < out.players[1].deck.len(),
+                        "seed {seed}: mark {i} past deck"
+                    );
+                    let card = db().card(out.players[1].deck[i]);
+                    assert_eq!(
+                        card.kind,
+                        kestrel_engine::card::Kind::Unit,
+                        "seed {seed}: mark must be a character"
+                    );
+                    let d = out.deck_delta[1].get(i).copied().unwrap_or((0, 0));
+                    assert_eq!(
+                        d, (2, 2),
+                        "seed {seed}: mark must sit on the buffed card, got {d:?}"
+                    );
+                    let n_buff = out.deck_delta[1]
+                        .iter()
+                        .filter(|&&x| x == (2, 2))
+                        .count();
+                    assert_eq!(
+                        n_buff, 1,
+                        "seed {seed}: place-anew must not leave a second +2/+2"
+                    );
+                }
             }
         }
     }

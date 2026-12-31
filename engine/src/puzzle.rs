@@ -185,6 +185,7 @@ pub fn reply_world(db: &CardDb, st: &State, seat: usize, reply: &Reply) -> Resul
         // Per-card deck buffs are stored by deck position, which no longer applies.
         out.deck_delta[opp].clear();
         out.deck_muted[opp].clear();
+        out.known_first_char[opp] = None;
         out.hand_deltas.retain(|(uid, _, _)| !swapped.contains(uid));
     }
     out.rng = Rng::new(reply.seed);

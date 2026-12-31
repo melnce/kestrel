@@ -2148,3 +2148,52 @@ fn davy_determinize_closed_hides_which_character() {
         assert_eq!(sa.deck_delta[0], sb.deck_delta[0], "seed {seed}: own buff");
     }
 }
+
+fn assert_mark_on_buff_or_none(st: &State, p: usize) {
+    match st.known_first_char[p] {
+        None => {}
+        Some(i) => {
+            let i = i as usize;
+            assert!(
+                i < st.players[p].deck.len(),
+                "known_first_char {i} is past deck {}",
+                st.players[p].deck.len()
+            );
+            let d = st.deck_delta[p].get(i).copied().unwrap_or((0, 0));
+            assert_eq!(
+                d, (2, 2),
+                "mark must sit on the buffed character, got {d:?} at {i}"
+            );
+        }
+    }
+}
+
+/// Rebuilding the opponent deck in a puzzle reply must not leave a stale mark.
+#[test]
+fn puzzle_reply_world_clears_known_first_char() {
+    let db = load_sets();
+    let mouse = cid(&db, "mouse");
+    let musk = cid(&db, "musketeer");
+    let axe = cid(&db, "axe-throw");
+    let palace = cid(&db, "mind-palace");
+    let mut st = board(&db);
+    st.players[1].hand.clear();
+    into_hand(&mut st, 1, mouse);
+    into_hand(&mut st, 1, musk);
+    st.players[1].deck = vec![axe, palace];
+    st.deck_delta[1] = vec![(2, 2), (0, 0)];
+    st.deck_muted[1] = vec![false, false];
+    st.known_first_char[1] = Some(0);
+    let reply = kestrel_engine::puzzle::Reply {
+        hand: vec!["axe-throw".into(), "mind-palace".into()],
+        seed: 7,
+        plan: vec![],
+    };
+    let out = kestrel_engine::puzzle::reply_world(&db, &st, 0, &reply).expect("reply");
+    assert!(
+        out.known_first_char[1].is_none(),
+        "new pool: mark must clear with the per-index deltas"
+    );
+    assert!(out.deck_delta[1].is_empty());
+    assert_mark_on_buff_or_none(&out, 1);
+}

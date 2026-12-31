@@ -1159,6 +1159,13 @@ fn sort_own_deck(st: &mut State, me: usize) {
     if let Some(m) = muted {
         st.deck_muted[me] = m;
     }
+    if let Some(old) = st.known_first_char[me] {
+        if let Some(new_i) = order.iter().position(|&i| i == old as usize) {
+            st.known_first_char[me] = Some(new_i as u16);
+        } else {
+            st.known_first_char[me] = None;
+        }
+    }
 }
 
 impl Policy for MatrixPolicy {
@@ -4293,5 +4300,44 @@ mod tests {
         assert_ne!(me_mask, opp_mask, "seed {seed}");
         assert_eq!(got, me_mask);
         println!("mull sabotage-sensitive seed {seed}: me={me_mask} opp={opp_mask} policy={got}");
+    }
+
+    #[test]
+    fn sort_own_deck_keeps_known_first_on_the_buffed_card() {
+        use crate::game::{self, Setup};
+
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
+        let db = crate::db::CardDb::load_dir(&dir).unwrap();
+        let mouse = db.id("mouse").unwrap();
+        let musk = db.id("musketeer").unwrap();
+        let spell = db.id("axe-throw").unwrap();
+        let well = db.loc_id("loc-the-well").unwrap();
+        let filler = vec![musk; 25];
+        let mut st = game::new_game(
+            &db,
+            &Setup {
+                decks: [filler.clone(), filler],
+                location_pool: vec![well; 3],
+                seed: 1,
+            },
+        );
+        game::mulligan(&db, &mut st, 0, 0);
+        game::mulligan(&db, &mut st, 1, 0);
+        let mut cards = vec![musk, mouse, spell];
+        cards.sort_unstable();
+        cards.reverse();
+        st.players[0].deck = cards.clone();
+        st.deck_delta[0] = vec![(0, 0); 3];
+        st.deck_muted[0] = vec![false; 3];
+        let unit_i = cards
+            .iter()
+            .position(|&c| c == mouse)
+            .expect("mouse in deck");
+        st.known_first_char[0] = Some(unit_i as u16);
+        st.deck_delta[0][unit_i] = (2, 2);
+        sort_own_deck(&mut st, 0);
+        let m = st.known_first_char[0].expect("mark survives reorder") as usize;
+        assert_eq!(st.players[0].deck[m], mouse, "mark follows the card");
+        assert_eq!(st.deck_delta[0][m], (2, 2), "buff stays on the marked card");
     }
 }
