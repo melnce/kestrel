@@ -407,23 +407,31 @@
      "as": "a"
     },
     {
-     "op": "damage",
-     "source": {
-      "pick": "bound",
-      "ref": "a"
+     "op": "if",
+     "cond": {
+      "is": "targetSurvived"
      },
-     "target": {
-      "pick": "across",
-      "side": "enemy",
-      "of": "character"
-     },
-     "amount": {
-      "stat": "power",
-      "of": {
-       "pick": "bound",
-       "ref": "a"
+     "then": [
+      {
+       "op": "damage",
+       "source": {
+        "pick": "bound",
+        "ref": "a"
+       },
+       "target": {
+        "pick": "across",
+        "side": "enemy",
+        "of": "character"
+       },
+       "amount": {
+        "stat": "power",
+        "of": {
+         "pick": "bound",
+         "ref": "a"
+        }
+       }
       }
-     }
+     ]
     }
    ]
   }

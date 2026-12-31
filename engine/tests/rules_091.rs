@@ -657,3 +657,56 @@ fn trash_for_treasure_draws_only_if_destroyed() {
         "Dark Omen already destroyed the ally; Trash draws nothing"
     );
 }
+
+/// Item 9: Dragon's Breath — if 1 damage kills the ally, no second hit.
+#[test]
+fn dragons_breath_no_second_hit_if_ally_dies() {
+    let db = load_sets();
+    assert_supported(&db, "dragons-breath");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "mouse");
+    put_named(&db, &mut st, 1, 0, 0, "paul-bunyan");
+    st.board[0][0][0].as_mut().unwrap().traits.stun = true;
+    st.board[1][0][0].as_mut().unwrap().traits.stun = true;
+    let h = into_hand(&mut st, 0, cid(&db, "dragons-breath"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(h, vec![char_at(0, 0, 0)])],
+        &[],
+    );
+    assert!(st.board[0][0][0].is_none(), "mouse dies to 1 damage");
+    assert_eq!(
+        unit(&st, 1, 0, 0).damage,
+        0,
+        "no second hit from a dead ally"
+    );
+}
+
+/// Item 9: if the ally survives, it hits with current Power (when-damaged buffs count).
+#[test]
+fn dragons_breath_surviving_ally_hits_with_current_power() {
+    let db = load_sets();
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "eeyore"); // 3/5, +3⚔️ when damaged
+    put_named(&db, &mut st, 1, 0, 0, "paul-bunyan");
+    st.board[0][0][0].as_mut().unwrap().traits.stun = true;
+    st.board[1][0][0].as_mut().unwrap().traits.stun = true;
+    let h = into_hand(&mut st, 0, cid(&db, "dragons-breath"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(h, vec![char_at(0, 0, 0)])],
+        &[],
+    );
+    assert_eq!(unit(&st, 0, 0, 0).damage, 1);
+    assert_eq!(
+        unit(&st, 1, 0, 0).damage,
+        6,
+        "Eeyore hits with 3+3 after When I'm damaged"
+    );
+}
