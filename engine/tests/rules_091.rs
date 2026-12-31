@@ -710,3 +710,23 @@ fn dragons_breath_surviving_ally_hits_with_current_power() {
         "Eeyore hits with 3+3 after When I'm damaged"
     );
 }
+
+/// Item 10: Boogeyman — equal lowest Power, lowest Health dies; then random.
+#[test]
+fn boogeyman_equal_power_lowest_health_dies() {
+    let db = load_sets();
+    assert_supported(&db, "boogeyman");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 1, "mouse");
+    put_named(&db, &mut st, 0, 0, 2, "mouse");
+    st.board[0][0][2].as_mut().unwrap().health = 3;
+    stun_blockers(&db, &mut st);
+    let h = into_hand(&mut st, 0, cid(&db, "boogeyman"));
+    resolve(&db, &mut st, &[play_unit(h, 0, 0)], &[]);
+    assert!(
+        st.board[0][0][1].is_none(),
+        "1-health mouse dies on the Power tie"
+    );
+    assert_eq!(unit(&st, 0, 0, 2).health, 3, "3-health mouse lives");
+}

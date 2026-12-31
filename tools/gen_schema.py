@@ -61,7 +61,7 @@ SELECTOR = obj({
         "chosen",          # the player chooses at plan time (target)
         "random",          # uniform among matches
         "all",             # every match
-        "lowest", "highest",  # by `by`, ties broken at random
+        "lowest", "highest",  # by `by`; Boogeyman lowest power then health
         "bound",           # a value bound earlier with `as`
         "eventSubject",    # the card/barrier the trigger's event is about
         "rightmost", "leftmost",  # hand order

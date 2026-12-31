@@ -3796,7 +3796,31 @@ fn select(db: &CardDb, st: &mut State, sel: &Selector, ctx: &mut Ctx) -> Vec<Ref
                     });
                     let best = if sel.pick == Pick::Lowest { keys.iter().min().copied() } else { keys.iter().max().copied() };
                     let Some(best) = best else { return Vec::new() };
-                    let ties: Vec<Ref> = v.iter().copied().zip(keys.iter()).filter(|(_, k)| **k == best).map(|(r, _)| r).collect();
+                    let mut ties: Vec<Ref> = v.iter().copied().zip(keys.iter()).filter(|(_, k)| **k == best).map(|(r, _)| r).collect();
+                    // Boogeyman: equal lowest Power → lowest remaining Health, then random.
+                    // Quasimodo (hand lowest cost) and Highest / allExceptHighest unchanged.
+                    if !LEGACY_RULES_091A
+                        && sel.pick == Pick::Lowest
+                        && sel.by.as_deref() != Some("cost")
+                        && ties.len() > 1
+                    {
+                        let hp: Vec<i32> = with_view(db, st, |view| {
+                            ties.iter()
+                                .map(|r| match r {
+                                    Ref::Unit(q, l, s) => remaining_from(view, st, *q, *l, *s),
+                                    _ => i32::MAX,
+                                })
+                                .collect()
+                        });
+                        if let Some(&lo) = hp.iter().min() {
+                            ties = ties
+                                .into_iter()
+                                .zip(hp)
+                                .filter(|(_, h)| *h == lo)
+                                .map(|(r, _)| r)
+                                .collect();
+                        }
+                    }
                     let i = st.rng.below(ties.len());
                     vec![ties[i]]
                 }
