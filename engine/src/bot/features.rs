@@ -498,6 +498,13 @@ fn walk_effect(e: &Effect, on_trig: &mut impl FnMut(&Trigger), on_eff: &mut impl
             }
         }
         Effect::Emblem { ability, .. } => walk_ability(ability, on_trig, on_eff),
+        Effect::Destroy { then, .. } => {
+            if let Some(t) = then {
+                for x in t {
+                    walk_effect(x, on_trig, on_eff);
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -675,9 +682,14 @@ fn fill_effect(acc: &mut Acc, e: &Effect) {
             }
             fill_amount(acc, amount, "op_damage_amt", 10.0);
         }
-        Effect::Destroy { target, .. } => {
+        Effect::Destroy { target, then, .. } => {
             acc.one("op_destroy");
             fill_sel(acc, target);
+            if let Some(t) = then {
+                for x in t {
+                    fill_effect(acc, x);
+                }
+            }
         }
         Effect::Heal { target, amount } => {
             acc.one("op_heal");

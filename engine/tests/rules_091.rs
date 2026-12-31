@@ -614,3 +614,46 @@ fn overloaded_circuit_both_full_at_reveal() {
     assert_eq!(hp(&st, 0, 1), 15);
     assert_eq!(hp(&st, 1, 1), 15);
 }
+
+/// Item 8: Trash for Treasure draws 2 only if a character was actually destroyed.
+#[test]
+fn trash_for_treasure_draws_only_if_destroyed() {
+    let db = load_sets();
+    assert_supported(&db, "trash-for-treasure");
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "mouse");
+    let deck0 = st.players[0].deck.len();
+    let h = into_hand(&mut st, 0, cid(&db, "trash-for-treasure"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[play_spell(h, vec![char_at(0, 0, 0)])],
+        &[],
+    );
+    assert!(st.board[0][0][0].is_none());
+    assert_eq!(st.players[0].deck.len(), deck0 - 3, "drew 2 plus round-2 draw");
+
+    let mut st = board(&db);
+    st.players[0].mana = 10;
+    put_named(&db, &mut st, 0, 0, 0, "mouse");
+    let deck0 = st.players[0].deck.len();
+    let omen = into_hand(&mut st, 0, cid(&db, "dark-omen"));
+    let h = into_hand(&mut st, 0, cid(&db, "trash-for-treasure"));
+    stun_blockers(&db, &mut st);
+    resolve(
+        &db,
+        &mut st,
+        &[
+            play_spell(omen, vec![char_at(0, 0, 0)]),
+            play_spell(h, vec![char_at(0, 0, 0)]),
+        ],
+        &[],
+    );
+    assert_eq!(
+        st.players[0].deck.len(),
+        deck0 - 1,
+        "Dark Omen already destroyed the ally; Trash draws nothing"
+    );
+}

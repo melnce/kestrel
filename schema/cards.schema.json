@@ -637,6 +637,12 @@
       "target": {
        "$ref": "#/$defs/Selector"
       },
+      "then": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/Effect"
+       }
+      },
       "printed": {
        "type": "string",
        "minLength": 1

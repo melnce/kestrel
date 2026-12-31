@@ -4202,11 +4202,13 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
             }
             check_outcome(st);
         }
-        Effect::Destroy { target, bind } => {
+        Effect::Destroy { target, bind, then } => {
+            let mut hit = false;
             for r in select(db, st, target, ctx) {
                 if let Ref::Unit(q, l, s) = r {
                     if let Some(u) = st.board[q][l][s].as_mut() {
                         u.doomed = true;
+                        hit = true;
                         if let Some(b) = bind {
                             // Snapshot the card and space now: later ops in this
                             // list (A74) must not pick up a Rebirth replacement.
@@ -4217,6 +4219,14 @@ fn apply(db: &CardDb, st: &mut State, e: &Effect, ctx: &mut Ctx) {
                         ctx.loc = Some(l);
                         ctx.space = Some(s);
                     }
+                }
+            }
+            if let Some(then) = then {
+                if hit || LEGACY_RULES_091A {
+                    if hit && any_doomed(st) {
+                        settle(db, st);
+                    }
+                    run(db, st, then.as_slice(), ctx);
                 }
             }
         }

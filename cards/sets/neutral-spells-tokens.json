@@ -1666,11 +1666,13 @@
       "side": "ally",
       "of": "character",
       "scope": "everywhere"
-     }
-    },
-    {
-     "op": "draw",
-     "count": 2
+     },
+     "then": [
+      {
+       "op": "draw",
+       "count": 2
+      }
+     ]
     }
    ]
   }

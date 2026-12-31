@@ -580,7 +580,7 @@ fn walk_effect(v: &Value) -> Option<String> {
     // `printed` / `as` are schema-wide optionals on every effect.
     let extra: &[&str] = match op {
         "damage" => &["target", "amount", "source"],
-        "destroy" => &["target"],
+        "destroy" => &["target", "then"],
         "heal" => &["target", "amount"],
         "buff" => &["target", "power", "health", "powerAmount", "healthAmount", "multiplyPower", "until"],
         "grant" => &["target", "traits", "until", "randomOf", "amongMissing"],

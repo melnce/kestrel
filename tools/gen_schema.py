@@ -101,7 +101,8 @@ E = lambda op, props=None, req=(): tagged("op", op, {**(props or {}), "printed":
 
 EFFECTS = [
     E("damage", {"target": ref("Selector"), "amount": ref("Amount"), "source": ref("Selector")}, ["target", "amount"]),
-    E("destroy", {"target": ref("Selector")}, ["target"]),
+    E("destroy", {"target": ref("Selector"),
+                  "then": {"type": "array", "items": ref("Effect")}}, ["target"]),
     E("heal", {"target": ref("Selector"), "amount": {"oneOf": [ref("Amount"), {"const": "all"}]}}, ["target", "amount"]),
     E("buff", {"target": ref("Selector"), "power": INT, "health": INT,
                "powerAmount": ref("Amount"), "healthAmount": ref("Amount"),

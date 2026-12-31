@@ -629,6 +629,7 @@ fn walk_generated_effects(effects: &[Effect], names: &mut std::collections::Hash
                 walk_generated_effects(effects, names);
             }
             Effect::Emblem { ability, .. } => walk_generated_ability(ability, names),
+            Effect::Destroy { then: Some(t), .. } => walk_generated_effects(t, names),
             _ => {}
         }
     }

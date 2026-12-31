@@ -147,6 +147,7 @@ There is no round cap; a planning timer exists but does not bind the bot. [C]
 10.45 **Big Billy Goat Gruff** is a 7-cost 8⚔️/3❤️ Neutral token; not deckable; vanishes when it dies or is discarded (no graveyard card); a return to hand puts it in hand (A71). Same prevent-Defender-damage static as Li'l Billy. On Reveal destroys all enemies with Defender at its location, including Defender granted by a static (Don Quixote). Allies with Defender are not destroyed. [A68]
 10.46 **Lady of the Lake** "When you play a Good character, give it Defender" does not grant Defender to herself when she is played. Other Good characters you play still get it. [A77] [game data 0.9.1]
 10.47 **On Kill** (`event: kill` on a character, Huntsman) runs only if the killer is still alive (more than 0 Health) when the trigger would run after the damage exchange. Simultaneous both-die: no On Kill. No location uses this event. [A78] [game data 0.9.1]
+10.48 **Trash for Treasure** draws 2 only if a character was actually destroyed. [A82] [game data 0.9.1]
 
 ## Open questions
 
@@ -235,3 +236,4 @@ The engine code marks each assumption with its id (A1, A2, ...), so changing one
 | A79 | Repeated On Reveal chosen target | the repeat restores the original target list; legality is re-checked (dead / left / filter miss = nothing). Spell repeats already clone play targets [game data 0.9.1] |
 | A80 | Random empty space | one uniform draw over all empty (location, space) pairs of allowed locations; several summons redraw; `here`/`each` unchanged. Move `anotherLocation` already uniform over other locations' empty spaces [game data 0.9.1] |
 | A81 | Trample × damage multiplier | overflow is not multiplied a second time; unblocked barrier hits still doubled once [game data 0.9.1] |
+| A82 | Trash for Treasure | draws 2 only if a character was actually destroyed [game data 0.9.1] |
