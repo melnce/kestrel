@@ -143,6 +143,10 @@ pub struct Setup {
 /// Used only to prove old goldens locally; keep false in committed code.
 const UNIFORM_LOCATION_DRAW: bool = false;
 
+/// When true, batch-A 0.9.1 card-rule fixes are off (pre-batch-A goldens).
+/// Used only to prove old goldens locally; keep false in committed code.
+const LEGACY_RULES_091A: bool = false;
+
 /// Common, rare, veryRare, ultraRare. Unknown rarity uses the common bucket. [A76]
 const RARITY_WEIGHTS: [u32; 4] = [530, 400, 60, 10];
 
@@ -429,6 +433,7 @@ pub fn new_game(db: &CardDb, setup: &Setup) -> State {
         moves_this_game: [0; 2],
         played_this_round: [[false; LOCATIONS]; 2],
         played_chars_this_round: Vec::new(),
+        planned_here: [[false; LOCATIONS]; 2],
         any_moved_this_round: false,
         returned_to_hand_this_game: 0,
         discarded_this_round: 0,
@@ -1521,6 +1526,7 @@ fn begin_round(db: &CardDb, st: &mut State) {
     st.round += 1;
     st.played_this_round = [[false; LOCATIONS]; 2];
     st.played_chars_this_round.clear();
+    st.planned_here = [[false; LOCATIONS]; 2];
     st.any_moved_this_round = false;
     st.discarded_this_round = 0;
     st.once_per_round.clear();
@@ -1851,6 +1857,7 @@ fn resolve_round_inner(db: &CardDb, st: &mut State, plans: [&Plan; 2], mut steps
     ];
     place_face_down_plans(st, &checked);
     set_aside_planned(db, st, &checked);
+    snapshot_planned_here(st, &checked);
     AFTER_SET_ASIDE.with(|s| {
         if let Some(f) = *s.borrow() {
             f(st);
@@ -1945,6 +1952,23 @@ fn place_face_down_plans(st: &mut State, plans: &[Plan; 2]) {
             if let Play::Unit { hand, l, s, .. } = play {
                 seq = seq.saturating_add(1);
                 st.occupy_face_down(p, *l as usize, *s as usize, *hand, seq);
+            }
+        }
+    }
+}
+
+/// Per-player, per-location snapshot of accepted planned Unit plays (not Moves).
+/// Little John / Sherlock / Watson read this; a later Jabberwock pull or death
+/// does not unset it. [game data 0.9.1]
+fn snapshot_planned_here(st: &mut State, plans: &[Plan; 2]) {
+    st.planned_here = [[false; LOCATIONS]; 2];
+    if LEGACY_RULES_091A {
+        return;
+    }
+    for p in 0..2 {
+        for play in &plans[p] {
+            if let Play::Unit { l, .. } = play {
+                st.planned_here[p][*l as usize] = true;
             }
         }
     }
@@ -4033,17 +4057,27 @@ fn cond_ok(db: &CardDb, st: &mut State, cond: &Condition, ctx: &mut Ctx) -> bool
         Condition::AnyMovedThisRound => st.any_moved_this_round,
         Condition::EnemyPlayedHereThisRound => {
             let Some(l) = ctx.loc else { return false };
-            st.played_this_round[1 - ctx.player][l]
+            if LEGACY_RULES_091A {
+                st.played_this_round[1 - ctx.player][l]
+            } else {
+                st.planned_here[1 - ctx.player][l]
+            }
         }
         Condition::EnemyPlayedHerePresent => {
             let Some(l) = ctx.loc else { return false };
             let enemy = 1 - ctx.player;
-            if st.face_down[enemy][l].iter().any(|&x| x) {
-                return true;
+            if LEGACY_RULES_091A {
+                if st.face_down[enemy][l].iter().any(|&x| x) {
+                    return true;
+                }
+                st.played_chars_this_round.iter().any(|&(uid, owner, loc)| {
+                    owner as usize == enemy && loc as usize == l && st.find_uid(uid).is_some()
+                })
+            } else {
+                // [game data 0.9.1] same snapshot as Little John / Watson: the
+                // enemy need not still be on the board (A50).
+                st.planned_here[enemy][l]
             }
-            st.played_chars_this_round.iter().any(|&(uid, owner, loc)| {
-                owner as usize == enemy && loc as usize == l && st.find_uid(uid).is_some()
-            })
         }
         Condition::DidNotPlayHereThisRound { player } => {
             let Some(l) = ctx.loc else { return false };

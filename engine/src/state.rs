@@ -192,6 +192,11 @@ pub struct State {
     /// Characters played from hand this round, in play order (A7): (uid, owner, loc).
     #[serde(default)]
     pub played_chars_this_round: Vec<(Uid, u8, u8)>,
+    /// Start-of-reveal snapshot: an accepted planned Unit play of this player
+    /// targeted this location. A Move is not a play. Face-down, dead, moved, or
+    /// Jabberwock-pulled enemies still count. [game data 0.9.1]
+    #[serde(default)]
+    pub planned_here: [[bool; LOCATIONS]; 2],
     /// Any character moved this round (Moriarty). Survives the mover leaving play.
     #[serde(default)]
     pub any_moved_this_round: bool,
@@ -421,6 +426,7 @@ impl State {
             moves_this_game,
             played_this_round,
             played_chars_this_round,
+            planned_here,
             any_moved_this_round,
             returned_to_hand_this_game,
             discarded_this_round,
@@ -458,6 +464,7 @@ impl State {
         self.played_this_round = *played_this_round;
         self.played_chars_this_round
             .clone_from(played_chars_this_round);
+        self.planned_here = *planned_here;
         self.any_moved_this_round = *any_moved_this_round;
         self.returned_to_hand_this_game = *returned_to_hand_this_game;
         self.discarded_this_round = *discarded_this_round;

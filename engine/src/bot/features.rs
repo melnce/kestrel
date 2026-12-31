@@ -640,6 +640,11 @@ fn fill_cond(acc: &mut Acc, c: &Condition) {
         }
         Condition::WinningHere | Condition::LosingHere => acc.one("cond_winning_here"),
         Condition::AnyMovedThisRound => acc.one("cond_exists"),
+        // Little John (`EnemyPlayedHereThisRound`), Sherlock (`EnemyPlayedHerePresent`),
+        // and Watson (ThisRound, negated) all map to the same slot. After the
+        // 0.9.1 snapshot they still emit `cond_enemy_played_here` in this order;
+        // vocab and layout are unchanged. Runtime now reads `State.planned_here`
+        // instead of revealed-only `played_this_round` / still-present units.
         Condition::EnemyPlayedHereThisRound
         | Condition::EnemyPlayedHerePresent
         | Condition::DidNotPlayHereThisRound { .. } => {
