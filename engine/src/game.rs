@@ -391,10 +391,15 @@ fn without_abilities(db: &CardDb, u: &Unit, abilities_removed: bool) -> bool {
 
 pub fn matches_filter(db: &CardDb, st: &State, u: &Unit, f: Option<&Filter>, self_uid: Option<Uid>) -> bool {
     let pos = st.find_uid(u.uid);
-    let stripped = pos
-        .map(|(p, l, s)| u.muted || unit_silenced(db, st, p, l, s))
-        .unwrap_or(u.muted);
-    matches_filter_inner(db, u, f, self_uid, true, pos.map(|(p, l, s)| (st, p, l, s)), stripped)
+    matches_filter_inner(
+        db,
+        u,
+        f,
+        self_uid,
+        true,
+        pos.map(|(p, l, s)| (st, p, l, s)),
+        u.muted,
+    )
 }
 
 fn matches_filter_inner<'a>(
@@ -413,8 +418,17 @@ fn matches_filter_inner<'a>(
     if !card_filter_opts(db, u.card, f, effective.is_none(), None, true) {
         return false;
     }
-    if f.no_abilities == Some(true) && !without_abilities(db, u, abilities_removed) {
-        return false;
+    if f.no_abilities == Some(true) {
+        // `unit_silenced` walks the static overlay; only Old Woman's Shoe
+        // (and similar `noAbilities` filters) need it. Computing it on every
+        // filter match made live search ~10% slower than main.
+        let stripped = match effective {
+            Some((st, p, l, s)) => u.muted || unit_silenced(db, st, p, l, s),
+            None => abilities_removed,
+        };
+        if !without_abilities(db, u, stripped) {
+            return false;
+        }
     }
     if f.other == Some(true) && self_uid == Some(u.uid) {
         // Lady of the Lake's played filter is `other: true` (she does not
