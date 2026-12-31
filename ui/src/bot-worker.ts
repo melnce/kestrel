@@ -2,6 +2,7 @@ import init, {
   Game,
   parTakeBatchStats,
   setParHooks,
+  setSearchOmown,
   setSearchOppm,
   setSearchPar,
   setSearchSkipTop2,
@@ -36,6 +37,7 @@ type BotRequest = {
   top2?: boolean;
   top2Off?: boolean;
   oppm?: number;
+  omown?: number;
   forceOff?: boolean;
   blockHelpers?: boolean;
   hangWorlds?: boolean;
@@ -104,6 +106,7 @@ let logged = false;
 let large = false;
 let top2 = false;
 let oppm = -1;
+let omown = -1;
 let hooksOn = false;
 let queue: Promise<void> = Promise.resolve();
 let lastWait: (() => Float32Array | null) | null = null;
@@ -185,6 +188,7 @@ function terminateHelpers(): void {
   setSearchPar(0, large, false);
   setSearchTop2(top2);
   setSearchOppm(oppm);
+  setSearchOmown(omown);
 }
 
 function failPool(reason: string): void {
@@ -482,12 +486,14 @@ async function ensureHelpers(want: number, block: boolean, consumeInline: boolea
     setSearchPar(0, large, false);
     setSearchTop2(top2);
     setSearchOppm(oppm);
+    setSearchOmown(omown);
     return 0;
   }
   if (helpers.length === want && helpers.every((h) => !h._dead)) {
     setSearchPar(want, large, true);
     setSearchTop2(top2);
     setSearchOppm(oppm);
+    setSearchOmown(omown);
     installHooks();
     mode = "par";
     return want;
@@ -538,6 +544,7 @@ async function ensureHelpers(want: number, block: boolean, consumeInline: boolea
   setSearchPar(want, large, true);
   setSearchTop2(top2);
   setSearchOppm(oppm);
+  setSearchOmown(omown);
   installHooks();
   return want;
 }
@@ -607,8 +614,13 @@ workerScope.onmessage = (ev: MessageEvent<BotRequest>) => {
         typeof req.oppm === "number" && Number.isFinite(req.oppm) && req.oppm >= 0 && req.oppm <= 100
           ? Math.floor(req.oppm)
           : -1;
+      omown =
+        typeof req.omown === "number" && Number.isFinite(req.omown) && (req.omown === 0 || req.omown === 1)
+          ? req.omown
+          : -1;
       setSearchTop2(top2);
       setSearchOppm(oppm);
+      setSearchOmown(omown);
       testHangWorlds = !!req.hangWorlds;
       testFailWorlds = !!req.failWorlds;
       testHangOm = !!req.hangOm;

@@ -7,10 +7,10 @@ use js_sys::{Float32Array, Function, Uint8Array};
 use kestrel_engine::bot::{
     decode_jobs, decode_leaf_jobs, decode_om_jobs, decode_prediction, decode_worlds, encode_jobs,
     encode_leaf_jobs, encode_om_jobs, encode_prediction, encode_worlds, encoded_intern_len,
-    leaf_subsearch_value,
-    leaf_value, payoff_me, predict_one, predict_opp_inline, resolve_leaf_state, score_jobs_inline,
-    score_leaves_inline, EvalWeights, LeafJobsBlob, LeafSearchCtx, LeafSearchJob, OppJobsBlob,
-    OppModelCtx, OppModelJob, OppPrediction, PairScorer, ScoreCtx, ScoreJob, WorldsBlob,
+    leaf_subsearch_value, leaf_value, payoff_me, predict_one, predict_opp_inline,
+    resolve_leaf_state, score_jobs_inline, score_leaves_inline, EvalWeights, LeafJobsBlob,
+    LeafSearchCtx, LeafSearchJob, OppJobsBlob, OppModelCtx, OppModelJob, OppPrediction, PairScorer,
+    ScoreCtx, ScoreJob, WorldsBlob,
 };
 use kestrel_engine::plan::Plan;
 use kestrel_engine::state::{Phase, State};
@@ -30,6 +30,7 @@ thread_local! {
     static TOP2: Cell<bool> = const { Cell::new(false) };
     static SKIP_TOP2: Cell<bool> = const { Cell::new(false) };
     static OPPM: Cell<i32> = const { Cell::new(-1) };
+    static OMOWN: Cell<i32> = const { Cell::new(-1) };
     static ENABLED: Cell<bool> = const { Cell::new(false) };
     static BEGIN: RefCell<Option<Function>> = const { RefCell::new(None) };
     static START: RefCell<Option<Function>> = const { RefCell::new(None) };
@@ -87,6 +88,16 @@ pub fn oppm_requested() -> Option<u32> {
     }
 }
 
+/// `Some(0|1)` when `?omown=` was set; `None` leaves strongest opts unchanged.
+pub fn omown_requested() -> Option<u32> {
+    let v = OMOWN.with(|c| c.get());
+    if v == 0 || v == 1 {
+        Some(v as u32)
+    } else {
+        None
+    }
+}
+
 pub fn par_active() -> bool {
     ENABLED.with(|c| c.get()) && helpers() > 0
 }
@@ -120,6 +131,12 @@ pub fn set_search_skip_top2(skip: bool) {
 #[wasm_bindgen(js_name = setSearchOppm)]
 pub fn set_search_oppm(percent: i32) {
     OPPM.with(|c| c.set(percent));
+}
+
+/// `-1` clears the overlay; `0` strips `omown=`; `1` sets `omown=1`.
+#[wasm_bindgen(js_name = setSearchOmown)]
+pub fn set_search_omown(on: i32) {
+    OMOWN.with(|c| c.set(on));
 }
 
 /// JS hooks: begin(worldsU8) -> bool, start(jobsU8, nJobs) -> bool,

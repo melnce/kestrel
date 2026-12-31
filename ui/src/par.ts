@@ -46,6 +46,7 @@ export function parseParFlags(search: string): {
   top2: boolean;
   top2Off: boolean;
   oppm?: number;
+  omown?: number;
   forceOff: boolean;
   blockHelpers: boolean;
 } {
@@ -59,12 +60,19 @@ export function parseParFlags(search: string): {
     oppmNum != null && Number.isFinite(oppmNum) && oppmNum >= 0 && oppmNum <= 100
       ? Math.floor(oppmNum)
       : undefined;
+  const omownRaw = q.get("omown");
+  const omownNum = omownRaw != null ? Number(omownRaw) : undefined;
+  const omown =
+    omownNum != null && Number.isFinite(omownNum) && (omownNum === 0 || omownNum === 1)
+      ? omownNum
+      : undefined;
   return {
     helpers: helpers != null && Number.isFinite(helpers) ? helpers : undefined,
     large: q.get("bigsearch") === "1" || q.get("bigsearch") === "true",
     top2: top2Raw === "1" || top2Raw === "true",
     top2Off: top2Raw === "0" || top2Raw === "false",
     oppm,
+    omown,
     forceOff: q.get("par") === "0" || q.get("par") === "off",
     blockHelpers: q.get("par") === "block",
   };

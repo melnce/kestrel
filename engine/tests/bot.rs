@@ -268,24 +268,30 @@ fn matrix_oppm_does_not_peek() {
     let (db, decks, pool) = load();
     let me = 0;
     let opp = 1;
-    for oppm in [60u32, 100] {
-        for seed in 1u64..11 {
-            let st = opening(&db, decks.clone(), pool.clone(), seed);
-            let mut hidden = st.clone();
-            scramble_hidden(&mut hidden, opp, &pool, seed.wrapping_mul(17) + 3);
-            let opts = MatrixOptions::parse(&format!("oppm={oppm},oppw=1,oppc=4")).unwrap();
-            let mut a = test_matrix(1000 + seed);
-            a.deck_info = DeckInfo::Closed;
-            a.apply_options(&opts);
-            let mut b = test_matrix(1000 + seed);
-            b.deck_info = DeckInfo::Closed;
-            b.apply_options(&opts);
-            let pa = a.plan(&st, &db, me, &pool);
-            let mix_a = a.last_mix();
-            let pb = b.plan(&hidden, &db, me, &pool);
-            let mix_b = b.last_mix();
-            assert_eq!(pa, pb, "oppm={oppm} seed {seed}: plan peeked?");
-            assert_eq!(mix_a, mix_b, "oppm={oppm} seed {seed}: mix peeked?");
+    for extra in ["", ",omown=1"] {
+        for oppm in [60u32, 100] {
+            if extra.contains("omown") && oppm != 100 {
+                continue;
+            }
+            for seed in 1u64..11 {
+                let st = opening(&db, decks.clone(), pool.clone(), seed);
+                let mut hidden = st.clone();
+                scramble_hidden(&mut hidden, opp, &pool, seed.wrapping_mul(17) + 3);
+                let opts =
+                    MatrixOptions::parse(&format!("oppm={oppm},oppw=1,oppc=4{extra}")).unwrap();
+                let mut a = test_matrix(1000 + seed);
+                a.deck_info = DeckInfo::Closed;
+                a.apply_options(&opts);
+                let mut b = test_matrix(1000 + seed);
+                b.deck_info = DeckInfo::Closed;
+                b.apply_options(&opts);
+                let pa = a.plan(&st, &db, me, &pool);
+                let mix_a = a.last_mix();
+                let pb = b.plan(&hidden, &db, me, &pool);
+                let mix_b = b.last_mix();
+                assert_eq!(pa, pb, "oppm={oppm}{extra} seed {seed}: plan peeked?");
+                assert_eq!(mix_a, mix_b, "oppm={oppm}{extra} seed {seed}: mix peeked?");
+            }
         }
     }
 }
