@@ -367,6 +367,7 @@ mod tests {
         }
         g.state.played_chars_this_round.clear();
         g.state.played_this_round = [[false; LOCATIONS]; 2];
+        g.state.planned_here = [[false; LOCATIONS]; 2];
         let uid = g.state.alloc_uid();
         g.state.players[seat].hand = vec![HandCard {
             uid,

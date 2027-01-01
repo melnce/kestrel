@@ -192,6 +192,11 @@ pub struct State {
     /// Characters played from hand this round, in play order (A7): (uid, owner, loc).
     #[serde(default)]
     pub played_chars_this_round: Vec<(Uid, u8, u8)>,
+    /// Start-of-reveal snapshot: an accepted planned Unit play of this player
+    /// targeted this location. A Move is not a play. Face-down, dead, moved, or
+    /// Jabberwock-pulled enemies still count. [game data 0.9.1]
+    #[serde(default)]
+    pub planned_here: [[bool; LOCATIONS]; 2],
     /// Any character moved this round (Moriarty). Survives the mover leaving play.
     #[serde(default)]
     pub any_moved_this_round: bool,
@@ -228,12 +233,24 @@ pub struct State {
     /// Parallel to each player's deck: permanent mute (v0.9.1).
     #[serde(default)]
     pub deck_muted: [Vec<bool>; 2],
+    /// Deck index of the known first character (Davy Crockett). `None` until
+    /// a trigger picks one. Ends when that card leaves the deck or cards are
+    /// shuffled into it. The index is engine bookkeeping: views hide deck
+    /// order, and determinize re-samples which remaining character it is.
+    /// [A1] [game data 0.9.1]
+    #[serde(default)]
+    pub known_first_char: [Option<u16>; 2],
     /// Merlin's Prophecy: extra resolutions remaining for the next spell this round.
     #[serde(default)]
     pub repeat_next_spell: [u8; 2],
     /// Spells played from hand this round (Merlin's first-spell repeat).
     #[serde(default)]
     pub spells_this_round: [u8; 2],
+    /// Merlin uids that have already repeated a spell this round. A Merlin
+    /// that enters later is unmarked, so it still repeats the next spell.
+    /// [game data 0.9.1]
+    #[serde(default)]
+    pub repeat_first_spell_used: Vec<Uid>,
     /// Face-down planned characters during reveal: [player][location][space].
     /// `true` while that player's planned character waits face-down on the space;
     /// all false outside reveal. Public bools only — card identity is in
@@ -272,6 +289,13 @@ pub struct State {
     /// in views or snapshots — omitted from serialization like `known_hand`.
     #[serde(default, skip_serializing)]
     pub planned_aside: [Vec<HandCard>; 2],
+    /// Combat: queue On Kill until both hits of a simultaneous exchange land.
+    /// Empty at rest; omitted from snapshots.
+    #[serde(default, skip_serializing)]
+    pub pending_kills: Vec<(Uid, u32)>,
+    /// When true, `damage_unit` queues Kill instead of firing it.
+    #[serde(default, skip_serializing)]
+    pub defer_kills: bool,
 }
 
 impl State {
@@ -421,6 +445,7 @@ impl State {
             moves_this_game,
             played_this_round,
             played_chars_this_round,
+            planned_here,
             any_moved_this_round,
             returned_to_hand_this_game,
             discarded_this_round,
@@ -433,8 +458,10 @@ impl State {
             gy_muted,
             deck_delta,
             deck_muted,
+            known_first_char,
             repeat_next_spell,
             spells_this_round,
+            repeat_first_spell_used,
             face_down,
             face_down_hand,
             face_down_seq,
@@ -443,6 +470,8 @@ impl State {
             triggers,
             revealing,
             planned_aside,
+            pending_kills,
+            defer_kills,
         } = src;
         self.round = *round;
         self.priority = *priority;
@@ -458,6 +487,7 @@ impl State {
         self.played_this_round = *played_this_round;
         self.played_chars_this_round
             .clone_from(played_chars_this_round);
+        self.planned_here = *planned_here;
         self.any_moved_this_round = *any_moved_this_round;
         self.returned_to_hand_this_game = *returned_to_hand_this_game;
         self.discarded_this_round = *discarded_this_round;
@@ -474,8 +504,11 @@ impl State {
         self.deck_delta[1].clone_from(&deck_delta[1]);
         self.deck_muted[0].clone_from(&deck_muted[0]);
         self.deck_muted[1].clone_from(&deck_muted[1]);
+        self.known_first_char = *known_first_char;
         self.repeat_next_spell = *repeat_next_spell;
         self.spells_this_round = *spells_this_round;
+        self.repeat_first_spell_used
+            .clone_from(repeat_first_spell_used);
         self.face_down = *face_down;
         self.face_down_hand = *face_down_hand;
         self.face_down_seq = *face_down_seq;
@@ -487,6 +520,8 @@ impl State {
         self.revealing = *revealing;
         self.planned_aside[0].clone_from(&planned_aside[0]);
         self.planned_aside[1].clone_from(&planned_aside[1]);
+        self.pending_kills.clone_from(pending_kills);
+        self.defer_kills = *defer_kills;
     }
 }
 

@@ -191,6 +191,12 @@
         "printed": "When you play a character here, destroy it and deal damage equal to its power to the opponent's barrier.",
         "do": [
           {
+            "op": "destroy",
+            "target": {
+              "pick": "eventSubject"
+            }
+          },
+          {
             "op": "damage",
             "target": {
               "pick": "all",
@@ -203,12 +209,6 @@
               "of": {
                 "pick": "eventSubject"
               }
-            }
-          },
-          {
-            "op": "destroy",
-            "target": {
-              "pick": "eventSubject"
             }
           }
         ]

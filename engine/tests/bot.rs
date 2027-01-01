@@ -12,7 +12,7 @@ use kestrel_engine::bot::{
     MatrixOptions, MatrixPolicy, OppPrior, Policy, RandomPolicy, Solve, ValueNet,
     SAMPLE_OPPONENT_CALLS, SAMPLE_OPPONENT_PAD_EVENTS,
 };
-use kestrel_engine::card::{Effect, Of, Pick, Side};
+use kestrel_engine::card::{Effect, Kind, Of, Pick, Side};
 use kestrel_engine::db::{CardDb, CardId, LocId};
 use kestrel_engine::game::{self, Setup};
 use kestrel_engine::plan::{self, Play, Target};
@@ -294,6 +294,57 @@ fn matrix_oppm_does_not_peek() {
             }
         }
     }
+}
+
+/// Live strongest options (`docs/bot.md` STRONGEST_OPTS_TOP2) must not peek
+/// on a board that includes Little John / Sherlock / Watson (batch A item 1)
+/// and a Davy Crockett known-first-character mark (A12 / batch B item 23).
+#[test]
+fn live_opts_no_peek_little_john_sherlock_watson_davy() {
+    let (db, decks, pool) = load();
+    let me = 0;
+    let opp = 1;
+    let mut st = opening(&db, decks, pool.clone(), 11);
+    put_named(&db, &mut st, me, 0, 0, "little-john");
+    put_named(&db, &mut st, me, 1, 0, "sherlock");
+    put_named(&db, &mut st, me, 2, 0, "watson");
+    put_named(&db, &mut st, me, 0, 1, "davy-crockett");
+    let chars: Vec<usize> = st.players[me]
+        .deck
+        .iter()
+        .enumerate()
+        .filter(|(_, &c)| db.card(c).kind == Kind::Unit)
+        .map(|(i, _)| i)
+        .collect();
+    assert!(!chars.is_empty(), "need a character in the deck to mark");
+    let mark = chars[0];
+    st.known_first_char[me] = Some(mark as u16);
+    if mark >= st.deck_delta[me].len() {
+        st.deck_delta[me].resize(st.players[me].deck.len(), (0, 0));
+    }
+    st.deck_delta[me][mark] = (2, 2);
+    let mut hidden = st.clone();
+    scramble_hidden(&mut hidden, opp, &pool, 11 * 17 + 3);
+    let live = "oracle=2,worlds=64,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=64,top2sw=1,oppm=100,omown=1";
+    let opts = MatrixOptions::parse(live).unwrap();
+    let mut a = MatrixPolicy::new(42_001);
+    a.deterministic = true;
+    a.deck_info = DeckInfo::Closed;
+    a.apply_options(&opts);
+    let mut b = MatrixPolicy::new(42_001);
+    b.deterministic = true;
+    b.deck_info = DeckInfo::Closed;
+    b.apply_options(&opts);
+    let t0 = std::time::Instant::now();
+    let pa = a.plan(&st, &db, me, &pool);
+    let native_ms = t0.elapsed().as_millis();
+    eprintln!("live strongest native ms/move (A1/A12 board)={native_ms}");
+    let pb = b.plan(&hidden, &db, me, &pool);
+    assert_eq!(pa, pb, "live opts peeked? {pa:?} vs {pb:?}");
+    assert_eq!(a.last_mix(), b.last_mix(), "live opts mix peeked");
+    let va = a.last_value().expect("value");
+    let vb = b.last_value().expect("value");
+    assert_eq!(va.to_bits(), vb.to_bits(), "live opts value peeked {va} vs {vb}");
 }
 
 /// Permute unknown cards in `p`'s hand only. The seen set, deck, locations, and rng stay put.
@@ -2383,13 +2434,7 @@ fn deep_keeps_exact_terminal_leaf() {
 
 /// Replay the same mid-game recorder that produced
 /// `engine/tests/fixtures/matrix_defaults_main.txt`. Regenerated after
-/// a destroyed cost dies before the rest of its list (live client 2026-12-23)
-/// and again after A76 weighted location draws (game data 0.9.1).
-/// Uniform-draw proof (local `UNIFORM_LOCATION_DRAW = true`, not committed):
-/// **1 of 64 lines** drifted vs origin/main (`oracle=2 game=2 round=5` mix
-/// bits only; plans identical; `oracle=0` unchanged). Closed-prior worlds
-/// can sample Phantom/Blue Knight (alignment one-hots) and Forest. Committed
-/// fixture is the A76 remap.
+/// batches A+B 0.9.1 card rules (all 64 lines remapped).
 /// Closed search samples Jabberwock / Morgan from the card prior even when
 /// the pigs/arthur lists omit them, so mix
 /// bits move in games whose three locations are not Echo Cavern / Ashen
@@ -3019,6 +3064,14 @@ fn shuffle_deck(st: &mut State, p: usize, rng: &mut Rng) {
         }
         if i < st.deck_muted[p].len() && j < st.deck_muted[p].len() {
             st.deck_muted[p].swap(i, j);
+        }
+        if let Some(m) = st.known_first_char[p] {
+            let m = m as usize;
+            if m == i {
+                st.known_first_char[p] = Some(j as u16);
+            } else if m == j {
+                st.known_first_char[p] = Some(i as u16);
+            }
         }
     }
 }

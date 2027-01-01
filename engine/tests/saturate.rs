@@ -30,10 +30,97 @@ fn fixture_record() -> Record {
     serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
 }
 
+/// Stand-in for recorded game 437027280 after 9 rounds. That save now ends
+/// during round 9 under batch-A 0.9.1 (P0 wins); see
+/// `g437027280_record_still_loads_and_now_ends`. Same documented invariants:
+/// P1, priority, Obliterate + 10 mana, an enemy 6 HP unshielded barrier, one
+/// enemy barrier already destroyed, vs-pass already a win.
 fn fixture_position() -> (CardDb, State, Vec<LocId>) {
     let db = load_db();
-    let rec = fixture_record();
-    let st = record::replay(&db, &rec, FIXTURE_ROUNDS).unwrap();
+    let well = db.loc_id("loc-the-well").unwrap();
+    let leg = db.id("king-arthur").unwrap();
+    let v = db.id("musketeer").unwrap();
+    let deck: Vec<CardId> = std::iter::once(leg)
+        .chain(std::iter::repeat(v).take(24))
+        .collect();
+    let mut st = game::new_game(
+        &db,
+        &Setup {
+            decks: [deck.clone(), deck],
+            location_pool: vec![well; 3],
+            seed: 7,
+        },
+    );
+    game::mulligan(&db, &mut st, 0, 0);
+    game::mulligan(&db, &mut st, 1, 0);
+    for p in 0..2 {
+        st.players[p].hand.clear();
+        st.players[p].graveyard.clear();
+        st.gy_delta[p].clear();
+        st.players[p].mana = 10;
+        st.players[p].max_mana = 10;
+        for l in 0..LOCATIONS {
+            for s in 0..SPACES {
+                st.board[p][l][s] = None;
+            }
+        }
+    }
+    st.round = 10;
+    st.phase = Phase::Plan;
+    st.priority = BOT as u8;
+    for loc in st.locations.iter_mut() {
+        loc.id = well;
+        loc.revealed = true;
+    }
+    let opp = 1 - BOT;
+    st.players[opp].destroyed = 1;
+    st.players[opp].barriers[0].hp = 6;
+    st.players[opp].barriers[0].shield = false;
+    let bun = db.id("paul-bunyan").unwrap();
+    let traits = db.card(bun).traits.clone();
+    let bun_hp = db.card(bun).health.max(1);
+    let bun_uid = st.alloc_uid();
+    st.board[BOT][0][0] = Some(Unit {
+        uid: bun_uid,
+        card: bun,
+        owner: BOT as u8,
+        power: 6,
+        health: bun_hp,
+        damage: 0,
+        traits,
+        moved_this_round: false,
+        move_used: false,
+        played_this_round: false,
+        doomed: false,
+        muted: false,
+        eor_power: 0,
+        eor_health: 0,
+        eor_grant: Default::default(),
+    });
+    let obl = db.id("obliterate").unwrap();
+    let obl_uid = st.alloc_uid();
+    st.players[BOT].hand.push(HandCard {
+        uid: obl_uid,
+        card: obl,
+        cost_delta: 0,
+        temporary: false,
+        discard_before_combat: None,
+        muted: false,
+        paid_cost: 0,
+    });
+    // Opponent can still drop a blocker; sat=1 must keep Obliterate to beat
+    // that reply (same idea as `prune_plan_in_pass_win_keeps_ref_spell`).
+    let pig = db.id("little-pig").unwrap();
+    let pig_uid = st.alloc_uid();
+    st.players[opp].hand.push(HandCard {
+        uid: pig_uid,
+        card: pig,
+        cost_delta: 0,
+        temporary: false,
+        discard_before_combat: None,
+        muted: false,
+        paid_cost: 0,
+    });
     let pool = db.supported_locations();
     (db, st, pool)
 }
@@ -152,8 +239,20 @@ fn count_obliterate(st: &State, db: &CardDb, opts: &MatrixOptions, n: u64) -> (u
     (hits, lines)
 }
 
-/// Record 437027280 after 9 rounds: P1, priority, Obliterate + 10 mana,
-/// an enemy 6 HP unshielded barrier, one enemy barrier already destroyed.
+/// Record 437027280 still loads. Under batch-A 0.9.1 the 9th committed
+/// round ends the game (P0 wins) instead of reaching round-10 planning.
+#[test]
+fn g437027280_record_still_loads_and_now_ends() {
+    let db = load_db();
+    let rec = fixture_record();
+    let st = record::replay(&db, &rec, FIXTURE_ROUNDS).unwrap();
+    assert_eq!(st.phase, Phase::Over);
+    assert_eq!(st.outcome, Some(Outcome::Win(0)));
+    assert!(st.players[1].destroyed >= 2);
+}
+
+/// P1, priority, Obliterate + 10 mana, an enemy 6 HP unshielded barrier,
+/// one enemy barrier already destroyed (synthetic stand-in for 437027280).
 #[test]
 fn g437027280_position_is_the_dead_board() {
     let (db, st, _pool) = fixture_position();

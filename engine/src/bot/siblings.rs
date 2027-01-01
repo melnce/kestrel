@@ -406,7 +406,7 @@ pub fn shuffle<T>(xs: &mut [T], rng: &mut Rng) {
 pub fn resample_playout(st: &State, db: &CardDb, loc_pool: &[LocId], rng: &mut Rng) -> State {
     let mut out = crate::bot::determinize::resample_chance(st, db, loc_pool, rng);
     for p in 0..2 {
-        shuffle(&mut out.players[p].deck, rng);
+        crate::game::shuffle_deck_keeping_mark(&mut out, p, rng);
     }
     out
 }

@@ -38,14 +38,16 @@ pub fn sample_hidden_hand(
     deck_info: DeckInfo,
     prior: Option<&OppPrior>,
 ) -> State {
+    let mut st = st.clone();
+    crate::game::resample_own_known_first(&mut st, db, me, rng);
     match deck_info {
-        DeckInfo::Open => resample_open_split(st, me, rng),
+        DeckInfo::Open => resample_open_split(&st, db, me, rng),
         DeckInfo::Closed => {
             if let Some(p) = prior {
-                sample_opponent_cards(st, db, me, p, rng)
+                sample_opponent_cards(&st, db, me, p, rng)
             } else {
                 let p = OppPrior::from_db(db);
-                sample_opponent_cards(st, db, me, &p, rng)
+                sample_opponent_cards(&st, db, me, &p, rng)
             }
         }
     }

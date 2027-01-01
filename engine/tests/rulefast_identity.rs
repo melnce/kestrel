@@ -35,14 +35,17 @@ use kestrel_engine::rng::Rng;
 use kestrel_engine::state::{HandCard, Phase, State, Unit};
 
 /// FNV-1a of (a) post-round state + accepted counts + both plans, 2000 games.
-/// Regenerated after A76 weighted location draws (game data 0.9.1).
-/// origin/main `0x9335f92514dd5f7c`; uniform-on in this code `0xbd8043ae237594f9`.
+/// Regenerated after batches A+B 0.9.1 card rules (LEGACY switch removed).
+/// origin/main `0xedfea314141bb5f7` rounds=17499 `DECISIONS_HASH=0x08f91fb4ebd574d8`
+/// with origin/main card JSON. Batch-A pin was `0xa978ffc8598a24c9` / 17385 /
+/// `0xa4f3328e7f86353e`. LEGACY=true + 0.9.1 JSON (local, previous commit):
+/// `0x0f32451e16ad0358` / 17499 / `0x22667d31006bff13`.
 /// Method: `cargo test --release -p kestrel-engine --test rulefast_identity`.
-const GAMES_HASH: u64 = 0xedfea314141bb5f7;
+const GAMES_HASH: u64 = 0x7318571fda83d32d;
 /// Number of rounds mixed into `GAMES_HASH` (extra check).
-const GAMES_ROUNDS: u64 = 17499;
+const GAMES_ROUNDS: u64 = 17449;
 /// FNV-1a of (b) plan + mix index/weight bits + value bits, 200 decisions.
-const DECISIONS_HASH: u64 = 0x08f91fb4ebd574d8;
+const DECISIONS_HASH: u64 = 0xa516f7d03a107cf3;
 const DECISIONS_N: usize = 200;
 
 const N_GAMES: u64 = 2000;
@@ -287,6 +290,10 @@ fn hash_state(h: &mut u64, st: &State) {
         for &m in &st.deck_muted[p] {
             fnv_u8(h, m as u8);
         }
+        fnv_u8(h, st.known_first_char[p].is_some() as u8);
+        if let Some(i) = st.known_first_char[p] {
+            fnv_u16(h, i);
+        }
         fnv_u8(h, st.repeat_next_spell[p]);
         fnv_u8(h, st.spells_this_round[p]);
         fnv_usize_as_u64(h, st.known_hand[p].len());
@@ -302,6 +309,10 @@ fn hash_state(h: &mut u64, st: &State) {
         for c in &st.planned_aside[p] {
             hash_hand(h, c);
         }
+    }
+    fnv_usize_as_u64(h, st.repeat_first_spell_used.len());
+    for &uid in &st.repeat_first_spell_used {
+        fnv_u32(h, uid);
     }
     for p in 0..2 {
         for l in 0..3 {

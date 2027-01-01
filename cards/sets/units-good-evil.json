@@ -1161,7 +1161,8 @@
      "side": "ally",
      "filter": {
       "alignment": "good",
-      "kind": "character"
+      "kind": "character",
+      "other": true
      }
     },
     "printed": "When you play a Good character, give it Defender.",

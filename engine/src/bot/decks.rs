@@ -506,8 +506,15 @@ fn walk_effect(e: &Effect, out: &mut BTreeSet<String>) {
                 walk_selector(s, out);
             }
         }
-        Effect::Destroy { target, .. }
-        | Effect::ReturnToHand { target, .. }
+        Effect::Destroy { target, then, .. } => {
+            walk_selector(target, out);
+            if let Some(t) = then {
+                for x in t {
+                    walk_effect(x, out);
+                }
+            }
+        }
+        Effect::ReturnToHand { target, .. }
         | Effect::RuinLocation { target }
         | Effect::RemoveAbilities { target } => walk_selector(target, out),
         Effect::Heal { target, amount } => {

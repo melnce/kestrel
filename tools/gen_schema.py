@@ -51,6 +51,7 @@ FILTER = obj({
     "movedThisRound": BOOL, "playedThisRound": BOOL, "changedLocation": BOOL,
     "legendary": BOOL,
     "hasTrait": {"enum": list(TRAITS["properties"].keys())},
+    "lacksTrait": {"enum": list(TRAITS["properties"].keys())},
 })
 
 # Who or what an effect acts on.
@@ -61,11 +62,11 @@ SELECTOR = obj({
         "chosen",          # the player chooses at plan time (target)
         "random",          # uniform among matches
         "all",             # every match
-        "lowest", "highest",  # by `by`, ties broken at random
+        "lowest", "highest",  # by `by`; Boogeyman lowest power then health
         "bound",           # a value bound earlier with `as`
         "eventSubject",    # the card/barrier the trigger's event is about
         "rightmost", "leftmost",  # hand order
-        "top",             # deck "top" (random, rulebook A1)
+        "top",             # deck "top" (unordered; rulebook A1)
         "allExceptHighest",  # The Hill
     ]},
     "side": SIDE,
@@ -101,7 +102,8 @@ E = lambda op, props=None, req=(): tagged("op", op, {**(props or {}), "printed":
 
 EFFECTS = [
     E("damage", {"target": ref("Selector"), "amount": ref("Amount"), "source": ref("Selector")}, ["target", "amount"]),
-    E("destroy", {"target": ref("Selector")}, ["target"]),
+    E("destroy", {"target": ref("Selector"),
+                  "then": {"type": "array", "items": ref("Effect")}}, ["target"]),
     E("heal", {"target": ref("Selector"), "amount": {"oneOf": [ref("Amount"), {"const": "all"}]}}, ["target", "amount"]),
     E("buff", {"target": ref("Selector"), "power": INT, "health": INT,
                "powerAmount": ref("Amount"), "healthAmount": ref("Amount"),

@@ -1,6 +1,6 @@
-//! En Passant may be planned onto an occupied own space. The move (and the
-//! follow-up damage bound to it) only happens if that space is free when the
-//! spell resolves (owner 2026-12-17).
+//! En Passant may be planned onto an occupied own space. If dest is still
+//! taken when it resolves, the ally does not move but still deals Power from
+//! where it stands (owner 2026-12-31 / game data 0.9.1).
 
 mod common;
 
@@ -49,12 +49,14 @@ fn planning_en_passant_onto_occupied_own_space_is_legal() {
 }
 
 #[test]
-fn occupied_dest_at_resolution_fizzles_move_and_damage_but_spends_the_spell() {
+fn occupied_dest_at_resolution_no_move_but_damages_from_standing() {
     let (db, mut st, spell) = ep_pigs_onto_occupied();
     put_named(&db, &mut st, 0, 0, 0, "musketeer");
+    put_named(&db, &mut st, 0, 0, 1, "musketeer");
     stun(&mut st, 1, 0, 1);
     stun(&mut st, 1, 0, 0);
     stun(&mut st, 0, 0, 0);
+    stun(&mut st, 0, 0, 1);
     st.priority = 1;
     let ep_card = db.id("en-passant").unwrap();
     let mana_before = st.players[1].mana;
@@ -84,10 +86,13 @@ fn occupied_dest_at_resolution_fizzles_move_and_damage_but_spends_the_spell() {
         Some(0),
         "occupant took no damage"
     );
-    assert_eq!(
-        after.board[0][0][0].as_ref().map(|u| u.damage),
-        Some(0),
-        "nothing across took spell damage"
+    assert!(
+        after.board[0][0][0].is_some(),
+        "enemy across dest (not standing) took no spell damage"
+    );
+    assert!(
+        after.board[0][0][1].is_none(),
+        "enemy across from standing Pigs died to their Power"
     );
     assert!(
         after.players[1].hand.iter().all(|h| h.card != ep_card),
