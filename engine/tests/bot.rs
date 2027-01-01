@@ -268,7 +268,7 @@ fn matrix_oppm_does_not_peek() {
     let (db, decks, pool) = load();
     let me = 0;
     let opp = 1;
-    for extra in ["", ",omown=1"] {
+    for extra in ["", ",omown=1", ",omown=1,top2=5,top2w=2,top2sw=1,lean=1"] {
         for oppm in [60u32, 100] {
             if extra.contains("omown") && oppm != 100 {
                 continue;
@@ -344,7 +344,11 @@ fn live_opts_no_peek_little_john_sherlock_watson_davy() {
     assert_eq!(a.last_mix(), b.last_mix(), "live opts mix peeked");
     let va = a.last_value().expect("value");
     let vb = b.last_value().expect("value");
-    assert_eq!(va.to_bits(), vb.to_bits(), "live opts value peeked {va} vs {vb}");
+    assert_eq!(
+        va.to_bits(),
+        vb.to_bits(),
+        "live opts value peeked {va} vs {vb}"
+    );
 }
 
 /// Permute unknown cards in `p`'s hand only. The seen set, deck, locations, and rng stay put.
@@ -2176,8 +2180,7 @@ impl Policy for SelfTargetProbe<'_> {
             );
             if with_s > without_s + 1e-4 {
                 self.allowed.push(line);
-            } else if (with_s - without_s).abs() <= 1e-4
-                && (with_s >= 1.0 - 1e-4 || with_s <= 1e-4)
+            } else if (with_s - without_s).abs() <= 1e-4 && (with_s >= 1.0 - 1e-4 || with_s <= 1e-4)
             {
                 // Already a terminal win/loss; a self-target cannot improve the score.
             } else {

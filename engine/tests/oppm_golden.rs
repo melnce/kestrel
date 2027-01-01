@@ -50,6 +50,11 @@ const FNV_TOP2_OPPM_60_OMOWN: u64 = 0x9af7c2ce8718fa54;
 const FNV_TOP2_OPPM_100_OMOWN: u64 = 0x2b2a66e6feef6c92;
 const FNV_SHORT_TOP2_60_OMOWN: u64 = 0x7cfc7ab5e868b51c;
 const FNV_SHORT_TOP2_100_OMOWN: u64 = 0x9ace04daab3d95cf;
+/// `lean=1` vs prototype `lean=7` at `a4797bb6` (same `wasm/nets/strongest.json`).
+const FNV_SHORT_LEAN: u64 = 0xc9b7219b74ebf75f;
+const FNV_SHORT_LEAN_W16: u64 = 0x116f228ccabd2b09;
+const FNV_LEAN: u64 = 0xee3733f154f10d2a;
+const FNV_LEAN_W16: u64 = 0x022e76cffb063718;
 
 fn load() -> (CardDb, [Vec<CardId>; 2], Vec<LocId>) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cards/sets");
@@ -257,6 +262,24 @@ fn dump_oppm_golden() {
     );
 }
 
+#[test]
+fn lean_golden_short() {
+    check(
+        "top2+oppm=100 omown lean short",
+        &format!("{BASE},top2=5,top2w=4,top2sw=1,oppm=100,omown=1,lean=1"),
+        GAMES,
+        N,
+        FNV_SHORT_LEAN,
+    );
+    check(
+        "worlds=16 top2=6 lean short",
+        "oracle=1,worlds=16,cands=12,anchors=6,mutate=8,top2=6,top2w=16,top2sw=1,oppm=100,omown=1,lean=1",
+        GAMES,
+        N,
+        FNV_SHORT_LEAN_W16,
+    );
+}
+
 /// Full 40-game `omown=1` hashes vs prototype `omfix=7`. Slow (~14 min);
 /// `cargo test --release -p kestrel-engine --test oppm_golden -- --ignored --nocapture dump_omown_golden`.
 #[test]
@@ -285,4 +308,35 @@ fn dump_omown_golden() {
         }
     }
     assert!(!failed, "omown 40-game golden hash");
+}
+
+/// Full 40-game `lean=1` hashes vs prototype `lean=7` at `a4797bb6`.
+/// `cargo test --release -p kestrel-engine --test oppm_golden -- --ignored --nocapture dump_lean_golden`.
+#[test]
+#[ignore]
+fn dump_lean_golden() {
+    let configs = [
+        (
+            "top2+oppm=100 omown lean",
+            format!("{BASE},top2=5,top2w=4,top2sw=1,oppm=100,omown=1,lean=1"),
+            FNV_LEAN,
+        ),
+        (
+            "worlds=16 top2=6 lean",
+            "oracle=1,worlds=16,cands=12,anchors=6,mutate=8,top2=6,top2w=16,top2sw=1,oppm=100,omown=1,lean=1"
+                .into(),
+            FNV_LEAN_W16,
+        ),
+    ];
+    let mut failed = false;
+    for (label, opts, want) in configs {
+        let (plans, mixes, v_bits, rngs) = collect(&opts, GAMES, 0);
+        let h = hash_all(&plans, &mixes, &v_bits, &rngs);
+        eprintln!("{label} n={} FNV={h:#018x}", plans.len());
+        if h != want {
+            eprintln!("{label} golden hash mismatch want={want:#018x}");
+            failed = true;
+        }
+    }
+    assert!(!failed, "lean 40-game golden hash");
 }

@@ -2776,6 +2776,7 @@ mod tests {
             "matrix@oracle=1,worlds=2,cands=6,anchors=4,mutate=2,oppm=60,oppw=1,oppc=4",
             "matrix@oracle=1,worlds=2,cands=6,anchors=4,mutate=2,oppm=100,oppw=1,oppc=4",
             "matrix@oracle=1,worlds=2,cands=6,anchors=4,mutate=2,oppm=100,omown=1,oppw=1,oppc=4",
+            "matrix@oracle=1,worlds=2,cands=6,anchors=4,mutate=2,top2=5,top2w=2,top2sw=1,oppm=100,omown=1,lean=1,oppw=1,oppc=4",
         ] {
             for (g, hidden, seed) in &cases {
                 let plan_seed = 20_000 + *seed;
@@ -3401,13 +3402,11 @@ mod tests {
                     );
                     let d = out.deck_delta[1].get(i).copied().unwrap_or((0, 0));
                     assert_eq!(
-                        d, (2, 2),
+                        d,
+                        (2, 2),
                         "seed {seed}: mark must sit on the buffed card, got {d:?}"
                     );
-                    let n_buff = out.deck_delta[1]
-                        .iter()
-                        .filter(|&&x| x == (2, 2))
-                        .count();
+                    let n_buff = out.deck_delta[1].iter().filter(|&&x| x == (2, 2)).count();
                     assert_eq!(
                         n_buff, 1,
                         "seed {seed}: place-anew must not leave a second +2/+2"
