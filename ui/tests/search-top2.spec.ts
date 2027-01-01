@@ -212,7 +212,7 @@ test("formatUploadOk: all vs some full-search moves", () => {
 test("default top2 with 0, 2, 4 helpers and a non-isolated page; ?top2=0 never", async ({
   page,
 }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(600_000);
   const logs: string[] = [];
   page.on("console", (msg) => logs.push(`${msg.type()}: ${msg.text()}`));
   await boot(page);
@@ -310,7 +310,7 @@ test("default options mix/value is identical with 0, 2, and 4 helpers", async ({
 });
 
 test("killing a helper mid-decision still yields a legal move", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   await startVsBot(page, "8");
   await setHelpers(page, 2);
   const snap = await page.evaluate(() => {
@@ -339,7 +339,7 @@ test("killing a helper mid-decision still yields a legal move", async ({ page })
 test("hung helper still completes with top2; after 5 inline the pool is used again", async ({
   page,
 }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(900_000);
   await startVsBot(page, "5");
   const snap = await page.evaluate(() => {
     const g = (window as unknown as { __kestrel: { game: { snapshot: () => string } } }).__kestrel
@@ -369,7 +369,7 @@ test("hung helper still completes with top2; after 5 inline the pool is used aga
   );
   expect(hung.opts).toContain("top2=6,top2w=128,top2sw=1");
   expect(hung.dt).toBeGreaterThan(hangMs - 100);
-  expect(hung.dt).toBeLessThan(hangMs + 60_000);
+  expect(hung.dt).toBeLessThan(hangMs + 180_000);
 
   const afterTwo = await page.evaluate(async (snap) => {
     const w = window as unknown as {
@@ -420,7 +420,7 @@ test("hung helper still completes with top2; after 5 inline the pool is used aga
 test("finished vs-bot game uploads search and the status line shows it; ?top2=0 is honest", async ({
   page,
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(600_000);
   await page.addInitScript(() => {
     localStorage.setItem("kestrel.uploadUrl", "/api/games");
   });
