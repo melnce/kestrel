@@ -752,6 +752,8 @@ pub struct MatrixPolicy {
     pub oppc: usize,
     /// Own-side search / refine / prune vs the predicted opponent mix.
     pub lean: u32,
+    own_strong: bool,
+    diag_n0: Option<usize>,
     pub omown: bool,
     /// Location pool captured on the first `plan` when `top2>0` or `oppm>0`.
     t2_pool: Vec<LocId>,
@@ -840,6 +842,8 @@ impl MatrixPolicy {
             oppw: 2,
             oppc: 8,
             lean: 0,
+            own_strong: false,
+            diag_n0: None,
             omown: false,
             t2_pool: Vec::new(),
             om: None,
@@ -953,6 +957,7 @@ impl MatrixPolicy {
         self.oppc = opts.oppc;
         self.omown = opts.omown;
         self.lean = opts.lean;
+        self.own_strong = opts.lean & 4 > 0;
         self.mutate = opts.mutate;
         self.mutate_support = opts.mutate_support.max(1);
         self.mutate_cap = opts.mutate_cap;
@@ -1804,6 +1809,7 @@ impl MatrixPolicy {
             return Vec::new();
         }
 
+        self.diag_n0 = std::env::var_os("LEAN_DIAG").map(|_| mine.len());
         let t_solve = clock.tick();
         let mut solved = solve_payoffs(
             &payoffs,
@@ -2000,6 +2006,31 @@ impl MatrixPolicy {
             probs.push(p.probs);
         }
         let mut pp = fill_payoffs(scorer, ctx, mine, &plans);
+        if let (true, Some(n0)) = (self.omown, self.diag_n0) {
+            if n0 < mine.len() {
+                let save = self.rng.clone();
+                let keep = self.own_strong;
+                let mut line = format!("DO {} {}", n0, mine.len());
+                for (n, strong) in [(n0, false), (mine.len(), false), (n0, true), (mine.len(), true)] {
+                    let t0 = std::time::Instant::now();
+                    self.own_strong = strong;
+                    self.rng = save.clone();
+                    let mut m = mine[..n].to_vec();
+                    let mut pm: Vec<Vec<Vec<f32>>> = pp.iter().map(|w| w[..n].to_vec()).collect();
+                    let mut pay: Vec<Vec<Vec<f32>>> = payoffs.iter().map(|w| w[..n].to_vec()).collect();
+                    let mut src = Vec::new();
+                    self.omown_own_rows(
+                        db, me, worlds, &mut m, theirs, &mut pay, &mut src, &plans, &probs, &mut pm, scorer, ctx,
+                    );
+                    let mut v = om_row_ev(&pm, &probs, m.len());
+                    v.sort_by(|a, b| b.partial_cmp(a).unwrap());
+                    line += &format!(" | {} {:.4} {:.4} {:.4} {:.0}", m.len(), v[0], v[1.min(v.len() - 1)], v[4.min(v.len() - 1)], t0.elapsed().as_secs_f64() * 1e3);
+                }
+                self.own_strong = keep;
+                self.rng = save;
+                eprintln!("{line}");
+            }
+        }
         if self.omown {
             self.omown_own_rows(
                 db, me, worlds, mine, theirs, payoffs, sources, &plans, &probs, &mut pp, scorer,
@@ -2057,9 +2088,11 @@ impl MatrixPolicy {
             .map(|p| p.iter().copied().enumerate().collect())
             .collect();
         let ids: Vec<usize> = (0..self.oracle_worlds.min(worlds.len()).max(1)).collect();
-        for round in 0..2 {
+        let strong = self.own_strong;
+        let nw = self.oracle_worlds.min(worlds.len()).max(1);
+        for round in 0..if strong { 4 } else { 2 } {
             let ev = om_row_ev(pp, probs, mine.len());
-            let top = top_k_indices(&ev, 4);
+            let top = top_k_indices(&ev, if strong { 6 } else { 4 });
             let bases: Vec<Plan> = top.iter().map(|&i| mine[i].clone()).collect();
             let mut cand = mutate_neighbour_pool(
                 &worlds[0],
@@ -2067,7 +2100,7 @@ impl MatrixPolicy {
                 me,
                 &bases,
                 mine,
-                self.mutate_cap,
+                if strong { 2 * self.mutate_cap } else { self.mutate_cap },
                 &mut self.rng,
             );
             if round == 0 {
@@ -2076,6 +2109,19 @@ impl MatrixPolicy {
                 });
                 if !mine.contains(&br) && !cand.contains(&br) {
                     cand.push(br);
+                }
+            }
+            if strong && round < 2 {
+                for c in 0..3usize {
+                    let o = (1 + c + 3 * round) * nw % worlds.len();
+                    let ids2: Vec<usize> = (0..nw).map(|k| (o + k) % worlds.len()).collect();
+                    let temp = if c == 0 { None } else { Some(0.02) };
+                    let br = climb_scored_batch(&worlds[0], db, me, &mut self.rng, temp, |pls| {
+                        score_us_vs_mix_many(scorer, ctx, &ids2, pls, plans, &mixw)
+                    });
+                    if !mine.contains(&br) && !cand.contains(&br) {
+                        cand.push(br);
+                    }
                 }
             }
             let sc = score_us_vs_mix_many(scorer, ctx, &ids, &cand, plans, &mixw);
@@ -2264,6 +2310,36 @@ impl MatrixPolicy {
             scorer.score_leaves(&lctx, &jobs)
         };
         drop(jobs);
+        if let (true, Some(om)) = (self.diag_n0.is_some() && lam >= 1.0, om.as_ref()) {
+            let mut it = 0usize;
+            let mut vw = vec![vec![0.0f32; wn]; rows.len()];
+            let mut nw = vec![vec![0.0f32; wn]; rows.len()];
+            for w in 0..wn {
+                for (ri, &i) in rows.iter().enumerate() {
+                    nw[ri][w] = om.probs[w].iter().enumerate().map(|(j, q)| q * om.payoffs[w][i][j]).sum();
+                    vw[ri][w] = nw[ri][w];
+                }
+            }
+            let mut ci = 0usize;
+            for w in 0..wn {
+                for ri in 0..rows.len() {
+                    for j in 0..om.plans[w].len() {
+                        if om.probs[w][j] < 0.08 {
+                            continue;
+                        }
+                        let (_, _, old, term) = cells[ci];
+                        ci += 1;
+                        if !term {
+                            let v2 = 0.5 * (vals[it + me] + 1.0 - vals[it + 1 - me]);
+                            it += 2;
+                            vw[ri][w] += om.probs[w][j] * (v2 - old);
+                        }
+                    }
+                }
+            }
+            let f = |m: &Vec<Vec<f32>>| m.iter().map(|r| r.iter().map(|x| format!("{x:.4}")).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join(";");
+            eprintln!("DR {} {} {}", rows.len(), f(&nw), f(&vw));
+        }
         let mut ji = 0usize;
         let mut oi = 0usize;
         let mut omr = vec![0.0f32; rows.len()];
