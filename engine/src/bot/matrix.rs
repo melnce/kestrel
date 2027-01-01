@@ -248,9 +248,9 @@ pub struct MatrixOptions {
     /// 3,105–2,892 with 3 draws over 6,000 games, pair score 0.5178
     /// [0.5072, 0.5283], +12 Elo [+5, +20], ~3% more time per move.
     /// Live-setting match (`omown=1` vs off, sibD_dist both sides, closed lists,
-    /// `decks/meta`, first 4,700 of 5,500): 2,460–2,239 with 1 draw, 2,350 pairs,
-    /// pair score 0.5235 [0.5117, 0.5353], +16.3 Elo [+8.1, +24.6], ~2.6% native /
-    /// 3–9% browser median time; last 800 cannot change verdict (705f396, card 0.9.1).
+    /// `decks/meta`, 5,500 games): 2,861–2,638 with 1 draw, 2,750 pairs,
+    /// pair score 0.5203 [0.5093, 0.5312], +14.1 Elo [+6.5, +21.7]
+    /// (705f396, card 0.9.1).
     pub omown: bool,
     /// Drop the rank model and search own plays only against the prediction.
     /// Default off. Active only with `solve=pooled`, `oppm=100`, `omown=1` and

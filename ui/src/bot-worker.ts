@@ -2,6 +2,7 @@ import init, {
   Game,
   parTakeBatchStats,
   setParHooks,
+  setSearchLean,
   setSearchOmown,
   setSearchOppm,
   setSearchPar,
@@ -38,6 +39,7 @@ type BotRequest = {
   top2Off?: boolean;
   oppm?: number;
   omown?: number;
+  lean?: number;
   forceOff?: boolean;
   blockHelpers?: boolean;
   hangWorlds?: boolean;
@@ -107,6 +109,7 @@ let large = false;
 let top2 = false;
 let oppm = -1;
 let omown = -1;
+let lean = -1;
 let hooksOn = false;
 let queue: Promise<void> = Promise.resolve();
 let lastWait: (() => Float32Array | null) | null = null;
@@ -189,6 +192,7 @@ function terminateHelpers(): void {
   setSearchTop2(top2);
   setSearchOppm(oppm);
   setSearchOmown(omown);
+  setSearchLean(lean);
 }
 
 function failPool(reason: string): void {
@@ -487,6 +491,7 @@ async function ensureHelpers(want: number, block: boolean, consumeInline: boolea
     setSearchTop2(top2);
     setSearchOppm(oppm);
     setSearchOmown(omown);
+    setSearchLean(lean);
     return 0;
   }
   if (helpers.length === want && helpers.every((h) => !h._dead)) {
@@ -494,6 +499,7 @@ async function ensureHelpers(want: number, block: boolean, consumeInline: boolea
     setSearchTop2(top2);
     setSearchOppm(oppm);
     setSearchOmown(omown);
+    setSearchLean(lean);
     installHooks();
     mode = "par";
     return want;
@@ -545,6 +551,7 @@ async function ensureHelpers(want: number, block: boolean, consumeInline: boolea
   setSearchTop2(top2);
   setSearchOppm(oppm);
   setSearchOmown(omown);
+  setSearchLean(lean);
   installHooks();
   return want;
 }
@@ -618,9 +625,14 @@ workerScope.onmessage = (ev: MessageEvent<BotRequest>) => {
         typeof req.omown === "number" && Number.isFinite(req.omown) && (req.omown === 0 || req.omown === 1)
           ? req.omown
           : -1;
+      lean =
+        typeof req.lean === "number" && Number.isFinite(req.lean) && (req.lean === 0 || req.lean === 1)
+          ? req.lean
+          : -1;
       setSearchTop2(top2);
       setSearchOppm(oppm);
       setSearchOmown(omown);
+      setSearchLean(lean);
       testHangWorlds = !!req.hangWorlds;
       testFailWorlds = !!req.failWorlds;
       testHangOm = !!req.hangOm;

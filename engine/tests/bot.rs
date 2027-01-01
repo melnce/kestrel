@@ -325,7 +325,7 @@ fn live_opts_no_peek_little_john_sherlock_watson_davy() {
     st.deck_delta[me][mark] = (2, 2);
     let mut hidden = st.clone();
     scramble_hidden(&mut hidden, opp, &pool, 11 * 17 + 3);
-    let live = "oracle=2,worlds=64,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=64,top2sw=1,oppm=100,omown=1";
+    let live = "oracle=2,worlds=128,cands=32,anchors=16,mutate=8,mull=256,top2=6,top2w=128,top2sw=1,oppm=100,omown=1,lean=1";
     let opts = MatrixOptions::parse(live).unwrap();
     let mut a = MatrixPolicy::new(42_001);
     a.deterministic = true;
