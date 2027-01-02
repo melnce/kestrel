@@ -1025,6 +1025,7 @@ fn teacher_noise_one(
     let p1 = pick_sibling_plans(&b, &mix_b.0, 3, &mut rng)?;
     let chance = rng.next_u64();
     let share_seeds = [rng.next_u64(), rng.next_u64()];
+    let mut cols: Vec<usize> = Vec::new();
     let mut leaves: Vec<State> = Vec::new();
     for i in 0..p0.len() {
         for j in 0..p1.len() {
@@ -1035,48 +1036,66 @@ fn teacher_noise_one(
                 continue;
             }
             leaves.push(leaf);
+            cols.push(j);
         }
     }
     if leaves.len() < 2 {
         return None;
     }
     let me = 0usize;
-    let mut mean8 = vec![0.0f64; leaves.len()];
-    for (li, leaf) in leaves.iter().enumerate() {
-        let mut acc = 0.0f64;
-        for r in 0..repeats {
-            let s0 = seed
-                ^ g.wrapping_mul(0xA24B_A94C)
-                ^ ((li as u64 + 1) * 0x9E37)
-                ^ ((r as u64 + 1) * 0xD1B5);
-            let s1 = s0.rotate_left(17) ^ 0xC0FF_EE;
-            let mut qa = teacher_search_policy(s0, net);
-            let mut qb = teacher_search_policy(s1, net);
-            let _ = qa.plan(leaf, db, 0, loc_pool);
-            let _ = qb.plan(leaf, db, 1, loc_pool);
-            acc += leaf_target(&qa, &qb, me) as f64;
+    // Judge diagnosis (not for merge): siblings of one opponent play.
+    let _ = repeats;
+    let lv: Vec<State> = (0..leaves.len()).filter(|&k| cols[k] == cols[0]).map(|k| leaves[k].clone()).collect();
+    if lv.len() < 2 { return None; }
+    let reps: usize = std::env::var("JD_REPS").ok().and_then(|v| v.parse().ok()).unwrap_or(32);
+    let plays: usize = std::env::var("JD_PLAYS").ok().and_then(|v| v.parse().ok()).unwrap_or(64);
+    let w0 = kestrel_engine::bot::eval::EvalWeights::default();
+    let nv = |l: &State| -> f64 {
+        let a = kestrel_engine::bot::leaf_value(l, db, 0, &w0, Some(net.as_ref()));
+        let b = kestrel_engine::bot::leaf_value(l, db, 1, &w0, Some(net.as_ref()));
+        0.5 * (a as f64 + 1.0 - b as f64) };
+    let j = |v: &[f64]| v.iter().map(|x| format!("{x:.4}")).collect::<Vec<_>>().join(",");
+    let o = MatrixOptions::parse("worlds=1,cands=8").unwrap();
+    let mk = |s: u64| { let mut m = teacher_search_policy(s, net); m.apply_options(&o); m };
+    // One round: both seats search; returns (seat-value judge, value of the
+    // two mixes against each other in the true state, next state after the played plans).
+    let step = |l: &State, sa: u64, sb: u64| -> (f64, f64, State) {
+        let (mut qa, mut qb) = (mk(sa), mk(sb));
+        let pa = qa.plan(l, db, 0, loc_pool);
+        let pb = qb.plan(l, db, 1, loc_pool);
+        let v1 = leaf_target(&qa, &qb, 0) as f64;
+        let f = |m: Option<(Vec<Plan>, Vec<f32>)>, pl: &Plan| -> Vec<(Plan, f64)> {
+            let (ps, qs) = m.unwrap_or((vec![pl.clone()], vec![1.0]));
+            let v: Vec<(Plan, f64)> = ps.into_iter().zip(qs).filter(|x| x.1 >= 0.08).map(|x| (x.0, x.1 as f64)).collect();
+            if v.is_empty() { return vec![(pl.clone(), 1.0)]; }
+            let t: f64 = v.iter().map(|x| x.1).sum();
+            v.into_iter().map(|x| (x.0, x.1 / t)).collect() };
+        let (ma, mb) = (f(qa.last_mix(), &pa), f(qb.last_mix(), &pb));
+        let mut e = 0.0;
+        for (x, px) in &ma { for (y, py) in &mb {
+            let mut n = l.clone(); game::resolve_round(db, &mut n, [x, y]); e += px * py * nv(&n); } }
+        let mut n = l.clone(); game::resolve_round(db, &mut n, [&pa, &pb]);
+        (v1, e, n) };
+    let mut out: Vec<String> = Vec::new();
+    for l in &lv {
+        let mut vs: Vec<Vec<f64>> = vec![Vec::new(); 7]; // seat value depth 1,2; mixes depth 1..5
+        for r in 0..reps as u64 {
+            let mut rr = Rng::new(chance ^ r.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x1234);
+            let mut n = resample_playout(l, db, loc_pool, &mut rr);
+            for d in 0..5usize {
+                let k = r.wrapping_mul(7919).wrapping_add(13 * d as u64);
+                let (x1, x2);
+                if n.phase == Phase::Plan && n.outcome.is_none() {
+                    let (a, b, m) = step(&n, share_seeds[0].wrapping_add(k), share_seeds[1].wrapping_add(k));
+                    x1 = a; x2 = b; n = m;
+                } else { x1 = nv(&n); x2 = x1; }
+                if d < 2 { vs[d].push(x1); }
+                vs[2 + d].push(x2);
+            }
         }
-        mean8[li] = acc / repeats as f64;
+        let ps: Vec<f64> = playout_leaf(l, db, loc_pool, me, plays, net, chance ^ 0x77).iter().map(|&q| q as f64).collect();
+        out.push(format!("{:.4}|{}|{}", nv(l), vs.iter().map(|v| j(v)).collect::<Vec<_>>().join("|"), ps.iter().map(|x| format!("{x}")).collect::<Vec<_>>().join(",")));
     }
-    // Advancing RNG: one policy pair walks the grid.
-    let mut adv_a = teacher_search_policy(share_seeds[0], net);
-    let mut adv_b = teacher_search_policy(share_seeds[1], net);
-    let mut resid_adv = Vec::with_capacity(leaves.len());
-    for (li, leaf) in leaves.iter().enumerate() {
-        let _ = adv_a.plan(leaf, db, 0, loc_pool);
-        let _ = adv_b.plan(leaf, db, 1, loc_pool);
-        resid_adv.push(leaf_target(&adv_a, &adv_b, me) as f64 - mean8[li]);
-    }
-    // Shared seeds: reseed to the same pair before every leaf.
-    let mut sh_a = teacher_search_policy(share_seeds[0], net);
-    let mut sh_b = teacher_search_policy(share_seeds[1], net);
-    let mut resid_sh = Vec::with_capacity(leaves.len());
-    for (li, leaf) in leaves.iter().enumerate() {
-        sh_a.reseed(share_seeds[0]);
-        sh_b.reseed(share_seeds[1]);
-        let _ = sh_a.plan(leaf, db, 0, loc_pool);
-        let _ = sh_b.plan(leaf, db, 1, loc_pool);
-        resid_sh.push(leaf_target(&sh_a, &sh_b, me) as f64 - mean8[li]);
-    }
-    Some((sample_var(&resid_adv), sample_var(&resid_sh)))
+    println!("J {g} {} {}", st.round, out.join(" "));
+    Some((0.0, 0.0))
 }

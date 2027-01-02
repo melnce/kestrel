@@ -164,6 +164,76 @@ pub fn leaf_subsearch_value(
     m.last_root_value.unwrap_or(0.5)
 }
 
+/// Test option `roll`: play the leaf out for `n` rounds with both seats'
+/// small searches and value the last round's two mixes against each other in
+/// the true (sampled) state. Returns seat 0's value.
+pub fn leaf_roll_value(
+    leaf: &State,
+    db: &CardDb,
+    loc_pool: &[LocId],
+    seeds: [u64; 2],
+    deck_info: DeckInfo,
+    prior: Option<&OppPrior>,
+    net: Option<Arc<ValueNet>>,
+    sub_worlds: usize,
+    sub_cands: usize,
+    n: usize,
+) -> f32 {
+    let w = EvalWeights::default();
+    let nv = |l: &State| {
+        0.5 * (crate::bot::leaf_value(l, db, 0, &w, net.as_deref()) + 1.0
+            - crate::bot::leaf_value(l, db, 1, &w, net.as_deref()))
+    };
+    let mut st = leaf.clone();
+    for d in 0..n {
+        if st.phase != Phase::Plan || st.outcome.is_some() {
+            return nv(&st);
+        }
+        let mut pl: Vec<Plan> = Vec::new();
+        let mut mx: Vec<Vec<(Plan, f32)>> = Vec::new();
+        for seat in 0..2 {
+            let mut m = MatrixPolicy::new(1);
+            m.apply_options(&MatrixOptions {
+                worlds: Some(sub_worlds),
+                cands: Some(sub_cands),
+                ..Default::default()
+            });
+            m.deck_info = deck_info;
+            m.value = net.clone();
+            if let Some(p) = prior {
+                m.prior = Some(p.clone());
+            }
+            m.reseed(seeds[seat].wrapping_add((d as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)));
+            let p = m.plan(&st, db, seat, loc_pool);
+            if d + 1 == n {
+                let (ps, qs) = m.last_mix().unwrap_or((vec![p.clone()], vec![1.0]));
+                let mut v: Vec<(Plan, f32)> =
+                    ps.into_iter().zip(qs).filter(|x| x.1 >= 0.08).collect();
+                if v.is_empty() {
+                    v.push((p.clone(), 1.0));
+                }
+                let t: f32 = v.iter().map(|x| x.1).sum();
+                v.iter_mut().for_each(|x| x.1 /= t);
+                mx.push(v);
+            }
+            pl.push(p);
+        }
+        if d + 1 == n {
+            let mut e = 0.0;
+            for (x, px) in &mx[0] {
+                for (y, py) in &mx[1] {
+                    let mut s = st.clone();
+                    crate::game::resolve_round(db, &mut s, [x, y]);
+                    e += px * py * nv(&s);
+                }
+            }
+            return e;
+        }
+        crate::game::resolve_round(db, &mut st, [&pl[0], &pl[1]]);
+    }
+    nv(&st)
+}
+
 /// How the payoff tensor is turned into a matrix game.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Solve {
@@ -263,6 +333,9 @@ pub struct MatrixOptions {
     /// 10.0 s on both sides with 4 helpers). Prototype `a4797bb6` on main
     /// `0c31b796` plays identically.
     pub lean: bool,
+    /// Test option: judge a next-round leaf by playing it out for this many
+    /// rounds with both seats' small searches, then the net. 0 = seat values.
+    pub roll: usize,
     /// After the oracle rounds, search the neighbourhood of the solved mix
     /// and add up to this many improving rows (and columns). `0` is off.
     /// Only `solve=pooled`.
@@ -324,6 +397,7 @@ impl Default for MatrixOptions {
             oppc: 8,
             omown: false,
             lean: false,
+            roll: 0,
             mutate: 0,
             mutate_support: 4,
             mutate_cap: 128,
@@ -404,6 +478,7 @@ impl MatrixOptions {
                 "oppw" => opts.oppw = parse_usize(k, v)?,
                 "oppc" => opts.oppc = parse_usize(k, v)?,
                 "omown" => opts.omown = parse_bool(k, v)?,
+                "roll" => opts.roll = parse_usize(k, v)?,
                 "lean" => opts.lean = parse_bool(k, v)?,
                 "mutate" => opts.mutate = parse_usize(k, v)?,
                 "mutate_support" => opts.mutate_support = parse_usize(k, v)?.max(1),
@@ -529,6 +604,9 @@ impl fmt::Display for MatrixOptions {
         }
         if self.omown {
             parts.push("omown=1".into());
+        }
+        if self.roll > 0 {
+            parts.push(format!("roll={}", self.roll));
         }
         if self.lean {
             parts.push("lean=1".into());
@@ -763,6 +841,7 @@ pub struct MatrixPolicy {
     pub omown: bool,
     /// Drop the rank model when the live combo is set. See [`MatrixOptions::lean`].
     pub lean: bool,
+    pub roll: usize,
     /// Location pool captured on the first `plan` when `top2>0` or `oppm>0`.
     t2_pool: Vec<LocId>,
     /// Last opponent-view prediction (plans, mix, payoffs) for tests / top2.
@@ -851,6 +930,7 @@ impl MatrixPolicy {
             oppc: 8,
             omown: false,
             lean: false,
+            roll: 0,
             t2_pool: Vec::new(),
             om: None,
             last_om_ms: 0.0,
@@ -963,6 +1043,7 @@ impl MatrixPolicy {
         self.oppc = opts.oppc;
         self.omown = opts.omown;
         self.lean = opts.lean;
+        self.roll = opts.roll;
         self.mutate = opts.mutate;
         self.mutate_support = opts.mutate_support.max(1);
         self.mutate_cap = opts.mutate_cap;
@@ -1778,6 +1859,7 @@ impl MatrixPolicy {
                 net: self.value.clone(),
                 deck_info: self.deck_info,
                 prior: self.prior.as_ref(),
+                roll: self.roll,
                 sub_worlds: self.top2sw,
                 sub_cands: self.top2c,
             };
@@ -2313,6 +2395,7 @@ impl MatrixPolicy {
                 net: self.value.clone(),
                 deck_info: self.deck_info,
                 prior: self.prior.as_ref(),
+                roll: self.roll,
                 sub_worlds: sw,
                 sub_cands: c,
             };

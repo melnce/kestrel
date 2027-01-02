@@ -17,7 +17,7 @@ use std::sync::OnceLock;
 
 use crate::bot::eval::EvalWeights;
 use crate::bot::hidden::{DeckInfo, OppPrior};
-use crate::bot::matrix::{bump_resolve, leaf_subsearch_value};
+use crate::bot::matrix::{bump_resolve, leaf_roll_value, leaf_subsearch_value};
 use crate::bot::net::ValueNet;
 use crate::bot::{leaf_value, score_leaf, Policy};
 use crate::db::{CardDb, LocId};
@@ -75,6 +75,7 @@ pub struct LeafSearchCtx<'a> {
     pub net: Option<Arc<ValueNet>>,
     pub deck_info: DeckInfo,
     pub prior: Option<&'a OppPrior>,
+    pub roll: usize,
     pub sub_worlds: usize,
     pub sub_cands: usize,
 }
@@ -305,6 +306,26 @@ pub fn resolve_leaf_state(
 pub fn score_leaf_group(ctx: &LeafSearchCtx<'_>, g: &LeafGroup<'_>, out: &mut [f32]) {
     let leaf = resolve_leaf_state(&ctx.worlds[g.world], ctx.db, ctx.me, g.mine, g.theirs);
     let terminal = leaf.phase != Phase::Plan;
+    if ctx.roll > 0 && !terminal && g.seats.len() == 2 {
+        let mut sd = [0u64; 2];
+        g.seats.iter().for_each(|s| sd[s.seat] = s.seed);
+        let v = leaf_roll_value(
+            &leaf,
+            ctx.db,
+            ctx.loc_pool,
+            sd,
+            ctx.deck_info,
+            ctx.prior,
+            ctx.net.clone(),
+            ctx.sub_worlds,
+            ctx.sub_cands,
+            ctx.roll,
+        );
+        for s in &g.seats {
+            out[s.job] = if s.seat == 0 { v } else { 1.0 - v };
+        }
+        return;
+    }
     for seat in &g.seats {
         let v = if terminal {
             leaf_value(&leaf, ctx.db, seat.seat, ctx.weights, ctx.net.as_deref())
