@@ -76,6 +76,7 @@ pub struct LeafSearchCtx<'a> {
     pub deck_info: DeckInfo,
     pub prior: Option<&'a OppPrior>,
     pub roll: usize,
+    pub rollm: usize,
     pub sub_worlds: usize,
     pub sub_cands: usize,
 }
@@ -320,6 +321,7 @@ pub fn score_leaf_group(ctx: &LeafSearchCtx<'_>, g: &LeafGroup<'_>, out: &mut [f
             ctx.sub_worlds,
             ctx.sub_cands,
             ctx.roll,
+            ctx.rollm as f32 / 100.0,
         );
         for s in &g.seats {
             out[s.job] = if s.seat == 0 { v } else { 1.0 - v };
