@@ -85,6 +85,14 @@ test("parseParFlags reads ?omown= as 0 or 1", () => {
   expect(parseParFlags("?omown=-1").omown).toBeUndefined();
 });
 
+test("parseParFlags reads ?lean= as 0 or 1", () => {
+  expect(parseParFlags("").lean).toBeUndefined();
+  expect(parseParFlags("?lean=1").lean).toBe(1);
+  expect(parseParFlags("?lean=0").lean).toBe(0);
+  expect(parseParFlags("?lean=2").lean).toBeUndefined();
+  expect(parseParFlags("?lean=-1").lean).toBeUndefined();
+});
+
 async function collectSnaps(
   page: Page,
   want: number,
@@ -289,7 +297,7 @@ test("strongest+oppm=100 mix/value is identical with 0 and 4 helpers on a mid-ro
   expect(statuses[0], logs.join("\n")).toMatchObject({ helpers: 0, mode: "inline" });
   expect(statuses[4], logs.join("\n")).toMatchObject({ helpers: 4, mode: "par" });
   expect(statuses[4]!.opts).toContain("oppm=100");
-  expect(statuses[4]!.opts).toContain("top2=5,top2w=64,top2sw=1");
+  expect(statuses[4]!.opts).toContain("top2=6,top2w=128,top2sw=1");
   expect(statuses[4]!.opts).toContain("oppm=100");
   expect(statuses[4]!.omJobs, "helpers=4 omJobs").toBeGreaterThan(0);
   expect(statuses[4]!.leafJobs, "helpers=4 leafJobs").toBeGreaterThan(0);
@@ -324,7 +332,7 @@ test("?oppm=60 replaces live oppm=100 instead of appending", async ({ page }) =>
   expect(st.opts).toContain("oppm=60");
   expect(st.opts).not.toContain("oppm=100");
   expect((st.opts.match(/oppm=/g) ?? []).length).toBe(1);
-  expect(st.opts).toContain("top2=5,top2w=64,top2sw=1");
+  expect(st.opts).toContain("top2=6,top2w=128,top2sw=1");
 });
 
 test("strongest+omown=1 mix/value is identical with 0 and 4 helpers on a mid-round snapshot", async ({
@@ -367,7 +375,7 @@ test("strongest+omown=1 mix/value is identical with 0 and 4 helpers on a mid-rou
   expect(statuses[4], logs.join("\n")).toMatchObject({ helpers: 4, mode: "par" });
   expect(statuses[4]!.opts).toContain("oppm=100");
   expect(statuses[4]!.opts).toContain("omown=1");
-  expect(statuses[4]!.opts).toContain("top2=5,top2w=64,top2sw=1");
+  expect(statuses[4]!.opts).toContain("top2=6,top2w=128,top2sw=1");
   expect(statuses[4]!.omJobs, "helpers=4 omJobs").toBeGreaterThan(0);
   expect(statuses[4]!.leafJobs, "helpers=4 leafJobs").toBeGreaterThan(0);
   const inline = byH[0]!;
@@ -423,6 +431,53 @@ test("?omown=0 plays without omown=", async ({ page }) => {
   expect(st.opts).toContain("oppm=100");
 });
 
+test("?lean=1 does not duplicate live lean=1", async ({ page }) => {
+  test.setTimeout(90_000);
+  await boot(page);
+  const snaps = await collectSnaps(page, 1);
+  await setHelpers(page, 0);
+  await page.evaluate(() => {
+    const u = new URL(location.href);
+    u.searchParams.set("lean", "1");
+    history.replaceState(null, "", u);
+  });
+  const st = await page.evaluate(
+    async ({ snap, seed }) => {
+      const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
+      await k.workerPlan(snap, "greedy", 0, seed, "closed");
+      return k.workerParStatus();
+    },
+    { snap: snaps[0]!.snap, seed: snaps[0]!.seed },
+  );
+  expect(st.opts).toContain("lean=1");
+  expect((st.opts.match(/lean=/g) ?? []).length).toBe(1);
+  expect(st.opts).toContain("omown=1");
+  expect(st.opts).toContain("oppm=100");
+});
+
+test("?lean=0 plays without lean=", async ({ page }) => {
+  test.setTimeout(90_000);
+  await boot(page);
+  const snaps = await collectSnaps(page, 1);
+  await setHelpers(page, 0);
+  await page.evaluate(() => {
+    const u = new URL(location.href);
+    u.searchParams.set("lean", "0");
+    history.replaceState(null, "", u);
+  });
+  const st = await page.evaluate(
+    async ({ snap, seed }) => {
+      const k = (window as unknown as { __kestrel: Kestrel }).__kestrel;
+      await k.workerPlan(snap, "greedy", 0, seed, "closed");
+      return k.workerParStatus();
+    },
+    { snap: snaps[0]!.snap, seed: snaps[0]!.seed },
+  );
+  expect(st.opts).not.toContain("lean=");
+  expect(st.opts).toContain("omown=1");
+  expect(st.opts).toContain("oppm=100");
+});
+
 test("?oppm=0 plays without oppm= but keeps live omown=1", async ({ page }) => {
   test.setTimeout(90_000);
   await boot(page);
@@ -443,7 +498,8 @@ test("?oppm=0 plays without oppm= but keeps live omown=1", async ({ page }) => {
   );
   expect(st.opts).not.toContain("oppm=");
   expect(st.opts).toContain("omown=1");
-  expect(st.opts).toContain("top2=5,top2w=64,top2sw=1");
+  expect(st.opts).toContain("lean=1");
+  expect(st.opts).toContain("top2=6,top2w=128,top2sw=1");
 });
 
 test("?oppm=0 with live omown=1 plays like ?oppm=0&omown=0", async ({ page }) => {

@@ -31,6 +31,7 @@ thread_local! {
     static SKIP_TOP2: Cell<bool> = const { Cell::new(false) };
     static OPPM: Cell<i32> = const { Cell::new(-1) };
     static OMOWN: Cell<i32> = const { Cell::new(-1) };
+    static LEAN: Cell<i32> = const { Cell::new(-1) };
     static ENABLED: Cell<bool> = const { Cell::new(false) };
     static BEGIN: RefCell<Option<Function>> = const { RefCell::new(None) };
     static START: RefCell<Option<Function>> = const { RefCell::new(None) };
@@ -98,6 +99,16 @@ pub fn omown_requested() -> Option<u32> {
     }
 }
 
+/// `Some(0|1)` when `?lean=` was set; `None` leaves strongest opts unchanged.
+pub fn lean_requested() -> Option<u32> {
+    let v = LEAN.with(|c| c.get());
+    if v == 0 || v == 1 {
+        Some(v as u32)
+    } else {
+        None
+    }
+}
+
 pub fn par_active() -> bool {
     ENABLED.with(|c| c.get()) && helpers() > 0
 }
@@ -137,6 +148,12 @@ pub fn set_search_oppm(percent: i32) {
 #[wasm_bindgen(js_name = setSearchOmown)]
 pub fn set_search_omown(on: i32) {
     OMOWN.with(|c| c.set(on));
+}
+
+/// `-1` clears the overlay; `0` strips `lean=`; `1` sets `lean=1`.
+#[wasm_bindgen(js_name = setSearchLean)]
+pub fn set_search_lean(on: i32) {
+    LEAN.with(|c| c.set(on));
 }
 
 /// JS hooks: begin(worldsU8) -> bool, start(jobsU8, nJobs) -> bool,

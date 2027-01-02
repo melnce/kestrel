@@ -454,6 +454,67 @@ fn oppm_parallel_search_bit_identical_to_inline() {
 }
 
 #[test]
+fn lean_zero_bit_identical_to_absent() {
+    let (db, decks, pool) = load();
+    let net = bundled_net(&db);
+    let a = "oracle=1,worlds=2,cands=8,anchors=4,mutate=2,top2=5,top2w=2,top2sw=1,oppm=100,omown=1";
+    let b = "oracle=1,worlds=2,cands=8,anchors=4,mutate=2,top2=5,top2w=2,top2sw=1,oppm=100,omown=1,lean=0";
+    let da = collect(&db, decks.clone(), &pool, a, net.clone(), None, 1, 8);
+    let dbits = collect(&db, decks, &pool, b, net, None, 1, 8);
+    assert_same("lean=0 vs omitted", &da, &dbits);
+}
+
+#[test]
+fn lean_without_combo_bit_identical_to_absent() {
+    let (db, decks, pool) = load();
+    let net = bundled_net(&db);
+    let cases = [
+        (
+            "lean=1 without top2",
+            "oracle=1,worlds=2,cands=8,anchors=4,mutate=2,oppm=100,omown=1",
+            "oracle=1,worlds=2,cands=8,anchors=4,mutate=2,oppm=100,omown=1,lean=1",
+        ),
+        (
+            "lean=1 without omown",
+            "oracle=1,worlds=2,cands=8,anchors=4,mutate=2,top2=5,top2w=2,top2sw=1,oppm=100",
+            "oracle=1,worlds=2,cands=8,anchors=4,mutate=2,top2=5,top2w=2,top2sw=1,oppm=100,lean=1",
+        ),
+        (
+            "lean=1 with oppm=60",
+            "oracle=1,worlds=2,cands=8,anchors=4,mutate=2,top2=5,top2w=2,top2sw=1,oppm=60,omown=1",
+            "oracle=1,worlds=2,cands=8,anchors=4,mutate=2,top2=5,top2w=2,top2sw=1,oppm=60,omown=1,lean=1",
+        ),
+    ];
+    for (label, a, b) in cases {
+        let da = collect(&db, decks.clone(), &pool, a, net.clone(), None, 1, 8);
+        let dbits = collect(&db, decks.clone(), &pool, b, net.clone(), None, 1, 8);
+        assert_same(label, &da, &dbits);
+    }
+}
+
+#[test]
+fn lean_parallel_search_bit_identical_to_inline() {
+    let (db, decks, pool) = load();
+    let net = bundled_net(&db);
+    let opts =
+        "oracle=1,worlds=2,cands=8,anchors=4,mutate=2,top2=5,top2w=2,top2sw=1,oppm=100,omown=1,lean=1,oppw=1,oppc=4";
+    let inline = collect(&db, decks.clone(), &pool, opts, net.clone(), None, 1, 8);
+    for threads in [1usize, 4] {
+        let par = collect(
+            &db,
+            decks.clone(),
+            &pool,
+            opts,
+            net.clone(),
+            Some(Arc::new(ThreadScorer::new(threads))),
+            threads,
+            8,
+        );
+        assert_same(&format!("{opts} threads={threads}"), &inline, &par);
+    }
+}
+
+#[test]
 fn omown_parallel_search_bit_identical_to_inline() {
     let (db, decks, pool) = load();
     let net = bundled_net(&db);

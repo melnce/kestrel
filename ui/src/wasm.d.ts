@@ -49,6 +49,7 @@ declare module "../pkg/kestrel_wasm.js" {
   export function setSearchSkipTop2(skip: boolean): void;
   export function setSearchOppm(percent: number): void;
   export function setSearchOmown(on: number): void;
+  export function setSearchLean(on: number): void;
   export function setParHooks(
     begin: Function,
     start: Function,
