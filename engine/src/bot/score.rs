@@ -77,6 +77,7 @@ pub struct LeafSearchCtx<'a> {
     pub prior: Option<&'a OppPrior>,
     pub roll: usize,
     pub rollm: usize,
+    pub subo: usize,
     pub sub_worlds: usize,
     pub sub_cands: usize,
 }
@@ -343,6 +344,7 @@ pub fn score_leaf_group(ctx: &LeafSearchCtx<'_>, g: &LeafGroup<'_>, out: &mut [f
                 ctx.net.clone(),
                 ctx.sub_worlds,
                 ctx.sub_cands,
+                ctx.subo,
             )
         };
         out[seat.job] = v;

@@ -147,11 +147,15 @@ pub fn leaf_subsearch_value(
     net: Option<Arc<ValueNet>>,
     sub_worlds: usize,
     sub_cands: usize,
+    subo: usize,
 ) -> f32 {
     let mut m = MatrixPolicy::new(1);
     m.apply_options(&MatrixOptions {
         worlds: Some(sub_worlds),
         cands: Some(sub_cands),
+        oppm: if subo > 0 { 100 } else { 0 },
+        oppw: 1,
+        oppc: subo.max(1),
         ..Default::default()
     });
     m.deck_info = deck_info;
@@ -344,6 +348,9 @@ pub struct MatrixOptions {
     /// Test option: judge a next-round leaf by playing it out for this many
     /// rounds with both seats' small searches, then the net. 0 = seat values.
     pub roll: usize,
+    /// Test option: the next-round judge predicts the other seat's play
+    /// (nested search with this many cands) and answers it. 0 = off.
+    pub subo: usize,
     /// Weight (percent) of the played-out value; the rest is the seat value.
     pub rollm: usize,
     /// After the oracle rounds, search the neighbourhood of the solved mix
@@ -409,6 +416,7 @@ impl Default for MatrixOptions {
             lean: false,
             roll: 0,
             rollm: 100,
+            subo: 0,
             mutate: 0,
             mutate_support: 4,
             mutate_cap: 128,
@@ -489,6 +497,7 @@ impl MatrixOptions {
                 "oppw" => opts.oppw = parse_usize(k, v)?,
                 "oppc" => opts.oppc = parse_usize(k, v)?,
                 "omown" => opts.omown = parse_bool(k, v)?,
+                "subo" => opts.subo = parse_usize(k, v)?,
                 "rollm" => opts.rollm = parse_usize(k, v)?,
                 "roll" => opts.roll = parse_usize(k, v)?,
                 "lean" => opts.lean = parse_bool(k, v)?,
@@ -619,6 +628,9 @@ impl fmt::Display for MatrixOptions {
         }
         if self.roll > 0 {
             parts.push(format!("roll={}", self.roll));
+        }
+        if self.subo > 0 {
+            parts.push(format!("subo={}", self.subo));
         }
         if self.rollm != 100 {
             parts.push(format!("rollm={}", self.rollm));
@@ -857,6 +869,7 @@ pub struct MatrixPolicy {
     /// Drop the rank model when the live combo is set. See [`MatrixOptions::lean`].
     pub lean: bool,
     pub roll: usize,
+    pub subo: usize,
     pub rollm: usize,
     /// Location pool captured on the first `plan` when `top2>0` or `oppm>0`.
     t2_pool: Vec<LocId>,
@@ -948,6 +961,7 @@ impl MatrixPolicy {
             lean: false,
             roll: 0,
             rollm: 100,
+            subo: 0,
             t2_pool: Vec::new(),
             om: None,
             last_om_ms: 0.0,
@@ -1062,6 +1076,7 @@ impl MatrixPolicy {
         self.lean = opts.lean;
         self.roll = opts.roll;
         self.rollm = opts.rollm;
+        self.subo = opts.subo;
         self.mutate = opts.mutate;
         self.mutate_support = opts.mutate_support.max(1);
         self.mutate_cap = opts.mutate_cap;
@@ -1879,6 +1894,7 @@ impl MatrixPolicy {
                 prior: self.prior.as_ref(),
                 roll: self.roll,
                 rollm: self.rollm,
+                subo: self.subo,
                 sub_worlds: self.top2sw,
                 sub_cands: self.top2c,
             };
@@ -2416,6 +2432,7 @@ impl MatrixPolicy {
                 prior: self.prior.as_ref(),
                 roll: self.roll,
                 rollm: self.rollm,
+                subo: self.subo,
                 sub_worlds: sw,
                 sub_cands: c,
             };
