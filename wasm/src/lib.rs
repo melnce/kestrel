@@ -28,8 +28,15 @@ const APPLY_INFO_MASK: bool = true;
 const STRONGEST_OPTS: &str = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mull=256";
 /// Larger search (~4× pairs). Off in this PR unless `?bigsearch=1` forces it.
 const STRONGEST_OPTS_PAR: &str = "oracle=2,worlds=16,cands=64,anchors=32,mutate=8,mull=256";
-/// Today's options plus a next-round refine of the top mix cells in all 64
-/// sampled worlds, one sub-world each (`top2sw=1`), with `oppm=100`.
+/// Today's options plus a next-round refine of the top mix cells in all 128
+/// sampled worlds, one sub-world each (`top2sw=1`), with `oppm=100`, `omown=1`,
+/// `lean=1`. Live-setting match (`worlds=128,top2=6,top2w=128,lean=1` vs the
+/// previous live bot `worlds=64,top2=5,top2w=64` with no `lean`, other live
+/// options and sibD_dist both sides, closed lists, `decks/meta`, 5,000 games):
+/// 2,579–2,420 with 1 draw, 2,500 pairs, pair score 0.5159 [0.5045, 0.5273],
+/// +11.1 Elo [+3.1, +19.0], about the same time per move (browser median
+/// 10.0 s on both sides with 4 helpers). Prototype `a4797bb6` on main
+/// `0c31b796` plays identically.
 /// Live-setting match vs previous live (sibD_big_rank + sibD_big_rank50,
 /// `worlds=24,top2w=24`), closed lists, `decks/meta`, first 2,450 of 2,900:
 /// 1,342–1,107 with 1 draw, 1,225 pairs, pair score 0.5480 [0.5312, 0.5647],
@@ -37,7 +44,7 @@ const STRONGEST_OPTS_PAR: &str = "oracle=2,worlds=16,cands=64,anchors=32,mutate=
 /// Last 450 games cannot change the verdict. Card data before 0.9.1
 /// (commit 4cce92b).
 const STRONGEST_OPTS_TOP2: &str =
-    "oracle=2,worlds=64,cands=32,anchors=16,mutate=8,mull=256,top2=5,top2w=64,top2sw=1,oppm=100,omown=1";
+    "oracle=2,worlds=128,cands=32,anchors=16,mutate=8,mull=256,top2=6,top2w=128,top2sw=1,oppm=100,omown=1,lean=1";
 /// Flip to true (one line) after the large setting's strength test finishes.
 const PAR_USES_LARGE_OPTS: bool = false;
 /// On after a paired test of `top2=5,top2w=3` vs today's options (538–461 /
@@ -60,7 +67,8 @@ const PAR_USES_LARGE_OPTS: bool = false;
 /// [`STRONGEST_OPTS`]. `?oppm=P` (0..=100) replaces `oppm=` in the live
 /// string (or appends if missing). `?oppm=0` drops `oppm=` so the string
 /// plays without opponent-view mix. `?omown=1` / `?omown=0` overlay
-/// `omown=` the same way; live ships `omown=1`.
+/// `omown=` the same way; live ships `omown=1`. `?lean=1` / `?lean=0`
+/// overlay `lean=` the same way; live ships `lean=1`.
 const PAR_USES_TOP2: bool = true;
 /// Large options need this many live helpers (plus the coordinator) when
 /// [`PAR_USES_LARGE_OPTS`] is on. `?bigsearch=1` bypasses the gate.
@@ -711,9 +719,12 @@ fn strongest_opts() -> String {
         par::helpers(),
         par::skip_top2(),
     );
-    overlay_omown(
-        &overlay_oppm(base, par::oppm_requested()),
-        par::omown_requested(),
+    overlay_lean(
+        &overlay_omown(
+            &overlay_oppm(base, par::oppm_requested()),
+            par::omown_requested(),
+        ),
+        par::lean_requested(),
     )
 }
 
@@ -727,6 +738,11 @@ fn overlay_oppm(base: &str, requested: Option<u32>) -> String {
 /// Apply `?omown=0|1`. `1` replaces or appends `omown=1`; `0` strips `omown=`.
 fn overlay_omown(base: &str, requested: Option<u32>) -> String {
     overlay_csv_key(base, "omown", requested)
+}
+
+/// Apply `?lean=0|1`. `1` replaces or appends `lean=1`; `0` strips `lean=`.
+fn overlay_lean(base: &str, requested: Option<u32>) -> String {
+    overlay_csv_key(base, "lean", requested)
 }
 
 fn overlay_csv_key(base: &str, key: &str, requested: Option<u32>) -> String {
@@ -1934,12 +1950,13 @@ mod tests {
         );
         let t2 = PolicySpec::parse(&format!("matrix@{STRONGEST_OPTS_TOP2}")).unwrap();
         let t2o = t2.matrix_options().unwrap();
-        assert_eq!(t2o.worlds, Some(64));
-        assert_eq!(t2o.top2, 5);
-        assert_eq!(t2o.top2w, 64);
+        assert_eq!(t2o.worlds, Some(128));
+        assert_eq!(t2o.top2, 6);
+        assert_eq!(t2o.top2w, 128);
         assert_eq!(t2o.top2sw, 1);
         assert_eq!(t2o.oppm, 100);
         assert!(t2o.omown, "STRONGEST_OPTS_TOP2 ships omown=1");
+        assert!(t2o.lean, "STRONGEST_OPTS_TOP2 ships lean=1");
         assert!(
             STRONGEST_OPTS_TOP2.contains("oppm=100"),
             "STRONGEST_OPTS_TOP2 ships oppm=100"
@@ -1947,6 +1964,10 @@ mod tests {
         assert!(
             STRONGEST_OPTS_TOP2.contains("omown=1"),
             "STRONGEST_OPTS_TOP2 ships omown=1"
+        );
+        assert!(
+            STRONGEST_OPTS_TOP2.contains("lean=1"),
+            "STRONGEST_OPTS_TOP2 ships lean=1"
         );
         assert_eq!(
             STRONGEST_OPTS_TOP2.matches("oppm=").count(),
@@ -1957,6 +1978,11 @@ mod tests {
             STRONGEST_OPTS_TOP2.matches("omown=").count(),
             1,
             "live string has one omown="
+        );
+        assert_eq!(
+            STRONGEST_OPTS_TOP2.matches("lean=").count(),
+            1,
+            "live string has one lean="
         );
         par::set_search_oppm(60);
         let with60 = strongest_opts();
@@ -2006,6 +2032,25 @@ mod tests {
             "clearing query restores live omown=1: {}",
             strongest_opts()
         );
+        par::set_search_lean(1);
+        let with_lean = strongest_opts();
+        assert!(
+            with_lean.contains("lean=1"),
+            "?lean=1 must not duplicate live lean: {with_lean}"
+        );
+        assert_eq!(with_lean.matches("lean=").count(), 1, "{with_lean}");
+        par::set_search_lean(0);
+        let lean0 = strongest_opts();
+        assert!(
+            !lean0.contains("lean="),
+            "?lean=0 plays without lean=: {lean0}"
+        );
+        par::set_search_lean(-1);
+        assert!(
+            strongest_opts().contains("lean=1"),
+            "clearing query restores live lean=1: {}",
+            strongest_opts()
+        );
     }
 
     #[test]
@@ -2038,6 +2083,10 @@ mod tests {
         assert!(
             stripped.contains("omown=1"),
             "?oppm=0 keeps live omown=1: {stripped}"
+        );
+        assert!(
+            stripped.contains("lean=1"),
+            "?oppm=0 keeps live lean=1: {stripped}"
         );
         let spec = PolicySpec::parse(&format!("matrix@{stripped}")).unwrap();
         assert_eq!(spec.matrix_options().unwrap().oppm, 0);
@@ -2080,6 +2129,42 @@ mod tests {
         assert_eq!(o.oppm, 100);
         let stripped = overlay_omown(live.as_str(), Some(0));
         assert!(!stripped.contains("omown="), "{stripped}");
+    }
+
+    #[test]
+    fn overlay_lean_replaces_or_strips() {
+        assert_eq!(
+            overlay_lean("oracle=2,oppm=100,mull=256", None),
+            "oracle=2,oppm=100,mull=256"
+        );
+        assert_eq!(
+            overlay_lean("oracle=2,oppm=100,mull=256", Some(1)),
+            "oracle=2,oppm=100,mull=256,lean=1"
+        );
+        assert_eq!(
+            overlay_lean("oracle=2,oppm=100,lean=1,mull=256", Some(0)),
+            "oracle=2,oppm=100,mull=256"
+        );
+        assert_eq!(
+            overlay_lean("oracle=2,oppm=100,lean=1,mull=256", Some(1)),
+            "oracle=2,oppm=100,lean=1,mull=256"
+        );
+        assert_eq!(
+            overlay_lean(STRONGEST_OPTS_TOP2, None),
+            STRONGEST_OPTS_TOP2,
+            "live string already has lean=1"
+        );
+        let live = overlay_lean(STRONGEST_OPTS_TOP2, Some(1));
+        assert!(live.contains("lean=1"), "{live}");
+        assert_eq!(live.matches("lean=").count(), 1);
+        assert!(live.contains("omown=1"));
+        let spec = PolicySpec::parse(&format!("matrix@{live}")).unwrap();
+        let o = spec.matrix_options().unwrap();
+        assert!(o.lean);
+        assert!(o.omown);
+        let stripped = overlay_lean(live.as_str(), Some(0));
+        assert!(!stripped.contains("lean="), "{stripped}");
+        assert!(stripped.contains("omown=1"), "{stripped}");
     }
 
     /// Sandbox ships `wasm/nets/strongest.json` at build time; a parse failure
@@ -2776,6 +2861,7 @@ mod tests {
             "matrix@oracle=1,worlds=2,cands=6,anchors=4,mutate=2,oppm=60,oppw=1,oppc=4",
             "matrix@oracle=1,worlds=2,cands=6,anchors=4,mutate=2,oppm=100,oppw=1,oppc=4",
             "matrix@oracle=1,worlds=2,cands=6,anchors=4,mutate=2,oppm=100,omown=1,oppw=1,oppc=4",
+            "matrix@oracle=1,worlds=2,cands=6,anchors=4,mutate=2,top2=5,top2w=2,top2sw=1,oppm=100,omown=1,lean=1,oppw=1,oppc=4",
         ] {
             for (g, hidden, seed) in &cases {
                 let plan_seed = 20_000 + *seed;
@@ -3401,13 +3487,11 @@ mod tests {
                     );
                     let d = out.deck_delta[1].get(i).copied().unwrap_or((0, 0));
                     assert_eq!(
-                        d, (2, 2),
+                        d,
+                        (2, 2),
                         "seed {seed}: mark must sit on the buffed card, got {d:?}"
                     );
-                    let n_buff = out.deck_delta[1]
-                        .iter()
-                        .filter(|&&x| x == (2, 2))
-                        .count();
+                    let n_buff = out.deck_delta[1].iter().filter(|&&x| x == (2, 2)).count();
                     assert_eq!(
                         n_buff, 1,
                         "seed {seed}: place-anew must not leave a second +2/+2"
