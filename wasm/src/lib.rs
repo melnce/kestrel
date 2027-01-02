@@ -30,7 +30,13 @@ const STRONGEST_OPTS: &str = "oracle=2,worlds=8,cands=32,anchors=16,mutate=8,mul
 const STRONGEST_OPTS_PAR: &str = "oracle=2,worlds=16,cands=64,anchors=32,mutate=8,mull=256";
 /// Today's options plus a next-round refine of the top mix cells in all 128
 /// sampled worlds, one sub-world each (`top2sw=1`), with `oppm=100`, `omown=1`,
-/// `lean=1`. Live-setting match vs the previous live bot: pending.
+/// `lean=1`. Live-setting match (`worlds=128,top2=6,top2w=128,lean=1` vs the
+/// previous live bot `worlds=64,top2=5,top2w=64` with no `lean`, other live
+/// options and sibD_dist both sides, closed lists, `decks/meta`, 5,000 games):
+/// 2,579–2,420 with 1 draw, 2,500 pairs, pair score 0.5159 [0.5045, 0.5273],
+/// +11.1 Elo [+3.1, +19.0], about the same time per move (browser median
+/// 10.0 s on both sides with 4 helpers). Prototype `a4797bb6` on main
+/// `0c31b796` plays identically.
 /// Live-setting match vs previous live (sibD_big_rank + sibD_big_rank50,
 /// `worlds=24,top2w=24`), closed lists, `decks/meta`, first 2,450 of 2,900:
 /// 1,342–1,107 with 1 draw, 1,225 pairs, pair score 0.5480 [0.5312, 0.5647],

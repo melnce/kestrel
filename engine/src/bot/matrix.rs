@@ -255,6 +255,13 @@ pub struct MatrixOptions {
     /// Drop the rank model and search own plays only against the prediction.
     /// Default off. Active only with `solve=pooled`, `oppm=100`, `omown=1` and
     /// `top2>0`; any other combination is a no-op (`lean=0`).
+    /// Live-setting match (`worlds=128,top2=6,top2w=128,lean=1` vs the previous
+    /// live bot `worlds=64,top2=5,top2w=64` with no `lean`, other live options
+    /// and sibD_dist both sides, closed lists, `decks/meta`, 5,000 games):
+    /// 2,579–2,420 with 1 draw, 2,500 pairs, pair score 0.5159 [0.5045, 0.5273],
+    /// +11.1 Elo [+3.1, +19.0], about the same time per move (browser median
+    /// 10.0 s on both sides with 4 helpers). Prototype `a4797bb6` on main
+    /// `0c31b796` plays identically.
     pub lean: bool,
     /// After the oracle rounds, search the neighbourhood of the solved mix
     /// and add up to this many improving rows (and columns). `0` is off.
